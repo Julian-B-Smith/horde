@@ -15,6 +15,7 @@
 #include <unistd.h>
 
 #include <algorithm>
+#include <atomic>
 #include <cctype>
 #include <chrono>
 #include <cmath>
@@ -25,6 +26,7 @@
 #include <fstream>
 #include <sstream>
 #include <string>
+#include <thread>
 #include <tuple>
 #include <vector>
 
@@ -65,7 +67,9 @@ void check(bool ok, const std::string& what) {
   if (!ok) ++failures, failed_checks.push_back(what);
 }
 
-bool callback_requested = false;
+// Atomic since S2 round 7: the replay race (replay_race_run) has a state restore ask for a callback on a second thread
+// while the block that raced it asks too.
+std::atomic<bool> callback_requested{false};
 // The host's params extension (B714 S2 round 3), offered only to an instance opened while `offer_host_params` is set
 // (the plug-in reads it at init), so no other check runs against a different host: it counts the rescans of values.
 bool offer_host_params = false;
@@ -2201,8 +2205,10 @@ int save_while_waiting(const char* path, int preset, int other, bool stopped) {
 // Before, earlier in the same block than the change, which the patch must replace. The value: the first slot's switch
 // on and its first non-Device continuous key at 0.8125 (off its default and off the fixture's). After the swap, and in a
 // save made between the build and the swap, the value reads as the order says, every other slot as the dry patch left
-// it. 1: so; 0: not; -1: no run.
-enum class Order { After, Flush, Before };
+// it. 1: so; 0: not; -1: no run. Resend (S2 round 7, reviewer finding): After, and then the host sends the same Preset
+// value again later in the block (an automation point, a transport restart): a re-send is no change, so the value set
+// after the change still survives, as it does while inactive.
+enum class Order { After, Flush, Before, Resend };
 int late_set_run(const char* path, int preset, int other, Order order) {
   Loaded a;
   const preview_bridge_ext* bridge = a.open(path) ? bridge_of(a) : nullptr;
@@ -2233,7 +2239,11 @@ int late_set_run(const char* path, int preset, int other, Order order) {
   };
   if (order == Order::Before) late(block, 0);
   block.param(0xB00001, other);
-  if (order == Order::After) late(block, 32);
+  if (order == Order::After || order == Order::Resend) late(block, 32);
+  if (order == Order::Resend) {
+    block.param(0xB00001, other);
+    block.params.back().header.time = 48;
+  }
   callback_requested = false;
   process(a.plugin, block, l, r, 64);
   const bool waiting = callback_requested;
@@ -2266,6 +2276,206 @@ int late_set_run(const char* path, int preset, int other, Order order) {
   ok = ok && bridge->late_lost(a.plugin) == 0;
   close_instance(a);
   return ok ? 1 : 0;
+}
+// The first slot's first non-Device continuous key, and the second slot's: the late sets' values (late_set_run's choice).
+const SlotKey* late_key(const RackHello& h, std::size_t slot) {
+  if (h.slots.size() <= slot) return nullptr;
+  for (const SlotKey& k : h.slots[slot].keys)
+    if (k.cls != "device" && !k.stepped) return &k;
+  return nullptr;
+}
+// A page reload of the preset already playing (S2 round 7, reviewer finding): an explicit load, so it counts as a change
+// of its own (Plugin::preset_sets). `after`: the rack value is set after the reload, and survives its load; otherwise it
+// is set before it, and the patch replaces it. The value as late_set_run's: the first slot on, its key at 0.8125.
+// 1: so; 0: not; -1: no run.
+int reload_run(const char* path, int preset, bool after) {
+  Loaded a;
+  const preview_bridge_ext* bridge = a.open(path) ? bridge_of(a) : nullptr;
+  if (!bridge) {
+    close_instance(a);
+    return -1;
+  }
+  long long seq = 0;
+  const RackHello h = rack_hello(a, bridge, seq);
+  const SlotKey* key = late_key(h, 0);
+  if (!key || h.slots.size() < 2) {
+    close_instance(a);
+    return -1;
+  }
+  fresh(a, preset);
+  set_hosts(a, s2_fixture(h));
+  constexpr double kLate = 0.8125;
+  const auto late = [&] { set_hosts(a, {{h.slots[0].on.id, 1}, {key->id, kLate}}); };
+  if (!after) late();
+  callback_requested = false;
+  bridge->receive(a.plugin, ("{\"type\":\"preset\",\"seq\":" + std::to_string(++seq) + ",\"index\":" + std::to_string(preset) + "}").c_str());
+  if (after) late();   // the block also drains the page's edit of Preset, the same value: no change of its own
+  else blocks_of(a.plugin, 1, 64);
+  a.plugin->on_main_thread(a.plugin);   // the reload's build (force_build): its FX wait for the swap
+  blocks_of(a.plugin, 2, 256);
+  if (callback_requested) { callback_requested = false; a.plugin->on_main_thread(a.plugin); }
+  const auto reads = [&](clap_id id) {
+    double v = NAN;
+    a.params->get_value(a.plugin, id, &v);
+    return v;
+  };
+  bool ok = reads(h.slots[0].on.id) == (after ? 1 : 0) && reads(key->id) == (after ? kLate : host_form(*key, key->def));
+  for (std::size_t i = 1; i < h.slots.size(); ++i) ok = ok && reads(h.slots[i].on.id) == 0;   // the reload did load (dry)
+  close_instance(a);
+  return ok ? 1 : 0;
+}
+// A SECOND preset change while the first one's built slot waits for its swap (S2 round 7, reviewer finding). A block
+// changes Preset to `other` and sets Y (the first slot on, its key at 0.8125) after it; the main thread builds `other`;
+// the host stops processing, and a flush changes Preset to `third` and sets X (the second slot on, its key at 0.6875).
+// build_wanted refuses `third` while `other` waits. The later event wins: X is after the latest change and survives
+// its load, Y is before it and `third`'s (dry) patch replaces it. Save: a save in that window writes `third` with that
+// patch, the fx lines a save writes once both swaps have landed. Deactivate: the host deactivates there and activates
+// again, and the activation's rack holds that patch. 1: so; 0: not; -1: no run.
+enum class Second { Save, Deactivate };
+int second_change_run(const char* path, int preset, int other, int third, Second mode) {
+  Loaded a;
+  const preview_bridge_ext* bridge = a.open(path) ? bridge_of(a) : nullptr;
+  if (!bridge || preset == other || third == other || third == preset) {
+    close_instance(a);
+    return -1;
+  }
+  long long seq = 0;
+  const RackHello h = rack_hello(a, bridge, seq);
+  const SlotKey* key0 = late_key(h, 0);
+  const SlotKey* key1 = late_key(h, 1);
+  if (!key0 || !key1) {
+    close_instance(a);
+    return -1;
+  }
+  fresh(a, preset);
+  set_hosts(a, s2_fixture(h));
+  constexpr double kY = 0.8125, kX = 0.6875;
+  float l[64], r[64];
+  Events block;
+  block.param(0xB00001, other);
+  block.param(h.slots[0].on.id, 1);
+  block.param(key0->id, kY);
+  for (std::size_t i = 1; i < block.params.size(); ++i) block.params[i].header.time = 32;
+  callback_requested = false;
+  process(a.plugin, block, l, r, 64);
+  const bool waiting = callback_requested;
+  callback_requested = false;
+  if (waiting) a.plugin->on_main_thread(a.plugin);   // `other` built: its slot waits for a block to take it
+  a.plugin->stop_processing(a.plugin);
+  Events e;
+  e.param(0xB00001, third);
+  e.param(h.slots[1].on.id, 1);
+  e.param(key1->id, kX);
+  e.seal();
+  clap_input_events_t in{&e, events_size, events_get};
+  clap_output_events_t sink{nullptr, out_push};
+  a.params->flush(a.plugin, &in, &sink);   // active, not processing: CLAP's flush, on the audio thread
+  if (callback_requested) { callback_requested = false; a.plugin->on_main_thread(a.plugin); }   // builds nothing: `other` waits
+  std::string during;
+  const bool saved = mode == Second::Save && save_to(a, during);
+  if (mode == Second::Deactivate) {
+    a.plugin->deactivate(a.plugin);
+    a.plugin->activate(a.plugin, 44100, 1, 512);
+  }
+  a.plugin->start_processing(a.plugin);
+  for (int i = 0; i < 3; ++i) {   // each swap, and the build after it
+    blocks_of(a.plugin, 2, 256);
+    if (callback_requested) { callback_requested = false; a.plugin->on_main_thread(a.plugin); }
+  }
+  const auto reads = [&](clap_id id) {
+    double v = NAN;
+    a.params->get_value(a.plugin, id, &v);
+    return v;
+  };
+  double now_preset = -1;
+  a.params->get_value(a.plugin, 0xB00001, &now_preset);
+  bool ok = waiting && now_preset == third && reads(h.slots[0].on.id) == 0 && reads(key0->id) == host_form(*key0, key0->def) && reads(h.slots[1].on.id) == 1 &&
+            reads(key1->id) == kX;
+  for (std::size_t i = 2; i < h.slots.size(); ++i) ok = ok && reads(h.slots[i].on.id) == 0;
+  std::string after;
+  ok = ok && save_to(a, after) && bridge->late_lost(a.plugin) == 0;
+  if (mode == Second::Save)
+    ok = ok && saved && lines_of(during, "preset ") == "preset " + std::to_string(third) + "\n" && fx_lines(during) == fx_lines(after);
+  close_instance(a);
+  return ok ? 1 : 0;
+}
+// A state restore that begins INSIDE the late sets' replay at a swap (S2 round 7, reviewer finding: the replay ran after
+// the adoption returned, so a restore could write while it went on). A block changes Preset and sets a late value
+// after it (late_set_run's); the main thread builds the preset; at the swap, the replay's seam (preview_bridge_ext::
+// replay_seam, on the audio thread) starts the host's state restore of a chunk saved before the change on a second
+// thread and holds until that restore returns (the fault: it wrote while the replay was under way) or the rack says it
+// waits for the adoption (the rule), events not deadlines. The restore must win whole: every value the chunk holds,
+// the late value not over it, and a save writes the chunk's fx lines. 1: so; 0: not; -1: no run (no race happened).
+int replay_race_run(const char* path, int preset, int other) {
+  Loaded a;
+  const preview_bridge_ext* bridge = a.open(path) ? bridge_of(a) : nullptr;
+  if (!bridge || preset == other) {
+    close_instance(a);
+    return -1;
+  }
+  long long seq = 0;
+  const RackHello h = rack_hello(a, bridge, seq);
+  const SlotKey* key = late_key(h, 0);
+  if (!key) {
+    close_instance(a);
+    return -1;
+  }
+  const std::vector<std::pair<clap_id, double>> fixture = s2_fixture(h);
+  fresh(a, preset);
+  set_hosts(a, fixture);
+  std::string chunk;
+  if (!save_to(a, chunk) || !has(chunk, "\nfx.on ")) {
+    close_instance(a);
+    return -1;
+  }
+  float l[64], r[64];
+  Events block;
+  block.param(0xB00001, other);
+  block.param(h.slots[0].on.id, 1);
+  block.param(key->id, 0.8125);
+  for (std::size_t i = 1; i < block.params.size(); ++i) block.params[i].header.time = 32;
+  callback_requested = false;
+  process(a.plugin, block, l, r, 64);
+  const bool waiting = callback_requested;
+  callback_requested = false;
+  if (waiting) a.plugin->on_main_thread(a.plugin);   // the build: its FX wait for the swap
+  struct Race {
+    Loaded* a;
+    const preview_bridge_ext* bridge;
+    const std::string* chunk;
+    int calls = 0;
+    std::atomic<bool> restored{false};
+    bool loaded = false, returned_inside = false;
+    std::thread main;
+  } race{&a, bridge, &chunk};
+  bridge->replay_seam(a.plugin, [](void* ctx) {
+    auto* x = static_cast<Race*>(ctx);
+    if (x->calls++) return;
+    x->main = std::thread([x] {
+      x->loaded = state_only(*x->a, *x->chunk);
+      x->restored.store(true);
+    });
+    while (!x->restored.load() && x->bridge->restores_waiting(x->a->plugin) == 0) std::this_thread::yield();
+    x->returned_inside = x->restored.load();
+  }, &race);
+  blocks_of(a.plugin, 1, 64);   // the swap: the adoption, the replay inside it, and the restore that races it
+  bridge->replay_seam(a.plugin, nullptr, nullptr);
+  if (race.main.joinable()) race.main.join();
+  blocks_of(a.plugin, 2, 256);
+  if (callback_requested) { callback_requested = false; a.plugin->on_main_thread(a.plugin); }
+  blocks_of(a.plugin, 2, 256);
+  int result = -1;
+  if (waiting && race.calls > 0 && race.loaded) {
+    bool same = true;
+    for (const auto& [id, v] : fixture) {
+      double got = NAN;
+      same = same && a.params->get_value(a.plugin, id, &got) && got == v;
+    }
+    std::string again;
+    result = !race.returned_inside && same && save_to(a, again) && fx_lines(again) == fx_lines(chunk) ? 1 : 0;
+  }
+  close_instance(a);
+  return result;
 }
 // The bank's fx text, staged and adopted (S2 round 3): preview-testfx's one entry with FX (CMakeLists, test_bank_fx.inc:
 // every default module's slot on at its defaults). A preset change to it from a dry entry turns every slot on, keys at
@@ -2319,7 +2529,9 @@ BankFxRun bank_fx_run(const char* path, const char* norack, int entry, int dry_e
   return out;
 }
 struct S2Plants { const char* keeps; const char* stale; const char* shadow_wins; const char* no_rescan; const char* drops_device; const char* testfx; const char* fx_dropped;
-                  const char* deactivate_drops_fx; const char* inactive_flush_keeps; const char* save_reads_rack; const char* late_dropped; const char* late_any; };
+                  const char* deactivate_drops_fx; const char* inactive_flush_keeps; const char* save_reads_rack; const char* late_dropped; const char* late_any;
+                  // S2 round 7
+                  const char* replay_outside; const char* resend_counts; const char* reload_no_count; const char* save_ignores_due; const char* deactivate_leaves_due; };
 void preset_load_checks(const char* clap, const char* norack, const S2Plants& plants) {
   const char* keeps = plants.keeps;
   const char* stale = plants.stale;
@@ -2533,19 +2745,59 @@ void preset_load_checks(const char* clap, const char* norack, const S2Plants& pl
       check(false, "the build whose save reads the rack as it is was not given, so its control did not run");
   }
   // S2 round 6, the later event wins while active: a rack set after the change survives its load; one before is replaced.
-  for (const Order order : {Order::After, Order::Flush, Order::Before}) {
-    const std::string what = order == Order::After ? "later in the same block as a Preset change" : order == Order::Flush ? "in a flush while not processing, after a Preset change"
-                                                                                                                          : "earlier in the same block than a Preset change";
+  for (const Order order : {Order::After, Order::Flush, Order::Before, Order::Resend}) {
+    const std::string what = order == Order::After    ? "later in the same block as a Preset change"
+                             : order == Order::Flush  ? "in a flush while not processing, after a Preset change"
+                             : order == Order::Resend ? "after a Preset change, before the host re-sends the same Preset value in that block,"
+                                                      : "earlier in the same block than a Preset change";
     check(late_set_run(clap, preset, other, order) == 1,
           "S2: a rack value the host sets " + what + (order == Order::Before ? " is replaced by the patch at the swap" : " survives the patch's load at the swap") +
               ", and a save made before the swap writes what the swap then holds (no late set lost)");
-    const char* control = order == Order::Before ? plants.late_any : plants.late_dropped;
+    const char* control = order == Order::Before ? plants.late_any : order == Order::Resend ? plants.resend_counts : plants.late_dropped;
     if (control)
       check(late_set_run(control, preset, other, order) == 0,
-            std::string("control: the build whose swap ") + (order == Order::Before ? "replays sets made before the change too keeps that value" : "drops the late sets loses that value"));
+            std::string("control: the build whose ") +
+                (order == Order::Before ? "swap replays sets made before the change too keeps that value"
+                 : order == Order::Resend ? "count of Preset changes counts a same-value re-send as one replaces that value"
+                                          : "swap drops the late sets loses that value"));
     else
       check(false, "a late-set plant was not given, so its control did not run");
   }
+  // S2 round 7 (reviewer findings). The page's reload of the preset playing is a change of its own.
+  for (const bool after : {true, false}) {
+    check(reload_run(clap, preset, after) == 1, std::string("S2: a rack value set ") + (after ? "after the page's reload of the preset playing survives it" : "before the page's reload of the preset playing is replaced by its patch"));
+    if (!after) {
+      if (plants.reload_no_count)
+        check(reload_run(plants.reload_no_count, preset, false) == 0, "control: the build whose reload counts as no change keeps that value over the reload");
+      else
+        check(false, "the build whose reload counts as no change was not given, so its control did not run");
+    }
+  }
+  // A second preset change while the first one's slot waits: a save, and a deactivation, take the latest change's patch.
+  {
+    int third = 0;
+    while (third == preset || third == other) ++third;
+    check(second_change_run(clap, preset, other, third, Second::Save) == 1,
+          "S2: a save made after a second preset change, while the first one's built slot waits, writes the second's patch: its index, its (dry) FX, the value set after it and not the one before, as the save after both swaps");
+    if (plants.save_ignores_due)
+      check(second_change_run(plants.save_ignores_due, preset, other, third, Second::Save) == 0, "control: the build whose save ignores a change still due writes the first change's patch there");
+    else
+      check(false, "the build whose save ignores a change still due was not given, so its control did not run");
+    check(second_change_run(clap, preset, other, third, Second::Deactivate) == 1,
+          "S2: a deactivation after a second preset change, while the first one's built slot waits, loads the second's patch: after re-activation the value set after it survives and the one before is replaced");
+    if (plants.deactivate_leaves_due)
+      check(second_change_run(plants.deactivate_leaves_due, preset, other, third, Second::Deactivate) == 0,
+            "control: the build whose deactivation leaves a change still due to the activation loses the value set after it");
+    else
+      check(false, "the build whose deactivation leaves a change still due was not given, so its control did not run");
+  }
+  // A state restore that begins inside the late sets' replay waits for it (the replay is part of the adoption).
+  check(replay_race_run(clap, preset, other) == 1,
+        "S2: a state restore that begins while the swap replays the late sets waits for the replay, then wins whole: every value the chunk holds, none set before it over them, and a save writes the chunk's FX");
+  if (plants.replay_outside)
+    check(replay_race_run(plants.replay_outside, preset, other) == 0, "control: the build whose replay runs after the adoption returns lets the restore write first and the late value land over it");
+  else
+    check(false, "the build whose replay runs after the adoption returns was not given, so its control did not run");
   // The bank's own fx text, staged and adopted (preview-testfx; every product entry is dry today).
   const int entry = find_preset("Glass horde pad");
   if (plants.testfx) {
@@ -3219,7 +3471,8 @@ int main(int argc, char** argv) {
                 "                    [<test-configuration clap> <plant-module-branch> [<plant-rack-noftz> <plant-rack-novalues> [<plant-preset-keeps-fx> [<plant-stale-fx>\n"
                 "                    [<plant-shadow-wins> <plant-inactive-no-rescan> <plant-load-drops-device> <testfx> <plant-bank-fx-dropped>\n"
                 "                    [<plant-deactivate-drops-fx> [<plant-inactive-flush-keeps> <plant-save-reads-rack> <plant-late-set-dropped>\n"
-                "                    <plant-late-set-any>]]]]]]]]\n"
+                "                    <plant-late-set-any> [<plant-replay-outside> <plant-resend-counts> <plant-reload-no-count>\n"
+                "                    <plant-save-ignores-due> <plant-deactivate-leaves-due>]]]]]]]]]\n"
                 "       smoke --migration <clap> <reference clap of main, before B714>\n"
                 "       smoke --rack <clap> [<plant-norack> [<plant-rack-idle>]]     the rack's generated checks alone\n"
                 "       smoke --hello <clap> <out.json>                              the frame answering a hello, written whole\n");
@@ -4065,20 +4318,11 @@ int main(int argc, char** argv) {
   corner_checks(argv[1], argc > 11 ? argv[11] : nullptr);
   {
     const auto at = [&](int i) { return argc > i ? argv[i] : nullptr; };
-    preset_load_checks(argv[1], norack, S2Plants{at(13), at(14), at(15), at(16), at(17), at(18), at(19), at(20), at(21), at(22), at(23), at(24)});
+    preset_load_checks(argv[1], norack, S2Plants{at(13), at(14), at(15), at(16), at(17), at(18), at(19), at(20), at(21), at(22), at(23), at(24), at(25), at(26), at(27), at(28), at(29)});
   }
-  // S2 round 6 (critic finding): every check above that holds its FX across a preset change (Loaded::hold_fx) plays the
-  // rack it set up, not only one that reads the same host values: the save after the re-send block writes the fx lines
-  // the save before the change wrote, units at %.17g, every time. Its control is the same save made just before that
-  // block, after the load made the rack dry: it must differ, or the comparison could not see a difference at all.
-  check(held_compared > 0 && held_differed == 0,
-        "S2: each check that holds its FX across a preset change plays the rack it set up: after the re-send a save's fx lines, units included, are those before the change (" +
-            std::to_string(held_compared - held_differed) + " of " + std::to_string(held_compared) + ")");
-  if (held_differed) std::printf("     first difference:\n%s", held_first_difference.c_str());
-  check(held_wiped > 0, "control: ... and the same save just before the re-send differs (" + std::to_string(held_wiped) + " of " + std::to_string(held_compared) +
-                            "), so the comparison can see a rack that is not the one set up");
   migration_checks(argv[1], nullptr, std::getenv("HORDE_PREVIEW_ENGINE") ? std::getenv("HORDE_PREVIEW_ENGINE") : "?");
   std::vector<std::string> clean_failed;
+  const int held_default = held_compared;   // the default build's comparisons; the rest are the test configuration's
   if (argc > 9) {
     const std::size_t from = failed_checks.size();
     rack_checks(argv[9], norack, argc > 6 ? argv[6] : nullptr, nullptr, nullptr, "test configuration", engine_rows);
@@ -4086,6 +4330,20 @@ int main(int argc, char** argv) {
   } else {
     check(false, "the test configuration (a third module by data alone) was not given, so its generated checks did not run");
   }
+  // S2 round 6 (critic finding): every check above that holds its FX across a preset change (Loaded::hold_fx) plays the
+  // rack it set up, not only one that reads the same host values: the save after the re-send block writes the fx lines
+  // the save before the change wrote, units at %.17g, every time. Its control is the same save made just before that
+  // block, after the load made the rack dry: it must differ, or the comparison could not see a difference at all.
+  // Round 7 (reviewer finding): judged here, after the test configuration's clean run, which counted its comparisons
+  // after this verdict when it stood before it; the planted-branch run below is `controlling` and counts none.
+  check(held_compared > 0 && held_differed == 0,
+        "S2: each check that holds its FX across a preset change plays the rack it set up: after the re-send a save's fx lines, units included, are those before the change (" +
+            std::to_string(held_compared - held_differed) + " of " + std::to_string(held_compared) + ")");
+  check(held_default > 0 && held_compared > held_default,
+        "S2: ... and those comparisons cover the default build (" + std::to_string(held_default) + ") and the test configuration (" + std::to_string(held_compared - held_default) + ")");
+  if (held_differed) std::printf("     first difference:\n%s", held_first_difference.c_str());
+  check(held_wiped > 0, "control: ... and the same save just before the re-send differs (" + std::to_string(held_wiped) + " of " + std::to_string(held_compared) +
+                            "), so the comparison can see a rack that is not the one set up");
   if (argc > 10) {
     // The planted branch drops one module's record from every save. Run with the clean test configuration's very
     // arguments; the control fires on the failures it ADDS to the clean run's (named in the line), never on a failure
