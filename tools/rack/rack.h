@@ -111,8 +111,11 @@ class Rack {
   // then every slot that is on starts cleared at its next block (rack.h, A PATCH LOAD). Allocates nothing, takes no lock,
   // never waits. False, and nothing stored, when a state restore began after `load` was staged (its epoch is stale).
   // `between` is a test seam (null in a shell): called once, inside the adoption, after the first slot's values and
-  // before its switch, where a test starts a restore on another thread.
-  bool adopt(const Staged& load, void (*between)(void*) = nullptr, void* ctx = nullptr);
+  // before its switch, where a test starts a restore on another thread. `after` (S2 round 7) is the caller's part of
+  // the same load, called once after every store and still inside the adoption, so the one-writer rule covers it too:
+  // the test plug-in sets its late sets again there (a value set after a preset change survives its load), and a
+  // restore that races it waits for it, as for the stores (rack.h, the one-writer rule). Called only when adopted.
+  bool adopt(const Staged& load, void (*between)(void*) = nullptr, void* ctx = nullptr, void (*after)(void*) = nullptr, void* after_ctx = nullptr);
   // THE ONE-WRITER RULE between a restore and an adoption (S2 round 3). A state restore (chunk.h's apply) writes the
   // rack on the main thread while the audio thread may be adopting a patch staged before it; interleaved, the two would
   // leave a mix of both, and the next save would write it. So apply calls begin_restore first: it counts the restore

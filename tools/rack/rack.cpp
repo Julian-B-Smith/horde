@@ -172,7 +172,7 @@ void Rack::set_dry() {
   }
 }
 
-bool Rack::adopt(const Staged& load, void (*between)(void*), void* ctx) {
+bool Rack::adopt(const Staged& load, void (*between)(void*), void* ctx, void (*after)(void*), void* after_ctx) {
   // The mark first, then the check, each sequentially consistent: the order begin_restore's argument needs (rack.h).
   adopting_.store(true, std::memory_order_seq_cst);
 #ifndef HORDE_RACK_PLANT_ADOPT_STALE   // must-fail: a load staged before a restore still lands over it
@@ -195,8 +195,15 @@ bool Rack::adopt(const Staged& load, void (*between)(void*), void* ctx) {
     sl.fresh.store(true, std::memory_order_relaxed);
 #endif
   }
+#ifdef HORDE_RACK_PLANT_AFTER_OUTSIDE   // must-fail: the caller's part of the load runs after the mark is cleared
+  adopting_.store(false, std::memory_order_release);
+  if (after) after(after_ctx);
+#else
+  // Inside the mark, as the stores are: a restore that races the caller's part waits for it too.
+  if (after) after(after_ctx);
   // Release: a restore that waited for this reads every store above as done before its own.
   adopting_.store(false, std::memory_order_release);
+#endif
   return true;
 }
 

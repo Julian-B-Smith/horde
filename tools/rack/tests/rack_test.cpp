@@ -852,6 +852,50 @@ int main() {
       check(!race.restore_returned_inside && race.restored.load() && holds_chunk(*r),
             "a restore racing an adoption waits for it, then writes: the rack holds the restore whole, nothing of the adoption over it");
     }
+    // (c) S2 round 7 (reviewer finding): the caller's part of a load (adopt's `after`: the test plug-in's late sets, set
+    // again) is inside the adoption too. A restore that begins while it runs waits for it, then writes, so nothing the
+    // caller sets there (values from before the restore) lands over the restore. The seam is the `after` hook itself:
+    // it starts the restore, holds until the restore returns (the fault) or waits (the rule), events not deadlines, then
+    // sets every key to values the chunk does not hold, as a replay would.
+    {
+      auto r = make_rack(table);
+      set_other(*r);
+      std::vector<std::string> report;
+      const rack::Staged dry = rack::stage(*r, rack::FxState{}, report);
+      struct Race {
+        rack::Rack* rack;
+        const rack::FxState* chunk;
+        const rack::SlotTable* table;
+        int called = 0;
+        std::atomic<bool> restored{false};
+        bool restore_returned_inside = false;
+        std::thread main;
+      } race{r.get(), &chunk, &table};
+      const auto after = [](void* ctx) {
+        auto* x = static_cast<Race*>(ctx);
+        ++x->called;
+        x->main = std::thread([x] {
+          std::vector<std::string> said;
+          rack::apply(*x->rack, *x->chunk, said);
+          x->restored.store(true);
+        });
+        while (!x->restored.load() && x->rack->test_restores_waiting() == 0) std::this_thread::yield();
+        x->restore_returned_inside = x->restored.load();
+        for (int s = 0; s < x->rack->slots(); ++s)
+          for (std::size_t k = 0; k < x->table->slots[std::size_t(s)].keys.size(); ++k) x->rack->set_units(s, int(k), alt_units_of(x->table->slots[std::size_t(s)].keys[k]));
+      };
+      const bool adopted = r->adopt(dry, nullptr, nullptr, after, &race);
+      if (race.main.joinable()) race.main.join();
+      check(adopted && race.called == 1, "the caller's part of a load (adopt's after) runs once, inside an adopted load");
+      check(!race.restore_returned_inside && race.restored.load() && holds_chunk(*r),
+            "a restore racing the caller's part of a load waits for it too, then writes: the rack holds the restore whole, nothing the caller set over it");
+      // Its control: a load the rack refuses (staged before a restore) runs no caller's part.
+      int stale_calls = 0;
+      const rack::Staged stale = rack::stage(*r, rack::FxState{}, report);
+      rack::apply(*r, chunk, report);
+      const bool refused = !r->adopt(stale, nullptr, nullptr, [](void* c) { ++*static_cast<int*>(c); }, &stale_calls);
+      check(refused && stale_calls == 0, "control: a refused (stale) load runs no caller's part");
+    }
   }
   // ---- (6) the frozen legacy lines migrate (a), and a reader that drops them is caught (d) ----
   {

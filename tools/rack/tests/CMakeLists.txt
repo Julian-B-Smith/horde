@@ -68,8 +68,11 @@ target_include_directories(rack_test PRIVATE ${HORDE_RACK_ROOT}/h2)
 #   load-drops-device  a patch load sets the Device keys too, to the patch's or their defaults (RS-4.5)
 #   adopt-stale      a patch load staged before a state restore still lands over it (its epoch never checked)
 #   restore-no-wait  a state restore writes while an adoption it raced is still storing (the one-writer rule's wait gone)
+#   after-outside    a load's caller's part (adopt's after: the test plug-in's late sets) runs after the adoption's mark
+#                    is cleared, so a restore that races it does not wait and the caller's stores land over the restore
 foreach(plant OFF_KEEPS_GAINS DEAF NO_VALUES IDLE_CUT LEVEL_CUT NEVER_CUT DROP_SLOT_STATE IGNORE_LEGACY GUARD_NO_LATCH INFINITE_AS_FINITE APPLY_VIA_DRY
-              NO_CONST_CAP ADOPT_NO_RESTART LOAD_DROPS_DEVICE ADOPT_STALE RESTORE_NO_WAIT)
+              NO_CONST_CAP ADOPT_NO_RESTART LOAD_DROPS_DEVICE ADOPT_STALE RESTORE_NO_WAIT
+              AFTER_OUTSIDE)
   string(TOLOWER ${plant} name)
   string(REPLACE "_" "-" name ${name})
   horde_rack_library(rack_${name} DEFINES HORDE_RACK_PLANT_${plant})
