@@ -5,6 +5,10 @@
 #   HORDE_LIBS_DIR      libs/ with clap, clap-wrapper and choc (default: this repo's)
 #   HORDE_PREVIEW_WEBVIEW, HORDE_PREVIEW_PAGE   the window (below)
 #   each hosted module's tree, read only, and HORDE_FOUNDATIONS_DIR: the variables tools/rack/modules.json names (below)
+#   HORDE_PREVIEW_RTSAN   ON: B718's RealtimeSanitizer build alone (below; tools/rack_check.py part D configures it with
+#                         the sanitizer compiler): no wrapper, no plug-in formats, no SDK download
+#   HORDE_PREVIEW_BANK_INC  an already levelled bank_embedded.inc from this same engine commit, copied instead of levelled
+#                         again (minutes); part D passes part C's
 cmake_minimum_required(VERSION 3.20)
 # 13.3, not 11.0 as before B710: a hosted module's core (B710's) writes numbers with std::to_chars for double (no locale,
 # no allocation, any thread), which libc++ offers from macOS 13.3. Lowering only that module's target would leave a
@@ -24,8 +28,11 @@ endif()
 set(HORDE_REPO_ROOT ${CMAKE_CURRENT_SOURCE_DIR}/../..)
 set(HORDE_LIBS_DIR ${HORDE_REPO_ROOT}/libs CACHE PATH "libs/ with clap and clap-wrapper")
 
+option(HORDE_PREVIEW_RTSAN "B718: the RealtimeSanitizer build of the shell alone" OFF)
 # The same pinned SDK commits as the main build's CMakeLists.txt, and for the same reason: clap-wrapper's own download
-# names them by git tag, which its owner can move. Bumping one means bumping it there too.
+# names them by git tag, which its owner can move. Bumping one means bumping it there too. The RealtimeSanitizer build
+# needs neither SDK nor the wrapper: it builds bare CLAPs.
+if(NOT HORDE_PREVIEW_RTSAN)
 include(FetchContent)
 FetchContent_Declare(horde_vst3sdk
   GIT_REPOSITORY https://github.com/steinbergmedia/vst3sdk.git
@@ -41,8 +48,11 @@ FetchContent_Declare(horde_audiounitsdk
 FetchContent_MakeAvailable(horde_audiounitsdk)
 set(AUDIOUNIT_SDK_ROOT ${horde_audiounitsdk_SOURCE_DIR})
 set(CLAP_WRAPPER_DOWNLOAD_DEPENDENCIES OFF CACHE BOOL "" FORCE)
+endif()
 add_subdirectory(${HORDE_LIBS_DIR}/clap ${CMAKE_BINARY_DIR}/libs/clap EXCLUDE_FROM_ALL)
-add_subdirectory(${HORDE_LIBS_DIR}/clap-wrapper ${CMAKE_BINARY_DIR}/libs/clap-wrapper EXCLUDE_FROM_ALL)
+if(NOT HORDE_PREVIEW_RTSAN)
+  add_subdirectory(${HORDE_LIBS_DIR}/clap-wrapper ${CMAKE_BINARY_DIR}/libs/clap-wrapper EXCLUDE_FROM_ALL)
+endif()
 
 # GUI 3's page in a web view (B628) is the window; OFF builds the plain AppKit one instead, the fallback until the page
 # has been tried in Live. HORDE_PREVIEW_PAGE names the one self-contained HTML file to embed: the stand-in by default,
@@ -106,11 +116,19 @@ add_executable(gen_bank gen_bank.cpp demo_bank.cpp morph_core.cpp)
 target_include_directories(gen_bank PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${PREVIEW_CHOC_DIR})
 target_link_libraries(gen_bank PRIVATE horde_engine2_bank)
 set(BANK_INC ${CMAKE_BINARY_DIR}/generated/bank_embedded.inc)
+if(HORDE_PREVIEW_BANK_INC)
+  add_custom_command(OUTPUT ${BANK_INC}
+    COMMAND ${CMAKE_COMMAND} -E make_directory ${CMAKE_BINARY_DIR}/generated
+    COMMAND ${CMAKE_COMMAND} -E copy ${HORDE_PREVIEW_BANK_INC} ${BANK_INC}
+    DEPENDS ${HORDE_PREVIEW_BANK_INC}
+    COMMENT "Copying the bank already levelled on this engine commit")
+else()
 add_custom_command(OUTPUT ${BANK_INC}
   COMMAND ${CMAKE_COMMAND} -E make_directory ${CMAKE_BINARY_DIR}/generated
   COMMAND nice -n 10 $<TARGET_FILE:gen_bank> ${HORDE_ENGINE2_DIR}/data/bank/presets.json ${CMAKE_CURRENT_SOURCE_DIR}/demo_bank.json ${BANK_INC}
   DEPENDS gen_bank ${HORDE_ENGINE2_DIR}/data/bank/presets.json ${CMAKE_CURRENT_SOURCE_DIR}/demo_bank.json
   COMMENT "Levelling the bank")
+endif()
 add_custom_target(bank_embedded DEPENDS ${BANK_INC})
 
 if(HORDE_PREVIEW_WEBVIEW)
@@ -120,6 +138,62 @@ else()
   set(PREVIEW_WINDOW preview_gui.mm)
   set(PREVIEW_WINDOW_LIBS "-framework AppKit")
 endif()
+# preview-testfx's one entry with FX, written as a chunk's `fx` section (tools/rack/chunk.h) from modules.json, so it
+# names no module in code: every default module's slot on (corner A, as the rack reads a patch until S5), each key at
+# its default. Its version field is "-": the load says so in the session log (keys load by address). The entry is one
+# smoke.cpp names too (bank_fx_checks). `\\n`: the C string's escape, not a newline in the generated line.
+set(PREVIEW_TEST_BANK_FX "fx 1\\n")
+set(preview_slot 0)
+string(JSON preview_n_default LENGTH "${HORDE_RACK_MODULES_JSON}" modules)
+math(EXPR preview_last_default "${preview_n_default} - 1")
+foreach(i RANGE ${preview_last_default})
+  string(JSON only GET "${HORDE_RACK_MODULES_JSON}" modules ${i} test_only)
+  if(NOT only)
+    math(EXPR preview_slot "${preview_slot} + 1")
+    string(JSON module GET "${HORDE_RACK_MODULES_JSON}" modules ${i} module)
+    string(APPEND PREVIEW_TEST_BANK_FX "fx.slot ${preview_slot} ${module} - -\\nfx.on ${preview_slot} 0 1\\n")
+  endif()
+endforeach()
+string(APPEND PREVIEW_TEST_BANK_FX "fx.end\\n")
+file(WRITE ${CMAKE_BINARY_DIR}/generated/test_bank_fx.inc
+     "// Generated by tools/engine-preview/CMakeLists.txt for preview-testfx (B714 S2 round 3). Do not edit.\n"
+     "constexpr const char* kTestBankFxPreset = \"Glass horde pad\";\n"
+     "constexpr const char* kTestBankFx = \"${PREVIEW_TEST_BANK_FX}\";\n")
+
+# B718: the RealtimeSanitizer build (tools/rack_check.py part D configures it with the sanitizer compiler, so the engine
+# above, the rack and every hosted module are compiled by it too). Bare CLAPs, never installed:
+#   preview-rtsan                 the shell, with the test configuration's wet bank entry (preview-testfx's, the block
+#                                 above), so a preset change adopts FX both dry and wet
+#   preview-rtsan-plant-swap-alloc  the same with one allocation in the swap (HORDE_PREVIEW_PLANT_SWAP_ALLOC, where
+#                                 adopt and retire happen): part D's must-fire, which must be reported before a clean
+#                                 run counts
+#   preview-rtsan-smoke           smoke.cpp's --rtsan modes (HORDE_PREVIEW_SMOKE_RTSAN): the realtime scope and the
+#                                 schedule that drives a build under it
+if(HORDE_PREVIEW_RTSAN)
+  foreach(t preview-rtsan preview-rtsan-plant-swap-alloc)
+    add_library(${t} MODULE preview_plugin.cpp bridge_core.cpp morph_core.cpp preview_gui.mm preview_entry.cpp)
+    add_dependencies(${t} bank_embedded)
+    target_compile_definitions(${t} PRIVATE "HORDE_PREVIEW_BUILD_LABEL=\"${HORDE_PREVIEW_BUILD_LABEL}, RealtimeSanitizer\"" HORDE_PREVIEW_TEST_BANK_FX)
+    target_include_directories(${t} PRIVATE ${CMAKE_BINARY_DIR}/generated ${CMAKE_CURRENT_SOURCE_DIR} ${HORDE_REPO_ROOT}/h2 ${PREVIEW_CHOC_DIR})
+    target_link_libraries(${t} PRIVATE clap horde_engine2 preview_rack_modules "-framework AppKit")
+    target_compile_options(${t} PRIVATE -fsanitize=realtime -g -fno-omit-frame-pointer)
+    # Homebrew LLVM emits Objective-C selector stubs (objc_msgSendClass$...) the Command Line Tools' linker cannot
+    # resolve; the window is never opened here, so the plain objc_msgSend calls it compiles to instead change nothing.
+    target_compile_options(${t} PRIVATE $<$<COMPILE_LANGUAGE:OBJCXX>:-fno-objc-msgsend-selector-stubs -fno-objc-msgsend-class-selector-stubs>)
+    target_link_options(${t} PRIVATE -fsanitize=realtime)
+    set_target_properties(${t} PROPERTIES PREFIX "" SUFFIX ".clap")
+  endforeach()
+  target_compile_definitions(preview-rtsan-plant-swap-alloc PRIVATE HORDE_PREVIEW_PLANT_SWAP_ALLOC)
+  add_executable(preview-rtsan-smoke smoke.cpp morph_core.cpp)
+  add_dependencies(preview-rtsan-smoke bank_embedded)
+  target_include_directories(preview-rtsan-smoke PRIVATE ${CMAKE_BINARY_DIR}/generated ${CMAKE_CURRENT_SOURCE_DIR} ${HORDE_REPO_ROOT}/h2 ${PREVIEW_CHOC_DIR})
+  target_link_libraries(preview-rtsan-smoke PRIVATE clap horde_engine2_bank)
+  target_compile_definitions(preview-rtsan-smoke PRIVATE HORDE_PREVIEW_SMOKE_RTSAN)
+  target_compile_options(preview-rtsan-smoke PRIVATE -fsanitize=realtime -g -fno-omit-frame-pointer)
+  target_link_options(preview-rtsan-smoke PRIVATE -fsanitize=realtime)
+  return()
+endif()
+
 add_library(preview-impl STATIC preview_plugin.cpp bridge_core.cpp morph_core.cpp ${PREVIEW_WINDOW})
 # build.sh passes which engine commit and which build this is; the window, the log and the description show it.
 set(HORDE_PREVIEW_BUILD_LABEL "engine unknown, build 0" CACHE STRING "")
@@ -235,28 +309,6 @@ target_compile_definitions(preview-plant-late-set-dropped PRIVATE HORDE_PREVIEW_
 target_compile_definitions(preview-plant-late-set-any PRIVATE HORDE_PREVIEW_PLANT_LATE_SET_ANY)
 target_compile_definitions(preview-testfx PRIVATE HORDE_PREVIEW_TEST_BANK_FX)
 target_compile_definitions(preview-plant-bank-fx-dropped PRIVATE HORDE_PREVIEW_TEST_BANK_FX HORDE_PREVIEW_PLANT_BANK_FX_DROPPED)
-# preview-testfx's one entry with FX, written as a chunk's `fx` section (tools/rack/chunk.h) from modules.json, so it
-# names no module in code: every default module's slot on (corner A, as the rack reads a patch until S5), each key at
-# its default. Its version field is "-": the load says so in the session log (keys load by address). The entry is one
-# smoke.cpp names too (bank_fx_checks). `\\n`: the C string's escape, not a newline in the generated line.
-set(PREVIEW_TEST_BANK_FX "fx 1\\n")
-set(preview_slot 0)
-string(JSON preview_n_default LENGTH "${HORDE_RACK_MODULES_JSON}" modules)
-math(EXPR preview_last_default "${preview_n_default} - 1")
-foreach(i RANGE ${preview_last_default})
-  string(JSON only GET "${HORDE_RACK_MODULES_JSON}" modules ${i} test_only)
-  if(NOT only)
-    math(EXPR preview_slot "${preview_slot} + 1")
-    string(JSON module GET "${HORDE_RACK_MODULES_JSON}" modules ${i} module)
-    string(APPEND PREVIEW_TEST_BANK_FX "fx.slot ${preview_slot} ${module} - -\\nfx.on ${preview_slot} 0 1\\n")
-  endif()
-endforeach()
-string(APPEND PREVIEW_TEST_BANK_FX "fx.end\\n")
-file(WRITE ${CMAKE_BINARY_DIR}/generated/test_bank_fx.inc
-     "// Generated by tools/engine-preview/CMakeLists.txt for preview-testfx (B714 S2 round 3). Do not edit.\n"
-     "constexpr const char* kTestBankFxPreset = \"Glass horde pad\";\n"
-     "constexpr const char* kTestBankFx = \"${PREVIEW_TEST_BANK_FX}\";\n")
-
 # B714, acceptance (1): the TEST CONFIGURATION. The same preview_plugin.cpp and bridge_core.cpp, with the registry of
 # every modules.json entry (its test-only ones too: a module added by data alone) and the test module's own ledger block
 # beside the plug-in's. Never installed, never the plug-in. preview-plant-module-branch is the same build with one

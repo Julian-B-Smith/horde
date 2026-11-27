@@ -462,6 +462,9 @@ struct Plugin {
   };
   LateSet late[rack::Rack::kMaxIds];
   std::atomic<std::uint64_t> late_lost{0};
+#ifdef HORDE_PREVIEW_PLANT_SWAP_ALLOC
+  volatile std::uint64_t plant_sink = 0;   // B718's must-fire plant reads its allocation back here, so it is not elided
+#endif
 
   // One writer (the main thread) and one reader (whichever thread processes or flushes), so no lock on the audio path.
   Edit edits[kEditQueue] = {};
@@ -1799,6 +1802,17 @@ clap_process_status plugin_process(const clap_plugin_t* p, const clap_process_t*
     }
     forget_late(s, fresh->late_since);
     fresh->fx_done.store(true, std::memory_order_release);
+#ifdef HORDE_PREVIEW_PLANT_SWAP_ALLOC   // B718's must-fire build (tools/rack_check.py part D): one allocation in the swap
+    {
+      // Through a volatile pointer to malloc: a new-expression whose result is only read back may be elided whole (the
+      // first build of this plant was, and RealtimeSanitizer saw nothing), and an elided plant plants nothing.
+      void* (*volatile allocate)(std::size_t) = std::malloc;
+      void* planted = allocate(sizeof fresh->generation);
+      std::memcpy(planted, &fresh->generation, sizeof fresh->generation);
+      s.plant_sink = *static_cast<std::uint64_t*>(planted);
+      std::free(planted);
+    }
+#endif
     want_callback = true;
   }
   if (proc->audio_outputs_count == 0 || proc->frames_count == 0) return CLAP_PROCESS_CONTINUE;

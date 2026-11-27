@@ -3007,6 +3007,212 @@ void refusal_checks(const char* clap, const char* quiet) {
   }
 }
 
+#ifdef HORDE_PREVIEW_SMOKE_RTSAN
+// ---- B718: the preview shell under RealtimeSanitizer (tools/rack_check.py part D) -------------------------------------
+// preview-rtsan-smoke, this file built by the sanitizer compiler with -fsanitize=realtime, drives a shell built the same
+// way (with the clean-room engine at its pin and every hosted module) through one schedule. Every call CLAP makes on
+// the audio thread runs inside a realtime scope: process, params.flush while active, start_processing and
+// stop_processing, reset. Inside the scope there is NOTHING of this host's own: each block's events are sealed and its
+// buffers set up before the scope opens, and every main-thread call (on_main_thread's build and stage, a state save
+// and restore, activate and deactivate, the page's messages, the window's edit call) runs outside it, as a host runs
+// them. The schedule: notes and their release; a Preset change that stages a slot on the main thread and SWAPS it on
+// the audio thread, adopting FX, the dry patch and the wet one (the test-configuration entry this build carries,
+// HORDE_PREVIEW_TEST_BANK_FX: every slot on); the window's Preset edit drained by the audio thread; a rack set after a
+// change and before its swap, in the block and in a flush while not processing, replayed at the swap (the later event
+// wins); a state restore while a preset waits, its adoption refused at the swap; a deactivation with a preset waiting,
+// and activate again; reset; the idle path with the FX ringing. Each step's outcome is read back on the main thread
+// (outside the scope) and counted; the run exits 1 unless every count is at least one, so a schedule that skips a path
+// cannot read as a clean run of it. The violations themselves are RealtimeSanitizer's, counted by rack_check.
+//   preview-rtsan-smoke --rtsan-plant      ONE malloc inside the scope: must be reported, or nothing here is believed
+//   preview-rtsan-smoke --rtsan-control    an empty scope: must read zero
+//   preview-rtsan-smoke --rtsan <clap>     the schedule above on that build
+extern "C" {
+void __rtsan_realtime_enter(void);
+void __rtsan_realtime_exit(void);
+}
+namespace {
+struct RtHost {
+  Loaded& p;
+  std::uint64_t blocks = 0, flushes = 0;
+  std::vector<float> l = std::vector<float>(4096), r = std::vector<float>(4096);
+  // One block, the scope around the plug-in's process call alone; the main thread's callback after it, outside.
+  void block(Events& e, std::uint32_t frames) {
+    e.seal();
+    clap_input_events_t in{&e, events_size, events_get};
+    clap_output_events_t out{nullptr, out_push};
+    float* channels[2] = {l.data(), r.data()};
+    clap_audio_buffer_t buffer{};
+    buffer.data32 = channels;
+    buffer.channel_count = 2;
+    clap_process_t proc{};
+    proc.frames_count = frames;
+    proc.audio_outputs = &buffer;
+    proc.audio_outputs_count = 1;
+    proc.in_events = &in;
+    proc.out_events = &out;
+    __rtsan_realtime_enter();
+    p.plugin->process(p.plugin, &proc);
+    __rtsan_realtime_exit();
+    ++blocks;
+    main_thread();
+  }
+  void blocks_of(int n, std::uint32_t frames) {
+    for (int i = 0; i < n; ++i) {
+      Events none;
+      block(none, frames);
+    }
+  }
+  void flush(Events& e) {   // active: CLAP's flush is on the audio thread
+    e.seal();
+    clap_input_events_t in{&e, events_size, events_get};
+    clap_output_events_t out{nullptr, out_push};
+    __rtsan_realtime_enter();
+    p.params->flush(p.plugin, &in, &out);
+    __rtsan_realtime_exit();
+    ++flushes;
+  }
+  void stop() {
+    __rtsan_realtime_enter();
+    p.plugin->stop_processing(p.plugin);
+    __rtsan_realtime_exit();
+  }
+  bool start() {
+    __rtsan_realtime_enter();
+    const bool ok = p.plugin->start_processing(p.plugin);
+    __rtsan_realtime_exit();
+    return ok;
+  }
+  void reset() {
+    __rtsan_realtime_enter();
+    p.plugin->reset(p.plugin);
+    __rtsan_realtime_exit();
+  }
+  void main_thread() {
+    if (callback_requested) {
+      callback_requested = false;
+      p.plugin->on_main_thread(p.plugin);
+    }
+  }
+  double reads(clap_id id) {
+    double v = NAN;
+    p.params->get_value(p.plugin, id, &v);
+    return v;
+  }
+};
+// A chord, played and released, in mixed block sizes (1 to 4096 frames).
+void rt_notes(RtHost& h) {
+  const std::uint32_t sizes[] = {64, 1, 512, 7, 4096, 128, 1024};
+  for (int b = 0; b < 28; ++b) {
+    Events e;
+    if (b == 0)
+      for (int k = 0; k < 4; ++k) e.note(true, 0, k + 1, kChord[k], kVelocity);
+    if (b == 20)
+      for (int k = 0; k < 4; ++k) e.note(false, 0, k + 1, kChord[k], 0);
+    h.block(e, sizes[b % 7]);
+  }
+}
+// A Preset change in a block (`late`: rack values after it in the same block), built on the main thread, swapped in by
+// the next block.
+void rt_change(RtHost& h, int preset, const std::vector<std::pair<clap_id, double>>& late = {}) {
+  Events e;
+  e.param(0xB00001, preset);
+  for (const auto& [id, v] : late) e.param(id, v);
+  for (std::size_t i = 1; i < e.params.size(); ++i) e.params[i].header.time = 16;
+  h.block(e, 64);
+  h.blocks_of(2, 256);
+}
+}  // namespace
+
+int rtsan_drive(const char* path) {
+  Loaded p;
+  const preview_bridge_ext* bridge = p.open(path) ? bridge_of(p) : nullptr;
+  if (!bridge) {
+    std::printf("preview_rtsan: RED, the build did not load (%s)\n", path);
+    return 1;
+  }
+  long long seq = 0;
+  const RackHello hello = rack_hello(p, bridge, seq);   // main thread: the page's hello, before the schedule
+  const int wet = find_preset("Glass horde pad"), dry = find_preset("Trance jitter");
+  if (hello.slots.size() < 2 || wet < 0 || dry < 0 || wet == dry) {
+    std::printf("preview_rtsan: RED, the schedule cannot run (%zu slots, wet entry %d, dry entry %d)\n", hello.slots.size(), wet, dry);
+    close_instance(p);
+    return 1;
+  }
+  RtHost h{p};
+  int wet_adopted = 0, dry_adopted = 0, late_replayed = 0, stale_refused = 0, reactivated = 0, window_loads = 0, waiting_deactivated = 0;
+  const auto all_on = [&](bool on, std::size_t from) {
+    bool all = true;
+    for (std::size_t i = from; i < hello.slots.size(); ++i) all = all && h.reads(hello.slots[i].on.id) == (on ? 1 : 0);
+    return all;
+  };
+  const clap_id first = hello.slots[0].on.id;
+  for (int round = 0; round < 2; ++round) {
+    rt_notes(h);
+    // The wet patch, then the dry one: each a stage on the main thread and an adoption at the audio thread's swap.
+    rt_change(h, wet);
+    wet_adopted += all_on(true, 0);
+    rt_notes(h);
+    h.blocks_of(40, 512);   // the idle path: the engine silent, the wet FX ringing out
+    rt_change(h, dry);
+    dry_adopted += all_on(false, 0);
+    // The later event wins: a rack set after the change, in the block, survives the swap.
+    rt_change(h, wet, {{first, 0}});
+    late_replayed += h.reads(first) == 0 && all_on(true, 1);
+    // ... and in a flush while the host does not process, with the slot built and waiting.
+    {
+      Events e;
+      e.param(0xB00001, dry);
+      h.block(e, 64);
+      h.stop();
+      Events late;
+      late.param(first, 1);
+      h.flush(late);
+      h.start();
+      h.blocks_of(2, 256);
+      late_replayed += h.reads(first) == 1 && all_on(false, 1);
+    }
+    // The window's Preset edit, drained by the audio thread's block.
+    bridge->edit(p.plugin, 0xB00001, wet);
+    h.blocks_of(3, 256);
+    window_loads += all_on(true, 0);
+    // A state restore while a preset waits: its staged FX are stale at the swap, and the rack keeps the restore.
+    {
+      std::string chunk;
+      save_to(p, chunk);   // main thread: every slot on
+      Events e;
+      e.param(0xB00001, dry);
+      h.block(e, 64);           // the change; the build follows on the main thread (block's callback)
+      state_only(p, chunk);     // main thread: the restore, after the staging
+      h.blocks_of(3, 256);      // the swap refuses the dry patch; then the restore's own engine
+      stale_refused += all_on(true, 0);
+    }
+    h.reset();
+    rt_notes(h);
+    // A deactivation while a preset waits (its FX adopted there, on the main thread), then activate again.
+    {
+      Events e;
+      e.param(0xB00001, dry);
+      h.block(e, 64);
+      h.stop();
+      p.plugin->deactivate(p.plugin);
+      waiting_deactivated += all_on(false, 0);
+      reactivated += p.plugin->activate(p.plugin, 44100, 1, 512) && h.start();
+      h.main_thread();
+      rt_notes(h);
+    }
+  }
+  std::printf("preview_rtsan: %llu blocks and %llu flushes in the realtime scope: %d wet and %d dry adopted at a swap, %d late sets replayed, %d window loads, "
+              "%d stale loads refused, %d waiting loads taken at deactivation, %d reactivations, %llu late sets lost\n",
+              (unsigned long long)h.blocks, (unsigned long long)h.flushes, wet_adopted, dry_adopted, late_replayed, window_loads, stale_refused,
+              waiting_deactivated, reactivated, (unsigned long long)bridge->late_lost(p.plugin));
+  const bool whole = wet_adopted == 2 && dry_adopted == 2 && late_replayed == 4 && window_loads == 2 && stale_refused == 2 && waiting_deactivated == 2 &&
+                     reactivated == 2 && bridge->late_lost(p.plugin) == 0;
+  close_instance(p);
+  std::printf("preview_rtsan: %s\n", whole ? "the schedule ran whole" : "RED, a step of the schedule did not do what it is there to exercise");
+  return whole ? 0 : 1;
+}
+#endif
+
 int main(int argc, char** argv) {
   if (argc < 2) {
     std::printf("usage: smoke <clap> [<plant> <plant-map> <plant-morph> <plant-norack> <plant-rack-idle> <plant-silent-refusal> <plant-droptest>\n"
@@ -3019,6 +3225,30 @@ int main(int argc, char** argv) {
                 "       smoke --hello <clap> <out.json>                              the frame answering a hello, written whole\n");
     return 2;
   }
+#ifdef HORDE_PREVIEW_SMOKE_RTSAN
+  if (!std::strcmp(argv[1], "--rtsan-plant")) {
+    __rtsan_realtime_enter();
+    void* q = std::malloc(64);
+    std::printf("preview_rtsan: planted malloc %p\n", q);
+    std::free(q);
+    __rtsan_realtime_exit();
+    return 0;
+  }
+  if (!std::strcmp(argv[1], "--rtsan-control")) {
+    __rtsan_realtime_enter();
+    __rtsan_realtime_exit();
+    std::printf("preview_rtsan: empty scope\n");
+    return 0;
+  }
+  if (!std::strcmp(argv[1], "--rtsan")) {
+    if (argc < 3) return 2;
+    char home[] = "/tmp/engine-preview-rtsan-XXXXXX";
+    if (!mkdtemp(home)) return 2;
+    setenv("HOME", home, 1);
+    mkdir((std::string(home) + "/Library").c_str(), 0755);
+    return rtsan_drive(argv[2]);
+  }
+#endif
   if (!std::strcmp(argv[1], "--hello")) {   // B714: the frame that answers a page's hello, written whole (a GUI fixture)
     if (argc < 4) return 2;
     Loaded p;
