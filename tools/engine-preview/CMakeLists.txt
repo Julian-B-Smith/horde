@@ -170,9 +170,11 @@ endforeach()
 #                        B710's deaf build, generic)
 #   preview-plant-preset-keeps-fx  a preset change keeps the FX (S1's behaviour), alone: the control of the S2 checks that
 #                        a patch load replaces them (B714 S2, RS-6.15)
+#   preview-plant-stale-fx  a preset's engine waiting for the audio thread at a state restore adopts its own (older,
+#                        dry) FX at its swap, over the chunk's (S2 round 2), alone: the control of the restore-while-waiting check
 foreach(plant preview-plant preview-plant-map preview-plant-morph preview-plant-norack preview-plant-rack-idle
               preview-plant-silent-refusal preview-plant-droptest preview-plant-rack-noftz preview-plant-rack-novalues
-              preview-plant-preset-keeps-fx)
+              preview-plant-preset-keeps-fx preview-plant-stale-fx)
   add_library(${plant} MODULE preview_plugin.cpp bridge_core.cpp morph_core.cpp preview_gui.mm preview_entry.cpp)
   add_dependencies(${plant} bank_embedded)
   target_compile_definitions(${plant} PRIVATE "HORDE_PREVIEW_BUILD_LABEL=\"${HORDE_PREVIEW_BUILD_LABEL}\"")
@@ -198,6 +200,7 @@ target_compile_definitions(preview-plant-silent-refusal PRIVATE HORDE_PREVIEW_PL
 target_compile_definitions(preview-plant-droptest PRIVATE HORDE_PREVIEW_PLANT_DROP_TEST_SETS)
 target_compile_definitions(preview-plant-rack-noftz PRIVATE HORDE_PREVIEW_PLANT_RACK_NO_FTZ)
 target_compile_definitions(preview-plant-preset-keeps-fx PRIVATE HORDE_PREVIEW_PLANT_PRESET_KEEPS_FX)
+target_compile_definitions(preview-plant-stale-fx PRIVATE HORDE_PREVIEW_PLANT_STALE_FX)
 
 # B714, acceptance (1): the TEST CONFIGURATION. The same preview_plugin.cpp and bridge_core.cpp, with the registry of
 # every modules.json entry (its test-only ones too: a module added by data alone) and the test module's own ledger block

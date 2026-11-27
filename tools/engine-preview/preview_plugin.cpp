@@ -208,6 +208,7 @@ struct Slot {
   // The patch's FX (B714 S2, RS-6.15): staged on the main thread with the engine, adopted by the rack at the swap, the
   // engine's block boundary. Null for a build from a loaded state, whose chunk set the rack already (state_load).
   std::unique_ptr<rack::Staged> fx;
+  std::uint64_t fx_epoch = 0;   // Plugin::fx_epoch when `fx` was staged: adopted only if no state load came after
   std::uint64_t ci = 29;
   std::uint64_t counter[kMaxVoices] = {};
   double last[kMaxVoices][kMaxRouteKeys] = {};
@@ -419,6 +420,15 @@ struct Plugin {
 
   Slot* live = nullptr;                   // audio thread while active
   std::atomic<Slot*> incoming{nullptr};   // main to audio
+  // B714 S2: a host's state restore writes the rack in place (state_load), but a preset's slot may still be waiting in
+  // `incoming` with that preset's FX, staged BEFORE the restore; adopted at its swap, it would put the restored rack
+  // dry, and the next save would write dry FX (critic finding, S2 round 2). So each in-place load counts up `fx_epoch`
+  // (main thread, before it writes), a slot carries the count it was staged at, and the audio thread adopts a slot's FX
+  // only if they match: one load and compare, no lock, nothing allocated. Not closed: a compare that passes in the
+  // microseconds before a concurrent restore's first store, with the adopt still running as the restore writes, leaves
+  // a mix of the two. Re-adopting the chunk at the restore's own swap would close it, but would restart every slot at
+  // every state load, which S1's in-place restore does not; left open and said (B714 S2 round 2's report).
+  std::atomic<std::uint64_t> fx_epoch{0};
   std::atomic<Slot*> retired{nullptr};    // audio to main, deleted there
   std::atomic<bool> rescan_pending{false};
 
@@ -781,6 +791,7 @@ Slot* build_slot(Plugin& s, int preset, bool keep_shadow) {
   slot->engine->flush(setup.data(), setup.size());
   build_morph(s, *slot, preset, keep_shadow);
   if (!keep_shadow) slot->fx = preset_fx(s, preset);   // a preset's own load: its FX replace the rack's (RS-6.15)
+  slot->fx_epoch = s.fx_epoch.load(std::memory_order_relaxed);   // main thread: the only writer
   return slot.release();
 }
 
@@ -1663,7 +1674,11 @@ clap_process_status plugin_process(const clap_plugin_t* p, const clap_process_t*
     forget_pitch(s.pitch);   // and no note to glide from: a render on a fresh engine starts the same way
     // B714 S2: the patch's FX at the same boundary, in one call (RS-6.6), before this block's rack runs; the host is
     // asked to read the rack's values again, as the engine's were read when the slot was built.
+#ifndef HORDE_PREVIEW_PLANT_STALE_FX   // smoke.cpp's must-fail build: a waiting preset's FX win over a state restore
+    if (fresh->fx && fresh->fx_epoch == s.fx_epoch.load(std::memory_order_acquire)) {
+#else
     if (fresh->fx) {
+#endif
       s.rack.adopt(*fresh->fx);
       s.rescan_pending.store(true, std::memory_order_relaxed);
     }
@@ -2234,6 +2249,7 @@ bool state_load(const clap_plugin_t* p, const clap_istream_t* stream) {
   // B714: the rack from the chunk's `fx` (version 7) or its migrated module lines (5, 6); anything else loads dry. A
   // value lands clamped to its module's range, as a host event's does; a record the rack can't take is said, not hidden.
   std::vector<std::string> said;
+  s.fx_epoch.fetch_add(1, std::memory_order_acq_rel);   // first: a slot staged before this restore no longer adopts
   rack::apply(s.rack, saved.fx, said);
   char line[96];
   std::snprintf(line, sizeof line, "state loaded: version %d, %s", report.version, report.migrated ? "its module lines migrated into fx" : "nothing migrated");
