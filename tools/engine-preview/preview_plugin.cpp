@@ -213,7 +213,7 @@ struct Slot {
   // engine's block boundary. Null for a build from a loaded state, whose chunk set the rack already (state_load). It
   // carries the rack's restore count (Staged::epoch), so a restore after the staging wins (rack.h, the one-writer rule).
   std::unique_ptr<rack::Staged> fx;
-  // S2 round 6. The count of Preset sets (Plugin::preset_sets) when this slot was built: every rack set the host makes
+  // S2 round 6. The count of Preset changes (Plugin::preset_sets) when this slot was built: every rack set the host makes
   // from that count on is later than the change this slot loads, so it survives the adoption (the late sets). And
   // whether the audio thread (or a deactivation) has taken `fx` yet, adopted or refused: until it has, a save writes the
   // patch this slot will make (saved_fx). Release by the taker, acquire by the save.
@@ -447,12 +447,17 @@ struct Plugin {
   // that swap (later in the same block, or in a flush while the host does not process) is later than the change, so it
   // must survive the load, as it does while inactive (inactive_load). So every rack set made while active is recorded
   // here, by the rack's id index (Rack::id_index: one entry per rack host id, so the record is fixed-size and cannot
-  // fill), with the count of Preset sets before it; at the swap, right after the adoption, every entry at or after the
-  // slot's own count is set again (replay_late), on the audio thread, with no allocation or lock. An entry from before
-  // a state restore is never replayed (its epoch). `late_lost` counts a set that had no entry: unreachable by
-  // construction, latched and read by the smoke (preview_bridge_ext::late_lost), never a silent drop.
-  // preset_sets: incremented BEFORE the wanted preset is stored (release), so a build that reads the preset (acquire)
-  // reads a count at least as new as the change that preset came from.
+  // fill), with the count of Preset changes before it; at the swap, with the adoption, every entry at or after the
+  // slot's own count is set again (replay_late), on the audio thread, with no allocation or lock, inside the rack's
+  // adoption (adopt_patch: Rack::adopt's `after`), so a state restore that races the replay waits for it as for the
+  // adoption's own stores (rack.h, the one-writer rule; S2 round 7). An entry from before a state restore is never
+  // replayed (its epoch, against the one the adoption checked). `late_lost` counts a set that had no entry: unreachable
+  // by construction, latched and read by the smoke (preview_bridge_ext::late_lost), never a silent drop.
+  // preset_sets counts Preset CHANGES (S2 round 7, reviewer finding: it counted every Preset event, so a same-value
+  // re-send between a change and its build made the sets after the change look earlier than it): a set of the preset
+  // already wanted is no event, as it is while inactive (flushed_preset), and the page's load of the preset already
+  // playing, which is a reload, counts as one (bridge_receive, Kind::Preset). Incremented BEFORE the wanted preset is
+  // stored (release), so a build that reads the preset (acquire) reads a count at least as new as its change.
   std::atomic<std::uint64_t> preset_sets{0};
   struct LateSet {
     std::atomic<std::uint32_t> id{0};
@@ -462,6 +467,10 @@ struct Plugin {
   };
   LateSet late[rack::Rack::kMaxIds];
   std::atomic<std::uint64_t> late_lost{0};
+  // Tests only (S2 round 7, preview_bridge_ext::replay_seam): called first in the late sets' replay, on the thread that
+  // adopts, so the smoke can start a state restore at that point. Null in every host.
+  std::atomic<void (*)(void*)> test_replay_seam{nullptr};
+  std::atomic<void*> test_replay_ctx{nullptr};
 #ifdef HORDE_PREVIEW_PLANT_SWAP_ALLOC
   volatile std::uint64_t plant_sink = 0;   // B718's must-fire plant reads its allocation back here, so it is not elided
 #endif
@@ -782,6 +791,11 @@ bool keeps_shadow(const Plugin& s, int wanted) {
 #endif
 }
 
+// Whether a build of `wanted` is due and is a patch load (S2 round 7): build_wanted's test, without the waiting slot
+// that holds it back, and not one that keeps the shadow (whose FX the rack already holds: a restore's, or an inactive
+// load's). Main thread. A save writes the patch it will make (saved_fx); a deactivation loads it (plugin_deactivate).
+bool load_due(const Plugin& s, int wanted) { return (s.force_build || wanted != s.built_preset) && !keeps_shadow(s, wanted); }
+
 Slot* build_slot(Plugin& s, int preset, bool keep_shadow) {
   auto slot = std::make_unique<Slot>();
   slot->preset = preset;
@@ -886,7 +900,8 @@ std::atomic<double>& corner_at(Plugin& s, int corner, std::size_t m) { return s.
 // the edit also lands in the audible corner, which is the sound being edited (D.2's morph.audible).
 void set_position(Plugin& s, double x, double y, std::uint32_t sample);
 
-// The late sets (Plugin::late). Audio thread while active: a rack set, recorded with the Preset sets before it.
+// The late sets (Plugin::late). Audio thread while active: a rack set, recorded with the count of Preset changes
+// before it.
 void note_late_set(Plugin& s, std::uint32_t id, double host) {
   const int i = s.rack.id_index(id);
   if (i < 0 || i >= rack::Rack::kMaxIds) {
@@ -900,16 +915,18 @@ void note_late_set(Plugin& s, std::uint32_t id, double host) {
   e.epoch.store(s.rack.restores(), std::memory_order_relaxed);
   e.set.store(true, std::memory_order_release);
 }
-// Every rack set made at or after `since` Preset sets, set again on `into`: the rack itself at a swap, right after its
-// adoption (audio thread), or a save's copy of the patch a waiting swap will make (main thread, saved_fx). A set from
-// before a state restore is not replayed: the restore is later than it.
-void replay_late(const Plugin& s, std::uint64_t since, rack::Rack& into) {
+// Every rack set made at or after `since` Preset changes, set again on `into`: the rack itself at a swap (audio thread)
+// or a deactivation (main thread), or a save's copy of the patch a waiting load will make (main thread, saved_fx).
+// `epoch` is the restore count the load was staged at, the one its adoption checked, never re-read here: a restore
+// counted after that check is waiting for this replay (adopt_patch), and every set from before it is the replay's to
+// make. A set from before an older restore is not replayed: that restore is later than it.
+void replay_late(const Plugin& s, std::uint64_t since, std::uint64_t epoch, rack::Rack& into) {
 #ifdef HORDE_PREVIEW_PLANT_LATE_SET_DROPPED   // smoke.cpp's must-fail build: a rack set after a preset change is lost at its swap
   (void)s;
   (void)since;
+  (void)epoch;
   (void)into;
 #else
-  const std::uint64_t epoch = s.rack.restores();
   for (const Plugin::LateSet& e : s.late) {
     if (!e.set.load(std::memory_order_acquire) || e.epoch.load(std::memory_order_relaxed) != epoch) continue;
 #ifndef HORDE_PREVIEW_PLANT_LATE_SET_ANY   // smoke.cpp's must-fail build: a set made BEFORE the change is replayed too
@@ -920,16 +937,46 @@ void replay_late(const Plugin& s, std::uint64_t since, rack::Rack& into) {
 #endif
 }
 // At a swap, after the replay (audio thread), or at a deactivation (main thread, nothing processing): every entry at
-// or before `upto` Preset sets is in the rack now, or was replaced by the load, and later changes are later than it.
+// or before `upto` Preset changes is in the rack now, or was replaced by the load, and later changes are later than it.
 void forget_late(Plugin& s, std::uint64_t upto) {
   for (Plugin::LateSet& e : s.late)
     if (e.set.load(std::memory_order_relaxed) && e.tag.load(std::memory_order_relaxed) <= upto) e.set.store(false, std::memory_order_relaxed);
 }
 
+// A patch's FX adopted by `into` (the rack, or a save's copy of it) with the late sets since `since` set again INSIDE
+// the adoption, as Rack::adopt's `after` (S2 round 7, reviewer finding: the replay ran after adopt returned, outside
+// the one-writer rule, so a restore that began then wrote while the replay went on setting values from before it).
+// `epoch`: the restore count `load` was staged at (replay_late). Every patch load with FX comes here: the swap, a
+// deactivation, an activation, an inactive change and a save's copy. Allocates nothing, locks nothing, never waits.
+struct Replay {
+  const Plugin* s;
+  rack::Rack* into;
+  std::uint64_t since, epoch;
+};
+void replay_inside(void* ctx) {
+  const Replay& r = *static_cast<const Replay*>(ctx);
+  if (void (*seam)(void*) = r.s->test_replay_seam.load(std::memory_order_acquire)) seam(r.s->test_replay_ctx.load(std::memory_order_relaxed));
+  replay_late(*r.s, r.since, r.epoch, *r.into);
+}
+bool adopt_patch(const Plugin& s, rack::Rack& into, const rack::Staged& load, std::uint64_t since, std::uint64_t epoch) {
+  Replay r{&s, &into, since, epoch};
+#ifdef HORDE_PREVIEW_PLANT_REPLAY_OUTSIDE   // smoke.cpp's must-fail build: the replay after adopt returns (round 6's order)
+  if (!into.adopt(load)) return false;
+  replay_inside(&r);
+  return true;
+#else
+  return into.adopt(load, nullptr, nullptr, replay_inside, &r);
+#endif
+}
+
 bool set_param(Plugin& s, clap_id id, double value, std::uint32_t sample = 0) {
   if (id == kPresetId) {
-    s.preset_sets.fetch_add(1, std::memory_order_relaxed);   // first: see Plugin::preset_sets
-    s.wanted_preset.store(std::clamp(int(std::lround(value)), 0, kBankSize - 1), std::memory_order_release);
+    const int preset = std::clamp(int(std::lround(value)), 0, kBankSize - 1);
+#ifndef HORDE_PREVIEW_PLANT_RESEND_COUNTS   // smoke.cpp's must-fail build: a same-value re-send counts as a change
+    if (preset != s.wanted_preset.load(std::memory_order_relaxed))
+#endif
+      s.preset_sets.fetch_add(1, std::memory_order_relaxed);   // a change only, and first: see Plugin::preset_sets
+    s.wanted_preset.store(preset, std::memory_order_release);
     return true;
   }
   if (rack_param(id)) {   // B714: a rack key, in its host form; non-finite is refused
@@ -1789,16 +1836,13 @@ clap_process_status plugin_process(const clap_plugin_t* p, const clap_process_t*
     // B714 S2: the patch's FX at the same boundary, in one call (RS-6.6), before this block's rack runs, unless a state
     // restore began after they were staged (adopt refuses them: rack.h, the one-writer rule); the host is asked to read
     // the rack's values again, as the engine's were read when the slot was built.
-    // S2 round 6: right after the adoption, every rack set the host made since this preset's change is set again (the
-    // later event wins: replay_late), then the record forgets what this load settled.
+    // S2 round 6: inside the adoption, every rack set the host made since this preset's change is set again (the later
+    // event wins: adopt_patch, replay_late), then the record forgets what this load settled.
     if (fresh->fx) {
 #ifdef HORDE_PREVIEW_PLANT_STALE_FX   // smoke.cpp's must-fail build: a waiting preset's FX win over a state restore
       fresh->fx->epoch = s.rack.restores();
 #endif
-      if (s.rack.adopt(*fresh->fx)) {
-        replay_late(s, fresh->late_since, s.rack);
-        s.rescan_pending.store(true, std::memory_order_relaxed);
-      }
+      if (adopt_patch(s, s.rack, *fresh->fx, fresh->late_since, fresh->fx->epoch)) s.rescan_pending.store(true, std::memory_order_relaxed);
     }
     forget_late(s, fresh->late_since);
     fresh->fx_done.store(true, std::memory_order_release);
@@ -1960,7 +2004,9 @@ bool plugin_activate(const clap_plugin_t* p, double sample_rate, std::uint32_t, 
   // B714 S2: the live slot takes no swap, so its FX are adopted here, while nothing processes, when this build is a
   // preset's load: the first activation. A preset changed while inactive was loaded when it changed (inactive_load),
   // and the build after it keeps the shadow; a re-activation of the preset already built is no load, and the FX stay.
-  if (s.live->fx && (wanted != s.built_preset || s.force_build)) (void)s.rack.adopt(*s.live->fx);
+  // With the late sets since the latest change, as every patch load (adopt_patch); a first activation has none.
+  if (s.live->fx && (wanted != s.built_preset || s.force_build))
+    (void)adopt_patch(s, s.rack, *s.live->fx, s.preset_sets.load(std::memory_order_acquire), s.live->fx->epoch);
   s.live->fx_done.store(true, std::memory_order_release);   // taken or not, never a waiting load a save should write
   s.newest = s.live;
   s.live_tag.store(s.live->generation << 8 | std::uint64_t(s.live->preset), std::memory_order_release);
@@ -1988,14 +2034,21 @@ void plugin_deactivate(const clap_plugin_t* p) {
   // refuses a stale load, rack.h's one-writer rule), and the host is asked to read the values again.
   if (Slot* waiting = s.incoming.exchange(nullptr)) {
 #ifndef HORDE_PREVIEW_PLANT_DEACTIVATE_DROPS_FX   // smoke.cpp's must-fail build: the waiting slot is thrown away whole
-    if (waiting->fx && s.rack.adopt(*waiting->fx)) {
-      replay_late(s, waiting->late_since, s.rack);   // the later event wins here too (Plugin::late)
+    if (waiting->fx && adopt_patch(s, s.rack, *waiting->fx, waiting->late_since, waiting->fx->epoch)) {   // the later event wins here too
       s.rescan_pending.store(true, std::memory_order_relaxed);
       s.host->request_callback(s.host);
     }
 #endif
     delete waiting;
   }
+  // S2 round 7 (reviewer finding): a preset change still due, made after that slot was built (build_wanted refuses a
+  // second build while one waits) or not built yet, is loaded here too, as an inactive change is loaded when it arrives
+  // (inactive_load: its values into the shadow the activation builds from, its FX with the late sets since the change).
+  // Left to the activation, it would be adopted there after this record is forgotten, and a rack value set after the
+  // change would be lost; the activation after this loads nothing more (keeps_shadow).
+#ifndef HORDE_PREVIEW_PLANT_DEACTIVATE_LEAVES_DUE   // smoke.cpp's must-fail build: the activation loads it, with no late sets
+  if (load_due(s, s.wanted_preset.load(std::memory_order_relaxed))) inactive_load(s, s.wanted_preset.load(std::memory_order_relaxed));
+#endif
   forget_late(s, std::numeric_limits<std::uint64_t>::max());   // inactive, nothing is recorded: the next activation starts clean
   delete s.retired.exchange(nullptr);
 }
@@ -2248,7 +2301,7 @@ const std::vector<double>& preset_values(Plugin& s, int preset) {
 void inactive_load(Plugin& s, int preset) {
   const std::vector<double>& loaded = preset_values(s, preset);
   for (std::size_t m = 0; m < loaded.size(); ++m) s.shadow[m].store(loaded[m], std::memory_order_relaxed);
-  if (const auto fx = preset_fx(s, preset)) (void)s.rack.adopt(*fx);
+  if (const auto fx = preset_fx(s, preset)) (void)adopt_patch(s, s.rack, *fx, s.preset_sets.load(std::memory_order_acquire), fx->epoch);
   s.apply_shadow = true;
   s.restored_preset = -1;
 #ifndef HORDE_PREVIEW_PLANT_INACTIVE_NO_RESCAN   // smoke.cpp's must-fail build: the host is never told the values moved
@@ -2297,30 +2350,47 @@ preview::morph::State morph_state(Plugin& s, int preset, const std::vector<doubl
 }
 
 // What a save writes of the rack (B714 S2 round 6, critic finding: a save between a preset's build and its swap wrote
-// the new preset with the OLD patch's FX). One consistent patch, by the later event wins: the preset change is later
-// than the FX the rack still plays, so while a built preset's FX wait for their swap (fx_done unset; a host that keeps
-// the plug-in active but stops calling process can hold them there for as long as it likes) the save writes the patch
-// that swap will make: the waiting slot's staged FX over the rack, its Device keys as they run, and every rack set made
-// since the change (replay_late), built on a copy of the rack by the very calls the swap makes (adopt, then the
-// replay). The rest of the save is already that preset's: its index, and the shadow its build wrote. The other reading
-// (the old preset with the old FX) would undo a preset change the host has made and the shadow has taken. A load the
-// rack would refuse (a state restore since its staging) is no patch to come: the rack, which holds the restore, is
-// written. Main thread; it allocates.
+// the new preset with the OLD patch's FX). One consistent patch, by the later event wins: a preset change is later than
+// the FX the rack still plays, so while a load is on its way (a host that keeps the plug-in active but stops calling
+// process can hold it there for as long as it likes) the save writes the patch it will make, built on a copy of the
+// rack by the very calls the loads make (adopt_patch: the staged FX over the rack, Device keys as they run, then every
+// rack set since the change): first a built preset's FX waiting for their swap (fx_done unset), then, S2 round 7
+// (reviewer finding), a later change still due (load_due: made after that slot was built, which build_wanted refuses
+// while one waits, or not built yet), whose FX the next build stages. So the save's FX are the wanted preset's, the
+// index it writes. A load the rack would refuse (a state restore since its staging) is no patch to come: the rack,
+// which holds the restore, is written. NOT covered here: the ENGINE values a save writes beside these are the shadow's,
+// which only a build writes, so a save while a change is due and not built writes the new index over the old
+// preset's engine values (pre-existing on main before B714, outside S2's FX). Main thread; it allocates.
 rack::FxState saved_fx(Plugin& s) {
 #ifndef HORDE_PREVIEW_PLANT_SAVE_READS_RACK   // smoke.cpp's must-fail build: the save reads the rack as it is, always
   const Slot* w = s.newest;
   const rack::SlotTable* table = s.rack.table();
-  if (table && w && w->fx && !w->fx_done.load(std::memory_order_acquire) && w->fx->epoch == s.rack.restores()) {
+  const bool waits = table && w && w->fx && !w->fx_done.load(std::memory_order_acquire) && w->fx->epoch == s.rack.restores();
+  const int wanted = s.wanted_preset.load(std::memory_order_relaxed);
+#ifndef HORDE_PREVIEW_PLANT_SAVE_IGNORES_DUE   // smoke.cpp's must-fail build: a save writes the waiting slot's patch, not a later change's
+  std::unique_ptr<rack::Staged> due = table && s.active && load_due(s, wanted) ? preset_fx(s, wanted) : nullptr;
+#else
+  std::unique_ptr<rack::Staged> due;
+#endif
+  if (waits || due) {
     rack::Rack after;
     after.attach(*table);
     for (int sl = 0; sl < s.rack.slots(); ++sl) {
       for (int k = 0; k < int(table->slots[std::size_t(sl)].keys.size()); ++k) after.set_units(sl, k, s.rack.units(sl, k), s.rack.host(sl, k));
       after.set_on(sl, s.rack.on(sl));
     }
-    auto load = std::make_unique<rack::Staged>(*w->fx);
-    load->epoch = after.restores();   // the copy has seen no restore; the real rack's count was checked above
-    after.adopt(*load);
-    replay_late(s, w->late_since, after);
+    // Each load as its adoption makes it: the copy has seen no restore, so the staged epoch is the copy's, and the real
+    // rack's count (checked above, or current where `due` was staged) picks the late sets.
+    if (waits) {
+      auto load = std::make_unique<rack::Staged>(*w->fx);
+      load->epoch = after.restores();
+      adopt_patch(s, after, *load, w->late_since, w->fx->epoch);
+    }
+    if (due) {
+      const std::uint64_t epoch = due->epoch;
+      due->epoch = after.restores();
+      adopt_patch(s, after, *due, s.preset_sets.load(std::memory_order_acquire), epoch);
+    }
     return rack::capture(after);
   }
 #endif
@@ -2748,8 +2818,14 @@ void bridge_receive(Plugin& s, std::string_view json) {
     case Kind::Preset:
       if (m.index >= 0) {
         const int index = std::clamp(m.index, 0, kBankSize - 1);
-        // Loading the preset already playing still loads it: its own values replace any edits.
-        if (index == s.wanted_preset.load(std::memory_order_relaxed)) s.force_build = true;
+        // Loading the preset already playing still loads it: its own values replace any edits. It is a change of its
+        // own (Plugin::preset_sets), so a rack value set before it is replaced and one set after it survives.
+        if (index == s.wanted_preset.load(std::memory_order_relaxed)) {
+          s.force_build = true;
+#ifndef HORDE_PREVIEW_PLANT_RELOAD_NO_COUNT   // smoke.cpp's must-fail build: a reload is no change, so earlier sets survive it
+          s.preset_sets.fetch_add(1, std::memory_order_relaxed);
+#endif
+        }
         ss.load = Load{true, true, m.seq, index, s.generations};
         Edit e;
         e.id = kPresetId;
@@ -3014,7 +3090,14 @@ void ext_rack_never_cut(const clap_plugin_t* p, bool on) { self(p)->rack.set_nev
 // B714 S2 round 6, tests only: the window's own edit call, and the late sets that found no entry (Plugin::late).
 void ext_edit(const clap_plugin_t* p, std::uint32_t id, double host_value) { preview::edit(self(p), id, host_value); }
 std::uint64_t ext_late_lost(const clap_plugin_t* p) { return self(p)->late_lost.load(std::memory_order_relaxed); }
-const preview_bridge_ext kBridgeExt = {ext_receive, ext_frame, ext_engine_v, ext_note_pitch, ext_overrun_at, ext_rack_never_cut, ext_edit, ext_late_lost};
+// S2 round 7, tests only: the replay's seam (Plugin::test_replay_seam) and the restores waiting for an adoption.
+void ext_replay_seam(const clap_plugin_t* p, void (*seam)(void*), void* ctx) {
+  self(p)->test_replay_ctx.store(ctx, std::memory_order_relaxed);
+  self(p)->test_replay_seam.store(seam, std::memory_order_release);
+}
+int ext_restores_waiting(const clap_plugin_t* p) { return self(p)->rack.test_restores_waiting(); }
+const preview_bridge_ext kBridgeExt = {ext_receive, ext_frame, ext_engine_v, ext_note_pitch, ext_overrun_at, ext_rack_never_cut, ext_edit, ext_late_lost,
+                                       ext_replay_seam, ext_restores_waiting};
 
 const void* plugin_get_extension(const clap_plugin_t*, const char* id) {
   if (!std::strcmp(id, CLAP_EXT_PARAMS)) return &kParams;

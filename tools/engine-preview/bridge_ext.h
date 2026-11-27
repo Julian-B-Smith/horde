@@ -29,4 +29,9 @@ struct preview_bridge_ext {
   // sets its late-set record had no entry for (preview_plugin.cpp, Plugin::late), latched: 0 unless the record broke.
   void (*edit)(const clap_plugin_t* plugin, std::uint32_t id, double host_value);
   std::uint64_t (*late_lost)(const clap_plugin_t* plugin);
+  // Tests only (B714 S2 round 7): `seam` (null: none) is called with `ctx` first in every replay of the late sets, on the
+  // thread that adopts the patch (the AUDIO thread at a swap), so a test can start a state restore there; and the rack's
+  // count of state restores waiting inside begin_restore for an adoption (rack.h, the one-writer rule).
+  void (*replay_seam)(const clap_plugin_t* plugin, void (*seam)(void*), void* ctx);
+  int (*restores_waiting)(const clap_plugin_t* plugin);
 };

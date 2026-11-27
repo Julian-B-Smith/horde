@@ -260,6 +260,16 @@ endforeach()
 #                        swap (no replay), alone: the control of the later-event-wins checks (S2 round 6)
 #   preview-plant-late-set-any  the swap replays rack sets made BEFORE the change too, alone: the control of the
 #                        other order (a set before the change is replaced by the patch)
+#   preview-plant-replay-outside  the late sets replayed after the rack's adoption returns, outside the one-writer rule,
+#                        so a restore that begins then writes first (S2 round 7), alone
+#   preview-plant-resend-counts  a same-value re-send of Preset counts as a change, so a value set after the real change
+#                        looks earlier than it and is replaced (S2 round 7), alone
+#   preview-plant-reload-no-count  the page's reload of the preset playing counts as no change, so a value set before
+#                        it survives it (S2 round 7), alone
+#   preview-plant-save-ignores-due  a save writes the waiting slot's patch, not a later change's still due (S2 round 7),
+#                        alone
+#   preview-plant-deactivate-leaves-due  a deactivation leaves a change still due to the activation, which loads it with
+#                        no late sets (S2 round 7), alone
 #   preview-plant-inactive-no-rescan  a preset load while inactive never asks the host to rescan (S2 round 3), alone
 #   preview-plant-load-drops-device  a patch load sets the Device keys too (the rack's load-drops-device plant), alone
 #   preview-plant-deactivate-drops-fx  a deactivation throws away a preset's slot still waiting for the audio thread,
@@ -271,7 +281,9 @@ foreach(plant preview-plant preview-plant-map preview-plant-morph preview-plant-
               preview-plant-silent-refusal preview-plant-droptest preview-plant-rack-noftz preview-plant-rack-novalues
               preview-plant-preset-keeps-fx preview-plant-stale-fx preview-plant-shadow-wins preview-plant-inactive-no-rescan
               preview-plant-load-drops-device preview-testfx preview-plant-bank-fx-dropped preview-plant-deactivate-drops-fx
-              preview-plant-inactive-flush-keeps preview-plant-save-reads-rack preview-plant-late-set-dropped preview-plant-late-set-any)
+              preview-plant-inactive-flush-keeps preview-plant-save-reads-rack preview-plant-late-set-dropped preview-plant-late-set-any
+              preview-plant-replay-outside preview-plant-resend-counts preview-plant-reload-no-count preview-plant-save-ignores-due
+              preview-plant-deactivate-leaves-due)
   add_library(${plant} MODULE preview_plugin.cpp bridge_core.cpp morph_core.cpp preview_gui.mm preview_entry.cpp)
   add_dependencies(${plant} bank_embedded)
   target_compile_definitions(${plant} PRIVATE "HORDE_PREVIEW_BUILD_LABEL=\"${HORDE_PREVIEW_BUILD_LABEL}\"")
@@ -307,6 +319,11 @@ target_compile_definitions(preview-plant-inactive-flush-keeps PRIVATE HORDE_PREV
 target_compile_definitions(preview-plant-save-reads-rack PRIVATE HORDE_PREVIEW_PLANT_SAVE_READS_RACK)
 target_compile_definitions(preview-plant-late-set-dropped PRIVATE HORDE_PREVIEW_PLANT_LATE_SET_DROPPED)
 target_compile_definitions(preview-plant-late-set-any PRIVATE HORDE_PREVIEW_PLANT_LATE_SET_ANY)
+target_compile_definitions(preview-plant-replay-outside PRIVATE HORDE_PREVIEW_PLANT_REPLAY_OUTSIDE)
+target_compile_definitions(preview-plant-resend-counts PRIVATE HORDE_PREVIEW_PLANT_RESEND_COUNTS)
+target_compile_definitions(preview-plant-reload-no-count PRIVATE HORDE_PREVIEW_PLANT_RELOAD_NO_COUNT)
+target_compile_definitions(preview-plant-save-ignores-due PRIVATE HORDE_PREVIEW_PLANT_SAVE_IGNORES_DUE)
+target_compile_definitions(preview-plant-deactivate-leaves-due PRIVATE HORDE_PREVIEW_PLANT_DEACTIVATE_LEAVES_DUE)
 target_compile_definitions(preview-testfx PRIVATE HORDE_PREVIEW_TEST_BANK_FX)
 target_compile_definitions(preview-plant-bank-fx-dropped PRIVATE HORDE_PREVIEW_TEST_BANK_FX HORDE_PREVIEW_PLANT_BANK_FX_DROPPED)
 # B714, acceptance (1): the TEST CONFIGURATION. The same preview_plugin.cpp and bridge_core.cpp, with the registry of

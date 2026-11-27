@@ -52,6 +52,8 @@ nice -n 10 cmake --build "$build_dir" -j4 --target horde-engine-preview_all prev
   preview-plant-rack-novalues preview-plant-preset-keeps-fx preview-plant-stale-fx preview-plant-shadow-wins preview-plant-inactive-no-rescan \
   preview-plant-load-drops-device preview-testfx preview-plant-bank-fx-dropped preview-plant-deactivate-drops-fx \
   preview-plant-inactive-flush-keeps preview-plant-save-reads-rack preview-plant-late-set-dropped preview-plant-late-set-any \
+  preview-plant-replay-outside preview-plant-resend-counts preview-plant-reload-no-count preview-plant-save-ignores-due \
+  preview-plant-deactivate-leaves-due \
   preview-smoke preview-gui-shot preview-bridge-test preview-frames-dump
 
 # Every configure rewrites the AU bundle's Info.plist from CMake's template, and only a relink copies the wrapper's real
@@ -85,6 +87,11 @@ plant_inactive_flush_keeps="$(find "$build_dir" -name 'preview-plant-inactive-fl
 plant_save_reads_rack="$(find "$build_dir" -name 'preview-plant-save-reads-rack.clap' -maxdepth 3 | head -1)"
 plant_late_set_dropped="$(find "$build_dir" -name 'preview-plant-late-set-dropped.clap' -maxdepth 3 | head -1)"
 plant_late_set_any="$(find "$build_dir" -name 'preview-plant-late-set-any.clap' -maxdepth 3 | head -1)"
+plant_replay_outside="$(find "$build_dir" -name 'preview-plant-replay-outside.clap' -maxdepth 3 | head -1)"
+plant_resend_counts="$(find "$build_dir" -name 'preview-plant-resend-counts.clap' -maxdepth 3 | head -1)"
+plant_reload_no_count="$(find "$build_dir" -name 'preview-plant-reload-no-count.clap' -maxdepth 3 | head -1)"
+plant_save_ignores_due="$(find "$build_dir" -name 'preview-plant-save-ignores-due.clap' -maxdepth 3 | head -1)"
+plant_deactivate_leaves_due="$(find "$build_dir" -name 'preview-plant-deactivate-leaves-due.clap' -maxdepth 3 | head -1)"
 smoke="$(find "$build_dir" -name 'preview-smoke' -type f -maxdepth 3 | head -1)"
 "$(dirname "$smoke")/preview-bridge-test"
 # B714: the migration goldens (fixtures/migration-goldens.json) are held only where they were made on this engine commit.
@@ -92,7 +99,8 @@ HORDE_PREVIEW_ENGINE="$full" HORDE_PREVIEW_GOLDENS="$here/fixtures/migration-gol
   "$smoke" "$clap" "$plant" "$plant_map" "$plant_morph" "$plant_norack" "$plant_rack_idle" "$plant_silent_refusal" "$plant_droptest" "$testmods" "$plant_module_branch" \
   "$plant_rack_noftz" "$plant_rack_novalues" "$plant_preset_keeps_fx" "$plant_stale_fx" "$plant_shadow_wins" "$plant_inactive_no_rescan" \
   "$plant_load_drops_device" "$testfx" "$plant_bank_fx_dropped" "$plant_deactivate_drops_fx" \
-  "$plant_inactive_flush_keeps" "$plant_save_reads_rack" "$plant_late_set_dropped" "$plant_late_set_any"
+  "$plant_inactive_flush_keeps" "$plant_save_reads_rack" "$plant_late_set_dropped" "$plant_late_set_any" \
+  "$plant_replay_outside" "$plant_resend_counts" "$plant_reload_no_count" "$plant_save_ignores_due" "$plant_deactivate_leaves_due"
 # B714: what the idle path costs, and for how long, on this machine under its load now: printed (and kept in $out) after
 # every smoke, reported, never gating (ADR-347), so a change to a slot's tail shows up in the next build's output.
 "$smoke" --idle-cost "$clap" | tee "$out/idle-cost.txt"
