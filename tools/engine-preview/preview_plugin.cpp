@@ -280,6 +280,9 @@ struct Edit {
   enum Kind : std::uint8_t { Value, Begin, End, Ack, Setting, KeyMode, Corner, Save, Waypoints, Point, WaypointLaw, Lock };
   Kind kind = Value;
   bool bracket = true;
+  // The page's preset load (bridge_receive, Kind::Preset): a load even of the preset already wanted (a reload), so an
+  // inactive drain loads it (drain_edits, flushed_preset), and the frame that completes it loads nothing more (S2 round 8).
+  bool load = false;
   clap_id id = 0;
   double value = 0;
   std::int64_t seq = 0;
@@ -471,6 +474,11 @@ struct Plugin {
   // adopts, so the smoke can start a state restore at that point. Null in every host.
   std::atomic<void (*)(void*)> test_replay_seam{nullptr};
   std::atomic<void*> test_replay_ctx{nullptr};
+  // Tests only (S2 round 8, preview_bridge_ext::build_seam): called in build_wanted between its read of the wanted
+  // preset and its read of the count of changes, on the main thread, so the smoke can make a second change there (as
+  // an audio block preempting the main thread would). Null in every host.
+  std::atomic<void (*)(void*)> test_build_seam{nullptr};
+  std::atomic<void*> test_build_ctx{nullptr};
 #ifdef HORDE_PREVIEW_PLANT_SWAP_ALLOC
   volatile std::uint64_t plant_sink = 0;   // B718's must-fire plant reads its allocation back here, so it is not elided
 #endif
@@ -936,11 +944,21 @@ void replay_late(const Plugin& s, std::uint64_t since, std::uint64_t epoch, rack
   }
 #endif
 }
-// At a swap, after the replay (audio thread), or at a deactivation (main thread, nothing processing): every entry at
-// or before `upto` Preset changes is in the rack now, or was replaced by the load, and later changes are later than it.
-void forget_late(Plugin& s, std::uint64_t upto) {
-  for (Plugin::LateSet& e : s.late)
-    if (e.set.load(std::memory_order_relaxed) && e.tag.load(std::memory_order_relaxed) <= upto) e.set.store(false, std::memory_order_relaxed);
+// At a swap, after the replay (audio thread), or at a deactivation (main thread, nothing processing): every entry made
+// before `count` Preset changes was replaced by the load. One made AT the slot's own count is kept (S2 round 8, reviewer
+// finding): build_wanted reads the wanted preset and then the count, so a second change landing between the two reads
+// builds the first preset's slot with the second change's count; forgetting at that count would lose, unreported, the
+// values set after the second change before its own swap replays them. A kept entry is replayed again only by a slot
+// of the same count (that race's second slot, which it is later than too); the next change counts past it.
+void forget_late(Plugin& s, std::uint64_t count) {
+  for (Plugin::LateSet& e : s.late) {
+#ifdef HORDE_PREVIEW_PLANT_FORGET_OWN_COUNT   // smoke.cpp's must-fail build: the swap forgets the entries at its own count too
+    const bool settled = e.tag.load(std::memory_order_relaxed) <= count;
+#else
+    const bool settled = e.tag.load(std::memory_order_relaxed) < count;
+#endif
+    if (e.set.load(std::memory_order_relaxed) && settled) e.set.store(false, std::memory_order_relaxed);
+  }
 }
 
 // A patch's FX adopted by `into` (the rack, or a save's copy of it) with the late sets since `since` set again INSIDE
@@ -1171,7 +1189,9 @@ void inactive_load(Plugin& s, int preset);
 // flush makes is a patch load at once, in its place among what the flush applies, so a value the same flush sets after
 // it lands on the new patch (the later event wins): the host's Preset event (params_flush) and an edit of Preset the
 // flush drains (the window's menu, Prev and Next; the page's) alike. Active (a live slot), nothing here: the change is
-// built on the main thread and adopted at the swap, with the late sets.
+// built on the main thread and adopted at the swap, with the late sets. `before` -1: a load whatever the preset was,
+// the page's (Edit::load), whose reload of the preset already wanted is a load too (S2 round 8: it used to wait for the
+// frame, which loaded the page's load a second time, over every value set since).
 void flushed_preset(Plugin& s, int before) {
 #ifdef HORDE_PREVIEW_PLANT_INACTIVE_FLUSH_KEEPS   // smoke.cpp's must-fail build: an inactive flush's preset change is no load
   (void)s;
@@ -1207,7 +1227,7 @@ void drain_edits(Plugin& s, const clap_output_events_t* out) {
     }
     const int before = s.wanted_preset.load(std::memory_order_relaxed);
     if (!set_param(s, edit.id, value)) continue;   // refused: neither the engine nor the host hears of it
-    if (edit.id == kPresetId) flushed_preset(s, before);   // the window's (or the page's) change, drained while inactive
+    if (edit.id == kPresetId) flushed_preset(s, edit.load ? -1 : before);   // the window's or the page's change, drained while inactive
     if (out && host_parameter(edit.id)) push_value(out, edit.id, value, edit.bracket);
   }
   s.edit_tail.store(tail, std::memory_order_release);
@@ -1963,7 +1983,10 @@ clap_process_status plugin_process(const clap_plugin_t* p, const clap_process_t*
 bool build_wanted(Plugin& s) {
   delete s.retired.exchange(nullptr, std::memory_order_acq_rel);
   const int wanted = s.wanted_preset.load(std::memory_order_acquire);
-  const std::uint64_t since = s.preset_sets.load(std::memory_order_acquire);   // after the preset: Plugin::preset_sets
+  if (void (*seam)(void*) = s.test_build_seam.load(std::memory_order_acquire)) seam(s.test_build_ctx.load(std::memory_order_relaxed));
+  // After the preset: Plugin::preset_sets. Two reads, not one word: a change between them gives this slot a later
+  // count than its own change's, which forget_late allows for (it keeps the entries at the slot's own count).
+  const std::uint64_t since = s.preset_sets.load(std::memory_order_acquire);
   if (!s.active || !(s.force_build || wanted != s.built_preset) || s.incoming.load(std::memory_order_acquire)) return false;
   Slot* fresh = build_slot(s, wanted, keeps_shadow(s, wanted));
   if (!fresh) return false;
@@ -2005,6 +2028,13 @@ bool plugin_activate(const clap_plugin_t* p, double sample_rate, std::uint32_t, 
   // preset's load: the first activation. A preset changed while inactive was loaded when it changed (inactive_load),
   // and the build after it keeps the shadow; a re-activation of the preset already built is no load, and the FX stay.
   // With the late sets since the latest change, as every patch load (adopt_patch); a first activation has none.
+  // A rack value an inactive flush set before the FIRST activation survives it the same way (S2 round 8, a reviewer's
+  // hypothesis, tested): that flush marks the shadow as the build's (params_flush, apply_shadow), so this build keeps
+  // it and stages no FX.
+#ifdef HORDE_PREVIEW_PLANT_FIRST_ACTIVATION_LOADS   // smoke.cpp's must-fail build: the first activation loads its preset's FX regardless
+  if (s.built_preset < 0 && !s.live->fx)
+    if (const auto fx = preset_fx(s, wanted)) (void)adopt_patch(s, s.rack, *fx, s.preset_sets.load(std::memory_order_acquire), fx->epoch);
+#endif
   if (s.live->fx && (wanted != s.built_preset || s.force_build))
     (void)adopt_patch(s, s.rack, *s.live->fx, s.preset_sets.load(std::memory_order_acquire), s.live->fx->epoch);
   s.live->fx_done.store(true, std::memory_order_release);   // taken or not, never a waiting load a save should write
@@ -2612,8 +2642,15 @@ bool load_completes(Plugin& s, std::int64_t acked) {
   Load& load = s.session.load;
   if (!load.pending || acked < load.seq) return false;
   if (!load.preset) return true;
+  // Inactive, the load was made when its edit drained, before the ack this frame read (the batch reaches the queue
+  // whole, its ack last): by the drain itself while inactive (drain_edits, Edit::load, a reload too), or, drained while
+  // active, by the build and the swap, or by the deactivation that took a slot waiting or a change still due. S2 round
+  // 8 (reviewer finding): this frame loaded it a second time, over every rack value set since (a value the same flush
+  // set after the drain, or the host's set after a deactivation), which the later event must win.
   if (!s.active) {
+#ifdef HORDE_PREVIEW_PLANT_PAGE_LOADS_TWICE   // smoke.cpp's must-fail build: the frame loads the page's load again
     inactive_load(s, load.index);
+#endif
     return true;
   }
   build_wanted(s);   // the audio thread takes it at its next block
@@ -2830,6 +2867,7 @@ void bridge_receive(Plugin& s, std::string_view json) {
         Edit e;
         e.id = kPresetId;
         e.value = index;
+        e.load = true;
         batch.push_back(e);
       }
       break;
@@ -3096,8 +3134,13 @@ void ext_replay_seam(const clap_plugin_t* p, void (*seam)(void*), void* ctx) {
   self(p)->test_replay_seam.store(seam, std::memory_order_release);
 }
 int ext_restores_waiting(const clap_plugin_t* p) { return self(p)->rack.test_restores_waiting(); }
+// S2 round 8, tests only: build_wanted's seam between its two reads (Plugin::test_build_seam).
+void ext_build_seam(const clap_plugin_t* p, void (*seam)(void*), void* ctx) {
+  self(p)->test_build_ctx.store(ctx, std::memory_order_relaxed);
+  self(p)->test_build_seam.store(seam, std::memory_order_release);
+}
 const preview_bridge_ext kBridgeExt = {ext_receive, ext_frame, ext_engine_v, ext_note_pitch, ext_overrun_at, ext_rack_never_cut, ext_edit, ext_late_lost,
-                                       ext_replay_seam, ext_restores_waiting};
+                                       ext_replay_seam, ext_restores_waiting, ext_build_seam};
 
 const void* plugin_get_extension(const clap_plugin_t*, const char* id) {
   if (!std::strcmp(id, CLAP_EXT_PARAMS)) return &kParams;

@@ -34,4 +34,8 @@ struct preview_bridge_ext {
   // count of state restores waiting inside begin_restore for an adoption (rack.h, the one-writer rule).
   void (*replay_seam)(const clap_plugin_t* plugin, void (*seam)(void*), void* ctx);
   int (*restores_waiting)(const clap_plugin_t* plugin);
+  // Tests only (B714 S2 round 8): `seam` (null: none) is called with `ctx` in every build of a preset's slot on the main
+  // thread, between its read of the wanted preset and its read of the count of preset changes, so a test can make a
+  // second change there, as an audio block that preempts the main thread can.
+  void (*build_seam)(const clap_plugin_t* plugin, void (*seam)(void*), void* ctx);
 };
