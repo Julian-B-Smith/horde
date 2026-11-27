@@ -122,11 +122,13 @@ bool heard_push(const clap_output_events_t* l, const clap_event_header_t* h) {
 }
 
 struct Loaded {
-  // B714 S2: a preset change loads the preset's FX, dry for every bank entry (RS-6.15), where it used to keep them. The
-  // checks written before S2 set slots up and then change preset (fresh() below), so on an instance that holds its FX
-  // every rack value not at its default is sent again in the block that hears the new preset's engine first, as a
-  // host's automation lanes would send them. The S2 checks (preset_load_checks) turn it off to see the load itself.
-  bool hold_fx = true;
+  // B714 S2: a preset change loads the preset's FX, dry for every bank entry (RS-6.15), where it used to keep them. A
+  // check written before S2 that sets slots up and then changes preset (fresh() below) turns this on, and every rack
+  // value not at its default is sent again in the block that hears the new preset's engine first, as a host's
+  // automation lanes would send them. Off by default, so a check that forgets it sees the load itself (the FX go dry)
+  // and fails loudly, never one that quietly tests the re-send instead of the load. Never on where a check's audio
+  // must follow from what a LOAD put in the rack: the re-send would make it follow from the host values instead.
+  bool hold_fx = false;
   void* library = nullptr;
   const clap_plugin_t* plugin = nullptr;
   const clap_plugin_params_t* params = nullptr;
@@ -247,6 +249,31 @@ std::vector<float> play(Loaded& p, int preset, const std::vector<std::uint32_t>&
   std::vector<float> interleaved(2 * kFrames);
   for (std::uint32_t i = 0; i < kFrames; ++i) { interleaved[2 * i] = l[i]; interleaved[2 * i + 1] = r[i]; }
   return interleaved;
+}
+
+// A chord held for one second from what the instance holds now, with no preset change before it, interleaved.
+std::vector<float> chord_here(Loaded& p) {
+  constexpr std::uint32_t kN = 44100;
+  std::vector<float> l(kN), r(kN), out;
+  for (std::uint32_t pos = 0; pos < kN; pos += 512) {
+    Events e;
+    if (pos == 0)
+      for (int k = 0; k < 4; ++k) e.note(true, 0, k + 1, kChord[k], kVelocity);
+    process(p.plugin, e, l.data() + pos, r.data() + pos, std::min<std::uint32_t>(512, kN - pos));
+    if (callback_requested) { callback_requested = false; p.plugin->on_main_thread(p.plugin); }
+  }
+  for (std::uint32_t i = 0; i < kN; ++i) out.push_back(l[i]), out.push_back(r[i]);
+  return out;
+}
+// Deactivates and activates again (B714 S2): a new engine at clock 0 for the preset already built, and every slot
+// prepared again, so cleared at its next block, with NO load: the rack's values stay as they are (preview_plugin.cpp,
+// plugin_activate adopts a slot's FX only for a preset change or a state load not yet built). Two instances that hold
+// the same values, each re-activated, then play from the same start whatever brought them there.
+void reactivate(Loaded& p) {
+  p.plugin->stop_processing(p.plugin);
+  p.plugin->deactivate(p.plugin);
+  p.plugin->activate(p.plugin, 44100, 1, 512);
+  p.plugin->start_processing(p.plugin);
 }
 
 // ---- 10.3's glide, written again here from tests/wasm/item15b.mjs, not taken from the plug-in --------------------
@@ -1660,9 +1687,10 @@ void rack_checks(const char* clap, const char* norack, const char* rack_idle, co
   }
 
   // (6) The state round trip, on a non-default fixture (critic finding 20): every slot on and every key a step from
-  // its default, saved, loaded into a new instance, saved again. On a fresh instance of its own: a slot keeps ringing
-  // across a preset change (it hears what the old engine was still playing), so an instance with a history would hold
-  // a tail the chunk rightly does not save.
+  // its default, saved, loaded into a new instance, saved again. On fresh instances of their own, so neither holds a
+  // tail the chunk rightly does not save. Played with NO preset change after the state is set (B714 S2: a preset
+  // change is a patch load, which puts the rack dry): each is re-activated instead, a new engine at clock 0 and every
+  // slot cleared, so what the loaded one plays follows from what its state load put in the rack, units included.
   {
     std::vector<std::pair<clap_id, double>> fixture;
     for (std::size_t s = 0; s < h.slots.size(); ++s) {
@@ -1673,8 +1701,10 @@ void rack_checks(const char* clap, const char* norack, const char* rack_idle, co
         fixture.emplace_back(k.id, v);
       }
     }
-    Loaded src, q;
+    Loaded src, q, plain;
+    const int preset = find_preset("Trance jitter");
     check(src.open(clap), tag + "a fresh instance for the round trip loads");
+    if (src.plugin) fresh(src, preset);   // the rack at its defaults, so the chunk is saved on the preset played below
     if (src.plugin) set_hosts(src, fixture);
     std::string chunk;
     bool every_slot = src.plugin && save_to(src, chunk) && chunk.rfind("horde-engine-preview 7", 0) == 0 && has(chunk, "\nfx 1\n");
@@ -1689,10 +1719,26 @@ void rack_checks(const char* clap, const char* norack, const char* rack_idle, co
     check(same, tag + "every switch and key loads back exactly");
     std::string again;
     check(q.plugin && save_to(q, again) && again == chunk, tag + "save, load, save is byte-identical");
-    const int preset = find_preset("Trance jitter");
-    check(src.plugin && q.plugin && play(src, preset, {128}) == play(q, preset, {128}), tag + "the loaded instance plays what the saved one plays, bit for bit");
+    std::vector<float> saved_plays, loaded_plays, plain_plays;
+    if (src.plugin && q.plugin) {
+      reactivate(src);
+      reactivate(q);
+      saved_plays = chord_here(src);
+      loaded_plays = chord_here(q);
+    }
+    check(src.plugin && q.plugin && saved_plays == loaded_plays, tag + "the loaded instance plays what the saved one plays, bit for bit");
+    // Its control: the same preset on an instance whose rack never left its defaults plays otherwise, so the bit-for-bit
+    // match above heard the rack the state load set, not two dry renders.
+    if (plain.open(clap)) {
+      fresh(plain, preset);
+      reactivate(plain);
+      plain_plays = chord_here(plain);
+    }
+    check(!plain_plays.empty() && peak(saved_plays) > 0 && saved_plays != plain_plays,
+          tag + "control: the rack those two play is heard (an instance on the same preset with the rack at its defaults plays otherwise)");
     close_instance(src);
     close_instance(q);
+    close_instance(plain);
   }
   close_instance(p);
 }
@@ -1704,8 +1750,8 @@ void rack_checks(const char* clap, const char* norack, const char* rack_idle, co
 // every slot on and every key a step from its default, Device keys too. `keeps` is the build whose preset change keeps
 // the FX (S1's behaviour, preview_plugin.cpp's preset-keeps-fx plant): the checks that see the load must fail on it.
 // A corner preset (Q18 (a)) has no path into the test plug-in yet: the page's corner presets reach it as `corner`
-// edits, which carry no FX key until S5, and the rack holds one value per key until then. No check claims it; the
-// line below says so every run.
+// edits, which carry no FX key until S5, and the rack holds one value per key until then. No check claims it, so it is
+// NOT RUN every run (the verdict reads PARTIAL) until it is built or the lead moves it to S5 by a recorded ruling.
 std::vector<std::pair<clap_id, double>> s2_fixture(const RackHello& h) {
   std::vector<std::pair<clap_id, double>> out;
   for (const SlotDesc& s : h.slots) {
@@ -1717,21 +1763,58 @@ std::vector<std::pair<clap_id, double>> s2_fixture(const RackHello& h) {
   }
   return out;
 }
-// A chord held for one second from what the instance holds now, with no preset change before it, interleaved.
-std::vector<float> chord_here(Loaded& p) {
-  constexpr std::uint32_t kN = 44100;
-  std::vector<float> l(kN), r(kN), out;
-  for (std::uint32_t pos = 0; pos < kN; pos += 512) {
-    Events e;
-    if (pos == 0)
-      for (int k = 0; k < 4; ++k) e.note(true, 0, k + 1, kChord[k], kVelocity);
-    process(p.plugin, e, l.data() + pos, r.data() + pos, std::min<std::uint32_t>(512, kN - pos));
-    if (callback_requested) { callback_requested = false; p.plugin->on_main_thread(p.plugin); }
+// The fx lines of a chunk, in order: what a load of it puts in the rack.
+std::string fx_lines(const std::string& chunk) {
+  std::string out;
+  for (std::size_t at = 0; at < chunk.size();) {
+    const std::size_t end = std::min(chunk.find('\n', at), chunk.size());
+    if (chunk.compare(at, 2, "fx") == 0) out.append(chunk, at, end - at + 1);
+    at = end + 1;
   }
-  for (std::uint32_t i = 0; i < kN; ++i) out.push_back(l[i]), out.push_back(r[i]);
   return out;
 }
-void preset_load_checks(const char* clap, const char* norack, const char* keeps) {
+// A host's state restore while a preset's engine waits for the audio thread (S2 round 2, critic finding): the preset is
+// chosen and its engine built on the main thread, then the chunk with FX loads before any block takes that engine.
+// The waiting preset's dry FX were staged before the restore, so they must not overwrite it: every switch and key reads
+// as saved after the swaps, and a save writes the chunk's fx lines again. 1: they do; 0: the restore's FX were lost;
+// -1: it could not run (the instance, its slots, or the waiting engine).
+int restore_while_waiting(const char* path, int preset, int other) {
+  Loaded a;
+  const preview_bridge_ext* bridge = a.open(path) ? bridge_of(a) : nullptr;
+  if (!bridge || preset == other) {
+    close_instance(a);
+    return -1;
+  }
+  long long seq = 0;
+  const RackHello h = rack_hello(a, bridge, seq);
+  const std::vector<std::pair<clap_id, double>> fixture = s2_fixture(h);
+  fresh(a, preset);
+  set_hosts(a, fixture);
+  std::string with_fx, again;
+  save_to(a, with_fx);
+  float l[64], r[64];
+  Events choose;
+  choose.param(0xB00001, other);
+  callback_requested = false;
+  process(a.plugin, choose, l, r, 64);
+  const bool waiting = callback_requested;   // the main thread is asked to build the preset's engine; no block takes it
+  callback_requested = false;
+  if (waiting) a.plugin->on_main_thread(a.plugin);
+  int result = -1;
+  if (!h.slots.empty() && waiting && fx_lines(with_fx).find("fx.on ") != std::string::npos && load_from(a, with_fx)) {
+    blocks_of(a.plugin, 4, 256);
+    if (callback_requested) { callback_requested = false; a.plugin->on_main_thread(a.plugin); }
+    bool same = true;
+    for (const auto& [id, v] : fixture) {
+      double got = NAN;
+      same = same && a.params->get_value(a.plugin, id, &got) && got == v;
+    }
+    result = same && save_to(a, again) && fx_lines(again) == fx_lines(with_fx) ? 1 : 0;
+  }
+  close_instance(a);
+  return result;
+}
+void preset_load_checks(const char* clap, const char* norack, const char* keeps, const char* stale) {
   const int preset = find_preset("Trance jitter"), other = find_preset("Glass horde pad") >= 0 ? find_preset("Glass horde pad") : 0;
   struct Run {
     bool ran = false, fixture_took = false, switches_off = false, keys_default = false, devices_kept = false, chunk_dry = false;
@@ -1817,6 +1900,10 @@ void preset_load_checks(const char* clap, const char* norack, const char* keeps)
     return out;
   };
   const Run c = run(clap, kBankSize);
+  check(restore_while_waiting(clap, preset, other) == 1,
+        "S2: a state restore while a preset's engine waits for the audio thread keeps the chunk's FX: every switch and key as saved, and the next save writes them");
+  if (stale) check(restore_while_waiting(stale, preset, other) == 0, "control: the build whose waiting preset's FX win over a state restore loses the chunk's FX there");
+  else check(false, "the build whose waiting preset's FX win over a state restore was not given, so its control did not run");
   check(c.ran && c.fixture_took, "S2: the fixture lands (every slot on, every key a step from its default), so a load has something to replace");
   check(c.switches_off, "S2: a preset change turns every slot off: the preset carries no FX and loads dry (ADR-410 ruling 2)");
   check(c.keys_default, "S2: a preset change puts every key but the Device keys at its module's default (RS-6.15)");
@@ -1828,8 +1915,8 @@ void preset_load_checks(const char* clap, const char* norack, const char* keeps)
   check(c.bank_dry, "S2: every bank entry (" + std::to_string(c.presets) + ") loaded over the fixture is bit-identical to the build with no rack module" +
                         (c.first_bad >= 0 ? " (first difference: " + std::string(kBank[c.first_bad].name) + ")" : ""));
   check(c.loud >= kLoudPresetsThreshold, "control: most of them make sound, so identical is not the silence of two dead builds (" + std::to_string(c.loud) + ")");
-  std::printf("     S2: not built, so not checked: a corner-preset load replacing that corner's FX only (Q18 (a)); the test plug-in has no corner-preset load (the page's "
-              "corner presets arrive as `corner` edits, which carry no FX until S5), and its rack holds one value per key until S5\n");
+  note_not_run("S2: a corner-preset load replacing that corner's FX only (Q18 (a)): not built; the test plug-in has no corner-preset load (the page's "
+               "corner presets arrive as `corner` edits, which carry no FX until S5), and its rack holds one value per key until S5");
   if (!keeps) {
     check(false, "the build whose preset change keeps the FX was not given, so the S2 controls did not run");
     return;
@@ -1878,7 +1965,11 @@ double rms_of(const std::vector<float>& x) {
   return std::sqrt(e / double(x.size()));
 }
 void module_behaviour_checks(const char* clap, const char* norack, const char* rack_idle, const char* novalues) {
+  // These set a module up and then play a preset (play() changes preset first, which since S2 loads the rack dry), so
+  // each rack instance holds its FX across that change (Loaded::hold_fx). What they hear is what the values do, not
+  // what a load does: the S2 checks (preset_load_checks) hear that.
   Loaded p, ref;
+  p.hold_fx = true;
   const preview_bridge_ext* bridge = p.open(clap) ? bridge_of(p) : nullptr;
   if (!bridge || !norack || !ref.open(norack)) {
     check(false, "module behaviour: the plug-in or the build with no rack module was not given, so these checks did not run");
@@ -1949,6 +2040,7 @@ void module_behaviour_checks(const char* clap, const char* norack, const char* r
       double on = 0;
       check(p.params->get_value(p.plugin, reverb->on.id, &on) && on >= 0.5, "the reverb reads on");
       Loaded cut;
+      cut.hold_fx = true;
       std::vector<float> cut_wet;
       if (rack_idle && cut.open(rack_idle)) {
         set_units(cut, key_of(h, "scape", "verb.mix"), 0.5);
@@ -1967,6 +2059,7 @@ void module_behaviour_checks(const char* clap, const char* norack, const char* r
       // no rack module bit for bit, and a long decay rings far longer than a short one. Each control is the build whose
       // rack never sends a value (rack.cpp's no-values plant: Scape plays its own defaults, mix 0.35), which must miss.
       Loaded deaf;
+      deaf.hold_fx = true;
       const bool have_deaf = novalues && deaf.open(novalues);
       check(have_deaf, "the build whose rack sends no value loads (the deaf control of the two checks below)");
       const auto mix0 = [&](Loaded& l) {
@@ -2254,7 +2347,7 @@ void refusal_checks(const char* clap, const char* quiet) {
 int main(int argc, char** argv) {
   if (argc < 2) {
     std::printf("usage: smoke <clap> [<plant> <plant-map> <plant-morph> <plant-norack> <plant-rack-idle> <plant-silent-refusal> <plant-droptest>\n"
-                "                    [<test-configuration clap> <plant-module-branch> [<plant-rack-noftz> <plant-rack-novalues> [<plant-preset-keeps-fx>]]]]\n"
+                "                    [<test-configuration clap> <plant-module-branch> [<plant-rack-noftz> <plant-rack-novalues> [<plant-preset-keeps-fx> [<plant-stale-fx>]]]]]\n"
                 "       smoke --migration <clap> <reference clap of main, before B714>\n"
                 "       smoke --rack <clap> [<plant-norack> [<plant-rack-idle>]]     the rack's generated checks alone\n"
                 "       smoke --hello <clap> <out.json>                              the frame answering a hello, written whole\n");
@@ -3075,7 +3168,7 @@ int main(int argc, char** argv) {
   refusal_checks(argv[1], argc > 7 ? argv[7] : nullptr);
   module_behaviour_checks(argv[1], norack, argc > 6 ? argv[6] : nullptr, argc > 12 ? argv[12] : nullptr);
   corner_checks(argv[1], argc > 11 ? argv[11] : nullptr);
-  preset_load_checks(argv[1], norack, argc > 13 ? argv[13] : nullptr);
+  preset_load_checks(argv[1], norack, argc > 13 ? argv[13] : nullptr, argc > 14 ? argv[14] : nullptr);
   migration_checks(argv[1], nullptr, std::getenv("HORDE_PREVIEW_ENGINE") ? std::getenv("HORDE_PREVIEW_ENGINE") : "?");
   std::vector<std::string> clean_failed;
   if (argc > 9) {
