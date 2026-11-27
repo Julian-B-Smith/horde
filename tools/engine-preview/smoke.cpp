@@ -145,7 +145,8 @@ struct Loaded {
   const clap_plugin_t* plugin = nullptr;
   const clap_plugin_params_t* params = nullptr;
   const clap_plugin_state_t* state = nullptr;
-  bool open(const char* path) {
+  // `activate` false (S2 round 8): the instance is only initialised, so a test can drive it before its FIRST activation.
+  bool open(const char* path, bool activate = true) {
     // On macOS a built .clap is a bundle directory, and dlopen wants the binary inside it. The plant is a bare file.
     std::string binary = path;
     struct stat info;
@@ -163,7 +164,7 @@ struct Loaded {
     if (!plugin || !plugin->init(plugin)) return false;
     params = static_cast<const clap_plugin_params_t*>(plugin->get_extension(plugin, CLAP_EXT_PARAMS));
     state = static_cast<const clap_plugin_state_t*>(plugin->get_extension(plugin, CLAP_EXT_STATE));
-    return params && state && plugin->activate(plugin, 44100, 1, 512) && plugin->start_processing(plugin);
+    return params && state && (!activate || (plugin->activate(plugin, 44100, 1, 512) && plugin->start_processing(plugin)));
   }
 };
 
@@ -2017,11 +2018,15 @@ int restore_then_preset(const char* path, int preset, int other) {
 // a flush, followed in the same flush by the first slot's switch on, which must land on the new patch; Window (S2 round
 // 6, critic finding), the AppKit window's own call (preview::edit, as its menu, Prev and Next make it), then the first
 // slot's switch on through the same edit queue, which the host's flush drains. Then the plug-in is activated again:
-// the activation loads nothing over it, and the engine plays `other`'s own values.
-enum class Via { Page, Host, Window };
+// the activation loads nothing over it, and the engine plays `other`'s own values. S2 round 8 (reviewer findings: the
+// frame loaded the page's load a second time): PageThenHost, the page's load, then the host's switch of the first slot
+// on in the same flush, after the drain, which must survive the frame; PageReload, the same with the page's load of
+// `preset` itself, the preset playing (a reload is a load: bridge_receive), its engine then `preset`'s own values.
+enum class Via { Page, Host, Window, PageThenHost, PageReload };
 struct InactiveRun { bool ran = false, rescanned = false, dry = false, devices = false, saved = false, after_activation = false, engine = false; };
 InactiveRun inactive_load_run(const char* path, int preset, int other, Via via) {
-  const bool page = via == Via::Page;
+  const bool page = via == Via::Page || via == Via::PageThenHost || via == Via::PageReload;
+  const int target = via == Via::PageReload ? preset : other;   // the preset loaded
   InactiveRun out;
   Loaded a, ref;
   offer_host_params = true;
@@ -2046,15 +2051,17 @@ InactiveRun inactive_load_run(const char* path, int preset, int other, Via via) 
   a.plugin->on_main_thread(a.plugin);
   callback_requested = false;
   value_rescans = 0;
-  const std::vector<int> on_after = page ? std::vector<int>{} : std::vector<int>{0};
+  const std::vector<int> on_after = via == Via::Page ? std::vector<int>{} : std::vector<int>{0};
   Events e;
-  if (page) bridge->receive(a.plugin, ("{\"type\":\"preset\",\"seq\":" + std::to_string(++seq) + ",\"index\":" + std::to_string(other) + "}").c_str());
-  else if (h.slots.empty()) {
+  if (page) bridge->receive(a.plugin, ("{\"type\":\"preset\",\"seq\":" + std::to_string(++seq) + ",\"index\":" + std::to_string(target) + "}").c_str());
+  if (via == Via::Page || h.slots.empty()) {
   } else if (via == Via::Window) {
     bridge->edit(a.plugin, 0xB00001, other);
     bridge->edit(a.plugin, h.slots[0].on.id, 1);
-  } else {
+  } else if (via == Via::Host) {
     e.param(0xB00001, other), e.param(h.slots[0].on.id, 1);
+  } else {
+    e.param(h.slots[0].on.id, 1);   // the host's, in the flush that drains the page's load: after it
   }
   e.seal();
   clap_input_events_t in{&e, events_size, events_get};
@@ -2073,11 +2080,11 @@ InactiveRun inactive_load_run(const char* path, int preset, int other, Via via) 
   if (callback_requested) { callback_requested = false; a.plugin->on_main_thread(a.plugin); }
   const RackAfter y = rack_after(a, h, fixture, with_fx, on_after);
   out.after_activation = live && y.switches && y.keys_default && y.devices_kept;
-  fresh(ref, other);
+  fresh(ref, target);
   blocks_of(ref.plugin, 1, 64);
   double now = -1;
   a.params->get_value(a.plugin, 0xB00001, &now);
-  out.engine = int(now) == other && same_engine(a, ref);
+  out.engine = int(now) == target && same_engine(a, ref);
   close_instance(a);
   close_instance(ref);
   return out;
@@ -2477,6 +2484,165 @@ int replay_race_run(const char* path, int preset, int other) {
   close_instance(a);
   return result;
 }
+// S2 round 8 (reviewer finding: the frame loaded the page's load a second time). The page's preset load, drained by an
+// ACTIVE block (the change, its build not yet made), then the host deactivates, which loads the change still due; the
+// host then switches the first slot on in an inactive flush, and only after that does the page's frame complete the
+// load. The set is the later event: it survives the frame, every other slot as the dry patch left it, and the plug-in
+// names `other`. 1: so; 0: not; -1: no run.
+int page_load_deactivate_run(const char* path, int preset, int other) {
+  Loaded a;
+  const preview_bridge_ext* bridge = a.open(path) ? bridge_of(a) : nullptr;
+  if (!bridge || preset == other) {
+    close_instance(a);
+    return -1;
+  }
+  long long seq = 0;
+  const RackHello h = rack_hello(a, bridge, seq);
+  if (h.slots.empty()) {
+    close_instance(a);
+    return -1;
+  }
+  const std::vector<std::pair<clap_id, double>> fixture = s2_fixture(h);
+  fresh(a, preset);
+  set_hosts(a, fixture);
+  std::string with_fx;
+  save_to(a, with_fx);
+  bridge->receive(a.plugin, ("{\"type\":\"preset\",\"seq\":" + std::to_string(++seq) + ",\"index\":" + std::to_string(other) + "}").c_str());
+  callback_requested = false;
+  blocks_of(a.plugin, 1, 64);   // the block drains the page's edit (and its ack): the change, its build left waiting
+  callback_requested = false;
+  a.plugin->stop_processing(a.plugin);
+  a.plugin->deactivate(a.plugin);   // the change still due: loaded here
+  Events e;
+  e.param(h.slots[0].on.id, 1);
+  e.seal();
+  clap_input_events_t in{&e, events_size, events_get};
+  clap_output_events_t sink{nullptr, out_push};
+  a.params->flush(a.plugin, &in, &sink);   // inactive: the host's set, after the deactivation's load
+  (void)bridge->frame(a.plugin);           // the frame completes the page's load
+  if (callback_requested) { callback_requested = false; a.plugin->on_main_thread(a.plugin); }
+  const RackAfter x = rack_after(a, h, fixture, with_fx, {0});
+  double now = -1;
+  a.params->get_value(a.plugin, 0xB00001, &now);
+  const bool ok = x.read && x.switches && x.keys_default && x.devices_kept && int(now) == other;
+  a.plugin->activate(a.plugin, 44100, 1, 512);
+  a.plugin->start_processing(a.plugin);
+  close_instance(a);
+  return ok ? 1 : 0;
+}
+// S2 round 8 (a reviewer's hypothesis: "the first activation adopts the default preset's dry patch over a rack value
+// an inactive flush set before it"). An instance only initialised; an inactive flush switches the first slot on and
+// sets its first non-Device continuous key at 0.8125 (late_key); then its FIRST activation, and blocks. The values the
+// flush set are the later event: they survive the activation, every other slot off, and a save carries them. The rack's
+// ids come from a second instance's hello (an instance never active has had no block to drain the page's hello).
+// 1: so; 0: not; -1: no run.
+int first_activation_run(const char* path) {
+  Loaded ref, a;
+  const preview_bridge_ext* bridge = ref.open(path) ? bridge_of(ref) : nullptr;
+  if (!bridge || !a.open(path, false)) {
+    close_instance(ref);
+    if (a.plugin) a.plugin->destroy(a.plugin);
+    return -1;
+  }
+  long long seq = 0;
+  const RackHello h = rack_hello(ref, bridge, seq);
+  close_instance(ref);
+  const SlotKey* key = late_key(h, 0);
+  if (!key || h.slots.size() < 2) {
+    a.plugin->destroy(a.plugin);
+    return -1;
+  }
+  constexpr double kLate = 0.8125;
+  Events e;
+  e.param(h.slots[0].on.id, 1);
+  e.param(key->id, kLate);
+  e.seal();
+  clap_input_events_t in{&e, events_size, events_get};
+  clap_output_events_t sink{nullptr, out_push};
+  a.params->flush(a.plugin, &in, &sink);   // before any activation: the main thread
+  callback_requested = false;
+  const bool live = a.plugin->activate(a.plugin, 44100, 1, 512) && a.plugin->start_processing(a.plugin);
+  blocks_of(a.plugin, 2, 256);
+  if (callback_requested) { callback_requested = false; a.plugin->on_main_thread(a.plugin); }
+  blocks_of(a.plugin, 2, 256);
+  const auto reads = [&](clap_id id) {
+    double v = NAN;
+    a.params->get_value(a.plugin, id, &v);
+    return v;
+  };
+  bool ok = live && reads(h.slots[0].on.id) == 1 && reads(key->id) == kLate;
+  for (std::size_t i = 1; i < h.slots.size(); ++i) ok = ok && reads(h.slots[i].on.id) == 0;
+  std::string saved;
+  ok = ok && save_to(a, saved) && has(saved, "\nfx.on " + std::to_string(h.slots[0].n) + " 0 1\n");
+  close_instance(a);
+  return ok ? 1 : 0;
+}
+// S2 round 8 (reviewer finding: build_wanted reads the wanted preset, then the count of changes, as two loads). A block
+// changes Preset to `other`; the main thread's build of it is entered, and between its two reads (build_seam, once) a
+// block changes Preset to `third` and sets X after it (the first slot on, its key at 0.8125), as an audio block that
+// preempts the main thread would. So `other`'s slot carries `third`'s count. The later event wins: X is later than
+// both changes and must survive both swaps (`third` is the patch at the end, its dry FX but X), and nothing is counted
+// lost. 1: so; 0: not; -1: no run (the seam never ran).
+int build_race_run(const char* path, int preset, int other, int third) {
+  Loaded a;
+  const preview_bridge_ext* bridge = a.open(path) ? bridge_of(a) : nullptr;
+  if (!bridge || preset == other || third == other || third == preset) {
+    close_instance(a);
+    return -1;
+  }
+  long long seq = 0;
+  const RackHello h = rack_hello(a, bridge, seq);
+  const SlotKey* key = late_key(h, 0);
+  if (!key || h.slots.size() < 2) {
+    close_instance(a);
+    return -1;
+  }
+  fresh(a, preset);
+  set_hosts(a, s2_fixture(h));
+  constexpr double kX = 0.8125;
+  float l[64], r[64];
+  Events block;
+  block.param(0xB00001, other);
+  callback_requested = false;
+  process(a.plugin, block, l, r, 64);   // the first change; its build is the main thread's
+  struct Race {
+    const clap_plugin_t* plugin;
+    clap_id on, key;
+    double x;
+    int third, calls = 0;
+  } race{a.plugin, h.slots[0].on.id, key->id, kX, third};
+  bridge->build_seam(a.plugin, [](void* ctx) {
+    auto* x = static_cast<Race*>(ctx);
+    if (x->calls++) return;
+    Events b;
+    b.param(0xB00001, x->third);
+    b.param(x->on, 1);
+    b.param(x->key, x->x);
+    for (std::size_t i = 1; i < b.params.size(); ++i) b.params[i].header.time = 32;
+    float bl[64], br[64];
+    process(x->plugin, b, bl, br, 64);   // the second change and X, between the build's two reads
+  }, &race);
+  callback_requested = false;
+  a.plugin->on_main_thread(a.plugin);   // builds `other` with the count read after `third`'s change
+  bridge->build_seam(a.plugin, nullptr, nullptr);
+  for (int i = 0; i < 3; ++i) {   // `other`'s swap, `third`'s build, its swap
+    blocks_of(a.plugin, 2, 256);
+    if (callback_requested) { callback_requested = false; a.plugin->on_main_thread(a.plugin); }
+  }
+  const auto reads = [&](clap_id id) {
+    double v = NAN;
+    a.params->get_value(a.plugin, id, &v);
+    return v;
+  };
+  double now = -1;
+  a.params->get_value(a.plugin, 0xB00001, &now);
+  bool ok = now == third && reads(h.slots[0].on.id) == 1 && reads(key->id) == kX;
+  for (std::size_t i = 1; i < h.slots.size(); ++i) ok = ok && reads(h.slots[i].on.id) == 0;
+  ok = ok && bridge->late_lost(a.plugin) == 0;
+  const int calls = race.calls;
+  close_instance(a);
+  return calls == 0 ? -1 : ok ? 1 : 0;
+}
 // The bank's fx text, staged and adopted (S2 round 3): preview-testfx's one entry with FX (CMakeLists, test_bank_fx.inc:
 // every default module's slot on at its defaults). A preset change to it from a dry entry turns every slot on, keys at
 // their defaults, the save carries every slot on, and it plays otherwise than the build with no rack module; a change
@@ -2531,7 +2697,9 @@ BankFxRun bank_fx_run(const char* path, const char* norack, int entry, int dry_e
 struct S2Plants { const char* keeps; const char* stale; const char* shadow_wins; const char* no_rescan; const char* drops_device; const char* testfx; const char* fx_dropped;
                   const char* deactivate_drops_fx; const char* inactive_flush_keeps; const char* save_reads_rack; const char* late_dropped; const char* late_any;
                   // S2 round 7
-                  const char* replay_outside; const char* resend_counts; const char* reload_no_count; const char* save_ignores_due; const char* deactivate_leaves_due; };
+                  const char* replay_outside; const char* resend_counts; const char* reload_no_count; const char* save_ignores_due; const char* deactivate_leaves_due;
+                  // S2 round 8
+                  const char* page_loads_twice; const char* first_activation_loads; const char* forget_own_count; };
 void preset_load_checks(const char* clap, const char* norack, const S2Plants& plants) {
   const char* keeps = plants.keeps;
   const char* stale = plants.stale;
@@ -2798,6 +2966,45 @@ void preset_load_checks(const char* clap, const char* norack, const S2Plants& pl
     check(replay_race_run(plants.replay_outside, preset, other) == 0, "control: the build whose replay runs after the adoption returns lets the restore write first and the late value land over it");
   else
     check(false, "the build whose replay runs after the adoption returns was not given, so its control did not run");
+  // S2 round 8 (reviewer findings). The page's load while inactive is loaded once: a rack value set after it, in the
+  // flush that drains it, survives the frame that completes it; a reload of the preset playing too.
+  for (const Via via : {Via::PageThenHost, Via::PageReload}) {
+    const std::string what = via == Via::PageThenHost ? "the page's preset load while inactive" : "the page's reload of the preset playing while inactive";
+    const InactiveRun r = inactive_load_run(clap, preset, other, via);
+    check(r.ran && r.dry, "S2: " + what + " is loaded once, when its edit drains: every slot off but the first, which the host switched on after it in the same flush and the frame left on, every key but the Device keys at its default");
+    check(r.ran && r.devices && r.saved, "S2: ... the Device keys kept and saved, and a save carries that patch");
+    check(r.ran && r.rescanned, "S2: ... and the host is asked to rescan the values");
+    check(r.ran && r.after_activation && r.engine, "S2: ... and the activation after it loads nothing over it, and the engine plays that preset's own values");
+    if (plants.page_loads_twice) {
+      const InactiveRun t = inactive_load_run(plants.page_loads_twice, preset, other, via);
+      check(t.ran && !t.dry, "control: in the build whose frame loads the page's load again, " + what + " loses the switch set after it");
+    } else {
+      check(false, "the build whose frame loads the page's load again was not given, so its control did not run");
+    }
+  }
+  check(page_load_deactivate_run(clap, preset, other) == 1,
+        "S2: the page's preset load drained while active, then a deactivation (which loads it), then a rack value set in an inactive flush: the frame that completes the load leaves that value on");
+  if (plants.page_loads_twice)
+    check(page_load_deactivate_run(plants.page_loads_twice, preset, other) == 0, "control: the build whose frame loads the page's load again loses that value");
+  else
+    check(false, "the build whose frame loads the page's load again was not given, so the deactivation's control did not run");
+  // An inactive flush's rack values before the first activation survive it (the shadow the flush marks is the build's).
+  check(first_activation_run(clap) == 1, "S2: a rack value an inactive flush sets before the plug-in's first activation survives that activation, and a save carries it");
+  if (plants.first_activation_loads)
+    check(first_activation_run(plants.first_activation_loads) == 0, "control: the build whose first activation loads its preset's FX regardless loses that value");
+  else
+    check(false, "the build whose first activation loads its preset's FX regardless was not given, so its control did not run");
+  // A second change between the build's read of the preset and its read of the count: nothing set after it is lost.
+  {
+    int third = 0;
+    while (third == preset || third == other) ++third;
+    check(build_race_run(clap, preset, other, third) == 1,
+          "S2: a second preset change made between a build's read of the wanted preset and its read of the count of changes: a rack value set after the second change survives both swaps, none counted lost");
+    if (plants.forget_own_count)
+      check(build_race_run(plants.forget_own_count, preset, other, third) == 0, "control: the build whose swap forgets the entries at its own count loses that value, unreported");
+    else
+      check(false, "the build whose swap forgets the entries at its own count was not given, so its control did not run");
+  }
   // The bank's own fx text, staged and adopted (preview-testfx; every product entry is dry today).
   const int entry = find_preset("Glass horde pad");
   if (plants.testfx) {
@@ -3472,7 +3679,8 @@ int main(int argc, char** argv) {
                 "                    [<plant-shadow-wins> <plant-inactive-no-rescan> <plant-load-drops-device> <testfx> <plant-bank-fx-dropped>\n"
                 "                    [<plant-deactivate-drops-fx> [<plant-inactive-flush-keeps> <plant-save-reads-rack> <plant-late-set-dropped>\n"
                 "                    <plant-late-set-any> [<plant-replay-outside> <plant-resend-counts> <plant-reload-no-count>\n"
-                "                    <plant-save-ignores-due> <plant-deactivate-leaves-due>]]]]]]]]]\n"
+                "                    <plant-save-ignores-due> <plant-deactivate-leaves-due> [<plant-page-loads-twice>\n"
+                "                    <plant-first-activation-loads> <plant-forget-own-count>]]]]]]]]]]\n"
                 "       smoke --migration <clap> <reference clap of main, before B714>\n"
                 "       smoke --rack <clap> [<plant-norack> [<plant-rack-idle>]]     the rack's generated checks alone\n"
                 "       smoke --hello <clap> <out.json>                              the frame answering a hello, written whole\n");
@@ -4318,7 +4526,8 @@ int main(int argc, char** argv) {
   corner_checks(argv[1], argc > 11 ? argv[11] : nullptr);
   {
     const auto at = [&](int i) { return argc > i ? argv[i] : nullptr; };
-    preset_load_checks(argv[1], norack, S2Plants{at(13), at(14), at(15), at(16), at(17), at(18), at(19), at(20), at(21), at(22), at(23), at(24), at(25), at(26), at(27), at(28), at(29)});
+    preset_load_checks(argv[1], norack, S2Plants{at(13), at(14), at(15), at(16), at(17), at(18), at(19), at(20), at(21), at(22), at(23), at(24), at(25), at(26), at(27), at(28), at(29),
+                                                at(30), at(31), at(32)});
   }
   migration_checks(argv[1], nullptr, std::getenv("HORDE_PREVIEW_ENGINE") ? std::getenv("HORDE_PREVIEW_ENGINE") : "?");
   std::vector<std::string> clean_failed;

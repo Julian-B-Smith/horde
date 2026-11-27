@@ -270,6 +270,12 @@ endforeach()
 #                        alone
 #   preview-plant-deactivate-leaves-due  a deactivation leaves a change still due to the activation, which loads it with
 #                        no late sets (S2 round 7), alone
+#   preview-plant-page-loads-twice  the frame that completes the page's preset load while inactive loads it again, over
+#                        every rack value set since its edit drained (S2 round 8), alone
+#   preview-plant-first-activation-loads  the first activation loads its preset's FX even when the build keeps the
+#                        shadow an inactive flush marked, over the rack values that flush set (S2 round 8), alone
+#   preview-plant-forget-own-count  a swap forgets the late sets made at its own slot's count too, so a second change
+#                        between the build's two reads loses the values set after it, unreported (S2 round 8), alone
 #   preview-plant-inactive-no-rescan  a preset load while inactive never asks the host to rescan (S2 round 3), alone
 #   preview-plant-load-drops-device  a patch load sets the Device keys too (the rack's load-drops-device plant), alone
 #   preview-plant-deactivate-drops-fx  a deactivation throws away a preset's slot still waiting for the audio thread,
@@ -283,7 +289,8 @@ foreach(plant preview-plant preview-plant-map preview-plant-morph preview-plant-
               preview-plant-load-drops-device preview-testfx preview-plant-bank-fx-dropped preview-plant-deactivate-drops-fx
               preview-plant-inactive-flush-keeps preview-plant-save-reads-rack preview-plant-late-set-dropped preview-plant-late-set-any
               preview-plant-replay-outside preview-plant-resend-counts preview-plant-reload-no-count preview-plant-save-ignores-due
-              preview-plant-deactivate-leaves-due)
+              preview-plant-deactivate-leaves-due preview-plant-page-loads-twice preview-plant-first-activation-loads
+              preview-plant-forget-own-count)
   add_library(${plant} MODULE preview_plugin.cpp bridge_core.cpp morph_core.cpp preview_gui.mm preview_entry.cpp)
   add_dependencies(${plant} bank_embedded)
   target_compile_definitions(${plant} PRIVATE "HORDE_PREVIEW_BUILD_LABEL=\"${HORDE_PREVIEW_BUILD_LABEL}\"")
@@ -324,6 +331,9 @@ target_compile_definitions(preview-plant-resend-counts PRIVATE HORDE_PREVIEW_PLA
 target_compile_definitions(preview-plant-reload-no-count PRIVATE HORDE_PREVIEW_PLANT_RELOAD_NO_COUNT)
 target_compile_definitions(preview-plant-save-ignores-due PRIVATE HORDE_PREVIEW_PLANT_SAVE_IGNORES_DUE)
 target_compile_definitions(preview-plant-deactivate-leaves-due PRIVATE HORDE_PREVIEW_PLANT_DEACTIVATE_LEAVES_DUE)
+target_compile_definitions(preview-plant-page-loads-twice PRIVATE HORDE_PREVIEW_PLANT_PAGE_LOADS_TWICE)
+target_compile_definitions(preview-plant-first-activation-loads PRIVATE HORDE_PREVIEW_PLANT_FIRST_ACTIVATION_LOADS)
+target_compile_definitions(preview-plant-forget-own-count PRIVATE HORDE_PREVIEW_PLANT_FORGET_OWN_COUNT)
 target_compile_definitions(preview-testfx PRIVATE HORDE_PREVIEW_TEST_BANK_FX)
 target_compile_definitions(preview-plant-bank-fx-dropped PRIVATE HORDE_PREVIEW_TEST_BANK_FX HORDE_PREVIEW_PLANT_BANK_FX_DROPPED)
 # B714, acceptance (1): the TEST CONFIGURATION. The same preview_plugin.cpp and bridge_core.cpp, with the registry of
