@@ -245,12 +245,12 @@ def part_c(choc):
     return ("partial", "the smoke ran with parts NOT RUN (its KIT-GATE line above)") if smoke_partial else (True, None)
 
 
-def rt_stacks(log, limit=6):
-    """The first `limit` RealtimeSanitizer reports of a log, each as its first line and its first frames, verbatim: a
+def rt_stacks(log, reports=6):
+    """The first `reports` RealtimeSanitizer reports of a log, each as its first line and its first frames, verbatim: a
     violation in the shell or in the engine is named where it happened, never only counted."""
     text = open(log, encoding="utf-8", errors="replace").read()
     out = []
-    for block in text.split("==ERROR: RealtimeSanitizer: ")[1:limit + 1]:
+    for block in text.split("==ERROR: RealtimeSanitizer: ")[1:reports + 1]:
         lines = block.split("SUMMARY:")[0].splitlines()
         out.append(lines[0].strip())
         out += ["      " + l.strip() for l in lines[1:] if l.strip().startswith("#")][:8]
