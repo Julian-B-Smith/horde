@@ -205,13 +205,21 @@ void Rack::begin_restore() {
 #ifndef HORDE_RACK_PLANT_RESTORE_NO_WAIT   // must-fail: a restore writes while an adoption it raced is still storing
   // The main thread, never the audio thread: an adoption that passed its check is bounded (a few hundred stores) and
   // never waits itself, so this ends. yield, not a sleep: it is microseconds.
-  while (adopting_.load(std::memory_order_seq_cst)) std::this_thread::yield();
+  if (adopting_.load(std::memory_order_seq_cst)) {
+    restores_waiting_.fetch_add(1, std::memory_order_seq_cst);
+    while (adopting_.load(std::memory_order_seq_cst)) std::this_thread::yield();
+    restores_waiting_.fetch_sub(1, std::memory_order_seq_cst);
+  }
 #endif
 }
 
 bool Rack::owns(std::uint32_t id) const {
   const IdEntry* e = std::lower_bound(ids_, ids_ + n_ids_, id, [](const IdEntry& a, std::uint32_t i) { return a.id < i; });
   return e != ids_ + n_ids_ && e->id == id;
+}
+int Rack::id_index(std::uint32_t id) const {
+  const IdEntry* e = std::lower_bound(ids_, ids_ + n_ids_, id, [](const IdEntry& a, std::uint32_t i) { return a.id < i; });
+  return e != ids_ + n_ids_ && e->id == id ? int(e - ids_) : -1;
 }
 bool Rack::set_host(std::uint32_t id, double host) {
   const IdEntry* e = std::lower_bound(ids_, ids_ + n_ids_, id, [](const IdEntry& a, std::uint32_t i) { return a.id < i; });

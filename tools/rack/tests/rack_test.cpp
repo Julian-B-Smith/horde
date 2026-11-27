@@ -11,7 +11,6 @@
 // ADR-413's -140 dB: a module may declare its tail over below it (Weir does), so what the cut drops is bounded, not 0.
 #include <algorithm>
 #include <atomic>
-#include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
@@ -840,9 +839,11 @@ int main() {
           rack::apply(*x->rack, *x->chunk, said);
           x->restored.store(true);
         });
-        // Holds the adoption open until the restore returns or 300 ms pass (a restore that waits never returns here).
-        const auto until = std::chrono::steady_clock::now() + std::chrono::milliseconds(300);
-        while (!x->restored.load() && std::chrono::steady_clock::now() < until) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        // Holds the adoption open until one of two events, with no deadline (S2 round 6: a wall-clock bound let a slow
+        // machine read the plant as a pass): the restore returns (it wrote while this adoption was under way: the
+        // fault) or the rack says the restore is waiting for this adoption inside begin_restore (the rule). A restore
+        // that neither waits nor returns hangs the test, which is a failure the run cannot mistake for a pass.
+        while (!x->restored.load() && x->rack->test_restores_waiting() == 0) std::this_thread::yield();
         x->restore_returned_inside = x->restored.load();
       };
       const bool adopted = r->adopt(dry, seam, &race);

@@ -2,10 +2,14 @@
 // finding 7; ADR-197 risk row 1.) Built under RealtimeSanitizer (-fsanitize=realtime, Homebrew LLVM) with every
 // module's DSP compiled by the same compiler, and run by tools/rack_check.py in ./verify full. Every audio-thread call
 // the shell makes on the rack runs inside one realtime scope: process (sounding and idle path, every slot on, off,
-// toggled, n = 1 to 4096 and past it), set_host for every key at seeded values, reset, clear_meters, and a staged patch
-// load's adopt (S2: a dry patch and one with every slot on, and one staged before a restore, which it refuses), at the
-// swap's place between process calls. Main-thread calls (attach, prepare, the chunk, stage, begin_restore) run outside
-// it, as the shell runs them.
+// toggled, n = 1 to 4096 and past it), set_host for every key at seeded values, reset, clear_meters. Main-thread
+// calls (attach, prepare, the chunk, stage, begin_restore) run outside it, as the shell runs them.
+// S2's adoption (a staged patch load's adopt: a dry patch, one with every slot on, and one staged before a restore,
+// which it refuses) runs ON TOP of that schedule, never in place of it (S2 round 6): the 40 rounds are main's exactly,
+// input for input, and an adoption round then adopts and processes 4 blocks more at its own size, inside the same
+// scope. Adoption rounds are spread so they meet more than one block size (7, 512 and 5000 frames). The probe counts
+// adopt's true returns, wet and dry, and its stale refusals, and exits 1 unless each is at least one: a schedule that
+// never adopts is not a pass of the adoption path.
 //   rack_rtsan_probe --plant    ONE malloc inside the scope: must be reported, or nothing else here is believed
 //   rack_rtsan_probe --control  an empty scope: must read zero
 //   rack_rtsan_probe            the schedule above: must read zero
@@ -83,7 +87,8 @@ int main(int argc, char** argv) {
   const rack::Staged wet = rack::stage(r, every, said);
   std::vector<float> l(8192), rr(8192);
   std::uint32_t seed = 714;
-  std::uint64_t blocks = 0;
+  std::uint64_t blocks = 0, extra = 0;
+  int wet_adopted = 0, dry_adopted = 0, stale_refused = 0;
   const std::uint32_t sizes[] = {1, 7, 64, 512, 4096, 5000};
   for (int round = 0; round < 40; ++round) {
     for (std::size_t i = 0; i < l.size(); ++i) {
@@ -95,13 +100,26 @@ int main(int argc, char** argv) {
     realtime([&] {
       for (std::uint32_t id : ids) r.set_host(id, double(mulberry32(seed) % 1000) / 999.0);   // switches land 0 or 1
       if (round % 7 == 3) r.reset();
-      if (round % 6 == 1) (void)r.adopt(round % 12 == 1 ? wet : dry);   // its mark and epoch check are inside the scope too
-      if (round % 6 == 4) (void)r.adopt(stale);                         // and the refusal of a stale one
       if (round % 3 == 0) r.clear_meters();
       for (int b = 0; b < 4; ++b, ++blocks) r.process(l.data(), rr.data(), n, round % 5 == 4);
+      // On top of main's round (it draws nothing from the seed, so every later round's inputs are main's too): rounds
+      // 1, 9, 17, ... adopt the wet patch, 5, 13, 21, ... the dry one, and 3, 7, 11, ... the stale one, which it refuses;
+      // its mark and epoch check are inside the scope, and so are the 4 blocks that hear what it adopted.
+      if (round % 2 == 1) {
+        const bool took = r.adopt(round % 4 == 3 ? stale : round % 8 == 1 ? wet : dry);
+        if (round % 4 == 3) stale_refused += !took;
+        else (round % 8 == 1 ? wet_adopted : dry_adopted) += took;
+        for (int b = 0; b < 4; ++b, ++extra) r.process(l.data(), rr.data(), n, round % 5 == 4);
+      }
     });
   }
   std::printf("rack_rtsan_probe: %llu blocks over %zu slots and %zu host ids, every audio-thread call in the realtime scope\n", (unsigned long long)blocks,
               table.slots.size(), ids.size());
+  std::printf("rack_rtsan_probe: on top of them, %llu blocks after adoptions: %d wet and %d dry adopted, %d stale refused\n", (unsigned long long)extra,
+              wet_adopted, dry_adopted, stale_refused);
+  if (wet_adopted < 1 || dry_adopted < 1 || stale_refused < 1) {
+    std::printf("rack_rtsan_probe: RED, the adoption path was not exercised whole (each count must be at least 1)\n");
+    return 1;
+  }
   return 0;
 }

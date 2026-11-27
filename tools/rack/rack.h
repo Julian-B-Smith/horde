@@ -123,10 +123,17 @@ class Rack {
   // or begin_restore sees the mark and waits until the adoption is done, so the restore's stores come after all of it.
   void begin_restore();
   std::uint64_t restores() const { return restores_.load(std::memory_order_seq_cst); }
+  // Tests only: restores that found an adoption under way and are waiting for it inside begin_restore (S2 round 6), so a
+  // test holding an adoption open learns that the restore it raced is blocked, by an event, not by a deadline.
+  int test_restores_waiting() const { return restores_waiting_.load(std::memory_order_seq_cst); }
 
   // By host id (the ledger's), audio-thread safe: a binary search over a fixed array. False: not a rack id, or (set)
   // a value that is not finite.
   bool owns(std::uint32_t id) const;
+  // The id's place in the rack's id table, 0 to kMaxIds - 1, or -1 when the rack does not own it: a fixed index a shell
+  // can key a fixed-size per-id record by (the test plug-in's late sets, S2 round 6). Audio-thread safe, as owns is.
+  static constexpr int kMaxIds = kMaxSlots * (kMaxKeys + 1);
+  int id_index(std::uint32_t id) const;
   bool set_host(std::uint32_t id, double host);
   bool get_host(std::uint32_t id, double& host) const;
 
@@ -152,14 +159,20 @@ class Rack {
   std::vector<std::string> errors_;
   std::unique_ptr<Slot[]> slot_;
   struct IdEntry { std::uint32_t id; std::int16_t slot, key; };
-  IdEntry ids_[kMaxSlots * (kMaxKeys + 1)] = {};
+  IdEntry ids_[kMaxIds] = {};
   int n_ids_ = 0;
   std::unique_ptr<double[]> buf_[4];
   double sample_rate_ = 44100;
   std::atomic<bool> never_cut_{false};
   std::atomic<bool> meter_reset_{false};
+  // The one-writer rule's two words (Dekker's order, every access sequentially consistent). adopt STORES adopting_ and
+  // only then LOADS restores_; begin_restore INCREMENTS restores_ and only then LOADS adopting_. Whichever goes second
+  // sees the first: either adopt reads the new count and stores nothing, or begin_restore reads the mark and waits for
+  // the adoption to finish. Reordering either pair (the check before the mark, or the read before the count) is the
+  // race the rule exists to close.
   std::atomic<std::uint64_t> restores_{0};   // state restores begun (begin_restore); a Staged's epoch is one of these
-  std::atomic<bool> adopting_{false};         // the audio thread is inside adopt, past its epoch check
+  std::atomic<bool> adopting_{false};         // the audio thread is inside adopt: set before its epoch check, cleared after its stores
+  std::atomic<int> restores_waiting_{0};      // begin_restore calls inside their wait (test_restores_waiting)
 };
 
 }  // namespace rack
