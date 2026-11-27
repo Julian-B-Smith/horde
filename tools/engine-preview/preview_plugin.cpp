@@ -1867,7 +1867,19 @@ void plugin_deactivate(const clap_plugin_t* p) {
   s.live_tag.store(0, std::memory_order_release);
   delete s.live;
   s.live = nullptr;
-  delete s.incoming.exchange(nullptr);
+  // B714 S2: a preset's slot still waiting for the audio thread carries that preset's load; build_wanted has already
+  // marked the preset built, so the next activation sees no change and would adopt nothing. Nothing processes now, so
+  // its FX are adopted here, as plugin_activate adopts the live slot's (a restore after the staging still wins: adopt
+  // refuses a stale load, rack.h's one-writer rule), and the host is asked to read the values again.
+  if (Slot* waiting = s.incoming.exchange(nullptr)) {
+#ifndef HORDE_PREVIEW_PLANT_DEACTIVATE_DROPS_FX   // smoke.cpp's must-fail build: the waiting slot is thrown away whole
+    if (waiting->fx && s.rack.adopt(*waiting->fx)) {
+      s.rescan_pending.store(true, std::memory_order_relaxed);
+      s.host->request_callback(s.host);
+    }
+#endif
+    delete waiting;
+  }
   delete s.retired.exchange(nullptr);
 }
 

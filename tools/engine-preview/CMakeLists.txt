@@ -180,13 +180,15 @@ endforeach()
 #                        keeps the shadow it had and loads none of its own FX (S2 round 3), alone
 #   preview-plant-inactive-no-rescan  a preset load while inactive never asks the host to rescan (S2 round 3), alone
 #   preview-plant-load-drops-device  a patch load sets the Device keys too (the rack's load-drops-device plant), alone
+#   preview-plant-deactivate-drops-fx  a deactivation throws away a preset's slot still waiting for the audio thread,
+#                        its FX with it, so the next activation plays the old patch's FX (S2 round 4), alone
 #   preview-testfx       NOT a plant: the plug-in with one bank entry carrying FX (test_bank_fx.inc below), so the bank's
 #                        fx text, staged and adopted, is exercised; every product entry is dry today (S2 round 3)
 #   preview-plant-bank-fx-dropped  preview-testfx with the entry's fx text never read, alone: its control
 foreach(plant preview-plant preview-plant-map preview-plant-morph preview-plant-norack preview-plant-rack-idle
               preview-plant-silent-refusal preview-plant-droptest preview-plant-rack-noftz preview-plant-rack-novalues
               preview-plant-preset-keeps-fx preview-plant-stale-fx preview-plant-shadow-wins preview-plant-inactive-no-rescan
-              preview-plant-load-drops-device preview-testfx preview-plant-bank-fx-dropped)
+              preview-plant-load-drops-device preview-testfx preview-plant-bank-fx-dropped preview-plant-deactivate-drops-fx)
   add_library(${plant} MODULE preview_plugin.cpp bridge_core.cpp morph_core.cpp preview_gui.mm preview_entry.cpp)
   add_dependencies(${plant} bank_embedded)
   target_compile_definitions(${plant} PRIVATE "HORDE_PREVIEW_BUILD_LABEL=\"${HORDE_PREVIEW_BUILD_LABEL}\"")
@@ -217,6 +219,7 @@ target_compile_definitions(preview-plant-preset-keeps-fx PRIVATE HORDE_PREVIEW_P
 target_compile_definitions(preview-plant-stale-fx PRIVATE HORDE_PREVIEW_PLANT_STALE_FX)
 target_compile_definitions(preview-plant-shadow-wins PRIVATE HORDE_PREVIEW_PLANT_SHADOW_WINS)
 target_compile_definitions(preview-plant-inactive-no-rescan PRIVATE HORDE_PREVIEW_PLANT_INACTIVE_NO_RESCAN)
+target_compile_definitions(preview-plant-deactivate-drops-fx PRIVATE HORDE_PREVIEW_PLANT_DEACTIVATE_DROPS_FX)
 target_compile_definitions(preview-testfx PRIVATE HORDE_PREVIEW_TEST_BANK_FX)
 target_compile_definitions(preview-plant-bank-fx-dropped PRIVATE HORDE_PREVIEW_TEST_BANK_FX HORDE_PREVIEW_PLANT_BANK_FX_DROPPED)
 # preview-testfx's one entry with FX, written as a chunk's `fx` section (tools/rack/chunk.h) from modules.json, so it
