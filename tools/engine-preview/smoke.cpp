@@ -219,6 +219,15 @@ std::vector<std::pair<clap_id, double>> rack_values_off_default(Loaded& p) {
 // `after_first`: rack values set as host events once the intermediate preset's engine is taken (S2 round 4). That
 // intermediate change is a patch load of its own since S2, so without them `preset` always loads over a rack the
 // intermediate preset has just made dry, and a check that `preset`'s load replaces the FX it finds sees nothing of it.
+// `at_load` (S2 round 5) is what proves they landed: while its `expect` is set, every fresh() reads those values back
+// at the last moment before `preset`'s load is staged (after the block that chooses it, before the main thread builds
+// it), so the intermediate engine's dry adopt has had every block it could have taken. A miss is a load that found the
+// rack already dry. Its control (preset_load_checks) is a fresh() with no after_first, which must miss.
+struct AtLoad {
+  const std::vector<std::pair<clap_id, double>>* expect = nullptr;
+  const clap_plugin_t* on = nullptr;   // the instance under test alone (a reference instance beside it has no rack)
+  int loads = 0, missed = 0;
+} at_load;
 void fresh(Loaded& p, int preset, const std::vector<std::pair<clap_id, double>>* after_first = nullptr) {
   const std::vector<std::pair<clap_id, double>> held = p.hold_fx ? rack_values_off_default(p) : std::vector<std::pair<clap_id, double>>{};
   // Through another preset first: only a change builds an engine, and the offline render starts at a fresh engine's
@@ -229,6 +238,15 @@ void fresh(Loaded& p, int preset, const std::vector<std::pair<clap_id, double>>*
     Events choose;
     choose.param(0xB00001, steps[step]);
     process(p.plugin, choose, silent[0], silent[1], 64);
+    if (step == 1 && at_load.expect && at_load.on == p.plugin) {
+      ++at_load.loads;
+      bool held = true;
+      for (const auto& [id, v] : *at_load.expect) {
+        double now = NAN;
+        held = held && p.params->get_value(p.plugin, id, &now) && now == v;
+      }
+      at_load.missed += !held;
+    }
     if (callback_requested) { callback_requested = false; p.plugin->on_main_thread(p.plugin); }
     if (step == 0) {   // take the first engine, so the second build isn't waiting on it
       Events none;
@@ -244,11 +262,9 @@ void fresh(Loaded& p, int preset, const std::vector<std::pair<clap_id, double>>*
   if (!held.empty()) held_fx.emplace_back(p.plugin, held);
 }
 
-// Plays the chord from the fresh engine's first sample.
-// `after_first`: as fresh's.
-std::vector<float> play(Loaded& p, int preset, const std::vector<std::uint32_t>& blocks,
-                        const std::vector<std::pair<clap_id, double>>* after_first = nullptr) {
-  fresh(p, preset, after_first);
+// play()'s render from what the instance holds now, with no preset change before it: kFrames in `blocks`, the chord
+// released at kOff, so release and tail are compared too (the state round trip's render since main; S2 round 5).
+std::vector<float> play_here(Loaded& p, const std::vector<std::uint32_t>& blocks) {
   std::vector<float> l(kFrames), r(kFrames);
   std::uint32_t pos = 0;
   std::size_t b = 0;
@@ -265,6 +281,14 @@ std::vector<float> play(Loaded& p, int preset, const std::vector<std::uint32_t>&
   std::vector<float> interleaved(2 * kFrames);
   for (std::uint32_t i = 0; i < kFrames; ++i) { interleaved[2 * i] = l[i]; interleaved[2 * i + 1] = r[i]; }
   return interleaved;
+}
+
+// Plays the chord from the fresh engine's first sample.
+// `after_first`: as fresh's.
+std::vector<float> play(Loaded& p, int preset, const std::vector<std::uint32_t>& blocks,
+                        const std::vector<std::pair<clap_id, double>>* after_first = nullptr) {
+  fresh(p, preset, after_first);
+  return play_here(p, blocks);
 }
 
 // A chord held for one second from what the instance holds now, with no preset change before it, interleaved.
@@ -1756,8 +1780,8 @@ void rack_checks(const char* clap, const char* norack, const char* rack_idle, co
     if (src.plugin && q.plugin) {
       reactivate(src);
       reactivate(q);
-      saved_plays = chord_here(src);
-      loaded_plays = chord_here(q);
+      saved_plays = play_here(src, {128});   // main's render: 2 s at blocks of 128, released at 1.5 s
+      loaded_plays = play_here(q, {128});
     }
     check(src.plugin && q.plugin && saved_plays == loaded_plays, tag + "the loaded instance plays what the saved one plays, bit for bit");
     // Its control: the same preset on an instance whose rack never left its defaults plays otherwise, so the bit-for-bit
@@ -1765,7 +1789,7 @@ void rack_checks(const char* clap, const char* norack, const char* rack_idle, co
     if (plain.open(clap)) {
       fresh(plain, preset);
       reactivate(plain);
-      plain_plays = chord_here(plain);
+      plain_plays = play_here(plain, {128});
     }
     check(!plain_plays.empty() && peak(saved_plays) > 0 && saved_plays != plain_plays,
           tag + "control: the rack those two play is heard (an instance on the same preset with the rack at its defaults plays otherwise)");
@@ -2081,7 +2105,7 @@ int deactivate_while_waiting(const char* path, int preset, int other) {
 // every default module's slot on at its defaults). A preset change to it from a dry entry turns every slot on, keys at
 // their defaults, the save carries every slot on, and it plays otherwise than the build with no rack module; a change
 // back to a dry entry turns them off again.
-struct BankFxRun { bool ran = false, on = false, keys_default = false, saved_on = false, heard = false, dry_after = false; };
+struct BankFxRun { bool ran = false, on = false, keys_default = false, saved_on = false, heard = false, dry_after = false, on_at_load = false; };
 BankFxRun bank_fx_run(const char* path, const char* norack, int entry, int dry_entry) {
   BankFxRun out;
   Loaded a, ref;
@@ -2114,7 +2138,10 @@ BankFxRun bank_fx_run(const char* path, const char* norack, int entry, int dry_e
   // entry's own load is what turns them off.
   std::vector<std::pair<clap_id, double>> all_on;
   for (const SlotDesc& sd : h.slots) all_on.emplace_back(sd.on.id, 1);
+  at_load = AtLoad{&all_on, a.plugin};
   fresh(a, dry_entry, &all_on);
+  out.on_at_load = at_load.loads == 1 && at_load.missed == 0;   // the slots still on when the dry entry loads (AtLoad)
+  at_load = AtLoad{};
   blocks_of(a.plugin, 1, 64);
   out.dry_after = out.ran;
   for (const SlotDesc& sd : h.slots) {
@@ -2137,6 +2164,8 @@ void preset_load_checks(const char* clap, const char* norack, const S2Plants& pl
     int devices = 0, identical = 0, loud = 0, first_bad = -1, presets = 0;
     int demo = -1;   // the plant's few: one sounding demo, loaded over the fixture too (S2 round 4), and whether it matched
     bool demo_same = false;
+    int at_loads = 0, at_missed = 0;   // fresh's read-back of the fixture at each entry's load (S2 round 5; AtLoad)
+    bool probe_missed = false;         // its control: a preset change with no after_first finds the rack dry
   };
   // `bank`: how many bank entries the dry-load comparison plays (every one for the clean build; a few for the plant).
   const auto run = [&](const char* path, int bank) {
@@ -2165,7 +2194,10 @@ void preset_load_checks(const char* clap, const char* norack, const S2Plants& pl
     for (const auto& [id, v] : fixture) out.fixture_took = out.fixture_took && reads(a, id) == v;
     std::string with_fx;
     save_to(a, with_fx);
+    at_load = AtLoad{&fixture, a.plugin};
     fresh(a, other, &fixture);   // the fixture again after fresh's intermediate preset, so `other`'s own load replaces it
+    out.at_loads = at_load.loads, out.at_missed = at_load.missed;
+    at_load = AtLoad{};
     blocks_of(a.plugin, 1, 64);   // the block that takes the new preset's engine, and with it its FX
     out.switches_off = out.keys_default = out.devices_kept = out.ran;
     for (const SlotDesc& s : h.slots) {
@@ -2204,6 +2236,7 @@ void preset_load_checks(const char* clap, const char* norack, const S2Plants& pl
     // set again after fresh's intermediate preset (S2 round 4): that change loads its own patch, dry, so without it
     // every entry but the first two loaded over a rack already dry.
     const auto t0 = std::chrono::steady_clock::now();
+    at_load = AtLoad{&fixture, a.plugin};
     for (int i = 0; i < kBankSize && out.presets < bank; ++i) {
       set_hosts(a, fixture);
       const std::vector<float> x = play(a, i, {128}, &fixture), y = play(ref, i, {128});
@@ -2219,6 +2252,14 @@ void preset_load_checks(const char* clap, const char* norack, const S2Plants& pl
       out.demo = i;
       out.demo_same = x == y;
     }
+    out.at_loads += at_load.loads, out.at_missed += at_load.missed;
+    // The read-back's control: the fixture set, then a preset change WITHOUT after_first. Its intermediate preset loads
+    // dry, so the read-back at the entry's load must miss; if it held, it could not tell a wet rack from a dry one.
+    set_hosts(a, fixture);
+    at_load = AtLoad{&fixture, a.plugin};
+    fresh(a, other);
+    out.probe_missed = at_load.loads == 1 && at_load.missed == 1;
+    at_load = AtLoad{};
     std::printf("     S2 %s: %d presets loaded over the fixture and played twice in %.0f s\n", path, out.presets,
                 std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count());
     out.bank_dry = out.presets > 0 && out.identical == out.presets;
@@ -2242,6 +2283,10 @@ void preset_load_checks(const char* clap, const char* norack, const S2Plants& pl
   check(c.restore_heard, "control: the restored FX are heard (the build with no rack module, loading the same chunk, plays otherwise)");
   check(c.bank_dry, "S2: every bank entry (" + std::to_string(c.presets) + ") loaded over the fixture is bit-identical to the build with no rack module" +
                         (c.first_bad >= 0 ? " (first difference: " + std::string(kBank[c.first_bad].name) + ")" : ""));
+  check(c.at_loads == c.presets + 1 && c.at_missed == 0,
+        "S2: the fixture is on the rack when each of those entries, and the preset change above, loads (" + std::to_string(c.at_missed) + " of " +
+            std::to_string(c.at_loads) + " found it gone), so their dry checks hear each entry's own load");
+  check(c.probe_missed, "control: a preset change without the fixture set again after its intermediate preset finds the rack dry at the load, so the read-back can miss");
   check(c.loud >= kLoudPresetsThreshold, "control: most of them make sound, so identical is not the silence of two dead builds (" + std::to_string(c.loud) + ")");
   if (!keeps) {
     check(false, "the build whose preset change keeps the FX was not given, so the S2 controls did not run");
@@ -2309,7 +2354,7 @@ void preset_load_checks(const char* clap, const char* norack, const S2Plants& pl
     check(f.ran && f.on && f.keys_default, "S2: a bank entry with FX (the test build's Glass horde pad) loads them: every slot on, every key at its default");
     check(f.ran && f.saved_on, "S2: ... a save then carries every slot on");
     check(f.ran && f.heard, "S2: ... it plays otherwise than the build with no rack module");
-    check(f.ran && f.dry_after, "S2: ... and a change to a dry entry turns every slot off again");
+    check(f.ran && f.on_at_load && f.dry_after, "S2: ... and a change to a dry entry, made while every slot is still on, turns every slot off again");
     if (plants.fx_dropped) {
       const BankFxRun d = bank_fx_run(plants.fx_dropped, norack, entry, preset);
       check(d.ran && !d.on, "control: the test build whose entry's fx text is never read loads it dry");
