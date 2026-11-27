@@ -24,4 +24,9 @@ struct preview_bridge_ext {
   // Tests only (B714): the rack never skips a slot for its tail (rack.h set_never_cut), so a render can be held
   // against the same instance's that does.
   void (*rack_never_cut)(const clap_plugin_t* plugin, bool on);
+  // Tests only (B714 S2 round 6): the AppKit window's own edit call (preview::edit, which its preset menu, Prev and Next
+  // make), so a test drives the window's path itself rather than an imitation of it; and the plug-in's count of rack
+  // sets its late-set record had no entry for (preview_plugin.cpp, Plugin::late), latched: 0 unless the record broke.
+  void (*edit)(const clap_plugin_t* plugin, std::uint32_t id, double host_value);
+  std::uint64_t (*late_lost)(const clap_plugin_t* plugin);
 };

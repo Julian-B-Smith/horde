@@ -176,8 +176,16 @@ endforeach()
 #                        a patch load replaces them (B714 S2, RS-6.15)
 #   preview-plant-stale-fx  a preset's engine waiting for the audio thread at a state restore adopts its own (older,
 #                        dry) FX at its swap, over the chunk's (S2 round 2), alone: the control of the restore-while-waiting check
-#   preview-plant-shadow-wins  a preset chosen after a state restore (before its build), or by the host while inactive,
-#                        keeps the shadow it had and loads none of its own FX (S2 round 3), alone
+#   preview-plant-shadow-wins  a preset chosen after a state restore (before its build) keeps the restore's shadow and
+#                        loads none of its own FX (S2 round 3), alone (since round 6 it plants that one fault only)
+#   preview-plant-inactive-flush-keeps  while inactive, a preset change a flush makes (the host's Preset event, or the
+#                        window's edit it drains) is no load: the old FX and the old engine values stay (S2 round 6), alone
+#   preview-plant-save-reads-rack  a save while a built preset's FX wait for their swap writes the rack as it is (the old
+#                        patch's FX under the new preset), alone (S2 round 6)
+#   preview-plant-late-set-dropped  a rack value the host sets after a preset change, before its swap, is lost at the
+#                        swap (no replay), alone: the control of the later-event-wins checks (S2 round 6)
+#   preview-plant-late-set-any  the swap replays rack sets made BEFORE the change too, alone: the control of the
+#                        other order (a set before the change is replaced by the patch)
 #   preview-plant-inactive-no-rescan  a preset load while inactive never asks the host to rescan (S2 round 3), alone
 #   preview-plant-load-drops-device  a patch load sets the Device keys too (the rack's load-drops-device plant), alone
 #   preview-plant-deactivate-drops-fx  a deactivation throws away a preset's slot still waiting for the audio thread,
@@ -188,7 +196,8 @@ endforeach()
 foreach(plant preview-plant preview-plant-map preview-plant-morph preview-plant-norack preview-plant-rack-idle
               preview-plant-silent-refusal preview-plant-droptest preview-plant-rack-noftz preview-plant-rack-novalues
               preview-plant-preset-keeps-fx preview-plant-stale-fx preview-plant-shadow-wins preview-plant-inactive-no-rescan
-              preview-plant-load-drops-device preview-testfx preview-plant-bank-fx-dropped preview-plant-deactivate-drops-fx)
+              preview-plant-load-drops-device preview-testfx preview-plant-bank-fx-dropped preview-plant-deactivate-drops-fx
+              preview-plant-inactive-flush-keeps preview-plant-save-reads-rack preview-plant-late-set-dropped preview-plant-late-set-any)
   add_library(${plant} MODULE preview_plugin.cpp bridge_core.cpp morph_core.cpp preview_gui.mm preview_entry.cpp)
   add_dependencies(${plant} bank_embedded)
   target_compile_definitions(${plant} PRIVATE "HORDE_PREVIEW_BUILD_LABEL=\"${HORDE_PREVIEW_BUILD_LABEL}\"")
@@ -220,6 +229,10 @@ target_compile_definitions(preview-plant-stale-fx PRIVATE HORDE_PREVIEW_PLANT_ST
 target_compile_definitions(preview-plant-shadow-wins PRIVATE HORDE_PREVIEW_PLANT_SHADOW_WINS)
 target_compile_definitions(preview-plant-inactive-no-rescan PRIVATE HORDE_PREVIEW_PLANT_INACTIVE_NO_RESCAN)
 target_compile_definitions(preview-plant-deactivate-drops-fx PRIVATE HORDE_PREVIEW_PLANT_DEACTIVATE_DROPS_FX)
+target_compile_definitions(preview-plant-inactive-flush-keeps PRIVATE HORDE_PREVIEW_PLANT_INACTIVE_FLUSH_KEEPS)
+target_compile_definitions(preview-plant-save-reads-rack PRIVATE HORDE_PREVIEW_PLANT_SAVE_READS_RACK)
+target_compile_definitions(preview-plant-late-set-dropped PRIVATE HORDE_PREVIEW_PLANT_LATE_SET_DROPPED)
+target_compile_definitions(preview-plant-late-set-any PRIVATE HORDE_PREVIEW_PLANT_LATE_SET_ANY)
 target_compile_definitions(preview-testfx PRIVATE HORDE_PREVIEW_TEST_BANK_FX)
 target_compile_definitions(preview-plant-bank-fx-dropped PRIVATE HORDE_PREVIEW_TEST_BANK_FX HORDE_PREVIEW_PLANT_BANK_FX_DROPPED)
 # preview-testfx's one entry with FX, written as a chunk's `fx` section (tools/rack/chunk.h) from modules.json, so it

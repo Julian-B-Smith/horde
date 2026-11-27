@@ -134,6 +134,8 @@ struct Loaded {
   // automation lanes would send them. Off by default, so a check that forgets it sees the load itself (the FX go dry)
   // and fails loudly, never one that quietly tests the re-send instead of the load. Never on where a check's audio
   // must follow from what a LOAD put in the rack: the re-send would make it follow from the host values instead.
+  // S2 round 6: the re-send is held to the rack it replaces, not only to its host values: a save's fx lines after the
+  // re-send block (units at %.17g) must equal those before the change (HeldFx, checked in main with its control).
   bool hold_fx = false;
   void* library = nullptr;
   const clap_plugin_t* plugin = nullptr;
@@ -161,17 +163,46 @@ struct Loaded {
   }
 };
 
-// Rack values fresh() holds for an instance's next block (Loaded::hold_fx), by plugin.
-std::vector<std::pair<const clap_plugin_t*, std::vector<std::pair<clap_id, double>>>> held_fx;
+// Rack values fresh() holds for an instance's next block (Loaded::hold_fx), by plugin. `before`: the rack's fx lines
+// as a save wrote them before the preset change (S2 round 6, critic finding): the block that re-sends the values is
+// followed by a save whose fx lines must be exactly these, units at %.17g included, so a check that holds its FX plays
+// the rack it set up, not only one with the same host values. Counted in held_compared, a difference in held_differed.
+struct HeldFx {
+  const clap_plugin_t* plugin;
+  Loaded* loaded;
+  std::vector<std::pair<clap_id, double>> values;
+  std::string before;
+};
+std::vector<HeldFx> held_fx;
+int held_compared = 0, held_differed = 0;
+int held_wiped = 0;   // the comparison's control: the same save made just before the re-send block differs from `before`
+std::string held_first_difference;
+bool save_to(Loaded& p, std::string& text);
+// The lines of a chunk that start with `prefix`, in order ("fx": what a load of it puts in the rack).
+std::string lines_of(const std::string& chunk, const char* prefix) {
+  std::string out;
+  const std::size_t n = std::strlen(prefix);
+  for (std::size_t at = 0; at < chunk.size();) {
+    const std::size_t end = std::min(chunk.find('\n', at), chunk.size());
+    if (chunk.compare(at, n, prefix) == 0) out.append(chunk, at, end - at + 1);
+    at = end + 1;
+  }
+  return out;
+}
+std::string fx_lines(const std::string& chunk) { return lines_of(chunk, "fx"); }
 
 void process(const clap_plugin_t* plugin, Events& events, float* l, float* r, std::uint32_t frames, Heard* heard = nullptr) {
+  HeldFx compare{nullptr, nullptr, {}, {}};
   for (std::size_t i = 0; i < held_fx.size(); ++i) {
-    if (held_fx[i].first != plugin) continue;
+    if (held_fx[i].plugin != plugin) continue;
     // First, so an event of the block's own on the same id lands after them and wins.
     Events with;
-    for (const auto& [id, v] : held_fx[i].second) with.param(id, v);
+    for (const auto& [id, v] : held_fx[i].values) with.param(id, v);
     with.params.insert(with.params.end(), events.params.begin(), events.params.end());
     events.params.swap(with.params);
+    // A parameter event of the block's own would make the rack differ for its own reason: compare only a block that
+    // carries none (its notes reach no rack value).
+    if (events.params.size() == held_fx[i].values.size()) compare = held_fx[i];
     held_fx.erase(held_fx.begin() + std::ptrdiff_t(i));
     break;
   }
@@ -188,7 +219,18 @@ void process(const clap_plugin_t* plugin, Events& events, float* l, float* r, st
   proc.audio_outputs_count = 1;
   proc.in_events = &in;
   proc.out_events = &out;
+  if (compare.loaded && !controlling) {
+    std::string pre;
+    held_wiped += save_to(*compare.loaded, pre) && fx_lines(pre) != compare.before;
+  }
   plugin->process(plugin, &proc);
+  if (compare.loaded && !controlling) {
+    std::string now;
+    ++held_compared;
+    if (!save_to(*compare.loaded, now) || fx_lines(now) != compare.before) {
+      if (!held_differed++) held_first_difference = "before:\n" + compare.before + "after:\n" + fx_lines(now);
+    }
+  }
 }
 
 constexpr std::int16_t kChord[4] = {60, 64, 67, 71};
@@ -230,6 +272,8 @@ struct AtLoad {
 } at_load;
 void fresh(Loaded& p, int preset, const std::vector<std::pair<clap_id, double>>* after_first = nullptr) {
   const std::vector<std::pair<clap_id, double>> held = p.hold_fx ? rack_values_off_default(p) : std::vector<std::pair<clap_id, double>>{};
+  std::string before;
+  if (p.hold_fx && save_to(p, before)) before = fx_lines(before);
   // Through another preset first: only a change builds an engine, and the offline render starts at a fresh engine's
   // clock 0, so replaying on the engine already loaded would differ for the wrong reason (its clock has moved on).
   float silent[2][64];
@@ -259,7 +303,7 @@ void fresh(Loaded& p, int preset, const std::vector<std::pair<clap_id, double>>*
       }
     }
   }
-  if (!held.empty()) held_fx.emplace_back(p.plugin, held);
+  if (!held.empty()) held_fx.push_back(HeldFx{p.plugin, &p, held, before});
 }
 
 // play()'s render from what the instance holds now, with no preset change before it: kFrames in `blocks`, the chord
@@ -1448,7 +1492,7 @@ std::vector<std::string> audit_keys(Loaded& p, const preview_bridge_ext* bridge,
 void close_instance(Loaded& l) {
   if (!l.plugin) return;
   for (std::size_t i = held_fx.size(); i-- > 0;)   // a closed instance's held values die with it (its address may be reused)
-    if (held_fx[i].first == l.plugin) held_fx.erase(held_fx.begin() + std::ptrdiff_t(i));
+    if (held_fx[i].plugin == l.plugin) held_fx.erase(held_fx.begin() + std::ptrdiff_t(i));
   l.plugin->stop_processing(l.plugin);
   l.plugin->deactivate(l.plugin);
   l.plugin->destroy(l.plugin);
@@ -1819,18 +1863,6 @@ std::vector<std::pair<clap_id, double>> s2_fixture(const RackHello& h) {
   }
   return out;
 }
-// The lines of a chunk that start with `prefix`, in order ("fx": what a load of it puts in the rack).
-std::string lines_of(const std::string& chunk, const char* prefix) {
-  std::string out;
-  const std::size_t n = std::strlen(prefix);
-  for (std::size_t at = 0; at < chunk.size();) {
-    const std::size_t end = std::min(chunk.find('\n', at), chunk.size());
-    if (chunk.compare(at, n, prefix) == 0) out.append(chunk, at, end - at + 1);
-    at = end + 1;
-  }
-  return out;
-}
-std::string fx_lines(const std::string& chunk) { return lines_of(chunk, "fx"); }
 // A host's state restore while a preset's engine waits for the audio thread (S2 round 2, critic finding): the preset is
 // chosen and its engine built on the main thread, then the chunk with FX loads before any block takes that engine.
 // The waiting preset's dry FX were staged before the restore, so they must not overwrite it: every switch and key reads
@@ -1977,11 +2009,15 @@ int restore_then_preset(const char* path, int preset, int other) {
 }
 // The loads made while the plug-in is not active (S2 round 3: the call sites the first review found untested), each on
 // an instance of its own over the S2 fixture, the host offering its params extension so its rescans are counted.
-// `page`: the page's preset load, completed by the next frame (load_completes); otherwise the host's Preset change in
-// a flush, followed in the same flush by the first slot's switch on, which must land on the new patch. Then the plug-in
-// is activated again: the activation loads nothing over it, and the engine plays `other`'s own values.
+// `via`: Page, the page's preset load, completed by the next frame (load_completes); Host, the host's Preset change in
+// a flush, followed in the same flush by the first slot's switch on, which must land on the new patch; Window (S2 round
+// 6, critic finding), the AppKit window's own call (preview::edit, as its menu, Prev and Next make it), then the first
+// slot's switch on through the same edit queue, which the host's flush drains. Then the plug-in is activated again:
+// the activation loads nothing over it, and the engine plays `other`'s own values.
+enum class Via { Page, Host, Window };
 struct InactiveRun { bool ran = false, rescanned = false, dry = false, devices = false, saved = false, after_activation = false, engine = false; };
-InactiveRun inactive_load_run(const char* path, int preset, int other, bool page) {
+InactiveRun inactive_load_run(const char* path, int preset, int other, Via via) {
+  const bool page = via == Via::Page;
   InactiveRun out;
   Loaded a, ref;
   offer_host_params = true;
@@ -2009,11 +2045,17 @@ InactiveRun inactive_load_run(const char* path, int preset, int other, bool page
   const std::vector<int> on_after = page ? std::vector<int>{} : std::vector<int>{0};
   Events e;
   if (page) bridge->receive(a.plugin, ("{\"type\":\"preset\",\"seq\":" + std::to_string(++seq) + ",\"index\":" + std::to_string(other) + "}").c_str());
-  else if (!h.slots.empty()) e.param(0xB00001, other), e.param(h.slots[0].on.id, 1);
+  else if (h.slots.empty()) {
+  } else if (via == Via::Window) {
+    bridge->edit(a.plugin, 0xB00001, other);
+    bridge->edit(a.plugin, h.slots[0].on.id, 1);
+  } else {
+    e.param(0xB00001, other), e.param(h.slots[0].on.id, 1);
+  }
   e.seal();
   clap_input_events_t in{&e, events_size, events_get};
   clap_output_events_t sink{nullptr, out_push};
-  a.params->flush(a.plugin, &in, &sink);   // inactive: the main thread drains the page's edit, or takes the host's events
+  a.params->flush(a.plugin, &in, &sink);   // inactive: the main thread drains the page's or the window's edits, or takes the host's events
   if (page) (void)bridge->frame(a.plugin);   // the frame completes the page's load
   if (callback_requested) { callback_requested = false; a.plugin->on_main_thread(a.plugin); }
   out.ran = !h.slots.empty() && has(with_fx, "\nfx.on ");
@@ -2101,6 +2143,130 @@ int deactivate_while_waiting(const char* path, int preset, int other) {
   if (!landed || !waiting || !x.read) return -1;
   return x.switches && x.keys_default && x.devices_kept && x.saved_dry && x.saved_devices ? 1 : 0;
 }
+// A save made after a preset's engine is built and before the audio thread swaps it in (S2 round 6, critic finding).
+// The later event wins: the preset change is later than the FX the rack still plays, so the save writes the patch the
+// swap will make (the new preset's index with its dry FX, the Device keys as they run), the same fx lines a save after
+// the swap writes. `stopped`: the host keeps the plug-in active but stops calling process (CLAP stop_processing) and
+// changes the preset in a flush, so the waiting slot waits for as long as the host likes; it then starts again and the
+// swap lands. 1: so; 0: not; -1: no run (nothing waited, or the fixture never landed).
+int save_while_waiting(const char* path, int preset, int other, bool stopped) {
+  Loaded a;
+  const preview_bridge_ext* bridge = a.open(path) ? bridge_of(a) : nullptr;
+  if (!bridge || preset == other) {
+    close_instance(a);
+    return -1;
+  }
+  long long seq = 0;
+  const RackHello h = rack_hello(a, bridge, seq);
+  const std::vector<std::pair<clap_id, double>> fixture = s2_fixture(h);
+  fresh(a, preset);
+  set_hosts(a, fixture);
+  std::string with_fx;
+  save_to(a, with_fx);
+  const bool landed = !h.slots.empty() && has(with_fx, "\nfx.on ") && !lines_of(with_fx, "fx.device ").empty();
+  Events choose;
+  choose.param(0xB00001, other);
+  callback_requested = false;
+  if (stopped) {
+    a.plugin->stop_processing(a.plugin);
+    choose.seal();
+    clap_input_events_t in{&choose, events_size, events_get};
+    clap_output_events_t sink{nullptr, out_push};
+    a.params->flush(a.plugin, &in, &sink);   // active, not processing: CLAP's flush, on the audio thread
+  } else {
+    float l[64], r[64];
+    process(a.plugin, choose, l, r, 64);
+  }
+  const bool waiting = callback_requested;
+  callback_requested = false;
+  if (waiting) a.plugin->on_main_thread(a.plugin);   // the build: its slot waits for a block to take it
+  std::string during, after;
+  const bool saved = save_to(a, during);
+  if (stopped) a.plugin->start_processing(a.plugin);
+  blocks_of(a.plugin, 2, 256);   // the swap lands
+  if (callback_requested) { callback_requested = false; a.plugin->on_main_thread(a.plugin); }
+  const bool saved_after = save_to(a, after);
+  close_instance(a);
+  if (!landed || !waiting || !saved || !saved_after) return -1;
+  bool dry = !has(during, "\nfx.key ") && lines_of(during, "fx.device ") == lines_of(with_fx, "fx.device ");
+  for (const SlotDesc& sd : h.slots)
+    for (int c = 0; c < 4; ++c) dry = dry && !has(during, "\nfx.on " + std::to_string(sd.n) + " " + std::to_string(c) + " 1\n");
+  const bool same = lines_of(during, "preset ") == "preset " + std::to_string(other) + "\n" && fx_lines(during) == fx_lines(after) &&
+                    lines_of(after, "preset ") == lines_of(during, "preset ");
+  return dry && same ? 1 : 0;
+}
+// THE LATER EVENT WINS while active (S2 round 6; the human, 2026-11-27): a rack value the host sets after a Preset change
+// and before that preset's swap survives the load. `order`: After, later in the same process block as the change (at
+// sample 32 of 64); Flush, in a flush the host makes while not processing, after a block that carried the change;
+// Before, earlier in the same block than the change, which the patch must replace. The value: the first slot's switch
+// on and its first non-Device continuous key at 0.8125 (off its default and off the fixture's). After the swap, and in a
+// save made between the build and the swap, the value reads as the order says, every other slot as the dry patch left
+// it. 1: so; 0: not; -1: no run.
+enum class Order { After, Flush, Before };
+int late_set_run(const char* path, int preset, int other, Order order) {
+  Loaded a;
+  const preview_bridge_ext* bridge = a.open(path) ? bridge_of(a) : nullptr;
+  if (!bridge || preset == other) {
+    close_instance(a);
+    return -1;
+  }
+  long long seq = 0;
+  const RackHello h = rack_hello(a, bridge, seq);
+  const SlotKey* key = nullptr;
+  if (!h.slots.empty())
+    for (const SlotKey& k : h.slots[0].keys)
+      if (!key && k.cls != "device" && !k.stepped) key = &k;
+  if (!key || h.slots.size() < 2) {
+    close_instance(a);
+    return -1;
+  }
+  const std::vector<std::pair<clap_id, double>> fixture = s2_fixture(h);
+  fresh(a, preset);
+  set_hosts(a, fixture);
+  constexpr double kLate = 0.8125;
+  float l[64], r[64];
+  Events block;
+  const auto late = [&](Events& e, std::uint32_t at) {
+    e.param(h.slots[0].on.id, 1);
+    e.param(key->id, kLate);
+    for (std::size_t i = e.params.size() - 2; i < e.params.size(); ++i) e.params[i].header.time = at;
+  };
+  if (order == Order::Before) late(block, 0);
+  block.param(0xB00001, other);
+  if (order == Order::After) late(block, 32);
+  callback_requested = false;
+  process(a.plugin, block, l, r, 64);
+  const bool waiting = callback_requested;
+  callback_requested = false;
+  if (waiting) a.plugin->on_main_thread(a.plugin);   // the build: the patch's FX are staged and wait for the swap
+  if (order == Order::Flush) {   // the host stops processing; its flush (CLAP: the audio thread) carries the values
+    a.plugin->stop_processing(a.plugin);
+    Events e;
+    late(e, 0);
+    e.seal();
+    clap_input_events_t in{&e, events_size, events_get};
+    clap_output_events_t sink{nullptr, out_push};
+    a.params->flush(a.plugin, &in, &sink);
+  }
+  std::string during;
+  save_to(a, during);
+  if (order == Order::Flush) a.plugin->start_processing(a.plugin);
+  blocks_of(a.plugin, 2, 256);
+  if (callback_requested) { callback_requested = false; a.plugin->on_main_thread(a.plugin); }
+  const auto reads = [&](clap_id id) {
+    double v = NAN;
+    a.params->get_value(a.plugin, id, &v);
+    return v;
+  };
+  const bool kept = order != Order::Before;
+  bool ok = waiting && reads(h.slots[0].on.id) == (kept ? 1 : 0) && reads(key->id) == (kept ? kLate : host_form(*key, key->def));
+  for (std::size_t i = 1; i < h.slots.size(); ++i) ok = ok && reads(h.slots[i].on.id) == 0;
+  std::string after;
+  ok = ok && save_to(a, after) && fx_lines(during) == fx_lines(after) && has(after, "\nfx.on " + std::to_string(h.slots[0].n) + " 0 1\n") == kept;
+  ok = ok && bridge->late_lost(a.plugin) == 0;
+  close_instance(a);
+  return ok ? 1 : 0;
+}
 // The bank's fx text, staged and adopted (S2 round 3): preview-testfx's one entry with FX (CMakeLists, test_bank_fx.inc:
 // every default module's slot on at its defaults). A preset change to it from a dry entry turns every slot on, keys at
 // their defaults, the save carries every slot on, and it plays otherwise than the build with no rack module; a change
@@ -2153,7 +2319,7 @@ BankFxRun bank_fx_run(const char* path, const char* norack, int entry, int dry_e
   return out;
 }
 struct S2Plants { const char* keeps; const char* stale; const char* shadow_wins; const char* no_rescan; const char* drops_device; const char* testfx; const char* fx_dropped;
-                  const char* deactivate_drops_fx; };
+                  const char* deactivate_drops_fx; const char* inactive_flush_keeps; const char* save_reads_rack; const char* late_dropped; const char* late_any; };
 void preset_load_checks(const char* clap, const char* norack, const S2Plants& plants) {
   const char* keeps = plants.keeps;
   const char* stale = plants.stale;
@@ -2313,29 +2479,38 @@ void preset_load_checks(const char* clap, const char* norack, const S2Plants& pl
         "S2: a preset chosen after a state restore, before its engine is built, loads as a patch: dry FX with the chunk's Device keys kept (and saved), and its own engine values");
   if (plants.shadow_wins) check(restore_then_preset(plants.shadow_wins, preset, other) == 0, "control: the build where the restore's shadow wins keeps the chunk's FX there");
   else check(false, "the build where the restore's shadow wins was not given, so its control did not run");
-  // The inactive loads: the page's, and the host's Preset change in a flush.
-  for (const bool page : {true, false}) {
-    const std::string what = page ? "the page's preset load while inactive" : "the host's Preset change while inactive";
-    const InactiveRun r = inactive_load_run(clap, preset, other, page);
+  // The inactive loads: the page's, the host's Preset change in a flush, and the window's (S2 round 6).
+  for (const Via via : {Via::Page, Via::Host, Via::Window}) {
+    const bool page = via == Via::Page;
+    const std::string what = page ? "the page's preset load while inactive" : via == Via::Host ? "the host's Preset change while inactive"
+                                                                                                : "the window's preset change while inactive (its own edit call, drained by a flush)";
+    const InactiveRun r = inactive_load_run(clap, preset, other, via);
     check(r.ran && r.dry, "S2: " + what + " loads the patch: every slot off, every key but the Device keys at its default" +
                               (page ? "" : " (the switch the same flush sets after the change is on)"));
     check(r.ran && r.devices && r.saved, "S2: ... the Device keys kept and saved, and a save carries the dry FX");
     check(r.ran && r.rescanned, "S2: ... and the host is asked to rescan the values");
     check(r.ran && r.after_activation && r.engine, "S2: ... and the activation after it loads nothing over it, and the engine plays that preset's own values");
     if (keeps) {
-      const InactiveRun k = inactive_load_run(keeps, preset, other, page);
+      const InactiveRun k = inactive_load_run(keeps, preset, other, via);
       check(k.ran && !k.dry, "control: in the build whose preset change keeps the FX, " + what + " leaves the slots as they were");
     }
     if (plants.no_rescan) {
-      const InactiveRun n = inactive_load_run(plants.no_rescan, preset, other, page);
+      const InactiveRun n = inactive_load_run(plants.no_rescan, preset, other, via);
       check(n.ran && n.dry && !n.rescanned, "control: in the build that never asks, " + what + " leaves the host unasked");
     } else {
       check(false, "the build whose inactive load asks no rescan was not given, so its control did not run");
     }
   }
-  if (plants.shadow_wins) {
-    const InactiveRun w = inactive_load_run(plants.shadow_wins, preset, other, false);
-    check(w.ran && !w.dry && !w.engine, "control: in the build where the shadow wins, the host's Preset change while inactive keeps the old FX and the old engine values");
+  // Since S2 round 6 preview-plant-shadow-wins plants one fault (a preset chosen after a restore keeps the restore's
+  // shadow); the inactive flush's load has a plant of its own, the control of the host's change and the window's.
+  for (const Via via : {Via::Host, Via::Window}) {
+    const std::string what = via == Via::Host ? "the host's Preset change while inactive" : "the window's preset change while inactive";
+    if (plants.inactive_flush_keeps) {
+      const InactiveRun w = inactive_load_run(plants.inactive_flush_keeps, preset, other, via);
+      check(w.ran && !w.dry && !w.engine, "control: in the build where an inactive flush's preset change is no load, " + what + " keeps the old FX and the old engine values");
+    } else {
+      check(false, "the build where an inactive flush's preset change is no load was not given, so its control did not run");
+    }
   }
   const int kept = reactivation_keeps(clap, preset);
   check(kept == 1, "S2: re-activating on the preset already built is no load: every switch and key stays as it was");
@@ -2347,6 +2522,30 @@ void preset_load_checks(const char* clap, const char* norack, const S2Plants& pl
           "control: the build whose deactivation throws the waiting slot away keeps the old patch's FX there");
   else
     check(false, "the build whose deactivation throws the waiting slot away was not given, so its control did not run");
+  // S2 round 6: a save while a built preset's FX wait for their swap writes that patch, whether the host processes or not.
+  for (const bool stopped : {false, true}) {
+    const std::string what = stopped ? "a host that stops calling process (CLAP stop_processing) and changes the preset in a flush" : "a processing host";
+    check(save_while_waiting(clap, preset, other, stopped) == 1,
+          "S2: with " + what + ", a save made after the preset's engine is built and before its swap writes the new preset with its own (dry) FX, Device keys as they run: the fx lines a save after the swap writes");
+    if (plants.save_reads_rack)
+      check(save_while_waiting(plants.save_reads_rack, preset, other, stopped) == 0, "control: the build whose save reads the rack as it is writes the old patch's FX there (" + what + ")");
+    else
+      check(false, "the build whose save reads the rack as it is was not given, so its control did not run");
+  }
+  // S2 round 6, the later event wins while active: a rack set after the change survives its load; one before is replaced.
+  for (const Order order : {Order::After, Order::Flush, Order::Before}) {
+    const std::string what = order == Order::After ? "later in the same block as a Preset change" : order == Order::Flush ? "in a flush while not processing, after a Preset change"
+                                                                                                                          : "earlier in the same block than a Preset change";
+    check(late_set_run(clap, preset, other, order) == 1,
+          "S2: a rack value the host sets " + what + (order == Order::Before ? " is replaced by the patch at the swap" : " survives the patch's load at the swap") +
+              ", and a save made before the swap writes what the swap then holds (no late set lost)");
+    const char* control = order == Order::Before ? plants.late_any : plants.late_dropped;
+    if (control)
+      check(late_set_run(control, preset, other, order) == 0,
+            std::string("control: the build whose swap ") + (order == Order::Before ? "replays sets made before the change too keeps that value" : "drops the late sets loses that value"));
+    else
+      check(false, "a late-set plant was not given, so its control did not run");
+  }
   // The bank's own fx text, staged and adopted (preview-testfx; every product entry is dry today).
   const int entry = find_preset("Glass horde pad");
   if (plants.testfx) {
@@ -2813,7 +3012,8 @@ int main(int argc, char** argv) {
     std::printf("usage: smoke <clap> [<plant> <plant-map> <plant-morph> <plant-norack> <plant-rack-idle> <plant-silent-refusal> <plant-droptest>\n"
                 "                    [<test-configuration clap> <plant-module-branch> [<plant-rack-noftz> <plant-rack-novalues> [<plant-preset-keeps-fx> [<plant-stale-fx>\n"
                 "                    [<plant-shadow-wins> <plant-inactive-no-rescan> <plant-load-drops-device> <testfx> <plant-bank-fx-dropped>\n"
-                "                    [<plant-deactivate-drops-fx>]]]]]]]\n"
+                "                    [<plant-deactivate-drops-fx> [<plant-inactive-flush-keeps> <plant-save-reads-rack> <plant-late-set-dropped>\n"
+                "                    <plant-late-set-any>]]]]]]]]\n"
                 "       smoke --migration <clap> <reference clap of main, before B714>\n"
                 "       smoke --rack <clap> [<plant-norack> [<plant-rack-idle>]]     the rack's generated checks alone\n"
                 "       smoke --hello <clap> <out.json>                              the frame answering a hello, written whole\n");
@@ -3635,8 +3835,18 @@ int main(int argc, char** argv) {
   corner_checks(argv[1], argc > 11 ? argv[11] : nullptr);
   {
     const auto at = [&](int i) { return argc > i ? argv[i] : nullptr; };
-    preset_load_checks(argv[1], norack, S2Plants{at(13), at(14), at(15), at(16), at(17), at(18), at(19), at(20)});
+    preset_load_checks(argv[1], norack, S2Plants{at(13), at(14), at(15), at(16), at(17), at(18), at(19), at(20), at(21), at(22), at(23), at(24)});
   }
+  // S2 round 6 (critic finding): every check above that holds its FX across a preset change (Loaded::hold_fx) plays the
+  // rack it set up, not only one that reads the same host values: the save after the re-send block writes the fx lines
+  // the save before the change wrote, units at %.17g, every time. Its control is the same save made just before that
+  // block, after the load made the rack dry: it must differ, or the comparison could not see a difference at all.
+  check(held_compared > 0 && held_differed == 0,
+        "S2: each check that holds its FX across a preset change plays the rack it set up: after the re-send a save's fx lines, units included, are those before the change (" +
+            std::to_string(held_compared - held_differed) + " of " + std::to_string(held_compared) + ")");
+  if (held_differed) std::printf("     first difference:\n%s", held_first_difference.c_str());
+  check(held_wiped > 0, "control: ... and the same save just before the re-send differs (" + std::to_string(held_wiped) + " of " + std::to_string(held_compared) +
+                            "), so the comparison can see a rack that is not the one set up");
   migration_checks(argv[1], nullptr, std::getenv("HORDE_PREVIEW_ENGINE") ? std::getenv("HORDE_PREVIEW_ENGINE") : "?");
   std::vector<std::string> clean_failed;
   if (argc > 9) {
