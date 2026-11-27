@@ -168,8 +168,11 @@ endforeach()
 #                        meters' unflushed count (B714)
 #   preview-plant-rack-novalues  the rack that never sends a value, alone: the deaf control of the Scape checks (B714;
 #                        B710's deaf build, generic)
+#   preview-plant-preset-keeps-fx  a preset change keeps the FX (S1's behaviour), alone: the control of the S2 checks that
+#                        a patch load replaces them (B714 S2, RS-6.15)
 foreach(plant preview-plant preview-plant-map preview-plant-morph preview-plant-norack preview-plant-rack-idle
-              preview-plant-silent-refusal preview-plant-droptest preview-plant-rack-noftz preview-plant-rack-novalues)
+              preview-plant-silent-refusal preview-plant-droptest preview-plant-rack-noftz preview-plant-rack-novalues
+              preview-plant-preset-keeps-fx)
   add_library(${plant} MODULE preview_plugin.cpp bridge_core.cpp morph_core.cpp preview_gui.mm preview_entry.cpp)
   add_dependencies(${plant} bank_embedded)
   target_compile_definitions(${plant} PRIVATE "HORDE_PREVIEW_BUILD_LABEL=\"${HORDE_PREVIEW_BUILD_LABEL}\"")
@@ -194,6 +197,7 @@ target_compile_definitions(preview-plant-rack-idle PRIVATE HORDE_PREVIEW_PLANT_R
 target_compile_definitions(preview-plant-silent-refusal PRIVATE HORDE_PREVIEW_PLANT_SILENT_REFUSAL)
 target_compile_definitions(preview-plant-droptest PRIVATE HORDE_PREVIEW_PLANT_DROP_TEST_SETS)
 target_compile_definitions(preview-plant-rack-noftz PRIVATE HORDE_PREVIEW_PLANT_RACK_NO_FTZ)
+target_compile_definitions(preview-plant-preset-keeps-fx PRIVATE HORDE_PREVIEW_PLANT_PRESET_KEEPS_FX)
 
 # B714, acceptance (1): the TEST CONFIGURATION. The same preview_plugin.cpp and bridge_core.cpp, with the registry of
 # every modules.json entry (its test-only ones too: a module added by data alone) and the test module's own ledger block

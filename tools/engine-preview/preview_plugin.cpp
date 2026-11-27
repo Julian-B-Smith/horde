@@ -205,6 +205,9 @@ struct Slot {
   double env_velocity[2] = {1, 1};
   double glide_s = 0;          // B.1's glide and glideAlways, played by the pitch stand-in (B632)
   bool glide_always = false;
+  // The patch's FX (B714 S2, RS-6.15): staged on the main thread with the engine, adopted by the rack at the swap, the
+  // engine's block boundary. Null for a build from a loaded state, whose chunk set the rack already (state_load).
+  std::unique_ptr<rack::Staged> fx;
   std::uint64_t ci = 29;
   std::uint64_t counter[kMaxVoices] = {};
   double last[kMaxVoices][kMaxRouteKeys] = {};
@@ -693,6 +696,30 @@ void build_morph(Plugin& s, Slot& slot, int preset, bool keep_shadow) {
   slot.resolver->set_position(s.pos_x.load(std::memory_order_relaxed), s.pos_y.load(std::memory_order_relaxed), 0);
 }
 
+// The FX a load of `preset` brings (B714 S2): its bank entry's `fx` text, read as a chunk's `fx` section and staged for
+// the rack, main thread. Empty, as every entry is today, stages the dry patch (ADR-410 ruling 2), so a preset change no
+// longer keeps the FX of the patch before it. Device keys keep their running values (rack/chunk.h, stage). Whatever
+// the rack refuses of the text is said in the session log, never dropped silently.
+std::unique_ptr<rack::Staged> preset_fx(Plugin& s, int preset) {
+#ifdef HORDE_PREVIEW_PLANT_PRESET_KEEPS_FX   // smoke.cpp's must-fail build: a preset change keeps the FX (S1's behaviour)
+  (void)s;
+  (void)preset;
+  return nullptr;
+#else
+  rack::FxState fx;
+  const std::string_view text = kBank[preset].fx ? kBank[preset].fx : "";
+  for (std::size_t at = 0; at < text.size();) {
+    const std::size_t end = std::min(text.find('\n', at), text.size());
+    rack::read_fx_line(text.substr(at, end - at), fx);
+    at = end + 1;
+  }
+  std::vector<std::string> said;
+  auto staged = std::make_unique<rack::Staged>(rack::stage(s.rack, fx, said));
+  for (const std::string& l : said) note_load(s, std::string("preset ") + kBank[preset].name + ": " + l);
+  return staged;
+#endif
+}
+
 Slot* build_slot(Plugin& s, int preset, bool keep_shadow) {
   auto slot = std::make_unique<Slot>();
   slot->preset = preset;
@@ -753,6 +780,7 @@ Slot* build_slot(Plugin& s, int preset, bool keep_shadow) {
 #endif
   slot->engine->flush(setup.data(), setup.size());
   build_morph(s, *slot, preset, keep_shadow);
+  if (!keep_shadow) slot->fx = preset_fx(s, preset);   // a preset's own load: its FX replace the rack's (RS-6.15)
   return slot.release();
 }
 
@@ -1633,6 +1661,12 @@ clap_process_status plugin_process(const clap_plugin_t* p, const clap_process_t*
     publish_heard_texts(s, *fresh);
     forget_voices(s);   // a new engine starts with no voices; the old one's notes stop at the swap
     forget_pitch(s.pitch);   // and no note to glide from: a render on a fresh engine starts the same way
+    // B714 S2: the patch's FX at the same boundary, in one call (RS-6.6), before this block's rack runs; the host is
+    // asked to read the rack's values again, as the engine's were read when the slot was built.
+    if (fresh->fx) {
+      s.rack.adopt(*fresh->fx);
+      s.rescan_pending.store(true, std::memory_order_relaxed);
+    }
     want_callback = true;
   }
   if (proc->audio_outputs_count == 0 || proc->frames_count == 0) return CLAP_PROCESS_CONTINUE;
@@ -1774,6 +1808,10 @@ bool plugin_activate(const clap_plugin_t* p, double sample_rate, std::uint32_t, 
   const int wanted = s.wanted_preset.load(std::memory_order_relaxed);
   s.live = build_slot(s, wanted, s.apply_shadow);
   if (!s.live) return false;
+  // B714 S2: the live slot takes no swap, so its FX are adopted here, while nothing processes, when this build is a
+  // preset's load: the first activation, or a preset changed while inactive. A re-activation of the preset already built
+  // is no load, and the FX stay as they were.
+  if (s.live->fx && (wanted != s.built_preset || s.force_build)) s.rack.adopt(*s.live->fx);
   s.newest = s.live;
   s.live_tag.store(s.live->generation << 8 | std::uint64_t(s.live->preset), std::memory_order_release);
   s.built_preset = wanted;
@@ -2285,9 +2323,11 @@ bool load_completes(Plugin& s, std::int64_t acked) {
   if (!load.pending || acked < load.seq) return false;
   if (!load.preset) return true;
   if (!s.active) {
-    // No engine to wait for: the shadow takes the preset's own values, which the next activation builds from.
+    // No engine to wait for: the shadow takes the preset's own values, which the next activation builds from, and the
+    // rack its FX (B714 S2), adopted now since nothing processes.
     const std::vector<double>& loaded = preset_values(s, load.index);
     for (std::size_t m = 0; m < loaded.size(); ++m) s.shadow[m].store(loaded[m], std::memory_order_relaxed);
+    if (const auto fx = preset_fx(s, load.index)) s.rack.adopt(*fx);
     s.apply_shadow = true;
     return true;
   }

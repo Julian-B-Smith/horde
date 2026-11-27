@@ -64,12 +64,15 @@ int main(int argc, char** argv) {
     out << "static const EmbeddedMorph kDemoMorph" << d << " = {R\"HORDEBANK(" << demos[d].description << ")HORDEBANK\", kDemoCorners" << d
         << ", kDemoSettings" << d << ", " << demos[d].settings.size() << ", kDemoModes" << d << ", " << demos[d].modes.size() << "};\n";
   }
+  // Each entry's FX (B714 S2), written through as the `fx` section's text: neither source carries any yet (the
+  // engine's bank has no FX, and demo_bank.json no fx member), so every entry is written dry.
+  const std::string fx;
   out << "static const EmbeddedPreset kBank[] = {\n";
   for (std::size_t i = 0; i < bank.size(); ++i) {
     // A raw string with a delimiter no state document contains, since a state is JSON and may quote anything.
     std::snprintf(number, sizeof number, "%.17g", bank[i].glide_s);
     out << "{R\"HORDEBANK(" << bank[i].name << ")HORDEBANK\", R\"HORDEBANK(" << bank[i].state << ")HORDEBANK\", kRoutes" << i << ", "
-        << bank[i].routes.size() << ", " << number << ", " << (bank[i].glide_always ? "true" : "false") << "},\n";
+        << bank[i].routes.size() << ", " << number << ", " << (bank[i].glide_always ? "true" : "false") << ", nullptr, R\"HORDEBANK(" << fx << ")HORDEBANK\"},\n";
   }
   for (std::size_t d = 0; d < demos.size(); ++d) {
     // A demo plays corner A's state as its own (what the saved chunk is written against); its corners ride beside it.
@@ -77,7 +80,7 @@ int main(int argc, char** argv) {
     // shows one flat list of names.
     std::snprintf(number, sizeof number, "%.17g", demos[d].glide_s);
     out << "{R\"HORDEBANK(Demo (morph): " << demos[d].name << ")HORDEBANK\", R\"HORDEBANK(" << demos[d].corners[0] << ")HORDEBANK\", kDemoRoutes" << d << ", " << demos[d].routes.size() << ", " << number << ", "
-        << (demos[d].glide_always ? "true" : "false") << ", &kDemoMorph" << d << "},\n";
+        << (demos[d].glide_always ? "true" : "false") << ", &kDemoMorph" << d << ", R\"HORDEBANK(" << fx << ")HORDEBANK\"},\n";
   }
   out << "};\n";
   out << "inline constexpr int kFactorySize = " << bank.size() << ";\n";
