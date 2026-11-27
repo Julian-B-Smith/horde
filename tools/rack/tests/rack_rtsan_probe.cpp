@@ -3,8 +3,9 @@
 // module's DSP compiled by the same compiler, and run by tools/rack_check.py in ./verify full. Every audio-thread call
 // the shell makes on the rack runs inside one realtime scope: process (sounding and idle path, every slot on, off,
 // toggled, n = 1 to 4096 and past it), set_host for every key at seeded values, reset, clear_meters, and a staged patch
-// load's adopt (S2: a dry patch and one with every slot on), at the swap's place between process calls. Main-thread
-// calls (attach, prepare, the chunk, stage) run outside it, as the shell runs them.
+// load's adopt (S2: a dry patch and one with every slot on, and one staged before a restore, which it refuses), at the
+// swap's place between process calls. Main-thread calls (attach, prepare, the chunk, stage, begin_restore) run outside
+// it, as the shell runs them.
 //   rack_rtsan_probe --plant    ONE malloc inside the scope: must be reported, or nothing else here is believed
 //   rack_rtsan_probe --control  an empty scope: must read zero
 //   rack_rtsan_probe            the schedule above: must read zero
@@ -64,9 +65,12 @@ int main(int argc, char** argv) {
     ids.push_back(row.on_id);
     for (const auto& k : row.keys) ids.push_back(k.host_id);
   }
-  // Two patch loads, staged on the main thread (stage allocates; adopt must not): the dry patch, and every slot on at
-  // its defaults (a chunk's record per slot, as capture writes one).
+  // Three patch loads, staged on the main thread (stage allocates; adopt must not): one staged before a state restore
+  // begins (stale: adopt refuses it), then the dry patch and every slot on at its defaults (a chunk's record per slot,
+  // as capture writes one), which it adopts. begin_restore is the main thread's, outside the scope.
   std::vector<std::string> said;
+  const rack::Staged stale = rack::stage(r, rack::FxState{}, said);
+  r.begin_restore();
   const rack::Staged dry = rack::stage(r, rack::FxState{}, said);
   rack::FxState every;
   for (const auto& row : table.slots) {
@@ -91,7 +95,8 @@ int main(int argc, char** argv) {
     realtime([&] {
       for (std::uint32_t id : ids) r.set_host(id, double(mulberry32(seed) % 1000) / 999.0);   // switches land 0 or 1
       if (round % 7 == 3) r.reset();
-      if (round % 6 == 1) r.adopt(round % 12 == 1 ? wet : dry);
+      if (round % 6 == 1) (void)r.adopt(round % 12 == 1 ? wet : dry);   // its mark and epoch check are inside the scope too
+      if (round % 6 == 4) (void)r.adopt(stale);                         // and the refusal of a stale one
       if (round % 3 == 0) r.clear_meters();
       for (int b = 0; b < 4; ++b, ++blocks) r.process(l.data(), rr.data(), n, round % 5 == 4);
     });

@@ -15,8 +15,8 @@ THREE PARTS, each printed, none silently passed:
   A  TESTS     tools/rack/tests: rack_test against every module tools/rack/modules.json names (its test-only one too),
                then each plant build, the PLANTS list below (off-keeps-gains, deaf, no-values, idle-cut, level-cut,
                never-cut, drop-slot-state, ignore-legacy, guard-no-latch, infinite-as-finite, apply-via-dry,
-               no-const-cap, adopt-no-restart, load-drops-device; tools/rack/tests/CMakeLists.txt says what each
-               breaks). The clean run must read GREEN;
+               no-const-cap, adopt-no-restart, load-drops-device, adopt-stale, restore-no-wait;
+               tools/rack/tests/CMakeLists.txt says what each breaks). The clean run must read GREEN;
                each plant must read RED with at least one FAIL line. A plant that passes is a check that cannot see
                its fault: red.
   B  REAL TIME rack_rtsan_probe under RealtimeSanitizer, every module's DSP compiled by the sanitizer compiler (the rule
@@ -50,7 +50,8 @@ import rtsan_check  # the compiler rule, one copy (imported after the path it li
 
 BUILD = ROOT / "build-rack"
 PLANTS = ["off-keeps-gains", "deaf", "no-values", "idle-cut", "level-cut", "never-cut", "drop-slot-state", "ignore-legacy", "guard-no-latch",
-          "infinite-as-finite", "apply-via-dry", "no-const-cap", "adopt-no-restart", "load-drops-device"]
+          "infinite-as-finite", "apply-via-dry", "no-const-cap", "adopt-no-restart", "load-drops-device", "adopt-stale",
+          "restore-no-wait"]
 GOLDENS = ROOT / "tools/engine-preview/fixtures/migration-goldens.json"
 LEDGERS = [ROOT / "tools/engine-preview/host_ids.lock.json"] + sorted((ROOT / "tools/rack/test").glob("host_ids*.json"))
 

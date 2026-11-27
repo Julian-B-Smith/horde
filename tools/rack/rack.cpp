@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#include <thread>
 #include <vector>
 
 #include "flush_to_zero.h"
@@ -171,7 +172,15 @@ void Rack::set_dry() {
   }
 }
 
-void Rack::adopt(const Staged& load) {
+bool Rack::adopt(const Staged& load, void (*between)(void*), void* ctx) {
+  // The mark first, then the check, each sequentially consistent: the order begin_restore's argument needs (rack.h).
+  adopting_.store(true, std::memory_order_seq_cst);
+#ifndef HORDE_RACK_PLANT_ADOPT_STALE   // must-fail: a load staged before a restore still lands over it
+  if (load.epoch != restores_.load(std::memory_order_seq_cst)) {
+    adopting_.store(false, std::memory_order_release);
+    return false;
+  }
+#endif
   for (int s = 0; s < slots(); ++s) {
     Slot& sl = slot_[std::size_t(s)];
     for (int k = 0; k < sl.n_keys; ++k) {
@@ -179,12 +188,25 @@ void Rack::adopt(const Staged& load) {
       sl.value[k].store(load.units[s][k], std::memory_order_relaxed);
       sl.host[k].store(load.host[s][k], std::memory_order_relaxed);
     }
+    if (s == 0 && between) between(ctx);
     // Release, as set_on's: the thread that next reads the switch on reads the values stored before it.
     sl.on.store(load.on[s], std::memory_order_release);
 #ifndef HORDE_RACK_PLANT_ADOPT_NO_RESTART   // must-fail: a slot the load keeps on carries on from before it (its tail, a gliding gain)
     sl.fresh.store(true, std::memory_order_relaxed);
 #endif
   }
+  // Release: a restore that waited for this reads every store above as done before its own.
+  adopting_.store(false, std::memory_order_release);
+  return true;
+}
+
+void Rack::begin_restore() {
+  restores_.fetch_add(1, std::memory_order_seq_cst);
+#ifndef HORDE_RACK_PLANT_RESTORE_NO_WAIT   // must-fail: a restore writes while an adoption it raced is still storing
+  // The main thread, never the audio thread: an adoption that passed its check is bounded (a few hundred stores) and
+  // never waits itself, so this ends. yield, not a sleep: it is microseconds.
+  while (adopting_.load(std::memory_order_seq_cst)) std::this_thread::yield();
+#endif
 }
 
 bool Rack::owns(std::uint32_t id) const {

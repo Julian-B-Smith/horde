@@ -255,6 +255,8 @@ Staged stage(const Rack& rack, const FxState& fx, std::vector<std::string>& repo
   Staged out;
   const SlotTable* t = rack.table();
   if (!t) return out;
+  // Stamped before the reading: a restore that begins while this runs makes the load stale (rack.h, the one-writer rule).
+  out.epoch = rack.restores();
   const std::vector<Final> fin = resolve(rack, fx, report);
   for (int s = 0; s < rack.slots(); ++s) {
     const SlotRow& row = t->slots[std::size_t(s)];
@@ -285,6 +287,9 @@ void apply(Rack& rack, const FxState& fx, std::vector<std::string>& report, cons
   // on takes its values first and its switch last; a slot it turns off takes its switch first. `between` is a test
   // seam, called after every store, where a test runs the audio thread. A restore applies the chunk's Device values
   // (S4 keeps that: a DAW project restore applies them silently, X126).
+  // Before the first store: every load staged before this restore is now stale, and an adoption already under way on
+  // the audio thread finishes first (rack.h, the one-writer rule), so the two never interleave.
+  rack.begin_restore();
   const std::vector<Final> fin = resolve(rack, fx, report);
 #ifdef HORDE_RACK_PLANT_APPLY_VIA_DRY   // must-fail: the load passes through the dry state, as the first S1 build did
   rack.set_dry();

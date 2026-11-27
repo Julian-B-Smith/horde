@@ -10,6 +10,8 @@
 // exact: bit for bit, or a stated equality of units, but one. The idle cut's residue is held to kIdleResidueBound,
 // ADR-413's -140 dB: a module may declare its tail over below it (Weir does), so what the cut drops is bounded, not 0.
 #include <algorithm>
+#include <atomic>
+#include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
@@ -17,6 +19,7 @@
 #include <limits>
 #include <memory>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include "flush_to_zero.h"
@@ -773,6 +776,80 @@ int main() {
       for (int s = 0; s < r->slots(); ++s) restarted = restarted && r->meters(s).starts == starts[std::size_t(s)] + 1;
       check(restarted, "patch load with FX: every slot on after it starts cleared once, at the load's boundary");
       check(after == fresh, "patch load with FX: the rack then plays what a fresh rack given the same state plays, bit for bit (nothing of before rings on, no gain glides in)");
+    }
+  }
+  // ---- S2 round 3: a restore and a patch load never interleave (rack.h, the one-writer rule) --------------------------
+  // (a) A load staged before a restore is stale: adopted after it, it stores nothing, and the rack holds the restore.
+  // (b) A restore that begins while the audio thread is inside an adoption waits for it, then writes: the rack holds
+  // the restore whole. The adoption is held open by its test seam after its first slot's values, before that slot's
+  // switch, while a second thread runs the restore; the seam lets the adoption go on once the restore returns or a
+  // deadline passes. A restore that does not wait has returned by then, and the rest of the adoption lands over it.
+  {
+    // The restore: every slot on and every key off its default. The rack it lands on: every slot on, other values.
+    auto src = make_rack(table);
+    for (int s = 0; s < src->slots(); ++s) {
+      src->set_on(s, true);
+      for (std::size_t k = 0; k < table.slots[std::size_t(s)].keys.size(); ++k) src->set_units(s, int(k), other_units(table.slots[std::size_t(s)].keys[k]));
+    }
+    const rack::FxState chunk = rack::capture(*src);
+    const auto holds_chunk = [&](const rack::Rack& r) {
+      bool same = true;
+      for (int s = 0; s < r.slots(); ++s) {
+        same = same && r.on(s) == src->on(s);
+        for (std::size_t k = 0; k < table.slots[std::size_t(s)].keys.size(); ++k) same = same && r.units(s, int(k)) == src->units(s, int(k));
+      }
+      return same;
+    };
+    const auto set_other = [&](rack::Rack& r) {
+      for (int s = 0; s < r.slots(); ++s) {
+        r.set_on(s, true);
+        for (std::size_t k = 0; k < table.slots[std::size_t(s)].keys.size(); ++k) r.set_units(s, int(k), alt_units_of(table.slots[std::size_t(s)].keys[k]));
+      }
+    };
+    {
+      auto r = make_rack(table);
+      set_other(*r);
+      std::vector<std::string> report;
+      const rack::Staged dry = rack::stage(*r, rack::FxState{}, report);
+      rack::apply(*r, chunk, report);
+      const bool adopted = r->adopt(dry);
+      check(!adopted && holds_chunk(*r), "patch load staged before a state restore: adopted after it, it stores nothing and the rack holds the restore");
+      // Its control: a load staged after the restore lands.
+      const rack::Staged later = rack::stage(*r, rack::FxState{}, report);
+      bool dry_now = r->adopt(later);
+      for (int s = 0; s < r->slots(); ++s) dry_now = dry_now && !r->on(s);
+      check(dry_now, "control: a patch load staged after the restore is adopted (every switch off)");
+    }
+    {
+      auto r = make_rack(table);
+      set_other(*r);
+      std::vector<std::string> report;
+      const rack::Staged dry = rack::stage(*r, rack::FxState{}, report);
+      struct Race {
+        rack::Rack* rack;
+        const rack::FxState* chunk;
+        std::atomic<bool> inside{false}, restored{false};
+        bool restore_returned_inside = false;
+        std::thread main;
+      } race{r.get(), &chunk};
+      const auto seam = [](void* ctx) {
+        auto* x = static_cast<Race*>(ctx);
+        x->inside.store(true);
+        x->main = std::thread([x] {
+          std::vector<std::string> said;
+          rack::apply(*x->rack, *x->chunk, said);
+          x->restored.store(true);
+        });
+        // Holds the adoption open until the restore returns or 300 ms pass (a restore that waits never returns here).
+        const auto until = std::chrono::steady_clock::now() + std::chrono::milliseconds(300);
+        while (!x->restored.load() && std::chrono::steady_clock::now() < until) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        x->restore_returned_inside = x->restored.load();
+      };
+      const bool adopted = r->adopt(dry, seam, &race);
+      if (race.main.joinable()) race.main.join();
+      check(adopted && race.inside.load(), "a restore racing an adoption: the adoption had passed its check and was under way when the restore began");
+      check(!race.restore_returned_inside && race.restored.load() && holds_chunk(*r),
+            "a restore racing an adoption waits for it, then writes: the rack holds the restore whole, nothing of the adoption over it");
     }
   }
   // ---- (6) the frozen legacy lines migrate (a), and a reader that drops them is caught (d) ----

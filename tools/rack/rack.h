@@ -57,6 +57,9 @@ struct Staged {
   double units[kMaxSlots][kMaxKeys] = {};
   double host[kMaxSlots][kMaxKeys] = {};
   bool keep[kMaxSlots][kMaxKeys] = {};
+  // The rack's count of state restores when this was staged (chunk.h's stage sets it): a restore after the staging
+  // makes the load stale, and adopt refuses it, so an older patch never lands over a newer restore (Rack::adopt).
+  std::uint64_t epoch = 0;
 };
 
 // The host value a key stores beside `units` (already clamped): `host` where it is given and finite, snapped to the
@@ -105,8 +108,21 @@ class Rack {
   void set_dry();
   // A staged patch load, adopted at one block boundary: on the audio thread between process calls, or on the main
   // thread while nothing processes (a shell that is not active). Every switch and key as staged (a kept key as it is),
-  // then every slot that is on starts cleared at its next block (rack.h, A PATCH LOAD). Allocates nothing, takes no lock.
-  void adopt(const Staged& load);
+  // then every slot that is on starts cleared at its next block (rack.h, A PATCH LOAD). Allocates nothing, takes no lock,
+  // never waits. False, and nothing stored, when a state restore began after `load` was staged (its epoch is stale).
+  // `between` is a test seam (null in a shell): called once, inside the adoption, after the first slot's values and
+  // before its switch, where a test starts a restore on another thread.
+  bool adopt(const Staged& load, void (*between)(void*) = nullptr, void* ctx = nullptr);
+  // THE ONE-WRITER RULE between a restore and an adoption (S2 round 3). A state restore (chunk.h's apply) writes the
+  // rack on the main thread while the audio thread may be adopting a patch staged before it; interleaved, the two would
+  // leave a mix of both, and the next save would write it. So apply calls begin_restore first: it counts the restore
+  // (every load staged before it is now stale) and then waits, on the MAIN thread, while an adoption that already
+  // passed its check finishes (a few hundred stores). The audio thread only ever tests and never waits: adopt marks
+  // itself adopting, then compares the epoch; begin_restore counts, then reads the mark. Both sequentially consistent,
+  // so at least one of them sees the other (Dekker's argument): either adopt sees the newer count and stores nothing,
+  // or begin_restore sees the mark and waits until the adoption is done, so the restore's stores come after all of it.
+  void begin_restore();
+  std::uint64_t restores() const { return restores_.load(std::memory_order_seq_cst); }
 
   // By host id (the ledger's), audio-thread safe: a binary search over a fixed array. False: not a rack id, or (set)
   // a value that is not finite.
@@ -142,6 +158,8 @@ class Rack {
   double sample_rate_ = 44100;
   std::atomic<bool> never_cut_{false};
   std::atomic<bool> meter_reset_{false};
+  std::atomic<std::uint64_t> restores_{0};   // state restores begun (begin_restore); a Staged's epoch is one of these
+  std::atomic<bool> adopting_{false};         // the audio thread is inside adopt, past its epoch check
 };
 
 }  // namespace rack
