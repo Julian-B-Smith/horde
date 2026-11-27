@@ -15,14 +15,15 @@ THREE PARTS, each printed, none silently passed:
   A  TESTS     tools/rack/tests: rack_test against every module tools/rack/modules.json names (its test-only one too),
                then each plant build, the PLANTS list below (off-keeps-gains, deaf, no-values, idle-cut, level-cut,
                never-cut, drop-slot-state, ignore-legacy, guard-no-latch, infinite-as-finite, apply-via-dry,
-               no-const-cap; tools/rack/tests/CMakeLists.txt says what each breaks). The clean run must read GREEN;
+               no-const-cap, adopt-no-restart, load-drops-device; tools/rack/tests/CMakeLists.txt says what each
+               breaks). The clean run must read GREEN;
                each plant must read RED with at least one FAIL line. A plant that passes is a check that cannot see
                its fault: red.
   B  REAL TIME rack_rtsan_probe under RealtimeSanitizer, every module's DSP compiled by the sanitizer compiler (the rule
                is tools/rtsan_check.py's, imported, not restated: $HORDE_SANITIZER_CXX, else Homebrew LLVM, with the SDK
                passed as the sysroot). Order: the planted malloc must be reported; an empty scope must read zero; the
                rack whose process() allocates (HORDE_RACK_PLANT_ALLOC) must be reported; then the clean schedule must
-               read zero.
+               read zero. The schedule includes a staged patch load's adoption (S2), staged outside the scope.
   C  PREVIEW   the test plug-in's own smoke and bridge test (tools/engine-preview/build.sh: the rack through a host,
                the whole bank, the page's keys, the third module by data alone and its planted-branch control, the
                migration and its goldens, the loud refusal and its silent plant). It needs the clean-room engine's
@@ -49,7 +50,7 @@ import rtsan_check  # the compiler rule, one copy (imported after the path it li
 
 BUILD = ROOT / "build-rack"
 PLANTS = ["off-keeps-gains", "deaf", "no-values", "idle-cut", "level-cut", "never-cut", "drop-slot-state", "ignore-legacy", "guard-no-latch",
-          "infinite-as-finite", "apply-via-dry", "no-const-cap"]
+          "infinite-as-finite", "apply-via-dry", "no-const-cap", "adopt-no-restart", "load-drops-device"]
 GOLDENS = ROOT / "tools/engine-preview/fixtures/migration-goldens.json"
 LEDGERS = [ROOT / "tools/engine-preview/host_ids.lock.json"] + sorted((ROOT / "tools/rack/test").glob("host_ids*.json"))
 

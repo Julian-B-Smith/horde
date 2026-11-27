@@ -2,8 +2,9 @@
 // finding 7; ADR-197 risk row 1.) Built under RealtimeSanitizer (-fsanitize=realtime, Homebrew LLVM) with every
 // module's DSP compiled by the same compiler, and run by tools/rack_check.py in ./verify full. Every audio-thread call
 // the shell makes on the rack runs inside one realtime scope: process (sounding and idle path, every slot on, off,
-// toggled, n = 1 to 4096 and past it), set_host for every key at seeded values, reset, clear_meters. Main-thread
-// calls (attach, prepare, the chunk) run outside it, as the shell runs them.
+// toggled, n = 1 to 4096 and past it), set_host for every key at seeded values, reset, clear_meters, and a staged patch
+// load's adopt (S2: a dry patch and one with every slot on), at the swap's place between process calls. Main-thread
+// calls (attach, prepare, the chunk, stage) run outside it, as the shell runs them.
 //   rack_rtsan_probe --plant    ONE malloc inside the scope: must be reported, or nothing else here is believed
 //   rack_rtsan_probe --control  an empty scope: must read zero
 //   rack_rtsan_probe            the schedule above: must read zero
@@ -14,6 +15,7 @@
 #include <cstring>
 #include <vector>
 
+#include "rack/chunk.h"
 #include "rack/rack.h"
 #include "rack/slot_table.h"
 
@@ -62,6 +64,19 @@ int main(int argc, char** argv) {
     ids.push_back(row.on_id);
     for (const auto& k : row.keys) ids.push_back(k.host_id);
   }
+  // Two patch loads, staged on the main thread (stage allocates; adopt must not): the dry patch, and every slot on at
+  // its defaults (a chunk's record per slot, as capture writes one).
+  std::vector<std::string> said;
+  const rack::Staged dry = rack::stage(r, rack::FxState{}, said);
+  rack::FxState every;
+  for (const auto& row : table.slots) {
+    rack::FxRecord rec;
+    rec.n = row.n;
+    rec.module = row.module;
+    for (bool& c : rec.on) c = true;
+    every.slots.push_back(rec);
+  }
+  const rack::Staged wet = rack::stage(r, every, said);
   std::vector<float> l(8192), rr(8192);
   std::uint32_t seed = 714;
   std::uint64_t blocks = 0;
@@ -76,6 +91,7 @@ int main(int argc, char** argv) {
     realtime([&] {
       for (std::uint32_t id : ids) r.set_host(id, double(mulberry32(seed) % 1000) / 999.0);   // switches land 0 or 1
       if (round % 7 == 3) r.reset();
+      if (round % 6 == 1) r.adopt(round % 12 == 1 ? wet : dry);
       if (round % 3 == 0) r.clear_meters();
       for (int b = 0; b < 4; ++b, ++blocks) r.process(l.data(), rr.data(), n, round % 5 == 4);
     });

@@ -130,6 +130,13 @@ double other_units(const rack::KeyRow& k) {
   return a == k.def ? rack::units_of_v(k.law, 0.7) : a;
 }
 
+// A second value off the default, unlike other_units's where it can be: a stepped key's other option is its only one.
+double alt_units_of(const rack::KeyRow& k) {
+  if (rack::stepped(k.law)) return other_units(k);
+  const double a = rack::units_of_v(k.law, 0.6);
+  return a == k.def ? rack::units_of_v(k.law, 0.4) : a;
+}
+
 // ---- the table's own rules, on synthetic manifests (no module code at all) ----------------------------------------
 rack::ModuleSource synthetic(const std::string& params, const std::string& overlay_keys) {
   rack::ModuleSource m;
@@ -637,12 +644,7 @@ int main() {
   // ---- a load while the audio thread runs never passes through a dry state: a slot it keeps on is never restarted,
   // and no key reads its default in between (every key is off its default before the load and in what it loads) ----
   {
-    // A second value off the default, unlike other_units's where it can be: a stepped key's other option is its only one.
-    const auto alt_units = [](const rack::KeyRow& k) {
-      if (rack::stepped(k.law)) return other_units(k);
-      const double a = rack::units_of_v(k.law, 0.6);
-      return a == k.def ? rack::units_of_v(k.law, 0.4) : a;
-    };
+    const auto alt_units = alt_units_of;
     auto src = make_rack(table), r = make_rack(table);
     for (int s = 0; s < r->slots(); ++s) {
       src->set_on(s, true);
@@ -680,6 +682,98 @@ int main() {
     check(kept && landed && blocks > 0, "a load that keeps every slot on, with an audio block after every store (" + std::to_string(blocks) +
                                             "), never switches one off or restarts it, and lands every value");
     check(at_default.empty(), "a load passes no key through its default on the way (" + (at_default.empty() ? std::string("none did") : at_default + " did") + ")");
+  }
+  // ---- S2: a PATCH load, staged off the audio thread and adopted at one block boundary (RS-6.6, RS-6.7, RS-6.15) ----
+  // (a) A patch with no FX loads dry: every switch off and every key at its module's default, but every Device key
+  // where it ran (RS-4.5, until S4's approval screen), and the rack is then no module, bit for bit (true bypass).
+  // (b) A patch with FX replaces every switch and key (Device keys again kept), and every slot on after it starts
+  // cleared at that boundary with its values landed: the rack plays what a fresh rack given the same state plays, bit
+  // for bit, so nothing of before rings on and no supplied gain glides in (X115 (a); no ramp).
+  {
+    int devices = 0;
+    for (const auto& row : table.slots)
+      for (const auto& k : row.keys) devices += k.cls == rack::Cls::Device;
+    check(devices > 0, "patch load: the table has Device keys (" + std::to_string(devices) + "), so the checks that they survive can fail");
+    // Every slot on and every key off its default (the I/O pair a step off unity), and it has played: a state to replace.
+    const auto set_up = [&](rack::Rack& r, double io_db) {
+      for (int s = 0; s < r.slots(); ++s) {
+        r.set_on(s, true);
+        for (std::size_t k = 0; k < table.slots[std::size_t(s)].keys.size(); ++k) {
+          const rack::KeyRow& key = table.slots[std::size_t(s)].keys[k];
+          r.set_units(s, int(k), key.law.law == rack::Law::Io ? io_db : other_units(key));
+        }
+      }
+    };
+    const auto device_units = [&](const rack::Rack& r) {
+      std::vector<double> out;
+      for (int s = 0; s < r.slots(); ++s)
+        for (std::size_t k = 0; k < table.slots[std::size_t(s)].keys.size(); ++k)
+          if (table.slots[std::size_t(s)].keys[k].cls == rack::Cls::Device) out.push_back(r.units(s, int(k)));
+      return out;
+    };
+    {
+      auto r = make_rack(table);
+      set_up(*r, -1.5);
+      render(*r, in);
+      std::vector<std::string> report;
+      const rack::Staged dry = rack::stage(*r, rack::FxState{}, report);
+      // A host's automation of the Device keys between the staging and the boundary: the load must not undo it.
+      for (int s = 0; s < r->slots(); ++s)
+        for (std::size_t k = 0; k < table.slots[std::size_t(s)].keys.size(); ++k)
+          if (table.slots[std::size_t(s)].keys[k].cls == rack::Cls::Device) r->set_units(s, int(k), 3.0);
+      const std::vector<double> devices_before = device_units(*r);
+      r->adopt(dry);
+      bool off = report.empty(), defaults = true;
+      for (int s = 0; s < r->slots(); ++s) {
+        off = off && !r->on(s);
+        for (std::size_t k = 0; k < table.slots[std::size_t(s)].keys.size(); ++k) {
+          const rack::KeyRow& key = table.slots[std::size_t(s)].keys[k];
+          if (key.cls != rack::Cls::Device) defaults = defaults && r->units(s, int(k)) == key.def && r->host(s, int(k)) == rack::host_of_units(key.law, key.def);
+        }
+      }
+      check(off && defaults, "patch load, no FX: every switch off and every key but the Device keys at its module's default (ADR-410 ruling 2)");
+      check(device_units(*r) == devices_before, "patch load, no FX: every Device key keeps the value it holds when the load is adopted, set after the staging too (RS-4.5)");
+      check(render(*r, in) == in, "patch load, no FX: the rack is then no module, bit for bit, its Device gains bypassed with it");
+    }
+    {
+      auto src = make_rack(table);
+      set_up(*src, -1.5);
+      const rack::FxState patch = rack::capture(*src);
+      auto r = make_rack(table);
+      for (int s = 0; s < r->slots(); ++s) {
+        r->set_on(s, true);
+        for (std::size_t k = 0; k < table.slots[std::size_t(s)].keys.size(); ++k) {
+          const rack::KeyRow& key = table.slots[std::size_t(s)].keys[k];
+          r->set_units(s, int(k), key.law.law == rack::Law::Io ? 2.5 : alt_units_of(key));
+        }
+      }
+      render(*r, in);   // every module mid-sound, every supplied gain at +2.5 dB
+      const std::vector<double> devices_before = device_units(*r);
+      std::vector<std::uint64_t> starts;
+      for (int s = 0; s < r->slots(); ++s) starts.push_back(r->meters(s).starts);
+      std::vector<std::string> report;
+      const rack::Staged st = rack::stage(*r, patch, report);
+      r->adopt(st);
+      bool landed = true;
+      for (int s = 0; s < r->slots(); ++s) {
+        landed = landed && r->on(s) == src->on(s);
+        for (std::size_t k = 0; k < table.slots[std::size_t(s)].keys.size(); ++k)
+          if (table.slots[std::size_t(s)].keys[k].cls != rack::Cls::Device) landed = landed && r->units(s, int(k)) == src->units(s, int(k));
+      }
+      check(landed, "patch load with FX: every switch and every key but the Device keys is the patch's (RS-6.15)");
+      check(device_units(*r) == devices_before, "patch load with FX: every Device key keeps the value it ran at, not the patch's (RS-4.5)");
+      // The reference: a fresh rack holding the same state, which has nothing of before.
+      auto ref = make_rack(table);
+      rack::apply(*ref, patch, report);
+      for (int s = 0; s < ref->slots(); ++s)
+        for (std::size_t k = 0; k < table.slots[std::size_t(s)].keys.size(); ++k)
+          if (table.slots[std::size_t(s)].keys[k].cls == rack::Cls::Device) ref->set_units(s, int(k), r->units(s, int(k)), r->host(s, int(k)));
+      const std::vector<float> after = render(*r, in), fresh = render(*ref, in);
+      bool restarted = true;
+      for (int s = 0; s < r->slots(); ++s) restarted = restarted && r->meters(s).starts == starts[std::size_t(s)] + 1;
+      check(restarted, "patch load with FX: every slot on after it starts cleared once, at the load's boundary");
+      check(after == fresh, "patch load with FX: the rack then plays what a fresh rack given the same state plays, bit for bit (nothing of before rings on, no gain glides in)");
+    }
   }
   // ---- (6) the frozen legacy lines migrate (a), and a reader that drops them is caught (d) ----
   {

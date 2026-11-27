@@ -137,16 +137,17 @@ bool Rack::prepare(double sample_rate) {
 bool Rack::usable(int slot) const { return slot >= 0 && slot < slots() && slot_[std::size_t(slot)].usable; }
 std::size_t Rack::effective_budget(int slot) const { return usable(slot) ? slot_[std::size_t(slot)].budget : 0; }
 
+double host_for(const KeyLaw& law, double units, double host) {
+  return !std::isfinite(host) ? host_of_units(law, units) : stepped(law) ? std::round(std::clamp(host, 0.0, host_max(law))) : std::clamp(host, 0.0, 1.0);
+}
+
 void Rack::set_units(int slot, int key, double u, double host) {
   if (slot < 0 || slot >= slots() || key < 0 || key >= slot_[std::size_t(slot)].n_keys || !std::isfinite(u)) return;
   Slot& s = slot_[std::size_t(slot)];
   const KeyLaw& law = s.law[key];
   const double units = clamp_units(law, u);
   s.value[key].store(units, std::memory_order_relaxed);
-  const double h = !std::isfinite(host) ? host_of_units(law, units)
-                   : stepped(law)        ? std::round(std::clamp(host, 0.0, host_max(law)))
-                                         : std::clamp(host, 0.0, 1.0);
-  s.host[key].store(h, std::memory_order_relaxed);
+  s.host[key].store(host_for(law, units, host), std::memory_order_relaxed);
 }
 double Rack::host(int slot, int key) const {
   if (slot < 0 || slot >= slots() || key < 0 || key >= slot_[std::size_t(slot)].n_keys) return 0;
@@ -167,6 +168,22 @@ void Rack::set_dry() {
   for (int s = 0; s < slots(); ++s) {
     set_on(s, false);
     for (int k = 0; k < slot_[std::size_t(s)].n_keys; ++k) set_units(s, k, table_->slots[std::size_t(s)].keys[std::size_t(k)].def);
+  }
+}
+
+void Rack::adopt(const Staged& load) {
+  for (int s = 0; s < slots(); ++s) {
+    Slot& sl = slot_[std::size_t(s)];
+    for (int k = 0; k < sl.n_keys; ++k) {
+      if (load.keep[s][k]) continue;
+      sl.value[k].store(load.units[s][k], std::memory_order_relaxed);
+      sl.host[k].store(load.host[s][k], std::memory_order_relaxed);
+    }
+    // Release, as set_on's: the thread that next reads the switch on reads the values stored before it.
+    sl.on.store(load.on[s], std::memory_order_release);
+#ifndef HORDE_RACK_PLANT_ADOPT_NO_RESTART   // must-fail: a slot the load keeps on carries on from before it (its tail, a gliding gain)
+    sl.fresh.store(true, std::memory_order_relaxed);
+#endif
   }
 }
 

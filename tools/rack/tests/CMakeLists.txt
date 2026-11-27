@@ -64,8 +64,10 @@ target_include_directories(rack_test PRIVATE ${HORDE_RACK_ROOT}/h2)
 #   infinite-as-finite  kInfiniteTail read as 2^32 - 1 samples
 #   apply-via-dry    a load passes through the dry state (the first S1 build), so a slot it keeps on restarts
 #   no-const-cap     the table takes more constant keys than kMaxKeys (slot_table.cpp's refusal removed)
+#   adopt-no-restart a patch load's adoption keeps a slot it leaves on running from before (its tail, a gliding gain)
+#   load-drops-device  a patch load sets the Device keys too, to the patch's or their defaults (RS-4.5)
 foreach(plant OFF_KEEPS_GAINS DEAF NO_VALUES IDLE_CUT LEVEL_CUT NEVER_CUT DROP_SLOT_STATE IGNORE_LEGACY GUARD_NO_LATCH INFINITE_AS_FINITE APPLY_VIA_DRY
-              NO_CONST_CAP)
+              NO_CONST_CAP ADOPT_NO_RESTART LOAD_DROPS_DEVICE)
   string(TOLOWER ${plant} name)
   string(REPLACE "_" "-" name ${name})
   horde_rack_library(rack_${name} DEFINES HORDE_RACK_PLANT_${plant})

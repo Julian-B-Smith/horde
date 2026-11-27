@@ -31,6 +31,7 @@
 namespace rack {
 
 class Rack;
+struct Staged;
 
 // One key's value: in the module's units, and its v (NaN where a reader had none: derived from the units).
 struct FxKey {
@@ -62,10 +63,15 @@ bool read_fx_line(std::string_view line, FxState& fx);
 // A version 5 or 6 chunk's module line, through the table's frozen legacy entries (data, never module code). True
 // when the line was one (consumed, whether it held a usable value or not).
 bool read_legacy_line(const SlotTable& table, int version, std::string_view line, FxState& fx);
-// Loads `fx` into the rack: every slot as the record says, or dry where there is none, from corner A. A
-// record over its slot's budget (RS-6.12) or for a module this build does not host is refused, its slot left dry, and
-// a line says so in `report`.
+// A DAW's state restore: loads `fx` into the rack in place, every slot as the record says, or dry where there is none,
+// from corner A, Device keys included. A record over its slot's budget (RS-6.12) or for a module this build does not
+// host is refused, its slot left dry, and a line says so in `report`.
 // The stores never go through a dry state the audio thread could see (see chunk.cpp); `between` is a test seam.
 void apply(Rack& rack, const FxState& fx, std::vector<std::string>& report, const std::function<void()>& between = {});
+// A PATCH load (a preset, a demo; RS-6.15), staged off the audio thread for Rack::adopt (RS-6.6): the same reading and
+// refusals as apply, but every Device key is kept, left at whatever it holds when the load is adopted (RS-4.5: they
+// survive a load until S4's approval screen applies a patch's). An empty `fx` stages the dry patch: every switch off, every other key at its
+// module's default (ADR-410 ruling 2: a patch saved without FX loads dry). Until S5, corner A is the patch's FX.
+Staged stage(const Rack& rack, const FxState& fx, std::vector<std::string>& report);
 
 }  // namespace rack

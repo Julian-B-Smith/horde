@@ -11,6 +11,11 @@
 //   the saved gain. Never both.
 // - SWITCH ON. A slot turned on sends every value, then resets its module, so it starts cleared with every value
 //   landed (nothing stale rings out, nothing ramps in). S5 replaces this with MO-29's fade.
+// - A PATCH LOAD (S2; RS-6.6, RS-6.7, RS-6.15). Staged off the audio thread (chunk.h's stage: parsed, validated and
+//   clamped into a fixed-size Staged), then adopted by ONE call at one block boundary (adopt): every switch and key at
+//   once, and every slot on after it starts cleared, as a switch-on does. So a load never leaves the rack half-loaded
+//   across a boundary, and its values land with no ramp; what a slot had rings no further (X115 (a): the levels reset
+//   at a load; a load's old audio ends in place). A DAW's state restore is not a patch load: chunk.h's apply.
 // - IDLE CUT (critic finding 4, one rule for every module). An on slot runs while the time since its input last held a
 //   non-zero sample is under its DECLARED tail, re-queried every block (a tail may change, TailDecl::may_change).
 //   After it, the slot is skipped and passes its input, which is zeros, so its output is exact zero; a module whose
@@ -42,6 +47,21 @@ namespace rack {
 
 constexpr std::uint32_t kMaxBlock = 4096;          // the engine's (DT-2): process() runs longer blocks in pieces
 constexpr double kGainGlideBoundS = 0.020;         // RS-4.6's slot gain ramp, in seconds (ADR-009)
+
+// A patch load's FX, staged (RS-6.6): every slot's switch, and every key in its module's units with the host value that
+// names them, already clamped, or `keep`: left at whatever it holds when the load is adopted (a Device key, RS-4.5), so
+// a host's automation of it between the staging and the boundary is not undone. Plain data of a fixed size, built on
+// the main thread, so the audio thread adopts it whole with no allocation. Slots and keys are the table's indices.
+struct Staged {
+  bool on[kMaxSlots] = {};
+  double units[kMaxSlots][kMaxKeys] = {};
+  double host[kMaxSlots][kMaxKeys] = {};
+  bool keep[kMaxSlots][kMaxKeys] = {};
+};
+
+// The host value a key stores beside `units` (already clamped): `host` where it is given and finite, snapped to the
+// key's host form, else derived from the units. One rule for set_units and a staged load.
+double host_for(const KeyLaw& law, double units, double host);
 
 struct SlotMeters {
   float in_peak = 0, out_peak = 0;
@@ -83,6 +103,10 @@ class Rack {
   bool on(int slot) const;
   // Every switch off and every key at its default: what a patch with no `fx` loads (MO-31's dry state).
   void set_dry();
+  // A staged patch load, adopted at one block boundary: on the audio thread between process calls, or on the main
+  // thread while nothing processes (a shell that is not active). Every switch and key as staged (a kept key as it is),
+  // then every slot that is on starts cleared at its next block (rack.h, A PATCH LOAD). Allocates nothing, takes no lock.
+  void adopt(const Staged& load);
 
   // By host id (the ledger's), audio-thread safe: a binary search over a fixed array. False: not a rack id, or (set)
   // a value that is not finite.

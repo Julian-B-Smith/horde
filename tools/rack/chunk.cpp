@@ -193,15 +193,17 @@ bool read_legacy_line(const SlotTable& t, int version, std::string_view line_in,
   return false;
 }
 
-void apply(Rack& rack, const FxState& fx, std::vector<std::string>& report, const std::function<void()>& between) {
+namespace {
+
+// One slot's state as a load leaves it: its switch, and each key's units with the host value read with them (NaN: none,
+// derived from the units).
+struct Final { bool on = false; std::vector<double> units, host; };
+
+// Every slot as `fx`'s record says, from corner A, or dry where there is none (off, every key at its module's default:
+// MO-31). A record over its slot's budget (RS-6.12) or for a module this build does not host is refused, its slot left
+// dry, and a line says so in `report`.
+std::vector<Final> resolve(const Rack& rack, const FxState& fx, std::vector<std::string>& report) {
   const SlotTable* t = rack.table();
-  if (!t) return;
-  // The final state first, then one store per value. Never through a transient dry state: the audio thread reads the
-  // switches and values while this runs (a host may restore state during playback), and a slot it saw off for one
-  // block would restart cleared on the next, cutting the tail of a slot the load keeps on. So: a slot the load leaves
-  // on takes its values first and its switch last; a slot it turns off takes its switch first. `between` is a test
-  // seam, called after every store, where a test runs the audio thread.
-  struct Final { bool on = false; std::vector<double> units, host; };
   std::vector<Final> fin(std::size_t(rack.slots()));
   for (int s = 0; s < rack.slots(); ++s) {
     const SlotRow& row = t->slots[std::size_t(s)];
@@ -244,6 +246,46 @@ void apply(Rack& rack, const FxState& fx, std::vector<std::string>& report, cons
     for (const FxKey& key : r.device) take(key, true);
     f.on = r.on[0];
   }
+  return fin;
+}
+
+}  // namespace
+
+Staged stage(const Rack& rack, const FxState& fx, std::vector<std::string>& report) {
+  Staged out;
+  const SlotTable* t = rack.table();
+  if (!t) return out;
+  const std::vector<Final> fin = resolve(rack, fx, report);
+  for (int s = 0; s < rack.slots(); ++s) {
+    const SlotRow& row = t->slots[std::size_t(s)];
+    out.on[s] = fin[std::size_t(s)].on;
+    for (std::size_t k = 0; k < row.keys.size(); ++k) {
+      const KeyLaw& law = row.keys[k].law;
+      // Every Device key survives a patch load: left as it runs when the load is adopted (RS-4.5, until S4).
+#ifndef HORDE_RACK_PLANT_LOAD_DROPS_DEVICE   // must-fail: a patch load sets the Device keys too (to the patch's, or defaults)
+      out.keep[s][k] = row.keys[k].cls == Cls::Device;
+#endif
+      // As set_units stores a value: clamped to the module's range, its host value snapped to the host form. A value
+      // that is not finite stays at the default (a chunk's reader admits none; the bank is the same text).
+      const double u = fin[std::size_t(s)].units[k];
+      const double units = clamp_units(law, std::isfinite(u) ? u : row.keys[k].def);
+      out.units[s][k] = units;
+      out.host[s][k] = host_for(law, units, fin[std::size_t(s)].host[k]);
+    }
+  }
+  return out;
+}
+
+void apply(Rack& rack, const FxState& fx, std::vector<std::string>& report, const std::function<void()>& between) {
+  const SlotTable* t = rack.table();
+  if (!t) return;
+  // The final state first, then one store per value. Never through a transient dry state: the audio thread reads the
+  // switches and values while this runs (a host may restore state during playback), and a slot it saw off for one
+  // block would restart cleared on the next, cutting the tail of a slot the load keeps on. So: a slot the load leaves
+  // on takes its values first and its switch last; a slot it turns off takes its switch first. `between` is a test
+  // seam, called after every store, where a test runs the audio thread. A restore applies the chunk's Device values
+  // (S4 keeps that: a DAW project restore applies them silently, X126).
+  const std::vector<Final> fin = resolve(rack, fx, report);
 #ifdef HORDE_RACK_PLANT_APPLY_VIA_DRY   // must-fail: the load passes through the dry state, as the first S1 build did
   rack.set_dry();
   if (between) between();
