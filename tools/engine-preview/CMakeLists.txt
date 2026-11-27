@@ -81,6 +81,10 @@ horde_rack_registry(preview_rack_none RACK preview_rack MODULES LEDGERS ${PREVIE
 # deaf control of smoke.cpp's "the values reach the module" checks through the plug-in.
 horde_rack_library(preview_rack_novalues DEFINES HORDE_RACK_PLANT_NO_VALUES)
 horde_rack_registry(preview_rack_modules_novalues RACK preview_rack_novalues MODULES ${HORDE_RACK_DEFAULT_MODULES} LEDGERS ${PREVIEW_LEDGERS})
+# The rack whose patch load sets the Device keys too (tools/rack/chunk.cpp's load-drops-device plant): the control,
+# through the plug-in, of smoke.cpp's checks that a preset change keeps them and a save after it carries them (B714 S2).
+horde_rack_library(preview_rack_dropsdevice DEFINES HORDE_RACK_PLANT_LOAD_DROPS_DEVICE)
+horde_rack_registry(preview_rack_modules_dropsdevice RACK preview_rack_dropsdevice MODULES ${HORDE_RACK_DEFAULT_MODULES} LEDGERS ${PREVIEW_LEDGERS})
 
 # The page as a byte array, through the same tool the main build embeds its GUI with: it also gives the page a policy
 # that runs only the page's own inline scripts and loads nothing from anywhere, and refuses a page that would break it.
@@ -172,9 +176,17 @@ endforeach()
 #                        a patch load replaces them (B714 S2, RS-6.15)
 #   preview-plant-stale-fx  a preset's engine waiting for the audio thread at a state restore adopts its own (older,
 #                        dry) FX at its swap, over the chunk's (S2 round 2), alone: the control of the restore-while-waiting check
+#   preview-plant-shadow-wins  a preset chosen after a state restore (before its build), or by the host while inactive,
+#                        keeps the shadow it had and loads none of its own FX (S2 round 3), alone
+#   preview-plant-inactive-no-rescan  a preset load while inactive never asks the host to rescan (S2 round 3), alone
+#   preview-plant-load-drops-device  a patch load sets the Device keys too (the rack's load-drops-device plant), alone
+#   preview-testfx       NOT a plant: the plug-in with one bank entry carrying FX (test_bank_fx.inc below), so the bank's
+#                        fx text, staged and adopted, is exercised; every product entry is dry today (S2 round 3)
+#   preview-plant-bank-fx-dropped  preview-testfx with the entry's fx text never read, alone: its control
 foreach(plant preview-plant preview-plant-map preview-plant-morph preview-plant-norack preview-plant-rack-idle
               preview-plant-silent-refusal preview-plant-droptest preview-plant-rack-noftz preview-plant-rack-novalues
-              preview-plant-preset-keeps-fx preview-plant-stale-fx)
+              preview-plant-preset-keeps-fx preview-plant-stale-fx preview-plant-shadow-wins preview-plant-inactive-no-rescan
+              preview-plant-load-drops-device preview-testfx preview-plant-bank-fx-dropped)
   add_library(${plant} MODULE preview_plugin.cpp bridge_core.cpp morph_core.cpp preview_gui.mm preview_entry.cpp)
   add_dependencies(${plant} bank_embedded)
   target_compile_definitions(${plant} PRIVATE "HORDE_PREVIEW_BUILD_LABEL=\"${HORDE_PREVIEW_BUILD_LABEL}\"")
@@ -184,6 +196,8 @@ foreach(plant preview-plant preview-plant-map preview-plant-morph preview-plant-
     target_link_libraries(${plant} PRIVATE preview_rack_none)
   elseif(plant STREQUAL "preview-plant-rack-novalues")
     target_link_libraries(${plant} PRIVATE preview_rack_modules_novalues)
+  elseif(plant STREQUAL "preview-plant-load-drops-device")
+    target_link_libraries(${plant} PRIVATE preview_rack_modules_dropsdevice)
   else()
     target_link_libraries(${plant} PRIVATE preview_rack_modules)
   endif()
@@ -201,6 +215,31 @@ target_compile_definitions(preview-plant-droptest PRIVATE HORDE_PREVIEW_PLANT_DR
 target_compile_definitions(preview-plant-rack-noftz PRIVATE HORDE_PREVIEW_PLANT_RACK_NO_FTZ)
 target_compile_definitions(preview-plant-preset-keeps-fx PRIVATE HORDE_PREVIEW_PLANT_PRESET_KEEPS_FX)
 target_compile_definitions(preview-plant-stale-fx PRIVATE HORDE_PREVIEW_PLANT_STALE_FX)
+target_compile_definitions(preview-plant-shadow-wins PRIVATE HORDE_PREVIEW_PLANT_SHADOW_WINS)
+target_compile_definitions(preview-plant-inactive-no-rescan PRIVATE HORDE_PREVIEW_PLANT_INACTIVE_NO_RESCAN)
+target_compile_definitions(preview-testfx PRIVATE HORDE_PREVIEW_TEST_BANK_FX)
+target_compile_definitions(preview-plant-bank-fx-dropped PRIVATE HORDE_PREVIEW_TEST_BANK_FX HORDE_PREVIEW_PLANT_BANK_FX_DROPPED)
+# preview-testfx's one entry with FX, written as a chunk's `fx` section (tools/rack/chunk.h) from modules.json, so it
+# names no module in code: every default module's slot on (corner A, as the rack reads a patch until S5), each key at
+# its default. Its version field is "-": the load says so in the session log (keys load by address). The entry is one
+# smoke.cpp names too (bank_fx_checks). `\\n`: the C string's escape, not a newline in the generated line.
+set(PREVIEW_TEST_BANK_FX "fx 1\\n")
+set(preview_slot 0)
+string(JSON preview_n_default LENGTH "${HORDE_RACK_MODULES_JSON}" modules)
+math(EXPR preview_last_default "${preview_n_default} - 1")
+foreach(i RANGE ${preview_last_default})
+  string(JSON only GET "${HORDE_RACK_MODULES_JSON}" modules ${i} test_only)
+  if(NOT only)
+    math(EXPR preview_slot "${preview_slot} + 1")
+    string(JSON module GET "${HORDE_RACK_MODULES_JSON}" modules ${i} module)
+    string(APPEND PREVIEW_TEST_BANK_FX "fx.slot ${preview_slot} ${module} - -\\nfx.on ${preview_slot} 0 1\\n")
+  endif()
+endforeach()
+string(APPEND PREVIEW_TEST_BANK_FX "fx.end\\n")
+file(WRITE ${CMAKE_BINARY_DIR}/generated/test_bank_fx.inc
+     "// Generated by tools/engine-preview/CMakeLists.txt for preview-testfx (B714 S2 round 3). Do not edit.\n"
+     "constexpr const char* kTestBankFxPreset = \"Glass horde pad\";\n"
+     "constexpr const char* kTestBankFx = \"${PREVIEW_TEST_BANK_FX}\";\n")
 
 # B714, acceptance (1): the TEST CONFIGURATION. The same preview_plugin.cpp and bridge_core.cpp, with the registry of
 # every modules.json entry (its test-only ones too: a module added by data alone) and the test module's own ledger block
