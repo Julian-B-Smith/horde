@@ -24,6 +24,7 @@
 #include <cstring>
 #include <ctime>
 #include <fstream>
+#include <iterator>
 #include <sstream>
 #include <string>
 #include <thread>
@@ -195,6 +196,33 @@ std::string lines_of(const std::string& chunk, const char* prefix) {
   return out;
 }
 std::string fx_lines(const std::string& chunk) { return lines_of(chunk, "fx"); }
+// A chunk without the lines that start with `prefix`. S2 round 13: a save compared against a reference whole but for
+// one named piece, where that piece is a known hole awaiting a ruling, so the rest is compared exactly and the hole is
+// counted and printed (lines_apart), never silently skipped as the preset-and-fx-only comparison did.
+std::string without_lines(const std::string& chunk, const char* prefix) {
+  std::string out;
+  const std::size_t n = std::strlen(prefix);
+  for (std::size_t at = 0; at < chunk.size();) {
+    const std::size_t end = std::min(chunk.find('\n', at), chunk.size());
+    if (chunk.compare(at, n, prefix) != 0) out.append(chunk, at, end - at + 1);
+    at = end + 1;
+  }
+  return out;
+}
+// How many lines one text holds and the other does not, counted both ways (a multiset difference: order ignored).
+int lines_apart(const std::string& a, const std::string& b) {
+  const auto split = [](const std::string& t) {
+    std::vector<std::string> v;
+    std::istringstream in(t);
+    for (std::string line; std::getline(in, line);) v.push_back(line);
+    std::sort(v.begin(), v.end());
+    return v;
+  };
+  const std::vector<std::string> x = split(a), y = split(b);
+  std::vector<std::string> d;
+  std::set_symmetric_difference(x.begin(), x.end(), y.begin(), y.end(), std::back_inserter(d));
+  return int(d.size());
+}
 
 void process(const clap_plugin_t* plugin, Events& events, float* l, float* r, std::uint32_t frames, Heard* heard = nullptr) {
   HeldFx compare{nullptr, nullptr, {}, {}};
@@ -2940,7 +2968,9 @@ int first_activation_fx_run(const char* path, int* differing = nullptr) {
   blocks_of(a.plugin, 2, 256);
   main_if_asked(a);
   blocks_of(a.plugin, 2, 256);
+  set_hosts(ref, {{h.slots[0].on.id, 0}, {key->id, kLate}});   // round 13: the reference's save holds the same sets
   blocks_of(ref.plugin, 2, 256);
+  main_if_asked(ref);
   const auto reads = [&](clap_id id) {
     double v = NAN;
     a.params->get_value(a.plugin, id, &v);
@@ -2956,6 +2986,14 @@ int first_activation_fx_run(const char* path, int* differing = nullptr) {
   ok = ok && save_to(a, saved) && !has(saved, "\nfx.on " + std::to_string(h.slots[0].n) + " 0 1\n");
   for (std::size_t i = 1; i < h.slots.size(); ++i) ok = ok && has(saved, "\nfx.on " + std::to_string(h.slots[i].n) + " 0 1\n");
   ok = ok && same_engine(a, ref);
+  // Round 13 (reviewer finding: the save was read only for its fx.on lines): the whole save against the reference's,
+  // exactly, but for the morph's lines. Those are a KNOWN HOLE awaiting the human's ruling (a load while inactive sets
+  // no corners, README "Not covered"): counted and printed on every run, never gating, never skipped in silence.
+  std::string expected;
+  const bool beside_morph = save_to(ref, expected) && without_lines(saved, "morph ") == without_lines(expected, "morph ");
+  std::printf("     first activation's load on %s: the save as the reference's but for its morph lines %d; HOLE, not gating (awaiting a ruling): %d morph lines apart\n",
+              path, beside_morph, lines_apart(lines_of(saved, "morph "), lines_of(expected, "morph ")));
+  ok = ok && beside_morph;
   if (differing) {
     *differing = 0;
     const preview_bridge_ext* br = bridge_of(ref);
@@ -2980,12 +3018,19 @@ int first_activation_fx_run(const char* path, int* differing = nullptr) {
 //   TwoFlushes: a flush sets X (the first slot's key at 0.8125), a second flush sets Y (the second slot's key at
 //     0.1875), then the first activation. Only the first flush loads the default preset; the second must not load it
 //     again over X (the first flush set apply_shadow).
+//   EmptyFlush (round 13, reviewer finding: the guard's first no-load case had no run and no plant): an inactive flush
+//     with nothing in it, then the first activation. The flush must load nothing, so the activation builds the default
+//     preset itself, its corners too: the save equals a fresh instance's WHOLE, morph lines included.
 // Judged on what the plug-in ends on: the preset it names, every rack value, its engine values and a save, each against
-// a reference instance opened and activated as a host would and given the same restore or sets (its save's preset and
-// fx lines, exactly). The plant that drops !apply_shadow from the guard (preview-plant-first-flush-reloads) loads
-// `preset`'s own dry patch over the restore, or the default's over X. Every run prints its outcome terms.
-// 1: so; 0: not; -1: no run.
-enum class Guard { AfterRestore, TwoFlushes };
+// a reference instance opened and activated as a host would and given the same restore or sets. The save: EmptyFlush's
+// whole; the other two's whole but for its morph lines (round 13; round 12 compared only the preset and fx lines),
+// whose difference is a KNOWN HOLE awaiting the human's ruling (a load while inactive sets no corners, README "Not
+// covered"), counted and printed every run, never gating. The plant that drops !apply_shadow from the guard
+// (preview-plant-first-flush-reloads) loads `preset`'s own dry patch over the restore, or the default's over X; the plant
+// that drops `(n > 0 || edits_waiting)` (preview-plant-first-flush-empty-loads) loads the default at the empty flush
+// and sets apply_shadow, so the activation keeps the shadow and builds no corners (the manifest's defaults are saved as
+// corners B to D). Every run prints its outcome terms. 1: so; 0: not; -1: no run.
+enum class Guard { AfterRestore, TwoFlushes, EmptyFlush };
 int first_flush_guard_run(const char* path, int preset, Guard mode) {
   Loaded ref, a;
   const preview_bridge_ext* bridge = ref.open(path) ? bridge_of(ref) : nullptr;
@@ -3021,6 +3066,9 @@ int first_flush_guard_run(const char* path, int preset, Guard mode) {
     Events e;
     e.param(x->id, kX);
     inactive_flush(a, e);   // after the restore, before any activation: the main thread
+  } else if (mode == Guard::EmptyFlush) {
+    Events none;
+    inactive_flush(a, none);   // an input list of size 0, before any activation
   } else {
     sets = {{x->id, kX}, {y->id, kY}};
     Events first, second;
@@ -3043,19 +3091,48 @@ int first_flush_guard_run(const char* path, int preset, Guard mode) {
     if (id != x->id) want.emplace_back(id, v);
   const bool named = preset_of(a) == (mode == Guard::AfterRestore ? preset : default_preset);
   const bool kept = want.empty() || holds(a, want);
-  const bool set_on_top = holds(a, sets);
+  const bool set_on_top = sets.empty() || holds(a, sets);   // holds() reads an empty list as false
   std::string saved, expected;
-  const bool same_save = save_to(a, saved) && save_to(ref, expected) && lines_of(saved, "preset ") == lines_of(expected, "preset ") &&
-                         fx_lines(saved) == fx_lines(expected);
+  const bool saves = save_to(a, saved) && save_to(ref, expected);
+  const bool same_save = saves && (mode == Guard::EmptyFlush ? saved == expected
+                                                              : without_lines(saved, "morph ") == without_lines(expected, "morph "));
+  const int morph_apart = saves ? lines_apart(lines_of(saved, "morph "), lines_of(expected, "morph ")) : -1;
   const bool engine = same_engine(a, ref);
-  std::printf("     first-flush guard (%s) on %s: names preset %d (want %d) %d, %s %d, the set%s on top %d, save as the reference's %d, engine as the reference's %d\n",
-              mode == Guard::AfterRestore ? "after a restore" : "two flushes", path, preset_of(a), mode == Guard::AfterRestore ? preset : default_preset,
-              named, mode == Guard::AfterRestore ? "the restore's fixture kept" : "(no fixture)", kept, mode == Guard::AfterRestore ? "" : "s (X and Y)", set_on_top,
-              same_save, engine);
+  const char* name = mode == Guard::AfterRestore ? "after a restore" : mode == Guard::TwoFlushes ? "two flushes" : "an empty flush";
+  std::printf("     first-flush guard (%s) on %s: names preset %d (want %d) %d, %s %d, the set%s on top %d, save as the reference's %s %d, engine as the reference's %d\n",
+              name, path, preset_of(a), mode == Guard::AfterRestore ? preset : default_preset,
+              named, mode == Guard::AfterRestore ? "the restore's fixture kept" : "(no fixture)", kept,
+              mode == Guard::AfterRestore ? "" : mode == Guard::TwoFlushes ? "s (X and Y)" : "s (none)", set_on_top,
+              mode == Guard::EmptyFlush ? "(whole)" : "(but for its morph lines)", same_save, engine);
+  if (mode != Guard::EmptyFlush)
+    std::printf("     first-flush guard (%s): HOLE, not gating (awaiting a ruling): %d morph lines apart from the reference's save\n", name, morph_apart);
   const bool ok = live && named && kept && set_on_top && same_save && engine;
   close_instance(a);
   close_instance(ref);
   return ok ? 1 : 0;
+}
+
+// S2 round 13, a KNOWN HOLE awaiting the human's ruling (reviewer finding; pre-existing, outside S2's FX): a save from
+// an instance never activated and never flushed writes what plugin_init left, the manifest's defaults in the shadow and
+// all four corners, not the default preset (and on preview-testfx-default no FX). Loading that chunk is a host state
+// restore (apply_shadow), so ADR-417 r4's guard never loads the default preset over it, and the project plays the
+// manifest's defaults from then on. Measured, NEVER gating, printed every run: the lines that save and a fresh activated
+// instance's save do not share, both ways, and each one's first line (the chunk version). 0 would mean it is closed.
+void never_activated_save_hole(const char* path) {
+  Loaded ref, a;
+  if (!ref.open(path) || !a.open(path, false)) {
+    close_instance(ref);
+    if (a.plugin) a.plugin->destroy(a.plugin);
+    std::printf("     never-activated save on %s: HOLE, not measured (an instance did not open)\n", path);
+    return;
+  }
+  std::string never, fresh_save;
+  const bool saves = save_to(a, never) && save_to(ref, fresh_save);
+  const auto head = [](const std::string& t) { return t.substr(0, t.find('\n')); };
+  std::printf("     never-activated save on %s: HOLE, not gating (awaiting a ruling): %d lines apart from a fresh activated instance's save (\"%s\" against \"%s\")\n",
+              path, saves ? lines_apart(never, fresh_save) : -1, head(never).c_str(), head(fresh_save).c_str());
+  a.plugin->destroy(a.plugin);
+  close_instance(ref);
 }
 
 // A save racing an audio-thread Preset change (S2 round 9, reviewer finding: the save read the wanted preset once for
@@ -3288,7 +3365,9 @@ struct S2Plants { const char* keeps; const char* stale; const char* shadow_wins;
                   // S2 round 10
                   const char* page_load_no_wait; const char* page_load_tells_host;
                   // S2 round 12
-                  const char* first_flush_reloads; };
+                  const char* first_flush_reloads;
+                  // S2 round 13
+                  const char* first_flush_empty_loads; };
 void preset_load_checks(const char* clap, const char* norack, const S2Plants& plants) {
   const char* keeps = plants.keeps;
   const char* stale = plants.stale;
@@ -3654,6 +3733,16 @@ void preset_load_checks(const char* clap, const char* norack, const S2Plants& pl
     } else {
       check(false, "the build whose first-flush guard drops !apply_shadow was not given, so its controls did not run");
     }
+    check(first_flush_guard_run(plants.testfx_default, preset, Guard::EmptyFlush) == 1,
+          "S2: before the first activation, an inactive flush with nothing in it loads nothing, so the activation builds the default preset itself, its corners too: the save equals a fresh instance's whole, morph lines included");
+    if (plants.first_flush_empty_loads)
+      check(first_flush_guard_run(plants.first_flush_empty_loads, preset, Guard::EmptyFlush) == 0,
+            "control: the build whose first-flush guard drops (n > 0 || edits_waiting) loads the default at an empty flush and sets apply_shadow, so the activation keeps the shadow and builds no corners, and the save holds the manifest's defaults as corners B to D");
+    else
+      check(false, "the build whose first-flush guard loads at an empty flush was not given, so its control did not run");
+    // Not gating: the never-activated save (a KNOWN HOLE awaiting a ruling), measured on the shipping and test builds.
+    never_activated_save_hole(clap);
+    never_activated_save_hole(plants.testfx_default);
     if (plants.first_flush_unloaded)
       check(first_activation_fx_run(plants.first_flush_unloaded) == 0,
             "control: the build whose flush before the first activation loads no default preset leaves the other slots off and the engine at the manifest's defaults");
@@ -5350,7 +5439,7 @@ int main(int argc, char** argv) {
   {
     const auto at = [&](int i) { return argc > i ? argv[i] : nullptr; };
     preset_load_checks(argv[1], norack, S2Plants{at(13), at(14), at(15), at(16), at(17), at(18), at(19), at(20), at(21), at(22), at(23), at(24), at(25), at(26), at(27), at(28), at(29),
-                                                at(30), at(31), at(32), at(33), at(34), at(35), at(36), at(37), at(38), at(39), at(40), at(41), at(42)});
+                                                at(30), at(31), at(32), at(33), at(34), at(35), at(36), at(37), at(38), at(39), at(40), at(41), at(42), at(43)});
   }
   migration_checks(argv[1], nullptr, std::getenv("HORDE_PREVIEW_ENGINE") ? std::getenv("HORDE_PREVIEW_ENGINE") : "?");
   std::vector<std::string> clean_failed;
