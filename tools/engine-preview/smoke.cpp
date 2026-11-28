@@ -2765,7 +2765,12 @@ int arrival_order_run(const char* path, int preset, int other, bool page_first, 
 // hears the page's preset on the draining block's output events (the drain reports it dropped). `race` false is the
 // run's control, the seam unset: that block's drain applies the load, and the host hears Preset = `other` on it (so
 // the output capture can see the value the race run must not carry). 1: so; 0: not; -1: no run (the race never ran).
-int page_load_race_run(const char* path, int preset, int other, bool race) {
+// `need_wait` (round 11, reviewer finding: the no-wait plant failed on the wait count it removes, never on an outcome)
+// says which way the race is proven reached. True, the rule: the restore said it waits (the clean build's proof). False,
+// only for the no-wait plant: the restore returned while the drain was held past its check, so the drain's write comes
+// after it; that run is judged on what the plug-in ends on alone (the preset, the fixture, the saved fx, the host not
+// told), so its control fires only if the drain's write landed over the restore. A race not reached either way is -1.
+int page_load_race_run(const char* path, int preset, int other, bool race, bool need_wait = true) {
   Loaded a;
   const preview_bridge_ext* bridge = a.open(path) ? bridge_of(a) : nullptr;
   if (!bridge || preset == other) {
@@ -2824,12 +2829,15 @@ int page_load_race_run(const char* path, int preset, int other, bool race) {
   int result = -1;
   if (!race) {
     result = told && preset_of(a) == other ? 1 : 0;
-  } else if (x.calls > 0) {
+  } else if (x.calls > 0 && x.loaded && (need_wait ? x.waited : x.returned_inside)) {
     std::string again;
-    result = x.loaded && x.waited && !told && preset_of(a) == preset && holds(a, fixture) && save_to(a, again) && fx_lines(again) == fx_lines(chunk) &&
-                     ack_of(frame) >= page_seq
-                 ? 1
-                 : 0;
+    const bool named = preset_of(a) == preset, held = holds(a, fixture), saved = save_to(a, again) && fx_lines(again) == fx_lines(chunk);
+    const bool acked = ack_of(frame) >= page_seq;
+    // The restore's standing is the outcome; the frame's ack is the page's, and the no-wait plant is not judged on it.
+    const bool stands = !told && named && held && saved;
+    result = (need_wait ? stands && acked : stands) ? 1 : 0;
+    std::printf("     page-load race on %s: the restore %s; it names its preset %d, holds the fixture %d, saves its fx %d, host told %d, frame acked %d\n",
+                path, need_wait ? "waited for the drain" : "returned while the drain was held", named, held, saved, told, acked);
   }
   close_instance(a);
   return result;
@@ -3455,8 +3463,8 @@ void preset_load_checks(const char* clap, const char* norack, const S2Plants& pl
   check(page_load_race_run(clap, preset, other, true) == 1,
         "S2: a host state restore that begins inside the page load's drain, past its check and before its write, waits for the drain and stands: the restored preset and rack, a save of them, the page's frame completed, and the host never told the page's preset");
   if (plants.page_load_no_wait)
-    check(page_load_race_run(plants.page_load_no_wait, preset, other, true) == 0,
-          "control: the build whose restore never waits for a page load's drain lets the drain's write over the restore");
+    check(page_load_race_run(plants.page_load_no_wait, preset, other, true, false) == 0,
+          "control: the build whose restore never waits for a page load's drain lets the drain's write over the restore (judged on the preset, rack and save it ends on, not on the wait it removes)");
   else
     check(false, "the build whose restore never waits for a page load's drain was not given, so its control did not run");
   if (plants.page_load_tells_host)
