@@ -2755,6 +2755,86 @@ int arrival_order_run(const char* path, int preset, int other, bool page_first, 
   return ok ? 1 : 0;
 }
 
+// ORDER OF ARRIVAL's other half (ADR-417 r3; S2 round 10, reviewer finding: only the drain that sees the restore's
+// count was ever run). The page's load of `other` arrives first; an ACTIVE block drains it, and inside the drain, past
+// its check of the count and before its write (preview_bridge_ext::page_load_seam, on the audio thread), the host's
+// state restore of `preset` with the S2 fixture starts on a second thread. The seam holds until that restore returns
+// (the fault: it wrote while the drain still would) or the plug-in says it waits for the drain (the rule), events not
+// deadlines. The restore is later than the load, so it stands: the plug-in names `preset`, every fixture value reads as
+// the chunk saved it, a save writes the chunk's fx lines, the page's frame completes its load, and the host never
+// hears the page's preset on the draining block's output events (the drain reports it dropped). `race` false is the
+// run's control, the seam unset: that block's drain applies the load, and the host hears Preset = `other` on it (so
+// the output capture can see the value the race run must not carry). 1: so; 0: not; -1: no run (the race never ran).
+int page_load_race_run(const char* path, int preset, int other, bool race) {
+  Loaded a;
+  const preview_bridge_ext* bridge = a.open(path) ? bridge_of(a) : nullptr;
+  if (!bridge || preset == other) {
+    close_instance(a);
+    return -1;
+  }
+  long long seq = 0;
+  const RackHello h = rack_hello(a, bridge, seq);
+  const std::vector<std::pair<clap_id, double>> fixture = s2_fixture(h);
+  fresh(a, preset);
+  set_hosts(a, fixture);
+  std::string chunk;
+  if (h.slots.empty() || !save_to(a, chunk) || !has(chunk, "\nfx.on ")) {
+    close_instance(a);
+    return -1;
+  }
+  callback_requested = false;
+  page_preset(a, bridge, seq, other);
+  const long long page_seq = seq;
+  struct Race {
+    Loaded* a;
+    const preview_bridge_ext* bridge;
+    const std::string* chunk;
+    int calls = 0;
+    std::atomic<bool> restored{false};
+    bool loaded = false, returned_inside = false, waited = false;
+    std::thread main;
+  } x{&a, bridge, &chunk};
+  if (race)
+    bridge->page_load_seam(a.plugin, [](void* ctx) {
+      auto* r = static_cast<Race*>(ctx);
+      if (r->calls++) return;
+      r->main = std::thread([r] {
+        r->loaded = state_only(*r->a, *r->chunk);
+        r->restored.store(true);
+      });
+      while (!r->restored.load() && r->bridge->page_load_waits(r->a->plugin) == 0) std::this_thread::yield();
+      r->returned_inside = r->restored.load();
+      r->waited = !r->returned_inside;
+    }, &x);
+  float l[64], r[64];
+  Events drain;
+  Heard heard;
+  process(a.plugin, drain, l, r, 64, &heard);   // the drain, and (race) the restore that begins inside it
+  bridge->page_load_seam(a.plugin, nullptr, nullptr);
+  if (x.main.joinable()) x.main.join();
+  bool told = false;
+  for (const auto& [kind, id, v] : heard.list) told = told || (kind == 'v' && id == 0xB00001 && v == double(other));
+  std::string frame;
+  for (int i = 0; i < 3; ++i) {   // the build, the swap, and the frame that completes the page's load
+    main_if_asked(a);
+    blocks_of(a.plugin, 2, 256);
+    frame = bridge->frame(a.plugin);
+    main_if_asked(a);
+  }
+  int result = -1;
+  if (!race) {
+    result = told && preset_of(a) == other ? 1 : 0;
+  } else if (x.calls > 0) {
+    std::string again;
+    result = x.loaded && x.waited && !told && preset_of(a) == preset && holds(a, fixture) && save_to(a, again) && fx_lines(again) == fx_lines(chunk) &&
+                     ack_of(frame) >= page_seq
+                 ? 1
+                 : 0;
+  }
+  close_instance(a);
+  return result;
+}
+
 // ADR-417 r4 (the human 2026-11-28, "Preset FX, then value"), on preview-testfx-default, whose DEFAULT preset is the
 // entry carrying FX (every default module's slot on, keys at their defaults). An instance only initialised; an
 // inactive flush switches the first slot OFF and sets its first non-Device continuous key at 0.8125; then its FIRST
@@ -3036,7 +3116,9 @@ struct S2Plants { const char* keeps; const char* stale; const char* shadow_wins;
                   const char* page_loads_twice; const char* first_activation_loads; const char* forget_own_count;
                   // S2 round 9 (ADR-417 r3, r4)
                   const char* page_load_beats_restore; const char* testfx_default; const char* first_flush_unloaded; const char* late_unindexed;
-                  const char* save_reads_twice; const char* reload_at_arrival; const char* reload_keeps_restore; };
+                  const char* save_reads_twice; const char* reload_at_arrival; const char* reload_keeps_restore;
+                  // S2 round 10
+                  const char* page_load_no_wait; const char* page_load_tells_host; };
 void preset_load_checks(const char* clap, const char* norack, const S2Plants& plants) {
   const char* keeps = plants.keeps;
   const char* stale = plants.stale;
@@ -3367,6 +3449,21 @@ void preset_load_checks(const char* clap, const char* norack, const S2Plants& pl
     else
       check(false, "the build where a page load beats a later restore was not given, so its control did not run");
   }
+  // ... and the restore that begins inside the page load's drain, past its check: it waits for the drain and stands.
+  check(page_load_race_run(clap, preset, other, false) == 1,
+        "control: the page's preset load drained by an audio block with no restore applies, and the host hears Preset = that preset on the block's output events");
+  check(page_load_race_run(clap, preset, other, true) == 1,
+        "S2: a host state restore that begins inside the page load's drain, past its check and before its write, waits for the drain and stands: the restored preset and rack, a save of them, the page's frame completed, and the host never told the page's preset");
+  if (plants.page_load_no_wait)
+    check(page_load_race_run(plants.page_load_no_wait, preset, other, true) == 0,
+          "control: the build whose restore never waits for a page load's drain lets the drain's write over the restore");
+  else
+    check(false, "the build whose restore never waits for a page load's drain was not given, so its control did not run");
+  if (plants.page_load_tells_host)
+    check(page_load_race_run(plants.page_load_tells_host, preset, other, true) == 0,
+          "control: the build whose drain does not read the count again tells the host the page's preset the restore replaces");
+  else
+    check(false, "the build whose page load tells the host the replaced preset was not given, so its control did not run");
   // ADR-417 r4: before the first activation, the default preset's FX, then the host's value on top.
   if (plants.testfx_default) {
     check(first_activation_fx_run(plants.testfx_default) == 1,
@@ -4008,6 +4105,7 @@ int rtsan_drive(const char* path) {
   // automation of the pad, with the page's heard sets asked for; a pitch bend on a held note; the window's Save and
   // Corner edits, waypoints, their law and a lock, each drained by an audio block.
   int morph_heard = 0, bends_heard = 0, saves_drained = 0, corners_drained = 0, pins_heard = 0, locks_drained = 0;
+  int page_loads = 0, page_reloads = 0;   // S2 round 10: the page's own preset load and reload (page_load)
   const clap_id pad_x = host_id(p, "morph.x"), pad_y = host_id(p, "morph.y");
   const horde::ParamInfo* detune = horde::find_param("osc1.detune");
   if (pad_x == CLAP_INVALID_ID || pad_y == CLAP_INVALID_ID || !detune) {
@@ -4082,6 +4180,33 @@ int rtsan_drive(const char* path) {
       h.main_thread();
       rt_notes(h);
     }
+    // The page's preset load and its reload of the preset playing (page_load: S2 round 10, reviewer finding: only the
+    // window's edit loaded a preset here). Each message, and the page's frames, are main-thread calls outside the scope;
+    // the audio block after the message drains it inside it, the frame (the page's 30 fps timer) builds a load still
+    // due, as it does for the window (a reload changes no preset, so no block asks the main thread for it), and a block
+    // swaps. Counted when the frame completes it (its ack) and the rack reads as that patch. The load: dry plays, the
+    // page loads the wet patch. The reload: a host set switches the first slot off, then the page loads the wet preset
+    // again, which replaces it.
+    {
+      const auto page_load_landed = [&](int index) {
+        page_preset(p, bridge, seq, index);
+        const long long mine = seq;
+        std::string frame;
+        for (int i = 0; i < 3; ++i) {
+          h.blocks_of(1, 64);
+          frame = bridge->frame(p.plugin);
+          h.blocks_of(2, 256);
+        }
+        frame = bridge->frame(p.plugin);
+        return ack_of(frame) >= mine && h.reads(0xB00001) == index;
+      };
+      page_loads += page_load_landed(wet) && all_on(true, 0);
+      Events off;
+      off.param(first, 0);
+      h.block(off, 64);
+      const bool set_off = h.reads(first) == 0;
+      page_reloads += set_off && page_load_landed(wet) && all_on(true, 0);
+    }
     // The morph (S2 round 9). The page's messages are main-thread calls outside the scope; each is drained, and its edit
     // applied, by the audio block after it, inside it. The test corners under Blend with no glide, the pad at corner B
     // by host automation: the engine's osc1.detune is corner B's exactly (MO-9 at a corner).
@@ -4147,9 +4272,10 @@ int rtsan_drive(const char* path) {
               waiting_deactivated, reactivated, (unsigned long long)bridge->late_lost(p.plugin));
   std::printf("preview_rtsan: the morph on at a corner %d, a bend heard %d, saves drained %d, corner edits drained %d, waypoints heard %d, locks drained %d\n",
               morph_heard, bends_heard, saves_drained, corners_drained, pins_heard, locks_drained);
+  std::printf("preview_rtsan: the page's preset loads drained %d, its reloads drained %d\n", page_loads, page_reloads);
   const bool whole = wet_adopted == 2 && dry_adopted == 2 && late_replayed == 4 && window_loads == 2 && stale_refused == 2 && waiting_deactivated == 2 &&
                      reactivated == 2 && bridge->late_lost(p.plugin) == 0 && morph_heard == 2 && bends_heard == 2 && saves_drained == 2 && corners_drained == 2 &&
-                     pins_heard == 2 && locks_drained == 2;
+                     pins_heard == 2 && locks_drained == 2 && page_loads == 2 && page_reloads == 2;
   close_instance(p);
   std::printf("preview_rtsan: %s\n", whole ? "the schedule ran whole" : "RED, a step of the schedule did not do what it is there to exercise");
   return whole ? 0 : 1;
@@ -5013,7 +5139,7 @@ int main(int argc, char** argv) {
   {
     const auto at = [&](int i) { return argc > i ? argv[i] : nullptr; };
     preset_load_checks(argv[1], norack, S2Plants{at(13), at(14), at(15), at(16), at(17), at(18), at(19), at(20), at(21), at(22), at(23), at(24), at(25), at(26), at(27), at(28), at(29),
-                                                at(30), at(31), at(32), at(33), at(34), at(35), at(36), at(37), at(38), at(39)});
+                                                at(30), at(31), at(32), at(33), at(34), at(35), at(36), at(37), at(38), at(39), at(40), at(41)});
   }
   migration_checks(argv[1], nullptr, std::getenv("HORDE_PREVIEW_ENGINE") ? std::getenv("HORDE_PREVIEW_ENGINE") : "?");
   std::vector<std::string> clean_failed;
