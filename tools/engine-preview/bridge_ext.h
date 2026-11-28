@@ -38,4 +38,8 @@ struct preview_bridge_ext {
   // thread, between its read of the wanted preset and its read of the count of preset changes, so a test can make a
   // second change there, as an audio block that preempts the main thread can.
   void (*build_seam)(const clap_plugin_t* plugin, void (*seam)(void*), void* ctx);
+  // Tests only (B714 S2 round 9): `seam` (null: none) is called with `ctx` in every state save, right after its one read
+  // of the wanted preset and the count of changes, so a test can make a Preset change there, as an audio block that
+  // preempts a save on the main thread can.
+  void (*save_seam)(const clap_plugin_t* plugin, void (*seam)(void*), void* ctx);
 };
