@@ -449,9 +449,17 @@ struct Plugin {
   // and is dropped at its drain when the count has moved (page_load). The drain marks page_load_draining around its own
   // check and write, and state_load, after counting, waits while it is set: both sequentially consistent (Dekker's
   // order, as rack.h's adopt and begin_restore), so either the drain sees the new count and drops the load, or the
-  // restore waits for the drain's write and writes over it. The audio thread never waits.
+  // restore waits for the drain's write and writes over it. The audio thread never waits. In the second case the drain
+  // reads the count again after its write and, seeing it moved, reports the load dropped too, so the host is never
+  // told the page's preset that the restore then replaces (S2 round 10, reviewer finding).
   std::atomic<std::uint64_t> state_restores{0};
   std::atomic<bool> page_load_draining{false};
+  // Tests only (S2 round 10): state_load calls inside that wait (preview_bridge_ext::page_load_waits), and the seam the
+  // drain calls between its check and its write (preview_bridge_ext::page_load_seam, on the thread that drains), so
+  // the smoke can start a restore exactly there and see it wait. The seam is null in every host.
+  std::atomic<int> restores_waiting_page{0};
+  std::atomic<void (*)(void*)> test_page_load_seam{nullptr};
+  std::atomic<void*> test_page_load_ctx{nullptr};
   // A page reload (the page's load of the preset already wanted) has no change of preset for build_wanted to see, so
   // the drain that makes it while active counts it here (audio thread, release), and the main thread, which builds it,
   // keeps the count it has taken (S2 round 9, reviewer finding: the reload marked itself at its ARRIVAL, so a deactivation
@@ -1322,7 +1330,8 @@ void flushed_preset(Plugin& s, int before) {
 // though this drain comes after the restore (the page's frame then completes on the restore: state_load); one that
 // arrived after it is a load and wins. Plugin::state_restores has the protocol. Otherwise it is a change of its own, a
 // reload of the preset already wanted too (the count, Count::Always), and a reload drained while active is counted for
-// the build, which has no change of preset to see (Plugin::reloads_drained). False when dropped. No allocation, no wait.
+// the build, which has no change of preset to see (Plugin::reloads_drained). False when dropped, at the check or by a
+// restore that began during the drain (it writes over it). No allocation, no wait.
 bool page_load(Plugin& s, const Edit& edit) {
   const int preset = std::clamp(int(std::lround(edit.value)), 0, kBankSize - 1);
   s.page_load_draining.store(true, std::memory_order_seq_cst);
@@ -1332,6 +1341,7 @@ bool page_load(Plugin& s, const Edit& edit) {
     return false;
   }
 #endif
+  if (void (*seam)(void*) = s.test_page_load_seam.load(std::memory_order_acquire)) seam(s.test_page_load_ctx.load(std::memory_order_relaxed));
   const bool reload = preset == wanted_preset(s);
 #ifdef HORDE_PREVIEW_PLANT_RELOAD_NO_COUNT   // smoke.cpp's must-fail build: a reload is no change, so earlier sets survive it
   set_wanted(s, preset, Count::IfChanged);
@@ -1339,7 +1349,14 @@ bool page_load(Plugin& s, const Edit& edit) {
   set_wanted(s, preset, Count::Always);
 #endif
   if (reload && s.live) s.reloads_drained.fetch_add(1, std::memory_order_release);
-  s.page_load_draining.store(false, std::memory_order_release);
+  s.page_load_draining.store(false, std::memory_order_seq_cst);
+// smoke.cpp's must-fail build: the host hears the preset a restore replaces (and the beats-restore plant is round 8's whole)
+#if !defined(HORDE_PREVIEW_PLANT_PAGE_LOAD_TELLS_HOST) && !defined(HORDE_PREVIEW_PLANT_PAGE_LOAD_BEATS_RESTORE)
+  // A restore counted since the check is later than it, and writes over this write (it waited for it, or saw the flag
+  // clear after it): the load lost, so the host hears nothing of it (false: drain_edits pushes no Preset value). A
+  // restore counted after this read is later than the whole load, and the host hears both, in their order.
+  if (s.state_restores.load(std::memory_order_seq_cst) != edit.restores) return false;
+#endif
   return true;
 }
 
@@ -2718,7 +2735,14 @@ bool state_load(const clap_plugin_t* p, const clap_istream_t* stream) {
   // restore writes over it. Every reload drained before now is earlier than this restore, so none is a load after it.
   // The page's load still pending completes on this restore's build (the frame's adoption sees the restored state).
   s.state_restores.fetch_add(1, std::memory_order_seq_cst);
-  while (s.page_load_draining.load(std::memory_order_seq_cst)) std::this_thread::yield();
+#ifndef HORDE_PREVIEW_PLANT_PAGE_LOAD_NO_WAIT   // smoke.cpp's must-fail build: the restore writes while a drain past its check still will
+  // The main thread, never the audio thread: a drain past its check is a few stores and never waits, so this ends.
+  if (s.page_load_draining.load(std::memory_order_seq_cst)) {
+    s.restores_waiting_page.fetch_add(1, std::memory_order_seq_cst);
+    while (s.page_load_draining.load(std::memory_order_seq_cst)) std::this_thread::yield();
+    s.restores_waiting_page.fetch_sub(1, std::memory_order_seq_cst);
+  }
+#endif
   s.reloads_taken = s.reloads_drained.load(std::memory_order_acquire);
   if (s.session.load.pending && s.session.load.preset) {
     s.session.load.index = preset;
@@ -3331,8 +3355,14 @@ void ext_save_seam(const clap_plugin_t* p, void (*seam)(void*), void* ctx) {
   self(p)->test_save_ctx.store(ctx, std::memory_order_relaxed);
   self(p)->test_save_seam.store(seam, std::memory_order_release);
 }
+// S2 round 10, tests only: page_load's seam between its check and its write, and the restores waiting for that drain.
+void ext_page_load_seam(const clap_plugin_t* p, void (*seam)(void*), void* ctx) {
+  self(p)->test_page_load_ctx.store(ctx, std::memory_order_relaxed);
+  self(p)->test_page_load_seam.store(seam, std::memory_order_release);
+}
+int ext_page_load_waits(const clap_plugin_t* p) { return self(p)->restores_waiting_page.load(std::memory_order_seq_cst); }
 const preview_bridge_ext kBridgeExt = {ext_receive, ext_frame, ext_engine_v, ext_note_pitch, ext_overrun_at, ext_rack_never_cut, ext_edit, ext_late_lost,
-                                       ext_replay_seam, ext_restores_waiting, ext_build_seam, ext_save_seam};
+                                       ext_replay_seam, ext_restores_waiting, ext_build_seam, ext_save_seam, ext_page_load_seam, ext_page_load_waits};
 
 const void* plugin_get_extension(const clap_plugin_t*, const char* id) {
   if (!std::strcmp(id, CLAP_EXT_PARAMS)) return &kParams;

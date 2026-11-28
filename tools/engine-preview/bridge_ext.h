@@ -42,4 +42,10 @@ struct preview_bridge_ext {
   // of the wanted preset and the count of changes, so a test can make a Preset change there, as an audio block that
   // preempts a save on the main thread can.
   void (*save_seam)(const clap_plugin_t* plugin, void (*seam)(void*), void* ctx);
+  // Tests only (B714 S2 round 10): `seam` (null: none) is called with `ctx` in every drain of the page's preset load,
+  // between its check of the count of state restores and its write of the wanted preset, on the thread that drains (the
+  // AUDIO thread while active), so a test can start a state restore there; and the count of state restores waiting
+  // inside state_load for that drain to finish (preview_plugin.cpp, Plugin::state_restores).
+  void (*page_load_seam)(const clap_plugin_t* plugin, void (*seam)(void*), void* ctx);
+  int (*page_load_waits)(const clap_plugin_t* plugin);
 };
