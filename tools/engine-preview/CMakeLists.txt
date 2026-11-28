@@ -283,6 +283,21 @@ endforeach()
 #   preview-testfx       NOT a plant: the plug-in with one bank entry carrying FX (test_bank_fx.inc below), so the bank's
 #                        fx text, staged and adopted, is exercised; every product entry is dry today (S2 round 3)
 #   preview-plant-bank-fx-dropped  preview-testfx with the entry's fx text never read, alone: its control
+# S2 round 9 (ADR-417 r3 and r4, and the round's review findings):
+#   preview-plant-page-load-beats-restore  a page preset load that arrived before a host state restore and drains after
+#                        it wins over it (the drain's order, round 8's), alone
+#   preview-testfx-default  NOT a plant: preview-testfx whose DEFAULT preset is the entry carrying FX, so the first
+#                        activation's load of the default preset's FX (r4) is visible (every product entry is dry)
+#   preview-plant-first-flush-unloaded  preview-testfx-default whose flush before the first activation loads no default
+#                        preset (round 8's: the shadow at the manifest's defaults, no FX), alone
+#   preview-plant-late-unindexed  the late-set record has no entry for the first slot's switch, so a late set of it is
+#                        counted lost (late_lost moves), alone: the control of every "none lost" check
+#   preview-plant-save-reads-twice  preview-testfx whose save reads the wanted preset again for its FX, so a change between
+#                        the reads writes one preset's index with another's FX (round 8's), alone
+#   preview-plant-reload-at-arrival  the page's reload marks itself at its arrival, so a deactivation before its drain
+#                        loads it and the drain loads it again (round 8's), alone
+#   preview-plant-reload-keeps-restore  the page's reload of the preset a state restore named, drained after it, keeps the
+#                        restore's shadow and FX, so nobody loads it (round 8's), alone
 foreach(plant preview-plant preview-plant-map preview-plant-morph preview-plant-norack preview-plant-rack-idle
               preview-plant-silent-refusal preview-plant-droptest preview-plant-rack-noftz preview-plant-rack-novalues
               preview-plant-preset-keeps-fx preview-plant-stale-fx preview-plant-shadow-wins preview-plant-inactive-no-rescan
@@ -290,7 +305,9 @@ foreach(plant preview-plant preview-plant-map preview-plant-morph preview-plant-
               preview-plant-inactive-flush-keeps preview-plant-save-reads-rack preview-plant-late-set-dropped preview-plant-late-set-any
               preview-plant-replay-outside preview-plant-resend-counts preview-plant-reload-no-count preview-plant-save-ignores-due
               preview-plant-deactivate-leaves-due preview-plant-page-loads-twice preview-plant-first-activation-loads
-              preview-plant-forget-own-count)
+              preview-plant-forget-own-count preview-plant-page-load-beats-restore preview-testfx-default
+              preview-plant-first-flush-unloaded preview-plant-late-unindexed preview-plant-save-reads-twice
+              preview-plant-reload-at-arrival preview-plant-reload-keeps-restore)
   add_library(${plant} MODULE preview_plugin.cpp bridge_core.cpp morph_core.cpp preview_gui.mm preview_entry.cpp)
   add_dependencies(${plant} bank_embedded)
   target_compile_definitions(${plant} PRIVATE "HORDE_PREVIEW_BUILD_LABEL=\"${HORDE_PREVIEW_BUILD_LABEL}\"")
@@ -336,6 +353,14 @@ target_compile_definitions(preview-plant-first-activation-loads PRIVATE HORDE_PR
 target_compile_definitions(preview-plant-forget-own-count PRIVATE HORDE_PREVIEW_PLANT_FORGET_OWN_COUNT)
 target_compile_definitions(preview-testfx PRIVATE HORDE_PREVIEW_TEST_BANK_FX)
 target_compile_definitions(preview-plant-bank-fx-dropped PRIVATE HORDE_PREVIEW_TEST_BANK_FX HORDE_PREVIEW_PLANT_BANK_FX_DROPPED)
+target_compile_definitions(preview-plant-page-load-beats-restore PRIVATE HORDE_PREVIEW_PLANT_PAGE_LOAD_BEATS_RESTORE)
+target_compile_definitions(preview-testfx-default PRIVATE HORDE_PREVIEW_TEST_BANK_FX HORDE_PREVIEW_TEST_DEFAULT_FX)
+target_compile_definitions(preview-plant-first-flush-unloaded PRIVATE HORDE_PREVIEW_TEST_BANK_FX HORDE_PREVIEW_TEST_DEFAULT_FX
+                           HORDE_PREVIEW_PLANT_FIRST_FLUSH_UNLOADED)
+target_compile_definitions(preview-plant-late-unindexed PRIVATE HORDE_PREVIEW_PLANT_LATE_UNINDEXED)
+target_compile_definitions(preview-plant-save-reads-twice PRIVATE HORDE_PREVIEW_TEST_BANK_FX HORDE_PREVIEW_PLANT_SAVE_READS_TWICE)
+target_compile_definitions(preview-plant-reload-at-arrival PRIVATE HORDE_PREVIEW_PLANT_RELOAD_AT_ARRIVAL)
+target_compile_definitions(preview-plant-reload-keeps-restore PRIVATE HORDE_PREVIEW_PLANT_RELOAD_KEEPS_RESTORE)
 # B714, acceptance (1): the TEST CONFIGURATION. The same preview_plugin.cpp and bridge_core.cpp, with the registry of
 # every modules.json entry (its test-only ones too: a module added by data alone) and the test module's own ledger block
 # beside the plug-in's. Never installed, never the plug-in. preview-plant-module-branch is the same build with one
