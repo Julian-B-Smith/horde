@@ -2419,7 +2419,30 @@ int second_change_run(const char* path, int preset, int other, int third, Second
 // replay_seam, on the audio thread) starts the host's state restore of a chunk saved before the change on a second
 // thread and holds until that restore returns (the fault: it wrote while the replay was under way) or the rack says it
 // waits for the adoption (the rule), events not deadlines. The restore must win whole: every value the chunk holds,
-// the late value not over it, and a save writes the chunk's fx lines. 1: so; 0: not; -1: no run (no race happened).
+// the late value not over it, and a save writes the chunk's fx lines. 1: so; 0: not; -1: no run (no race happened);
+// -2: stuck (race_wait's bound tripped: red for the clean build and for its plant alike, never read as a plant firing).
+// RACE SEAMS' WAITS (S2 round 12, reviewer finding: the seams spun with no bound, so a deadlock between the drain or the
+// replay and the restore hung the smoke, and ./verify with it, instead of reading red). Passing stays event-driven:
+// `done` is the event the seam waits for, and it returns the moment it holds. The bound is a fallback only, generous
+// (10 s against a race that resolves in microseconds), in this test's code alone: the plug-in never waits on a clock.
+// False when it tripped; the caller then records the run stuck and releases its seam, so the drain or replay goes on.
+template <class Done>
+bool race_wait(Done done, double seconds = 10) {
+  const auto until = std::chrono::steady_clock::now() + std::chrono::duration<double>(seconds);
+  while (!done()) {
+    if (std::chrono::steady_clock::now() > until) return false;
+    std::this_thread::yield();
+  }
+  return true;
+}
+// A restore thread that is still running after its seam was released (race_wait tripped twice) holds the instance this
+// run would close: it can be neither joined nor destroyed under it, so the smoke stops here, red, saying so.
+void race_stuck_exit(const char* what) {
+  std::printf("FAIL %s: the state restore thread is still running 10 s after its seam was released (a deadlock); the smoke stops here\n", what);
+  std::printf("engine-preview smoke: RED (stuck in %s)\n", what);
+  std::fflush(stdout);
+  std::_Exit(1);
+}
 int replay_race_run(const char* path, int preset, int other) {
   Loaded a;
   const preview_bridge_ext* bridge = a.open(path) ? bridge_of(a) : nullptr;
@@ -2459,7 +2482,7 @@ int replay_race_run(const char* path, int preset, int other) {
     const std::string* chunk;
     int calls = 0;
     std::atomic<bool> restored{false};
-    bool loaded = false, returned_inside = false;
+    bool loaded = false, returned_inside = false, stuck = false;
     std::thread main;
   } race{&a, bridge, &chunk};
   bridge->replay_seam(a.plugin, [](void* ctx) {
@@ -2469,12 +2492,18 @@ int replay_race_run(const char* path, int preset, int other) {
       x->loaded = state_only(*x->a, *x->chunk);
       x->restored.store(true);
     });
-    while (!x->restored.load() && x->bridge->restores_waiting(x->a->plugin) == 0) std::this_thread::yield();
+    x->stuck = !race_wait([x] { return x->restored.load() || x->bridge->restores_waiting(x->a->plugin) != 0; });
     x->returned_inside = x->restored.load();
   }, &race);
   blocks_of(a.plugin, 1, 64);   // the swap: the adoption, the replay inside it, and the restore that races it
   bridge->replay_seam(a.plugin, nullptr, nullptr);
+  if (race.main.joinable() && !race_wait([&] { return race.restored.load(); })) race_stuck_exit("the replay race");
   if (race.main.joinable()) race.main.join();
+  if (race.stuck) {
+    std::printf("     replay race on %s: STUCK, the restore neither returned nor waited within 10 s\n", path);
+    close_instance(a);
+    return -2;
+  }
   blocks_of(a.plugin, 2, 256);
   if (callback_requested) { callback_requested = false; a.plugin->on_main_thread(a.plugin); }
   blocks_of(a.plugin, 2, 256);
@@ -2769,7 +2798,11 @@ int arrival_order_run(const char* path, int preset, int other, bool page_first, 
 // says which way the race is proven reached. True, the rule: the restore said it waits (the clean build's proof). False,
 // only for the no-wait plant: the restore returned while the drain was held past its check, so the drain's write comes
 // after it; that run is judged on what the plug-in ends on alone (the preset, the fixture, the saved fx, the host not
-// told), so its control fires only if the drain's write landed over the restore. A race not reached either way is -1.
+// told), so its control fires only if the drain's write landed over the restore. A race not reached either way is -1;
+// a race whose seam's wait tripped race_wait's bound is -2, stuck (red for the clean build and for every plant alike).
+// Round 12 (reviewer finding: only the draining block's output events were read): the host is not told the page's
+// preset on the three build, swap and frame cycles after it either (`told_after`), so a later block that reported the
+// dropped load would read red too.
 int page_load_race_run(const char* path, int preset, int other, bool race, bool need_wait = true) {
   Loaded a;
   const preview_bridge_ext* bridge = a.open(path) ? bridge_of(a) : nullptr;
@@ -2796,7 +2829,7 @@ int page_load_race_run(const char* path, int preset, int other, bool race, bool 
     const std::string* chunk;
     int calls = 0;
     std::atomic<bool> restored{false};
-    bool loaded = false, returned_inside = false, waited = false;
+    bool loaded = false, returned_inside = false, waited = false, stuck = false;
     std::thread main;
   } x{&a, bridge, &chunk};
   if (race)
@@ -2807,37 +2840,62 @@ int page_load_race_run(const char* path, int preset, int other, bool race, bool 
         r->loaded = state_only(*r->a, *r->chunk);
         r->restored.store(true);
       });
-      while (!r->restored.load() && r->bridge->page_load_waits(r->a->plugin) == 0) std::this_thread::yield();
+      r->stuck = !race_wait([r] { return r->restored.load() || r->bridge->page_load_waits(r->a->plugin) != 0; });
       r->returned_inside = r->restored.load();
-      r->waited = !r->returned_inside;
+      r->waited = !r->returned_inside && !r->stuck;
     }, &x);
-  float l[64], r[64];
+  float l[256], r[256];
   Events drain;
   Heard heard;
   process(a.plugin, drain, l, r, 64, &heard);   // the drain, and (race) the restore that begins inside it
   bridge->page_load_seam(a.plugin, nullptr, nullptr);
+  if (x.main.joinable() && !race_wait([&] { return x.restored.load(); })) race_stuck_exit("the page-load race");
   if (x.main.joinable()) x.main.join();
-  bool told = false;
-  for (const auto& [kind, id, v] : heard.list) told = told || (kind == 'v' && id == 0xB00001 && v == double(other));
+  if (x.stuck) {
+    std::printf("     page-load race on %s: STUCK, the restore neither returned nor waited within 10 s\n", path);
+    close_instance(a);
+    return -2;
+  }
+  const auto tells = [&](const Heard& got, int index) {
+    bool any = false;
+    for (const auto& [kind, id, v] : got.list) any = any || (kind == 'v' && id == 0xB00001 && v == double(index));
+    return any;
+  };
+  const bool told = tells(heard, other);
   std::string frame;
+  Heard after;   // every output event of the blocks below
   for (int i = 0; i < 3; ++i) {   // the build, the swap, and the frame that completes the page's load
     main_if_asked(a);
-    blocks_of(a.plugin, 2, 256);
+    for (int b = 0; b < 2; ++b) {
+      Events none;
+      process(a.plugin, none, l, r, 256, &after);
+    }
     frame = bridge->frame(a.plugin);
     main_if_asked(a);
   }
+  const bool told_after = tells(after, other);
   int result = -1;
   if (!race) {
-    result = told && preset_of(a) == other ? 1 : 0;
+    // The capture's own control for `told_after`: a page load drained on a block after those cycles, captured the same
+    // way, is heard (so the after-capture can see a Preset value the race run must not carry). Read the outcome first:
+    // this later load changes the preset.
+    const bool applied = told && preset_of(a) == other;
+    page_preset(a, bridge, seq, preset);
+    Heard echo;
+    Events none;
+    process(a.plugin, none, l, r, 64, &echo);
+    const bool heard_later = tells(echo, preset);
+    result = applied && heard_later ? 1 : 0;
+    std::printf("     page-load race control on %s: host told %d on the draining block, the later capture hears a later load %d\n", path, told, heard_later);
   } else if (x.calls > 0 && x.loaded && (need_wait ? x.waited : x.returned_inside)) {
     std::string again;
     const bool named = preset_of(a) == preset, held = holds(a, fixture), saved = save_to(a, again) && fx_lines(again) == fx_lines(chunk);
     const bool acked = ack_of(frame) >= page_seq;
     // The restore's standing is the outcome; the frame's ack is the page's, and the no-wait plant is not judged on it.
-    const bool stands = !told && named && held && saved;
+    const bool stands = !told && !told_after && named && held && saved;
     result = (need_wait ? stands && acked : stands) ? 1 : 0;
-    std::printf("     page-load race on %s: the restore %s; it names its preset %d, holds the fixture %d, saves its fx %d, host told %d, frame acked %d\n",
-                path, need_wait ? "waited for the drain" : "returned while the drain was held", named, held, saved, told, acked);
+    std::printf("     page-load race on %s: the restore %s; it names its preset %d, holds the fixture %d, saves its fx %d, host told %d (after it %d), frame acked %d\n",
+                path, need_wait ? "waited for the drain" : "returned while the drain was held", named, held, saved, told, told_after, acked);
   }
   close_instance(a);
   return result;
@@ -2851,7 +2909,12 @@ int page_load_race_run(const char* path, int preset, int other, bool race, bool 
 // playing the default preset's own values (one call loads both: inactive_load, from the shadow the activation builds
 // from), not the manifest's defaults. The rack's ids and the reference engine come from a second instance, opened and
 // activated as a host would. 1: so; 0: not; -1: no run.
-int first_activation_fx_run(const char* path) {
+// Round 12 (reviewer finding: same_engine could not be shown to fail here): `differing`, when given, counts the host
+// rows (every non-reserved manifest row, each of which same_engine reads) where the reference's engine, the default
+// preset's own values, differs from the manifest's defaults, read as the plug-in reads them (an unprepared engine's
+// param_v, preview_plugin.cpp's Rows). Zero would mean the two are the same values, and same_engine could not tell an
+// engine built from the manifest's defaults (the first-flush-unloaded plant's) from the preset's.
+int first_activation_fx_run(const char* path, int* differing = nullptr) {
   Loaded ref, a;
   const preview_bridge_ext* bridge = ref.open(path) ? bridge_of(ref) : nullptr;
   if (!bridge || !a.open(path, false)) {
@@ -2893,6 +2956,103 @@ int first_activation_fx_run(const char* path) {
   ok = ok && save_to(a, saved) && !has(saved, "\nfx.on " + std::to_string(h.slots[0].n) + " 0 1\n");
   for (std::size_t i = 1; i < h.slots.size(); ++i) ok = ok && has(saved, "\nfx.on " + std::to_string(h.slots[i].n) + " 0 1\n");
   ok = ok && same_engine(a, ref);
+  if (differing) {
+    *differing = 0;
+    const preview_bridge_ext* br = bridge_of(ref);
+    auto manifest = horde::make_engine();
+    for (std::size_t i = 0; manifest && br && i < horde::manifest_size(); ++i) {
+      const horde::ParamInfo& row = horde::manifest_param(i);
+      if (row.reserved) continue;
+      const double preset_v = br->engine_v(ref.plugin, row.id), default_v = manifest->param_v(row.id);
+      *differing += !std::isnan(preset_v) && !std::isnan(default_v) && preset_v != default_v;
+    }
+  }
+  close_instance(a);
+  close_instance(ref);
+  return ok ? 1 : 0;
+}
+
+// ADR-417 r4's guard, its two exceptions (S2 round 12, reviewer finding: neither had a test). On preview-testfx-default,
+// an instance only initialised, before its FIRST activation:
+//   AfterRestore: the host restores a chunk naming `preset` (NOT the default) with the S2 fixture (every slot on, every
+//     key a step from its default), then an inactive flush sets the first slot's first continuous key at 0.8125, then
+//     the first activation. The flush must not load anything: the restore set the shadow and the rack (apply_shadow).
+//   TwoFlushes: a flush sets X (the first slot's key at 0.8125), a second flush sets Y (the second slot's key at
+//     0.1875), then the first activation. Only the first flush loads the default preset; the second must not load it
+//     again over X (the first flush set apply_shadow).
+// Judged on what the plug-in ends on: the preset it names, every rack value, its engine values and a save, each against
+// a reference instance opened and activated as a host would and given the same restore or sets (its save's preset and
+// fx lines, exactly). The plant that drops !apply_shadow from the guard (preview-plant-first-flush-reloads) loads
+// `preset`'s own dry patch over the restore, or the default's over X. Every run prints its outcome terms.
+// 1: so; 0: not; -1: no run.
+enum class Guard { AfterRestore, TwoFlushes };
+int first_flush_guard_run(const char* path, int preset, Guard mode) {
+  Loaded ref, a;
+  const preview_bridge_ext* bridge = ref.open(path) ? bridge_of(ref) : nullptr;
+  if (!bridge || !a.open(path, false)) {
+    close_instance(ref);
+    if (a.plugin) a.plugin->destroy(a.plugin);
+    return -1;
+  }
+  long long seq = 0;
+  const RackHello h = rack_hello(ref, bridge, seq);
+  const SlotKey* x = late_key(h, 0);
+  const SlotKey* y = late_key(h, 1);
+  const int default_preset = preset_of(ref);
+  if (!x || !y || h.slots.size() < 2 || preset < 0 || preset == default_preset) {
+    close_instance(ref);
+    a.plugin->destroy(a.plugin);
+    return -1;
+  }
+  constexpr double kX = 0.8125, kY = 0.1875;
+  std::vector<std::pair<clap_id, double>> fixture, sets;
+  std::string chunk;
+  if (mode == Guard::AfterRestore) {
+    fixture = s2_fixture(h);
+    fresh(ref, preset);
+    set_hosts(ref, fixture);
+    if (!save_to(ref, chunk) || !has(chunk, "\nfx.on ") || lines_of(chunk, "preset ") != "preset " + std::to_string(preset) + "\n" ||
+        !state_only(a, chunk)) {
+      close_instance(ref);
+      a.plugin->destroy(a.plugin);
+      return -1;
+    }
+    sets = {{x->id, kX}};
+    Events e;
+    e.param(x->id, kX);
+    inactive_flush(a, e);   // after the restore, before any activation: the main thread
+  } else {
+    sets = {{x->id, kX}, {y->id, kY}};
+    Events first, second;
+    first.param(x->id, kX);
+    second.param(y->id, kY);
+    inactive_flush(a, first);
+    inactive_flush(a, second);
+  }
+  callback_requested = false;
+  set_hosts(ref, sets);   // the reference: the same values on the same patch, set as a host would while it plays
+  const bool live = a.plugin->activate(a.plugin, 44100, 1, 512) && a.plugin->start_processing(a.plugin);
+  blocks_of(a.plugin, 2, 256);
+  main_if_asked(a);
+  blocks_of(a.plugin, 2, 256);
+  blocks_of(ref.plugin, 2, 256);
+  main_if_asked(ref);
+  // The restore's fixture under the set: every fixture value but the one the flush set; then the sets themselves.
+  std::vector<std::pair<clap_id, double>> want;
+  for (const auto& [id, v] : fixture)
+    if (id != x->id) want.emplace_back(id, v);
+  const bool named = preset_of(a) == (mode == Guard::AfterRestore ? preset : default_preset);
+  const bool kept = want.empty() || holds(a, want);
+  const bool set_on_top = holds(a, sets);
+  std::string saved, expected;
+  const bool same_save = save_to(a, saved) && save_to(ref, expected) && lines_of(saved, "preset ") == lines_of(expected, "preset ") &&
+                         fx_lines(saved) == fx_lines(expected);
+  const bool engine = same_engine(a, ref);
+  std::printf("     first-flush guard (%s) on %s: names preset %d (want %d) %d, %s %d, the set%s on top %d, save as the reference's %d, engine as the reference's %d\n",
+              mode == Guard::AfterRestore ? "after a restore" : "two flushes", path, preset_of(a), mode == Guard::AfterRestore ? preset : default_preset,
+              named, mode == Guard::AfterRestore ? "the restore's fixture kept" : "(no fixture)", kept, mode == Guard::AfterRestore ? "" : "s (X and Y)", set_on_top,
+              same_save, engine);
+  const bool ok = live && named && kept && set_on_top && same_save && engine;
   close_instance(a);
   close_instance(ref);
   return ok ? 1 : 0;
@@ -3126,7 +3286,9 @@ struct S2Plants { const char* keeps; const char* stale; const char* shadow_wins;
                   const char* page_load_beats_restore; const char* testfx_default; const char* first_flush_unloaded; const char* late_unindexed;
                   const char* save_reads_twice; const char* reload_at_arrival; const char* reload_keeps_restore;
                   // S2 round 10
-                  const char* page_load_no_wait; const char* page_load_tells_host; };
+                  const char* page_load_no_wait; const char* page_load_tells_host;
+                  // S2 round 12
+                  const char* first_flush_reloads; };
 void preset_load_checks(const char* clap, const char* norack, const S2Plants& plants) {
   const char* keeps = plants.keeps;
   const char* stale = plants.stale;
@@ -3459,9 +3621,9 @@ void preset_load_checks(const char* clap, const char* norack, const S2Plants& pl
   }
   // ... and the restore that begins inside the page load's drain, past its check: it waits for the drain and stands.
   check(page_load_race_run(clap, preset, other, false) == 1,
-        "control: the page's preset load drained by an audio block with no restore applies, and the host hears Preset = that preset on the block's output events");
+        "control: the page's preset load drained by an audio block with no restore applies, and the host hears Preset = that preset on the block's output events; a later load on a block after the three cycles is heard by the same capture");
   check(page_load_race_run(clap, preset, other, true) == 1,
-        "S2: a host state restore that begins inside the page load's drain, past its check and before its write, waits for the drain and stands: the restored preset and rack, a save of them, the page's frame completed, and the host never told the page's preset");
+        "S2: a host state restore that begins inside the page load's drain, past its check and before its write, waits for the drain and stands: the restored preset and rack, a save of them, the page's frame completed, and the host never told the page's preset, on the draining block or the three build, swap and frame cycles after it");
   if (plants.page_load_no_wait)
     check(page_load_race_run(plants.page_load_no_wait, preset, other, true, false) == 0,
           "control: the build whose restore never waits for a page load's drain lets the drain's write over the restore (judged on the preset, rack and save it ends on, not on the wait it removes)");
@@ -3474,8 +3636,24 @@ void preset_load_checks(const char* clap, const char* norack, const S2Plants& pl
     check(false, "the build whose page load tells the host the replaced preset was not given, so its control did not run");
   // ADR-417 r4: before the first activation, the default preset's FX, then the host's value on top.
   if (plants.testfx_default) {
-    check(first_activation_fx_run(plants.testfx_default) == 1,
+    int differing = 0;
+    check(first_activation_fx_run(plants.testfx_default, &differing) == 1,
           "S2: a rack value an inactive flush sets before the first activation lands on the default preset's patch (the test build whose default carries FX): every other slot on with its keys at their defaults, the set slot and key as the host set them, a save carrying the same, and the engine plays the default preset's own values");
+    check(differing >= 1, "control: ... the default preset's own engine values differ from the manifest's defaults on " + std::to_string(differing) +
+                              " host rows the engine comparison reads, so that comparison can fail on an engine built from the manifest's defaults");
+    // The guard's two exceptions: not after a state restore, and not again after an earlier flush.
+    check(first_flush_guard_run(plants.testfx_default, preset, Guard::AfterRestore) == 1,
+          "S2: before the first activation, a host state restore of a non-default preset with every slot on and every key off its default, then an inactive flush setting one key: the flush loads nothing, so the chunk's preset and rack stand with the set on top, the engine plays the chunk's values, and a save says the same");
+    check(first_flush_guard_run(plants.testfx_default, preset, Guard::TwoFlushes) == 1,
+          "S2: before the first activation, a flush setting X, then a flush setting Y on another slot's key: only the first loads the default preset, so X survives with Y beside it on the default's patch, and a save says the same");
+    if (plants.first_flush_reloads) {
+      check(first_flush_guard_run(plants.first_flush_reloads, preset, Guard::AfterRestore) == 0,
+            "control: the build whose first-flush guard drops !apply_shadow loads the restored preset's own dry patch over the restore at the flush, so the chunk's rack is lost");
+      check(first_flush_guard_run(plants.first_flush_reloads, preset, Guard::TwoFlushes) == 0,
+            "control: the build whose first-flush guard drops !apply_shadow loads the default preset again at the second flush, over X");
+    } else {
+      check(false, "the build whose first-flush guard drops !apply_shadow was not given, so its controls did not run");
+    }
     if (plants.first_flush_unloaded)
       check(first_activation_fx_run(plants.first_flush_unloaded) == 0,
             "control: the build whose flush before the first activation loads no default preset leaves the other slots off and the engine at the manifest's defaults");
@@ -3989,7 +4167,8 @@ void refusal_checks(const char* clap, const char* quiet) {
 // HORDE_PREVIEW_TEST_BANK_FX: every slot on); the window's Preset edit drained by the audio thread; a rack set after a
 // change and before its swap, in the block and in a flush while not processing, replayed at the swap (the later event
 // wins); a state restore while a preset waits, its adoption refused at the swap; a deactivation with a preset waiting,
-// and activate again; reset; the idle path with the FX ringing. Each step's outcome is read back on the main thread
+// and activate again; reset; the idle path with the FX ringing; the page's preset load and reload, and (S2 round 12) a
+// page load that arrived before a state restore, dropped at its drain. Each step's outcome is read back on the main thread
 // (outside the scope) and counted; the run exits 1 unless every count is at least one, so a schedule that skips a path
 // cannot read as a clean run of it. The violations themselves are RealtimeSanitizer's, counted by rack_check.
 //   preview-rtsan-smoke --rtsan-plant      ONE malloc inside the scope: must be reported, or nothing here is believed
@@ -4114,6 +4293,7 @@ int rtsan_drive(const char* path) {
   // Corner edits, waypoints, their law and a lock, each drained by an audio block.
   int morph_heard = 0, bends_heard = 0, saves_drained = 0, corners_drained = 0, pins_heard = 0, locks_drained = 0;
   int page_loads = 0, page_reloads = 0;   // S2 round 10: the page's own preset load and reload (page_load)
+  int page_dropped = 0;   // S2 round 12: a page load that arrived before a state restore, dropped at its drain (ADR-417 r3)
   const clap_id pad_x = host_id(p, "morph.x"), pad_y = host_id(p, "morph.y");
   const horde::ParamInfo* detune = horde::find_param("osc1.detune");
   if (pad_x == CLAP_INVALID_ID || pad_y == CLAP_INVALID_ID || !detune) {
@@ -4214,6 +4394,27 @@ int rtsan_drive(const char* path) {
       h.block(off, 64);
       const bool set_off = h.reads(first) == 0;
       page_reloads += set_off && page_load_landed(wet) && all_on(true, 0);
+      // ORDER OF ARRIVAL's drop (ADR-417 r3; S2 round 12, reviewer finding: the realtime scope never ran it). The wet
+      // patch plays with every slot on, saved; the page's load of the dry patch arrives, then the host restores the
+      // save, both on the main thread before any block; the next audio block drains the page's edit inside the scope
+      // and page_load drops it at its check (the count of restores moved since it arrived). Counted when the restore
+      // stands (wet named, every slot on: had the drop not happened the dry load, drained after, would have won) and
+      // the page's frame still completes its load. page_load's LATER drop (a restore counted between its check and its
+      // write) is not driven here: only a restore running on another thread during the drain reaches it, which the
+      // plain smoke drives through the test-only page_load_seam (page_load_race_run), outside RealtimeSanitizer.
+      std::string chunk;
+      save_to(p, chunk);   // main thread: wet, every slot on
+      page_preset(p, bridge, seq, dry);
+      const long long mine = seq;
+      state_only(p, chunk);
+      std::string frame;
+      for (int i = 0; i < 3; ++i) {
+        h.blocks_of(1, 64);
+        frame = bridge->frame(p.plugin);
+        h.blocks_of(2, 256);
+      }
+      frame = bridge->frame(p.plugin);
+      page_dropped += ack_of(frame) >= mine && h.reads(0xB00001) == wet && all_on(true, 0);
     }
     // The morph (S2 round 9). The page's messages are main-thread calls outside the scope; each is drained, and its edit
     // applied, by the audio block after it, inside it. The test corners under Blend with no glide, the pad at corner B
@@ -4280,10 +4481,11 @@ int rtsan_drive(const char* path) {
               waiting_deactivated, reactivated, (unsigned long long)bridge->late_lost(p.plugin));
   std::printf("preview_rtsan: the morph on at a corner %d, a bend heard %d, saves drained %d, corner edits drained %d, waypoints heard %d, locks drained %d\n",
               morph_heard, bends_heard, saves_drained, corners_drained, pins_heard, locks_drained);
-  std::printf("preview_rtsan: the page's preset loads drained %d, its reloads drained %d\n", page_loads, page_reloads);
+  std::printf("preview_rtsan: the page's preset loads drained %d, its reloads drained %d, its loads dropped for a later restore %d\n", page_loads, page_reloads,
+              page_dropped);
   const bool whole = wet_adopted == 2 && dry_adopted == 2 && late_replayed == 4 && window_loads == 2 && stale_refused == 2 && waiting_deactivated == 2 &&
                      reactivated == 2 && bridge->late_lost(p.plugin) == 0 && morph_heard == 2 && bends_heard == 2 && saves_drained == 2 && corners_drained == 2 &&
-                     pins_heard == 2 && locks_drained == 2 && page_loads == 2 && page_reloads == 2;
+                     pins_heard == 2 && locks_drained == 2 && page_loads == 2 && page_reloads == 2 && page_dropped == 2;
   close_instance(p);
   std::printf("preview_rtsan: %s\n", whole ? "the schedule ran whole" : "RED, a step of the schedule did not do what it is there to exercise");
   return whole ? 0 : 1;
@@ -4300,7 +4502,8 @@ int main(int argc, char** argv) {
                 "                    <plant-save-ignores-due> <plant-deactivate-leaves-due> [<plant-page-loads-twice>\n"
                 "                    <plant-first-activation-loads> <plant-forget-own-count> [<plant-page-load-beats-restore>\n"
                 "                    <testfx-default> <plant-first-flush-unloaded> <plant-late-unindexed> <plant-save-reads-twice>\n"
-                "                    <plant-reload-at-arrival> <plant-reload-keeps-restore>]]]]]]]]]]]\n"
+                "                    <plant-reload-at-arrival> <plant-reload-keeps-restore> <plant-page-load-no-wait>\n"
+                "                    <plant-page-load-tells-host> <plant-first-flush-reloads>]]]]]]]]]]]\n"
                 "       smoke --migration <clap> <reference clap of main, before B714>\n"
                 "       smoke --rack <clap> [<plant-norack> [<plant-rack-idle>]]     the rack's generated checks alone\n"
                 "       smoke --hello <clap> <out.json>                              the frame answering a hello, written whole\n");
@@ -5147,7 +5350,7 @@ int main(int argc, char** argv) {
   {
     const auto at = [&](int i) { return argc > i ? argv[i] : nullptr; };
     preset_load_checks(argv[1], norack, S2Plants{at(13), at(14), at(15), at(16), at(17), at(18), at(19), at(20), at(21), at(22), at(23), at(24), at(25), at(26), at(27), at(28), at(29),
-                                                at(30), at(31), at(32), at(33), at(34), at(35), at(36), at(37), at(38), at(39), at(40), at(41)});
+                                                at(30), at(31), at(32), at(33), at(34), at(35), at(36), at(37), at(38), at(39), at(40), at(41), at(42)});
   }
   migration_checks(argv[1], nullptr, std::getenv("HORDE_PREVIEW_ENGINE") ? std::getenv("HORDE_PREVIEW_ENGINE") : "?");
   std::vector<std::string> clean_failed;
