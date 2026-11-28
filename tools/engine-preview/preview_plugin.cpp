@@ -2439,9 +2439,14 @@ void params_flush(const clap_plugin_t* p, const clap_input_events_t* in, const c
   // after a state restore (apply_shadow): that restore set the shadow and the rack. Nor after an earlier flush: the
   // first one loaded the default and set apply_shadow (below), so a second flush does not load it again over the
   // first's values. `!s.apply_shadow` is therefore load-bearing twice (smoke.cpp's first_flush_guard_run holds both).
+  // `(n > 0 || edits_waiting)` is load-bearing too: inactive_load sets apply_shadow, so a load at an empty flush would
+  // make the activation keep the shadow and build no corners (they would stay the manifest's defaults, and be saved as
+  // differences from the preset); first_flush_guard_run's EmptyFlush holds it.
 #ifndef HORDE_PREVIEW_PLANT_FIRST_FLUSH_UNLOADED   // smoke.cpp's must-fail build: the default preset is never loaded there
 #ifdef HORDE_PREVIEW_PLANT_FIRST_FLUSH_RELOADS   // smoke.cpp's must-fail build: the guard without !s.apply_shadow
   if (!s.live && s.built_preset < 0 && (n > 0 || edits_waiting)) inactive_load(s, wanted_preset(s));
+#elif defined(HORDE_PREVIEW_PLANT_FIRST_FLUSH_EMPTY_LOADS)   // smoke.cpp's must-fail build: the guard without its n term
+  if (!s.live && s.built_preset < 0 && !s.apply_shadow) inactive_load(s, wanted_preset(s));
 #else
   if (!s.live && s.built_preset < 0 && !s.apply_shadow && (n > 0 || edits_waiting)) inactive_load(s, wanted_preset(s));
 #endif

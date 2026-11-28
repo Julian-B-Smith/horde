@@ -307,6 +307,10 @@ endforeach()
 #   preview-plant-first-flush-reloads  preview-testfx-default whose flush before the first activation loads the wanted
 #                        preset even when the shadow already holds a state restore or an earlier flush (the guard without
 #                        !apply_shadow), so that load lands over the restore's rack and over the earlier flush's values
+# S2 round 13 (the round's review finding: the guard's first no-load case had no plant):
+#   preview-plant-first-flush-empty-loads  preview-testfx-default whose flush before the first activation loads the
+#                        default preset even when the flush carries nothing (the guard without (n > 0 || edits_waiting)),
+#                        so the activation keeps the shadow and builds no corners
 foreach(plant preview-plant preview-plant-map preview-plant-morph preview-plant-norack preview-plant-rack-idle
               preview-plant-silent-refusal preview-plant-droptest preview-plant-rack-noftz preview-plant-rack-novalues
               preview-plant-preset-keeps-fx preview-plant-stale-fx preview-plant-shadow-wins preview-plant-inactive-no-rescan
@@ -317,7 +321,8 @@ foreach(plant preview-plant preview-plant-map preview-plant-morph preview-plant-
               preview-plant-forget-own-count preview-plant-page-load-beats-restore preview-testfx-default
               preview-plant-first-flush-unloaded preview-plant-late-unindexed preview-plant-save-reads-twice
               preview-plant-reload-at-arrival preview-plant-reload-keeps-restore preview-plant-page-load-no-wait
-              preview-plant-page-load-tells-host preview-plant-first-flush-reloads)
+              preview-plant-page-load-tells-host preview-plant-first-flush-reloads
+              preview-plant-first-flush-empty-loads)
   add_library(${plant} MODULE preview_plugin.cpp bridge_core.cpp morph_core.cpp preview_gui.mm preview_entry.cpp)
   add_dependencies(${plant} bank_embedded)
   target_compile_definitions(${plant} PRIVATE "HORDE_PREVIEW_BUILD_LABEL=\"${HORDE_PREVIEW_BUILD_LABEL}\"")
@@ -375,6 +380,8 @@ target_compile_definitions(preview-plant-page-load-no-wait PRIVATE HORDE_PREVIEW
 target_compile_definitions(preview-plant-page-load-tells-host PRIVATE HORDE_PREVIEW_PLANT_PAGE_LOAD_TELLS_HOST)
 target_compile_definitions(preview-plant-first-flush-reloads PRIVATE HORDE_PREVIEW_TEST_BANK_FX HORDE_PREVIEW_TEST_DEFAULT_FX
                            HORDE_PREVIEW_PLANT_FIRST_FLUSH_RELOADS)
+target_compile_definitions(preview-plant-first-flush-empty-loads PRIVATE HORDE_PREVIEW_TEST_BANK_FX HORDE_PREVIEW_TEST_DEFAULT_FX
+                           HORDE_PREVIEW_PLANT_FIRST_FLUSH_EMPTY_LOADS)
 # B714, acceptance (1): the TEST CONFIGURATION. The same preview_plugin.cpp and bridge_core.cpp, with the registry of
 # every modules.json entry (its test-only ones too: a module added by data alone) and the test module's own ledger block
 # beside the plug-in's. Never installed, never the plug-in. preview-plant-module-branch is the same build with one
