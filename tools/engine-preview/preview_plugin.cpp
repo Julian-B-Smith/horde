@@ -2436,9 +2436,15 @@ void params_flush(const clap_plugin_t* p, const clap_input_events_t* in, const c
   // then sets lands on that patch, the later event. Its engine values come by the same call: the shadow held the
   // manifest's defaults until now (plugin_init), and the activation builds from the shadow. A flush with nothing in it
   // loads nothing, so an activation with no flush before it still builds the preset itself (its corners too). Not
-  // after a state restore (apply_shadow): that restore set the shadow and the rack.
+  // after a state restore (apply_shadow): that restore set the shadow and the rack. Nor after an earlier flush: the
+  // first one loaded the default and set apply_shadow (below), so a second flush does not load it again over the
+  // first's values. `!s.apply_shadow` is therefore load-bearing twice (smoke.cpp's first_flush_guard_run holds both).
 #ifndef HORDE_PREVIEW_PLANT_FIRST_FLUSH_UNLOADED   // smoke.cpp's must-fail build: the default preset is never loaded there
+#ifdef HORDE_PREVIEW_PLANT_FIRST_FLUSH_RELOADS   // smoke.cpp's must-fail build: the guard without !s.apply_shadow
+  if (!s.live && s.built_preset < 0 && (n > 0 || edits_waiting)) inactive_load(s, wanted_preset(s));
+#else
   if (!s.live && s.built_preset < 0 && !s.apply_shadow && (n > 0 || edits_waiting)) inactive_load(s, wanted_preset(s));
+#endif
 #endif
   drain_edits(s, out);
   if (s.live) s.pitch.span_clock = s.live->engine->sample_clock();
