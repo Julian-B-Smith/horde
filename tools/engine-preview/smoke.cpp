@@ -2927,7 +2927,7 @@ int reload_after_restore_run(const char* path, int preset, AfterRestore mode) {
   fresh(a, preset);
   set_hosts(a, fixture);
   const double own = bridge->engine_v(a.plugin, detune->id);
-  set_hosts(a, {{detune->id, own < 0.5 ? 0.75 : 0.25}});
+  set_hosts(a, {{detune->id, own == 0.75 ? 0.25 : 0.75}});   // off the preset's own value (no threshold: a value, not a tolerance)
   std::string with_fx;
   if (h.slots.empty() || !save_to(a, with_fx) || !has(with_fx, "\nfx.on ")) {
     close_instance(a);
