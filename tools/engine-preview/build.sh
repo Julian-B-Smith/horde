@@ -56,6 +56,7 @@ nice -n 10 cmake --build "$build_dir" -j4 --target horde-engine-preview_all prev
   preview-plant-deactivate-leaves-due preview-plant-page-loads-twice preview-plant-first-activation-loads preview-plant-forget-own-count \
   preview-plant-page-load-beats-restore preview-testfx-default preview-plant-first-flush-unloaded preview-plant-late-unindexed \
   preview-plant-save-reads-twice preview-plant-reload-at-arrival preview-plant-reload-keeps-restore \
+  preview-plant-page-load-no-wait preview-plant-page-load-tells-host \
   preview-smoke preview-gui-shot preview-bridge-test preview-frames-dump
 
 # Every configure rewrites the AU bundle's Info.plist from CMake's template, and only a relink copies the wrapper's real
@@ -104,6 +105,8 @@ plant_late_unindexed="$(find "$build_dir" -name 'preview-plant-late-unindexed.cl
 plant_save_reads_twice="$(find "$build_dir" -name 'preview-plant-save-reads-twice.clap' -maxdepth 3 | head -1)"
 plant_reload_at_arrival="$(find "$build_dir" -name 'preview-plant-reload-at-arrival.clap' -maxdepth 3 | head -1)"
 plant_reload_keeps_restore="$(find "$build_dir" -name 'preview-plant-reload-keeps-restore.clap' -maxdepth 3 | head -1)"
+plant_page_load_no_wait="$(find "$build_dir" -name 'preview-plant-page-load-no-wait.clap' -maxdepth 3 | head -1)"
+plant_page_load_tells_host="$(find "$build_dir" -name 'preview-plant-page-load-tells-host.clap' -maxdepth 3 | head -1)"
 smoke="$(find "$build_dir" -name 'preview-smoke' -type f -maxdepth 3 | head -1)"
 "$(dirname "$smoke")/preview-bridge-test"
 # B714: the migration goldens (fixtures/migration-goldens.json) are held only where they were made on this engine commit.
@@ -115,7 +118,8 @@ HORDE_PREVIEW_ENGINE="$full" HORDE_PREVIEW_GOLDENS="$here/fixtures/migration-gol
   "$plant_replay_outside" "$plant_resend_counts" "$plant_reload_no_count" "$plant_save_ignores_due" "$plant_deactivate_leaves_due" \
   "$plant_page_loads_twice" "$plant_first_activation_loads" "$plant_forget_own_count" \
   "$plant_page_load_beats_restore" "$testfx_default" "$plant_first_flush_unloaded" "$plant_late_unindexed" \
-  "$plant_save_reads_twice" "$plant_reload_at_arrival" "$plant_reload_keeps_restore"
+  "$plant_save_reads_twice" "$plant_reload_at_arrival" "$plant_reload_keeps_restore" \
+  "$plant_page_load_no_wait" "$plant_page_load_tells_host"
 # B714: what the idle path costs, and for how long, on this machine under its load now: printed (and kept in $out) after
 # every smoke, reported, never gating (ADR-347), so a change to a slot's tail shows up in the next build's output.
 "$smoke" --idle-cost "$clap" | tee "$out/idle-cost.txt"
