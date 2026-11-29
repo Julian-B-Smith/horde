@@ -763,39 +763,50 @@ void adopt_demo(Plugin& s, int preset) {
   s.session.pins_due = true;
 }
 
+// A preset's morph as its LOAD leaves it, main thread: a demo's whole morph first (adopt_demo), then the preset in all
+// four corners with `own`, its two ratios texts, as GUI 3's page does (device.js adopt), then a demo's own four corners
+// over them (B645). The settings, the modes and the position of a factory preset's load stay. ONE copy for every load
+// (ADR-418 H2, the human 2026-11-28): a build of a preset (build_morph), a load while inactive (inactive_load), and the
+// default preset an instance holds from its creation (plugin_init, ADR-418 r4). Before ADR-418 only the build ran it, so
+// a load while inactive kept the previous preset's corners, texts and demo morph, and a save made them the user's work.
+// `texts` is written here; the caller publishes it (corner_texts) when it has written everything else.
+void load_preset_morph(Plugin& s, int preset, const std::array<std::string, 2>& own, CornerTexts& texts) {
+  const Rows& t = rows();
+  if (kBank[preset].morph) adopt_demo(s, preset);
+  const std::vector<double>& loaded = s.preset_v[std::size_t(preset)];
+#ifdef HORDE_PREVIEW_PLANT_DEMO_KEEPS_CORNERS   // smoke.cpp's must-fail build: a load fills corner A only, so a factory
+  for (int c = 0; c < 1; ++c) {                 // preset after a demo keeps the demo's corners B to D
+#else
+  for (int c = 0; c < 4; ++c) {
+#endif
+    for (std::size_t m = 0; m < t.all.size(); ++m) corner_at(s, c, m).store(loaded[m], std::memory_order_relaxed);
+    for (int o = 0; o < 2; ++o) std::snprintf(texts.t[c][o], kTextBytes, "%s", own[std::size_t(o)].c_str());
+  }
+#ifndef HORDE_PREVIEW_PLANT_DEMO_ONE_CORNER   // smoke.cpp's must-fail build: a demo's corners B to D never load
+  if (kBank[preset].morph) {   // B645: a demo's own four corners
+    for (int c = 0; c < 4; ++c) {
+      const std::vector<double>& v = demo_corner(s, preset, c);
+      for (std::size_t m = 0; m < t.all.size(); ++m) corner_at(s, c, m).store(v[m], std::memory_order_relaxed);
+      for (int o = 0; o < 2; ++o) std::snprintf(texts.t[c][o], kTextBytes, "%s", s.demo_text[std::size_t(preset)][std::size_t(c)][std::size_t(o)].c_str());
+    }
+  }
+#endif
+}
+
 // The slot's morph (B636), on the main thread beside its engine: a fresh resolver at clock 0, as the engine is, fed
 // the whole morph system at sample 0 (IF-12's calls), so the first boundary resolves what the state says. A preset load
-// (not a saved state's) puts the preset into all four corners, as GUI 3's page does (device.js adopt); the settings,
-// the modes and the position stay. While the morph is off the audible corner is the sound the engine was just given.
+// (not a saved state's) is load_preset_morph's, with the texts the engine was just given. While the morph is off the
+// audible corner is the sound the engine was just given.
 void build_morph(Plugin& s, Slot& slot, int preset, bool keep_shadow) {
   const Rows& t = rows();
-  if (!keep_shadow && kBank[preset].morph) adopt_demo(s, preset);
   slot.initial.resize(t.all.size());
   for (std::size_t m = 0; m < t.all.size(); ++m) slot.initial[m] = slot.engine->param_v(t.all[m]->id);
   for (int o = 0; o < 2; ++o) std::snprintf(slot.heard_text[o], kTextBytes, "%s", slot.engine->ratios(o).c_str());
+  CornerTexts texts = s.corner_texts.read();
+  // Before the settings are read: a demo's load sets them (adopt_demo).
+  if (!keep_shadow) load_preset_morph(s, preset, {slot.heard_text[0], slot.heard_text[1]}, texts);
   for (int i = 0; i < kSettings; ++i) slot.setting_v[i] = s.morph_v[i].load(std::memory_order_relaxed);
   slot.settings = preview::morph::decode(slot.setting_v);
-  CornerTexts texts = s.corner_texts.read();
-  if (!keep_shadow) {
-    const std::vector<double>& loaded = s.preset_v[std::size_t(preset)];
-#ifdef HORDE_PREVIEW_PLANT_DEMO_KEEPS_CORNERS   // smoke.cpp's must-fail build: a load fills corner A only, so a factory
-    for (int c = 0; c < 1; ++c) {                 // preset after a demo keeps the demo's corners B to D
-#else
-    for (int c = 0; c < 4; ++c) {
-#endif
-      for (std::size_t m = 0; m < t.all.size(); ++m) corner_at(s, c, m).store(loaded[m], std::memory_order_relaxed);
-      for (int o = 0; o < 2; ++o) std::snprintf(texts.t[c][o], kTextBytes, "%s", slot.heard_text[o]);
-    }
-#ifndef HORDE_PREVIEW_PLANT_DEMO_ONE_CORNER   // smoke.cpp's must-fail build: a demo's corners B to D never load
-    if (kBank[preset].morph) {   // B645: a demo's own four corners
-      for (int c = 0; c < 4; ++c) {
-        const std::vector<double>& v = demo_corner(s, preset, c);
-        for (std::size_t m = 0; m < t.all.size(); ++m) corner_at(s, c, m).store(v[m], std::memory_order_relaxed);
-        for (int o = 0; o < 2; ++o) std::snprintf(texts.t[c][o], kTextBytes, "%s", s.demo_text[std::size_t(preset)][std::size_t(c)][std::size_t(o)].c_str());
-      }
-    }
-#endif
-  }
   if (!slot.settings.on) {
     const int a = slot.settings.audible;
     for (std::size_t m = 0; m < t.all.size(); ++m) corner_at(s, a, m).store(slot.initial[m], std::memory_order_relaxed);
@@ -1307,7 +1318,7 @@ void push_value(const clap_output_events_t* out, clap_id id, double value, bool 
   if (bracket) push_gesture(out, id, false);
 }
 
-void inactive_load(Plugin& s, int preset);
+void inactive_load(Plugin& s, int preset, bool tell_host = true);
 // B714 S2 round 6 (critic finding: the window's change while inactive was no load). While inactive, a preset change a
 // flush makes is a patch load at once, in its place among what the flush applies, so a value the same flush sets after
 // it lands on the new patch (the later event wins): the host's Preset event (params_flush) and an edit of Preset the
@@ -2190,15 +2201,29 @@ bool plugin_activate(const clap_plugin_t* p, double sample_rate, std::uint32_t, 
   const std::uint64_t reloads = s.reloads_drained.load(std::memory_order_acquire);   // none while inactive (page_load)
   const bool reload = reloads != s.reloads_taken;
   const int wanted = wanted_preset(s);
-  s.live = build_slot(s, wanted, keeps_shadow(s, wanted, reload));
+  // A REACTIVATION IS NOT A PATCH LOAD (ADR-418 H1, the human 2026-11-28: "whatever was being worked on is what
+  // loads"). Every edit the instance holds (the host's, the page's and the window's values, the corners, the morph, the
+  // rack) was made on the patch it holds, so the build keeps the shadow and the morph unless a load is actually due:
+  // load_due's test, a change of preset, a restore or a reload not yet built and not one the shadow already holds.
+  // None is due here in practice: an inactive change is loaded when it arrives (inactive_load), a deactivation loads the
+  // change still due (plugin_deactivate), a restore holds its own shadow, and since ADR-418 r4 the instance holds the
+  // default preset from its creation (plugin_init). Before ADR-418 this build kept the shadow only after a restore or an
+  // inactive load (keeps_shadow alone), so a deactivation and activation on the preset already built reset every
+  // engine value and every corner to the bank's (the reactivation-resets plant puts that back; smoke.cpp,
+  // reactivation_keeps_edits_run, holds the saves and the render).
+#ifdef HORDE_PREVIEW_PLANT_REACTIVATION_RESETS   // smoke.cpp's must-fail build: a reactivation loads the preset again
+  const bool keep = keeps_shadow(s, wanted, reload);
+#else
+  const bool keep = !((s.force_build || wanted != s.built_preset || reload) && !keeps_shadow(s, wanted, reload));
+#endif
+  s.live = build_slot(s, wanted, keep);
   if (!s.live) return false;
   // B714 S2: the live slot takes no swap, so its FX are adopted here, while nothing processes, when this build is a
-  // preset's load: the first activation. A preset changed while inactive was loaded when it changed (inactive_load),
-  // and the build after it keeps the shadow; a re-activation of the preset already built is no load, and the FX stay.
-  // With the late sets since the latest change, as every patch load (adopt_patch); a first activation has none.
-  // A rack value an inactive flush set before the FIRST activation survives it the same way (S2 round 8): that flush
-  // loaded the default preset first (ADR-417 r4, params_flush: its values into the shadow, its FX into the rack) and
-  // then set the value on top, so this build keeps the shadow and stages no FX.
+  // preset's load (`keep` false, which nothing above reaches in practice). A re-activation of the preset already built
+  // is no load, and the FX stay. With the late sets since the latest change, as every patch load (adopt_patch).
+  // A rack value an inactive flush set before the FIRST activation survives it the same way: the instance held the
+  // default preset from its creation (ADR-418 r4), the flush set the value on top, and this build keeps the shadow and
+  // stages no FX.
 #ifdef HORDE_PREVIEW_PLANT_FIRST_ACTIVATION_LOADS   // smoke.cpp's must-fail build: the first activation loads its preset's FX regardless
   if (s.built_preset < 0 && !s.live->fx)
     if (const auto fx = preset_fx(s, wanted)) (void)adopt_patch(s, s.rack, *fx, read_wanted(s).count, fx->epoch);
@@ -2261,7 +2286,7 @@ bool plugin_init(const clap_plugin_t* p) {
   s.preset_text.resize(std::size_t(kBankSize));
   s.demo_v.resize(std::size_t(kBankSize));
   s.demo_text.resize(std::size_t(kBankSize));
-  // The morph's state at its defaults: every corner the manifest's defaults until a build loads a preset into them.
+  // The morph's state at its defaults: every corner the manifest's defaults until the default preset's load below.
   s.corners = std::make_unique<std::atomic<double>[]>(4 * t.all.size());
   for (int c = 0; c < 4; ++c)
     for (std::size_t m = 0; m < t.all.size(); ++m) corner_at(s, c, m).store(t.default_v[m], std::memory_order_relaxed);
@@ -2286,6 +2311,17 @@ bool plugin_init(const clap_plugin_t* p) {
   set_wanted(s, default_preset(), Count::Never);
   for (int k = 0; k < 2; ++k)
     if (const horde::ParamInfo* row = horde::find_param(k == 0 ? "osc1.unison" : "osc2.unison")) s.unison_row[k] = manifest_index(row->id);
+  // ADR-418 r4 (the human 2026-11-28): an instance holds the default preset from its creation, its values, corners,
+  // texts, a demo's morph if it is one, and its FX, so a save or params_get_value at any time, before any activation or
+  // flush too, reads that patch, never the manifest's defaults plugin_init wrote above. The load is the inactive load
+  // every other one is (a build would need a sample rate), here on the main thread, where allocating is allowed; the
+  // host is told nothing (it reads every value after init). It supersedes ADR-417 r4's mechanism, the default loaded
+  // by the first flush that carried anything (params_flush), whose behaviour, the preset's FX with the host's earlier
+  // value on top, holds by construction now. The first-flush-unloaded plant creates the instance holding the
+  // manifest's defaults again; the first-flush-empty-loads plant plants the retired mechanism whole (params_flush).
+#if !defined(HORDE_PREVIEW_PLANT_FIRST_FLUSH_UNLOADED) && !defined(HORDE_PREVIEW_PLANT_FIRST_FLUSH_EMPTY_LOADS)
+  inactive_load(s, default_preset(), false);
+#endif
   return true;
 }
 
@@ -2430,26 +2466,20 @@ void params_flush(const clap_plugin_t* p, const clap_input_events_t* in, const c
   s.events.clear();
   const bool edits_waiting = s.edit_tail.load(std::memory_order_relaxed) != s.edit_head.load(std::memory_order_acquire);
   const std::uint32_t n = in ? in->size(in) : 0;
-  // ADR-417 r4 (the human 2026-11-28, "Preset FX, then value"): before the FIRST activation nothing has loaded the
-  // default preset yet (a build loads it, at activation), so a flush that applies anything loads it first, as any
-  // inactive change is loaded (inactive_load: its values into the shadow, its FX into the rack), and what the flush
-  // then sets lands on that patch, the later event. Its engine values come by the same call: the shadow held the
-  // manifest's defaults until now (plugin_init), and the activation builds from the shadow. A flush with nothing in it
-  // loads nothing, so an activation with no flush before it still builds the preset itself (its corners too). Not
-  // after a state restore (apply_shadow): that restore set the shadow and the rack. Nor after an earlier flush: the
-  // first one loaded the default and set apply_shadow (below), so a second flush does not load it again over the
-  // first's values. `!s.apply_shadow` is therefore load-bearing twice (smoke.cpp's first_flush_guard_run holds both).
-  // `(n > 0 || edits_waiting)` is load-bearing too: inactive_load sets apply_shadow, so a load at an empty flush would
-  // make the activation keep the shadow and build no corners (they would stay the manifest's defaults, and be saved as
-  // differences from the preset); first_flush_guard_run's EmptyFlush holds it.
-#ifndef HORDE_PREVIEW_PLANT_FIRST_FLUSH_UNLOADED   // smoke.cpp's must-fail build: the default preset is never loaded there
-#ifdef HORDE_PREVIEW_PLANT_FIRST_FLUSH_RELOADS   // smoke.cpp's must-fail build: the guard without !s.apply_shadow
+  // ADR-417 r4's first-flush load of the default preset is RETIRED (ADR-418 r4, the human 2026-11-28): the instance
+  // holds the default from its creation (plugin_init), so a flush before the first activation sets its values on that
+  // patch, the later event, and loads nothing. Its three no-load cases hold by construction now, each still run by
+  // smoke.cpp's first_flush_guard_run against a build that must fail: an empty flush leaves the instance as created
+  // (EmptyFlush), a flush after a host state restore sets its values on the restore (AfterRestore), and a second flush
+  // sets its values beside the first's (TwoFlushes). The two plants below keep the retired guard's two faults: a flush
+  // that loads the wanted preset over what the instance holds (reloads: AfterRestore, TwoFlushes), and the retired
+  // mechanism whole, no default at creation, the old load (values and FX, no corners) at a flush with nothing in it,
+  // so the activation keeps the shadow and builds no corners (empty-loads: EmptyFlush). They are the plants' alone:
+  // no shipping path loads here.
+#if defined(HORDE_PREVIEW_PLANT_FIRST_FLUSH_RELOADS)   // smoke.cpp's must-fail build: the retired guard without !apply_shadow
   if (!s.live && s.built_preset < 0 && (n > 0 || edits_waiting)) inactive_load(s, wanted_preset(s));
-#elif defined(HORDE_PREVIEW_PLANT_FIRST_FLUSH_EMPTY_LOADS)   // smoke.cpp's must-fail build: the guard without its n term
+#elif defined(HORDE_PREVIEW_PLANT_FIRST_FLUSH_EMPTY_LOADS)   // smoke.cpp's must-fail build: the retired guard without its n term
   if (!s.live && s.built_preset < 0 && !s.apply_shadow) inactive_load(s, wanted_preset(s));
-#else
-  if (!s.live && s.built_preset < 0 && !s.apply_shadow && (n > 0 || edits_waiting)) inactive_load(s, wanted_preset(s));
-#endif
 #endif
   drain_edits(s, out);
   if (s.live) s.pitch.span_clock = s.live->engine->sample_clock();
@@ -2513,19 +2543,31 @@ const std::vector<double>& preset_values(Plugin& s, int preset) {
   return loaded;
 }
 
-// A preset load while the plug-in is not active (B714 S2): no engine to wait for, so the shadow takes the preset's own
-// values, which the next activation builds from, and the rack its FX, adopted now since nothing processes. The host is
-// asked to read every value again (rescan, from on_main_thread). It is reached by the page's load as its edit drains
-// (drain_edits, page_load, a reload too), the host's or the window's Preset change in a flush (flushed_preset), a
-// deactivation's change still due (plugin_deactivate), and the default preset before the first activation (params_flush,
-// ADR-417 r4). Main thread. It takes every reload drained so far: the deactivation's load is theirs.
-void inactive_load(Plugin& s, int preset) {
+// A preset load while the plug-in is not active (B714 S2): no engine to wait for, so it is a WHOLE patch load now, as a
+// build's (ADR-418 H2): the shadow takes the preset's own values, which the next activation builds from, the morph takes
+// what a build of the preset gives it (load_preset_morph: all four corners, their ratios texts, a demo's corners and
+// morph), and the rack its FX, adopted now since nothing processes. The activation after it keeps all of it
+// (keeps_shadow), so the same preset loaded inactive or active saves the same chunk byte for byte (smoke.cpp,
+// inactive_vs_active_run). The host is asked to read every value again (rescan, from on_main_thread) unless `tell_host`
+// is false: plugin_init's load of the default preset (ADR-418 r4), which the host has not read yet. It is reached by
+// the page's load as its edit drains (drain_edits, page_load, a reload too), the host's or the window's Preset change in
+// a flush (flushed_preset), a deactivation's change still due (plugin_deactivate), and plugin_init. Main thread; it
+// allocates. It takes every reload drained so far: the deactivation's load is theirs.
+void inactive_load(Plugin& s, int preset, bool tell_host) {
   const std::vector<double>& loaded = preset_values(s, preset);
   for (std::size_t m = 0; m < loaded.size(); ++m) s.shadow[m].store(loaded[m], std::memory_order_relaxed);
+  // smoke.cpp's must-fail builds: the inactive load of the shadow and the FX alone (S2 round 13's), which keeps the
+  // previous corners, texts and demo morph; the retired first-flush plant (params_flush) needs that old load too.
+#if !defined(HORDE_PREVIEW_PLANT_INACTIVE_LOAD_NO_MORPH) && !defined(HORDE_PREVIEW_PLANT_FIRST_FLUSH_EMPTY_LOADS)
+  CornerTexts texts = s.corner_texts.read();
+  load_preset_morph(s, preset, s.preset_text[std::size_t(preset)], texts);
+  s.corner_texts.write(texts);
+#endif
   if (const auto fx = preset_fx(s, preset)) (void)adopt_patch(s, s.rack, *fx, read_wanted(s).count, fx->epoch);
   s.apply_shadow = true;
   s.restored_preset = -1;
   s.reloads_taken = s.reloads_drained.load(std::memory_order_acquire);
+  if (!tell_host) return;
 #ifndef HORDE_PREVIEW_PLANT_INACTIVE_NO_RESCAN   // smoke.cpp's must-fail build: the host is never told the values moved
   s.rescan_pending.store(true, std::memory_order_relaxed);
   s.host->request_callback(s.host);

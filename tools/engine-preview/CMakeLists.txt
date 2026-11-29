@@ -288,8 +288,9 @@ endforeach()
 #                        it wins over it (the drain's order, round 8's), alone
 #   preview-testfx-default  NOT a plant: preview-testfx whose DEFAULT preset is the entry carrying FX, so the first
 #                        activation's load of the default preset's FX (r4) is visible (every product entry is dry)
-#   preview-plant-first-flush-unloaded  preview-testfx-default whose flush before the first activation loads no default
-#                        preset (round 8's: the shadow at the manifest's defaults, no FX), alone
+#   preview-plant-first-flush-unloaded  preview-testfx-default created holding the manifest's defaults (round 8's: the
+#                        shadow at the manifest's defaults, no FX; since ADR-418 r4, no default preset at creation and none
+#                        loaded by a flush), alone
 #   preview-plant-late-unindexed  the late-set record has no entry for the first slot's switch, so a late set of it is
 #                        counted lost (late_lost moves), alone: the control of every "none lost" check
 #   preview-plant-save-reads-twice  preview-testfx whose save reads the wanted preset again for its FX, so a change between
@@ -306,11 +307,20 @@ endforeach()
 # S2 round 12 (the round's review finding on ADR-417 r4's guard):
 #   preview-plant-first-flush-reloads  preview-testfx-default whose flush before the first activation loads the wanted
 #                        preset even when the shadow already holds a state restore or an earlier flush (the guard without
-#                        !apply_shadow), so that load lands over the restore's rack and over the earlier flush's values
+#                        !apply_shadow; since ADR-418 r4 retired the guard, this plant's alone), so that load lands over the
+#                        restore's rack and over the earlier flush's values
 # S2 round 13 (the round's review finding: the guard's first no-load case had no plant):
 #   preview-plant-first-flush-empty-loads  preview-testfx-default whose flush before the first activation loads the
 #                        default preset even when the flush carries nothing (the guard without (n > 0 || edits_waiting)),
-#                        so the activation keeps the shadow and builds no corners
+#                        so the activation keeps the shadow and builds no corners. Since ADR-418 r4 retired the guard it
+#                        plants the retired mechanism whole: no default at creation, and the pre-ADR-418 inactive load
+#                        (values and FX, no corners), which is the only way an empty flush can still leave a mark
+# ADR-418 stage A (the human 2026-11-28: "whatever was being worked on is what loads"):
+#   preview-plant-reactivation-resets  a deactivation and activation on the preset already built loads it again (the
+#                        activation's build keeps the shadow only after a restore or an inactive load, as before ADR-418
+#                        H1), so every engine and corner edit resets to the bank's, alone
+#   preview-plant-inactive-load-no-morph  a preset load while inactive sets the shadow and the FX alone (S2 round 13's),
+#                        keeping the previous corners, texts and demo morph (ADR-418 H2's hole), alone
 foreach(plant preview-plant preview-plant-map preview-plant-morph preview-plant-norack preview-plant-rack-idle
               preview-plant-silent-refusal preview-plant-droptest preview-plant-rack-noftz preview-plant-rack-novalues
               preview-plant-preset-keeps-fx preview-plant-stale-fx preview-plant-shadow-wins preview-plant-inactive-no-rescan
@@ -322,7 +332,7 @@ foreach(plant preview-plant preview-plant-map preview-plant-morph preview-plant-
               preview-plant-first-flush-unloaded preview-plant-late-unindexed preview-plant-save-reads-twice
               preview-plant-reload-at-arrival preview-plant-reload-keeps-restore preview-plant-page-load-no-wait
               preview-plant-page-load-tells-host preview-plant-first-flush-reloads
-              preview-plant-first-flush-empty-loads)
+              preview-plant-first-flush-empty-loads preview-plant-reactivation-resets preview-plant-inactive-load-no-morph)
   add_library(${plant} MODULE preview_plugin.cpp bridge_core.cpp morph_core.cpp preview_gui.mm preview_entry.cpp)
   add_dependencies(${plant} bank_embedded)
   target_compile_definitions(${plant} PRIVATE "HORDE_PREVIEW_BUILD_LABEL=\"${HORDE_PREVIEW_BUILD_LABEL}\"")
@@ -382,6 +392,8 @@ target_compile_definitions(preview-plant-first-flush-reloads PRIVATE HORDE_PREVI
                            HORDE_PREVIEW_PLANT_FIRST_FLUSH_RELOADS)
 target_compile_definitions(preview-plant-first-flush-empty-loads PRIVATE HORDE_PREVIEW_TEST_BANK_FX HORDE_PREVIEW_TEST_DEFAULT_FX
                            HORDE_PREVIEW_PLANT_FIRST_FLUSH_EMPTY_LOADS)
+target_compile_definitions(preview-plant-reactivation-resets PRIVATE HORDE_PREVIEW_PLANT_REACTIVATION_RESETS)
+target_compile_definitions(preview-plant-inactive-load-no-morph PRIVATE HORDE_PREVIEW_PLANT_INACTIVE_LOAD_NO_MORPH)
 # B714, acceptance (1): the TEST CONFIGURATION. The same preview_plugin.cpp and bridge_core.cpp, with the registry of
 # every modules.json entry (its test-only ones too: a module added by data alone) and the test module's own ledger block
 # beside the plug-in's. Never installed, never the plug-in. preview-plant-module-branch is the same build with one
