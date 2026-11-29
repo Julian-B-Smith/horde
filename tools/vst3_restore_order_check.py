@@ -110,8 +110,10 @@ def main():
         return 1
     CONTROL.mkdir(parents=True, exist_ok=True)
     bank = tree / "generated/bank_embedded.inc"
+    # No build type here, as rack_check's part D: tools/engine-preview/CMakeLists.txt defaults to Release itself, as
+    # the patched tree (build.sh's Release) is built.
     cfg = ["cmake", "-S", str(cwp.ROOT / "tools/engine-preview"), "-B", str(CONTROL), "-G", "Unix Makefiles",
-           "-DCMAKE_BUILD_TYPE=Release", "-DHORDE_PREVIEW_BUILD_LABEL=unpatched-wrapper control"] + args
+           "-DHORDE_PREVIEW_BUILD_LABEL=unpatched-wrapper control"] + args
     if bank.is_file():
         cfg.append(f"-DHORDE_PREVIEW_BANK_INC={bank}")   # the bank part C levelled: the same data, not levelled again
     if rack_check.run(cfg, log_dir / "vst3-control.configure.log") != 0:
