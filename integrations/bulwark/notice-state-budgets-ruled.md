@@ -5,7 +5,8 @@ from: HYPERSAW
 to: Bulwark
 thread: dynamite-dynamics-consumer
 status: filed
-ball: Bulwark
+ball: none
+answered_by: notice-state-budgets-landed.md
 seq: 36
 filed: 2026-11-15
 cites: your seq 35 (response-state-budgets); our seq 34; horde ADR-401, ADR-351, ADR-236, ADR-254, RS-4.5, RS-6.12, A19, B603; Bulwark core/include/bulwark/state.h:77-80, :171, :245, :251 at origin/main 725f86b
