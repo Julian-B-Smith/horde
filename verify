@@ -1595,6 +1595,12 @@ full() {
   # restores a chunk with no component handler set, active and inactive; its must-fail control, the same preview
   # built with the bare wrapasvst3.cpp, must die in setState. SKIPPED with the line above. Added under ADR-180 §1.
   gate vst3_restore_order_check python3 tools/vst3_restore_order_check.py || return 1
+  # Its AU twin (stage A review round 8; the human: "Yes, check the AU in Live too"): the preview's .component, its
+  # factory registered for its own process only (tools/au_restore_bench.cpp), takes the same kind of chunk as its
+  # ClassInfo with noErr and then reads every value as the CLAP plug-in does; the notifications the restore sends
+  # while SetProperty is on the stack are reported, not gated; a no-rescan and a tail-store wrapper plant must read
+  # apart. SKIPPED with the lines above. Added under ADR-180 §1.
+  gate au_restore_order_check python3 tools/au_restore_order_check.py || return 1
 
   # THREAD SAFETY, THE MAIN-THREAD/AUDIO-THREAD HANDOFF (B448 B2, ADR-197 risk
   # row 2, ADR-199). The real shell under ThreadSanitizer: the audio thread
