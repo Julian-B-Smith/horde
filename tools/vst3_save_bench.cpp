@@ -19,8 +19,20 @@
  * writes a fresh instance's save. `--inactive` (first) skips setupProcessing and
  * setActive, so the chunk is set on an initialised, never-activated component:
  * the order a host uses when it restores a set before it starts processing.
- * Neither order calls setComponentHandler, so setState runs with no handler, as
- * a host restoring before it sets one does (B714 S2, ADR-418 r7).
+ * By default setState runs with no component handler, as a host restoring before
+ * it sets one does (B714 S2, ADR-418 r7), and the bench sets its stub handler
+ * right after. `--handler-first` (also first, with or without --inactive) sets
+ * it before setState instead: the order the wrapper was written for.
+ *
+ * THE CONTROLLER'S VALUES. After the restore and the handler, the bench reads
+ * IEditController::getParamNormalized for every parameter (ClapAsVst3 is one
+ * component that is also its own controller, so queryInterface reaches it) and
+ * prints `values <n> digest <FNV-1a 64 of the id=value lines> restarts <k>`,
+ * k the restartComponent calls the stub handler saw. That is the user-visible
+ * outcome of a restore through a VST3 host: what its controller reads. getState
+ * cannot see it — it goes straight to clap state.save and never touches the
+ * wrapper's value cache. An optional fourth argument writes the id=value lines,
+ * so a digest that differs can be diffed rather than guessed at.
  *
  * The tool itself asserts nothing: it prints numbers and the setState result,
  * exits 0 unless the bundle could not be loaded at all (which is a measurement
@@ -33,6 +45,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -46,6 +59,7 @@
 #include "pluginterfaces/base/ipluginbase.h"
 #include "pluginterfaces/vst/ivstaudioprocessor.h"   // kVstAudioEffectClass
 #include "pluginterfaces/vst/ivstcomponent.h"
+#include "pluginterfaces/vst/ivsteditcontroller.h"   // IEditController, IComponentHandler
 #include "pluginterfaces/vst/ivsthostapplication.h"
 
 #if defined(__APPLE__)
@@ -151,6 +165,36 @@ class HostApp : public Vst::IHostApplication
   }
 };
 
+/* A component handler that only counts restartComponent: the wrapper's param_rescan
+   ends in one, so a count of 0 after a handler-first restore means the drive never
+   reached the rescan it claims to compare. */
+class Handler : public Vst::IComponentHandler
+{
+ public:
+  int restarts = 0;
+  tresult PLUGIN_API queryInterface(const TUID iid, void **obj) override
+  {
+    if (FUnknownPrivate::iidEqual(iid, FUnknown::iid) ||
+        FUnknownPrivate::iidEqual(iid, Vst::IComponentHandler::iid))
+    {
+      *obj = this;
+      return kResultOk;
+    }
+    *obj = nullptr;
+    return kNoInterface;
+  }
+  uint32 PLUGIN_API addRef() override { return 1; }
+  uint32 PLUGIN_API release() override { return 1; }
+  tresult PLUGIN_API beginEdit(Vst::ParamID) override { return kResultOk; }
+  tresult PLUGIN_API performEdit(Vst::ParamID, Vst::ParamValue) override { return kResultOk; }
+  tresult PLUGIN_API endEdit(Vst::ParamID) override { return kResultOk; }
+  tresult PLUGIN_API restartComponent(int32) override
+  {
+    restarts++;
+    return kResultOk;
+  }
+};
+
 struct Timing
 {
   double minUs = 0, medUs = 0;
@@ -185,16 +229,21 @@ int main(int argc, char **argv)
      stdout with it, and "no output at all" is the least useful failure report
      there is. */
   std::setvbuf(stdout, nullptr, _IONBF, 0);
-  bool inactive = false;
-  if (argc >= 2 && std::strcmp(argv[1], "--inactive") == 0)
+  bool inactive = false, handlerFirst = false;
+  for (; argc >= 2 && std::strncmp(argv[1], "--", 2) == 0; argv++, argc--)
   {
-    inactive = true;
-    argv++;
-    argc--;
+    if (std::strcmp(argv[1], "--inactive") == 0) inactive = true;
+    else if (std::strcmp(argv[1], "--handler-first") == 0) handlerFirst = true;
+    else
+    {
+      std::printf("vst3_save_bench: unknown flag %s\n", argv[1]);
+      return 1;
+    }
   }
   if (argc < 2)
   {
-    std::printf("usage: vst3_save_bench [--inactive] <path/to/horde.vst3> [state-chunk-file|-] [getState-out]\n");
+    std::printf("usage: vst3_save_bench [--inactive] [--handler-first] <path/to/horde.vst3> [state-chunk-file|-] "
+                "[getState-out] [values-out]\n");
     return 1;
   }
   CFStringRef path = CFStringCreateWithCString(nullptr, argv[1], kCFStringEncodingUTF8);
@@ -296,6 +345,19 @@ int main(int argc, char **argv)
     std::printf("vst3_save_bench: NOTE — no IAudioProcessor; measuring an INACTIVE instance\n");
   }
 
+  Vst::IEditController *ec = nullptr;
+  if (comp->queryInterface(Vst::IEditController::iid, (void **)&ec) != kResultOk || !ec)
+  {
+    ec = nullptr;
+    std::printf("vst3_save_bench: NOTE — no IEditController on the component; no values read\n");
+  }
+  static Handler handler;
+  if (ec && handlerFirst)
+  {
+    ec->setComponentHandler(&handler);
+    std::printf("vst3_save_bench: --handler-first: setComponentHandler before setState\n");
+  }
+
   if (argc >= 3 && std::strcmp(argv[2], "-") != 0)
   {
     std::ifstream f(argv[2], std::ios::binary);
@@ -307,6 +369,31 @@ int main(int argc, char **argv)
     const tresult r = comp->setState(&in);
     std::printf("vst3_save_bench: setState(%zu bytes) -> %s\n", in.data.size(),
                 r == kResultOk ? "kResultOk" : "NOT ok");
+  }
+
+  if (ec)
+  {
+    if (!handlerFirst) ec->setComponentHandler(&handler);
+    std::string lines;
+    const int32 n = ec->getParameterCount();
+    for (int32 i = 0; i < n; i++)
+    {
+      Vst::ParameterInfo pi{};
+      ec->getParameterInfo(i, pi);
+      char buf[64];
+      std::snprintf(buf, sizeof buf, "%u=%.17g\n", (unsigned)pi.id, ec->getParamNormalized(pi.id));
+      lines += buf;
+    }
+    uint64_t h = 1469598103934665603ull;   // FNV-1a 64: a fixed, dependency-free digest of the lines
+    for (const unsigned char c : lines) h = (h ^ c) * 1099511628211ull;
+    std::printf("vst3_save_bench: values %d digest %016llx restarts %d\n", (int)n, (unsigned long long)h,
+                handler.restarts);
+    if (argc >= 5)
+      if (std::FILE *f = std::fopen(argv[4], "wb"))
+      {
+        std::fwrite(lines.data(), 1, lines.size(), f);
+        std::fclose(f);
+      }
   }
 
   MemStream probe;
@@ -340,6 +427,7 @@ int main(int argc, char **argv)
     comp->setActive(false);
     ap->release();
   }
+  if (ec) ec->release();
   comp->terminate();
   comp->release();
   return 0;

@@ -498,7 +498,7 @@ target_include_directories(preview-demo-render PRIVATE ${CMAKE_CURRENT_SOURCE_DI
 target_link_libraries(preview-demo-render PRIVATE horde_engine2_bank)
 
 # The root build's VST3 host drive (tools/vst3_save_bench.cpp: CFBundle, bundleEntry, the factory, initialize, setState
-# with no setComponentHandler), built here on demand, against this tree's own VST3 SDK, so tools/vst3_restore_order_check.py
+# with no component handler or, --handler-first, after one, then every value read through the controller), built here on demand, against this tree's own VST3 SDK, so tools/vst3_restore_order_check.py
 # can run it on this tree's wrapped VST3 and on its unpatched control in a worktree that has no build-release (B714 S2,
 # ADR-418 r7). Not in build.sh's target list: the human's preview build does not pay for it.
 if(APPLE AND TARGET base-sdk-vst3)
