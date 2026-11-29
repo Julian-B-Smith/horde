@@ -240,8 +240,9 @@ def tree_problems(tree, strict):
     for bm in sorted(pathlib.Path(tree).rglob("build.make")):
         for obj, src in RULE.findall(bm.read_text(encoding="utf-8", errors="replace")):
             n += 1
-            s = pathlib.Path(src)
-            # Unix Makefiles writes an object's path relative to the top of the build tree, in every subdirectory.
+            # Unix Makefiles writes a path inside the build tree (the patched copy, the object) relative to its top, in
+            # every subdirectory, and one outside it (the bare submodule) absolute.
+            s = pathlib.Path(src) if os.path.isabs(src) else pathlib.Path(tree) / src
             o = pathlib.Path(obj) if os.path.isabs(obj) else pathlib.Path(tree) / obj
             built += o.is_file()
             if not s.is_file():
@@ -393,22 +394,34 @@ def main():
                                       "  this->componentHandler->restartComponent(vstflags | 0u);", 1), encoding="utf-8")
             control("C1 a wrapper whose call drifted stops apply_patch.cmake",
                     run_apply(drift, tmp / "drift-out", [ROOT / p for p in listed]).returncode != 0)
-            # C13, C14: fixture trees. The patched source C14 names is the one APPLY just made.
+            # C13, C14: fixture trees, written as Unix Makefiles writes them: the bare submodule's file by its absolute
+            # path, the patched copy (APPLY's, copied into the tree) and the objects relative to the tree's top.
             src_ok = tmp / "ok" / TARGET
-            for label, src, stale in (("C13 a tree compiling the bare submodule's file fails BUILT", pristine, False),
-                                      ("C14 a tree whose object predates its patched source fails BUILT", src_ok, True)):
-                t = tmp / ("t13" if not stale else "t14")
+            for label, stale in (("C13 a tree compiling the bare submodule's file fails BUILT", False),
+                                 ("C14 a tree whose object predates its patched source fails BUILT", True)):
+                t = tmp / ("t14" if stale else "t13")
                 d = t / "CMakeFiles/x.dir"
                 d.mkdir(parents=True)
-                obj = f"CMakeFiles/x.dir{src}.o"
+                if stale:
+                    src = "clap-wrapper-patched/" + TARGET
+                    (t / src).parent.mkdir(parents=True)
+                    shutil.copyfile(src_ok, t / src)
+                else:
+                    src = str(pristine)
+                obj = f"CMakeFiles/x.dir/{src.lstrip('/')}.o"
                 (d / "build.make").write_text(f"{obj}: {src}\n", encoding="utf-8")
-                if stale and src.is_file():
-                    o = t / obj.lstrip("/")
-                    o.parent.mkdir(parents=True, exist_ok=True)
-                    o.write_bytes(b"")
-                    os.utime(o, (src.stat().st_mtime - 60, src.stat().st_mtime - 60))
-                    (d / "build.make").write_text(f"{obj}: {src}\n", encoding="utf-8")
+                o = t / obj
+                o.parent.mkdir(parents=True, exist_ok=True)
+                o.write_bytes(b"")
+                if stale:
+                    m = (t / src).stat().st_mtime - 60
+                    os.utime(o, (m, m))
                 control(label, tree_problems(t, strict=True)[0])
+            # The calibration of C14: the same tree with its object fresh reads clean, so C14 is red for the age alone.
+            t = tmp / "t14"
+            os.utime(next(t.rglob("*.o")), None)
+            if tree_problems(t, strict=True)[0]:
+                errs.append(f"BUILT miscalibrated: a fixture tree compiling the patched copy, fresh, reads {tree_problems(t, strict=True)[0]}")
 
     for t in present_trees():
         problems, n = tree_problems(t, strict=False)
