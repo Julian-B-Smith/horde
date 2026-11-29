@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""clap_wrapper_patch_check -- the vendored clap-wrapper carries its patch, and the
-builds compile the patched copy, never the bare submodule (B714 S2, ADR-418 r6 and r7).
+"""clap_wrapper_patch_check -- the vendored clap-wrapper carries its patches, and the
+builds compile the patched copy, never the bare submodule (B714 S2, ADR-418 r6, r7, r8).
 
 WIRED: ./verify fast (the source rows, and the built trees present as WARNINGs);
        ./verify full (--built on build-release after its build, and --built-preview
@@ -16,7 +16,12 @@ rescan its values before it returns, so it runs inside clap-wrapper's VST3 setSt
 The wrapper's ClapAsVst3::param_rescan ends in componentHandler->restartComponent
 with no null check, and the handler is set only by setComponentHandler, which a VST3
 host may call after setState. libs/patches/clap-wrapper-vst3-rescan-null-handler.patch
-guards that call (ADR-418 r7). A patch carried beside a submodule is lost quietly: a
+guards that call (ADR-418 r7). And the wrapper's AU WrapAsAUV2::SaveState and
+::RestoreState refused while the unit was uninitialised (`if (!IsInitialized()) return
+kAudioUnitErr_Uninitialized;`), so a host saving with its audio engine off got an
+error in place of the work; libs/patches/clap-wrapper-auv2-state-uninitialized.patch
+guards on the CLAP instance alone (`if (!_plugin) ...`), the human's ruling ADR-418 r8
+("AU saves and loads always reach horde"). A patch carried beside a submodule is lost quietly: a
 bump stops it applying, a build stops listing it, or a build compiles the submodule's
 own file instead (clap-wrapper sets its source-location variable CACHE without FORCE,
 so a tree configured before the patch keeps the bare submodule). Each is a row here.
@@ -32,10 +37,13 @@ ROWS.
   PIN      each patch's `Base:` line names the commit libs/clap-wrapper is pinned to
            (the gitlink in the index). A bump is red until a person re-checks the
            patch and its removal condition.
-  SHAPE    the patch writes only clap-wrapper/src/wrapasvst3.cpp; its header states
-           PURPOSE, UPSTREAM STATUS and REMOVAL CONDITION; every line it removes it
-           adds back (so it removes no behaviour), and what it adds beyond them is
-           only a guard `if (this->componentHandler)` or `if (componentHandler)`.
+  SHAPE    each patch's header states PURPOSE, UPSTREAM STATUS and REMOVAL CONDITION.
+           The VST3 one writes only clap-wrapper/src/wrapasvst3.cpp; every line it
+           removes it adds back (so it removes no behaviour), and what it adds beyond
+           them is only a guard `if (this->componentHandler)` or `if (componentHandler)`.
+           The AU one writes only clap-wrapper/src/wrapasauv2.cpp, removes exactly the
+           two `if (!IsInitialized()) return kAudioUnitErr_Uninitialized;` lines and
+           adds exactly two `if (!_plugin) return kAudioUnitErr_Uninitialized;`.
   APPLY    libs/patches/apply_patch.cmake (the build's own mechanism, run here)
            applies the list to a copy of libs/clap-wrapper, and in the result's
            param_rescan every componentHandler-> call is guarded on the line before
@@ -48,22 +56,30 @@ ROWS.
            tools/vst3_restore_order_check.py reading every value through the built
            VST3's controller (./verify full). A text rule can be dodged by another
            spelling; review rounds 5 and 6 each found one.
-  UPSTREAM the unpatched param_rescan has an unguarded componentHandler-> call. Red
-           the day upstream guards it: that is the removal condition arriving.
+           AU: in the result's WrapAsAUV2::SaveState and ::RestoreState there is no
+           IsInitialized test and the only kAudioUnitErr_Uninitialized return is the
+           `if (!_plugin)` one. A BACKUP ONLY as well: the gate on "AU saves and loads
+           always reach horde" is the outcome, tools/au_restore_order_check.py's
+           UNINIT-SAVE, PRE-INIT-RESTORE and AFTER-CLEANUP-RESTORE legs on the built
+           .component (./verify full).
+  UPSTREAM the unpatched param_rescan has an unguarded componentHandler-> call, and the
+           unpatched AU SaveState and RestoreState test IsInitialized. Each is red the
+           day upstream changes it: that patch's removal condition arriving.
   WIRING   in both CMakeLists: apply_patch.cmake runs on libs/clap-wrapper with the
            quoted list, add_subdirectory names the patched copy, no add_subdirectory
            names the bare submodule, and CLAP_WRAPPER_CMAKE_CURRENT_SOURCE_DIR is set
            CACHE ... FORCE to the copy before the add_subdirectory. No other tracked
            CMakeLists.txt outside libs/ adds the wrapper.
-  BUILT    each build tree's compile rule for wrapasvst3.cpp (Unix Makefiles'
-           build.make) names a file whose param_rescan passes APPLY's guard rule, and
-           its object, where one exists, is not older than that file. In the default
+  BUILT    each build tree's compile rule for wrapasvst3.cpp and for wrapasauv2.cpp
+           (Unix Makefiles' build.make) names a file that passes APPLY's rule for it,
+           and its object, where one exists, is not older than that file. In the default
            run every tree under build*/ and build-rack/preview/build-*/ that compiles
            the wrapper is read and a failure is a WARNING (a local tree configured
            before the patch is not this tree's fault; it is rebuilt by its next
            build). --built DIR and --built-preview are RED on any failure, on a tree
-           that compiles no wrapper, and on a missing tree: they run in ./verify full
-           right after the build that made the tree.
+           that compiles no VST3 or no AU wrapper, and on a missing tree: they run in
+           ./verify full (macOS, where both builds make the AU) right after the build
+           that made the tree.
   Where libs/clap-wrapper is not checked out (CI's fast job) APPLY, UPSTREAM and the
   controls that need the source print a WARNING; every CI build job configures, and so
   applies the patch with a hard stop.
@@ -81,15 +97,20 @@ negation's spelling, holds it), as does the guarded call moved above the refresh
 the upstream no-flags return widened to test the handler (C12d), and an exit inside the
 refresh loop right after its first setNormalized, a `return` (C12e) or a `break` (C12f),
 each by its own rule's message; a fixture build tree compiling the bare submodule's file (C13), and one whose
-object predates its patched source (C14), fail BUILT. If any control reads green the
-check is red.
+object predates its patched source (C14), fail BUILT. The AU patch: the unpatched
+wrapasauv2.cpp fails AU APPLY (C15), as does the patched one with SaveState's refusal
+alone restored (C16, au_restore_order_check's SAVE-REFUSAL plant as text) and with
+RestoreState's alone (C17); an AU patch adding any other line fails SHAPE (C18); a list
+missing the AU patch fails LIST (C19); a fixture tree compiling the bare wrapasauv2.cpp
+fails BUILT (C20). If any control reads green the check is red.
 
 WHAT THIS DOES NOT SHOW. That the built bundle restoring a chunk before a handler is set
 now loads it and its controller reads every restored value: tools/vst3_restore_order_check.py
 runs that, and it is the gate (./verify full), and which order
 Live uses stays the human's Live check (tools/engine-preview/README.md). That the object compiled
 from the patched file is the one linked into the bundle (CMake's own dependency
-graph is trusted for that).
+graph is trusted for that). That an AU host's save or restore while uninitialised now
+reaches horde: tools/au_restore_order_check.py runs that on the built .component.
 """
 import argparse
 import os
@@ -106,10 +127,12 @@ import gen_sbom  # after the path insert above: carried_patches is the one reade
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 PATCH_DIR = ROOT / "libs/patches"
 PATCH = "libs/patches/clap-wrapper-vst3-rescan-null-handler.patch"
+AU_PATCH = "libs/patches/clap-wrapper-auv2-state-uninitialized.patch"
 README = PATCH_DIR / "README.md"
 SCRIPT = PATCH_DIR / "apply_patch.cmake"
 WRAPPER = ROOT / "libs/clap-wrapper"
 TARGET = "clap-wrapper/src/wrapasvst3.cpp"
+AU_TARGET = "clap-wrapper/src/wrapasauv2.cpp"
 CMAKELISTS = ROOT / "CMakeLists.txt"
 PREVIEW_CMAKELISTS = ROOT / "tools/engine-preview/CMakeLists.txt"
 GUARD = re.compile(r"^\s*if \((this->)?componentHandler\)\s*$")
@@ -120,6 +143,11 @@ NO_FLAGS_RETURN = re.compile(r"^\s*if \(vstflags == 0\) return;\s*$")
 # the refresh part-way.
 EXIT = re.compile(r"\b(return|break|continue|goto|throw)\b")
 RULE = re.compile(r"^(\S+wrapasvst3\.cpp\.o): (\S+wrapasvst3\.cpp)\s*$", re.M)
+AU_RULE = re.compile(r"^(\S+wrapasauv2\.cpp\.o): (\S+wrapasauv2\.cpp)\s*$", re.M)
+# The AU patch, line for line: upstream's refusal on the unit's render state, and the guard on the CLAP instance alone.
+AU_REFUSAL = "if (!IsInitialized()) return kAudioUnitErr_Uninitialized;"
+AU_GUARD = "if (!_plugin) return kAudioUnitErr_Uninitialized;"
+AU_STATE_FUNCS = ("OSStatus WrapAsAUV2::SaveState(", "OSStatus WrapAsAUV2::RestoreState(")
 
 
 # ---------------------------------------------------------------- pure rules
@@ -148,8 +176,9 @@ def rule_list(listed, preview, on_disk, readme_text):
             errs.append(f"HS_CLAP_WRAPPER_PATCHES lists {rel}, which does not exist")
         if pathlib.PurePosixPath(rel).name not in readme_text:
             errs.append(f"libs/patches/README.md does not name {pathlib.PurePosixPath(rel).name}")
-    if PATCH not in listed:
-        errs.append(f"HS_CLAP_WRAPPER_PATCHES does not list {PATCH}")
+    for rel in (PATCH, AU_PATCH):
+        if rel not in listed:
+            errs.append(f"HS_CLAP_WRAPPER_PATCHES does not list {rel}")
     if preview != listed:
         errs.append(f"tools/engine-preview/CMakeLists.txt's PREVIEW_CLAP_WRAPPER_PATCHES {preview} is not the root "
                     f"list {listed} in the same order")
@@ -190,6 +219,55 @@ def rule_shape(patch_text):
             errs.append(f"the patch adds `{a}`, which is not a componentHandler guard")
     if not rest:
         errs.append("the patch adds no componentHandler guard")
+    return errs
+
+
+def rule_shape_au(patch_text):
+    """SHAPE for the AU patch: the header's paragraphs, only wrapasauv2.cpp written, and exactly the two refusals
+    replaced by the two instance guards, nothing else removed or added."""
+    body_at = patch_text.find("\n--- a/")
+    if body_at < 0:
+        return ["the AU patch has no `--- a/` diff body"]
+    head, body = patch_text[:body_at], patch_text[body_at + 1:]
+    errs = [f"the AU patch header lacks its {k[:-1]} paragraph"
+            for k in ("PURPOSE.", "UPSTREAM STATUS.", "REMOVAL CONDITION.") if k not in head]
+    targets = re.findall(r"^\+\+\+ b/(\S+)", body, re.M)
+    if targets != [AU_TARGET]:
+        errs.append(f"the AU patch writes {targets}, not only {AU_TARGET}")
+    lines = body.splitlines()
+    removed = [l[1:].strip() for l in lines if l.startswith("-") and not l.startswith("---")]
+    added = [l[1:].strip() for l in lines if l.startswith("+") and not l.startswith("+++")]
+    if removed != [AU_REFUSAL, AU_REFUSAL]:
+        errs.append(f"the AU patch removes {removed}, not exactly the two `{AU_REFUSAL}` lines")
+    if added != [AU_GUARD, AU_GUARD]:
+        errs.append(f"the AU patch adds {added}, not exactly the two `{AU_GUARD}` lines")
+    return errs
+
+
+def func_body(text, signature):
+    at = text.find(signature)
+    if at < 0:
+        return None
+    end = text.find("\n}\n", at)
+    return text[at:end + 2] if end > 0 else None
+
+
+def rule_au_state(text):
+    """AU APPLY: SaveState and RestoreState test no IsInitialized, and their one kAudioUnitErr_Uninitialized return is
+    the instance guard. A BACKUP to tools/au_restore_order_check.py's legs, the gate by outcome."""
+    errs = []
+    for sig in AU_STATE_FUNCS:
+        name = sig.split("::")[1].rstrip("(")
+        body = func_body(text, sig)
+        if body is None:
+            errs.append(f"wrapasauv2.cpp has no WrapAsAUV2::{name}")
+            continue
+        if "IsInitialized" in body:
+            errs.append(f"WrapAsAUV2::{name} tests IsInitialized: an AU host's {name} while uninitialised is refused")
+        refusals = [l.strip() for l in body.splitlines() if "kAudioUnitErr_Uninitialized" in l]
+        if refusals != [AU_GUARD]:
+            errs.append(f"WrapAsAUV2::{name}'s kAudioUnitErr_Uninitialized returns are {refusals}, not the one "
+                        f"`{AU_GUARD}`")
     return errs
 
 
@@ -269,30 +347,37 @@ def rule_wiring(cmake_text, preview_text, others):
 
 
 def tree_problems(tree, strict):
-    """BUILT, one tree -> (problems, rules read)."""
-    errs, n, built = [], 0, 0
-    for bm in sorted(pathlib.Path(tree).rglob("build.make")):
-        for obj, src in RULE.findall(bm.read_text(encoding="utf-8", errors="replace")):
-            n += 1
-            # Unix Makefiles writes a path inside the build tree (the patched copy, the object) relative to its top, in
-            # every subdirectory, and one outside it (the bare submodule) absolute.
-            s = pathlib.Path(src) if os.path.isabs(src) else pathlib.Path(tree) / src
-            o = pathlib.Path(obj) if os.path.isabs(obj) else pathlib.Path(tree) / obj
-            built += o.is_file()
-            if not s.is_file():
-                errs.append(f"{tree}: compiles {src}, which is missing")
-                continue
-            bad = rule_guarded(s.read_text(encoding="utf-8", errors="replace"))
-            if bad:
-                errs.append(f"{tree}: compiles the UNPATCHED wrapper {src} ({bad[0]}); reconfigure and rebuild it")
-                continue
-            if o.is_file() and o.stat().st_mtime < s.stat().st_mtime:
-                errs.append(f"{tree}: its object {o.name} is older than {src}: built before the patch; rebuild it")
-    if strict and n == 0:
-        errs.append(f"{tree}: no compile rule for wrapasvst3.cpp (not a tree that builds the wrapped formats)")
-    elif strict and not built:
-        errs.append(f"{tree}: no wrapasvst3.cpp object: the wrapped formats were not built")
-    return errs, n
+    """BUILT, one tree -> (problems, rules read). Each wrapper file the patches write, by its own APPLY rule: the VST3
+    file's problems read `UNPATCHED wrapper` (tools/vst3_restore_order_check.py reads that), the AU file's `UNPATCHED
+    AU wrapper`."""
+    errs, total = [], 0
+    makes = [bm.read_text(encoding="utf-8", errors="replace") for bm in sorted(pathlib.Path(tree).rglob("build.make"))]
+    for rule, check, what, file in ((RULE, rule_guarded, "wrapper", "wrapasvst3.cpp"),
+                                    (AU_RULE, rule_au_state, "AU wrapper", "wrapasauv2.cpp")):
+        n = built = 0
+        for text in makes:
+            for obj, src in rule.findall(text):
+                n += 1
+                # Unix Makefiles writes a path inside the build tree (the patched copy, the object) relative to its top,
+                # in every subdirectory, and one outside it (the bare submodule) absolute.
+                s = pathlib.Path(src) if os.path.isabs(src) else pathlib.Path(tree) / src
+                o = pathlib.Path(obj) if os.path.isabs(obj) else pathlib.Path(tree) / obj
+                built += o.is_file()
+                if not s.is_file():
+                    errs.append(f"{tree}: compiles {src}, which is missing")
+                    continue
+                bad = check(s.read_text(encoding="utf-8", errors="replace"))
+                if bad:
+                    errs.append(f"{tree}: compiles the UNPATCHED {what} {src} ({bad[0]}); reconfigure and rebuild it")
+                    continue
+                if o.is_file() and o.stat().st_mtime < s.stat().st_mtime:
+                    errs.append(f"{tree}: its object {o.name} is older than {src}: built before the patch; rebuild it")
+        if strict and n == 0:
+            errs.append(f"{tree}: no compile rule for {file} (not a tree that builds the wrapped formats)")
+        elif strict and not built:
+            errs.append(f"{tree}: no {file} object: the wrapped formats were not built")
+        total += n
+    return errs, total
 
 
 def present_trees():
@@ -353,7 +438,7 @@ def main():
         errs, n = tree_problems(tree, strict=True)
         for e in errs:
             print(f"  FAIL  {e}")
-        print(f"clap_wrapper_patch_check --built {tree}: {'RED' if errs else 'OK'} ({n} wrapasvst3.cpp rule(s) read)")
+        print(f"clap_wrapper_patch_check --built {tree}: {'RED' if errs else 'OK'} ({n} wrapasvst3.cpp and wrapasauv2.cpp rule(s) read)")
         return 1 if errs else 0
 
     errs, warns, controls = [], [], []
@@ -361,13 +446,16 @@ def main():
     preview_text = PREVIEW_CMAKELISTS.read_text(encoding="utf-8")
     readme_text = README.read_text(encoding="utf-8")
     patch_text = (ROOT / PATCH).read_text(encoding="utf-8") if (ROOT / PATCH).is_file() else ""
+    au_patch_text = (ROOT / AU_PATCH).read_text(encoding="utf-8") if (ROOT / AU_PATCH).is_file() else ""
     listed = listed_patches(cmake_text)
     on_disk = sorted(p.relative_to(ROOT).as_posix() for p in PATCH_DIR.glob("clap-wrapper-*.patch"))
     pin = gitlink()
 
     errs += rule_list(listed, preview_listed(preview_text), on_disk, readme_text)
-    errs += rule_pin(patch_text, pin) if pin else ["libs/clap-wrapper has no gitlink in the index"]
+    for text in (patch_text, au_patch_text):
+        errs += rule_pin(text, pin) if pin else ["libs/clap-wrapper has no gitlink in the index"]
     errs += rule_shape(patch_text)
+    errs += rule_shape_au(au_patch_text)
     others = other_cmakelists()
     errs += rule_wiring(cmake_text, preview_text, others)
 
@@ -377,6 +465,12 @@ def main():
     # Controls that need no checkout.
     if pin:
         control("C3 a gitlink other than Base fails PIN", rule_pin(patch_text, "0" * 40))
+        control("C3 (AU) a gitlink other than the AU patch's Base fails PIN", rule_pin(au_patch_text, "0" * 40))
+    control("C18 an AU patch adding any other line fails SHAPE",
+            rule_shape_au(au_patch_text.replace("+  " + AU_GUARD + "\n", "+  " + AU_GUARD + "\n+  _initialized = true;\n", 1)))
+    control("C19 a list missing the AU patch fails LIST",
+            rule_list([p for p in listed if p != AU_PATCH], [p for p in preview_listed(preview_text) if p != AU_PATCH],
+                      on_disk, readme_text))
     control("C4 a patch adding an unguarded call fails SHAPE",
             rule_shape(patch_text.replace("+  if (this->componentHandler)\n", "+  this->componentHandler->restartComponent(0);\n", 1)))
     control("C5 a patch removing a line it does not add back fails SHAPE",
@@ -401,7 +495,7 @@ def main():
         tmp = pathlib.Path(tmp)
         pristine = WRAPPER / "src/wrapasvst3.cpp"
         if not pristine.is_file():
-            warns.append("libs/clap-wrapper is not checked out: APPLY, UPSTREAM and controls C1, C2, C12-C14 NOT RUN "
+            warns.append("libs/clap-wrapper is not checked out: APPLY, UPSTREAM and controls C1, C2, C12-C17, C20 NOT RUN "
                          "(every build job configures, and so applies the patch with a hard stop)")
         else:
             r = run_apply(WRAPPER, tmp / "ok", [ROOT / p for p in listed])
@@ -410,11 +504,27 @@ def main():
             else:
                 patched = (tmp / "ok" / TARGET).read_text(encoding="utf-8")
                 errs += [f"APPLY: {e}" for e in rule_guarded(patched)]
+                errs += [f"APPLY (AU): {e}" for e in rule_au_state((tmp / "ok" / AU_TARGET).read_text(encoding="utf-8"))]
             text = pristine.read_text(encoding="utf-8")
             if not rule_guarded(text):
                 errs.append("UPSTREAM: the pinned clap-wrapper already guards every componentHandler call in "
                             "param_rescan: the patch's REMOVAL CONDITION has arrived")
             control("C2 the unpatched param_rescan fails APPLY", rule_guarded(text))
+            au_text = (WRAPPER / "src/wrapasauv2.cpp").read_text(encoding="utf-8")
+            if au_text.count("  " + AU_REFUSAL) != 2:
+                errs.append(f"UPSTREAM (AU): the pinned wrapasauv2.cpp no longer has its two `{AU_REFUSAL}` lines: the AU "
+                            "patch's REMOVAL CONDITION may have arrived (or its context moved)")
+            control("C15 the unpatched AU SaveState and RestoreState fail AU APPLY", rule_au_state(au_text))
+            # C16, C17: the patched copy with one refusal restored, SaveState's (au_restore_order_check's SAVE-REFUSAL
+            # plant, as text) or RestoreState's; each must fail for that function alone.
+            au_ok = au_text.replace("  " + AU_REFUSAL, "  " + AU_GUARD)
+            for label, sig in (("C16 SaveState's refusal alone restored fails AU APPLY", AU_STATE_FUNCS[0]),
+                               ("C17 RestoreState's refusal alone restored fails AU APPLY", AU_STATE_FUNCS[1])):
+                at = au_ok.find(sig)
+                one = au_ok[:at] + au_ok[at:].replace("  " + AU_GUARD, "  " + AU_REFUSAL, 1) if at >= 0 else au_ok
+                name = sig.split("::")[1].rstrip("(")
+                bad = rule_au_state(one)
+                control(label, bad and all(f"::{name}" in e for e in bad) and not rule_au_state(au_ok))
             # C12a-d: each variant keeps the guarded call at the end, so only the early exit it adds can fail it, and
             # each must fail for its own rule (the message named), never only for a neighbour's.
             len_line = "  auto len = parameters.getParameterCount();"
@@ -457,34 +567,48 @@ def main():
                                       "  this->componentHandler->restartComponent(vstflags | 0u);", 1), encoding="utf-8")
             control("C1 a wrapper whose call drifted stops apply_patch.cmake",
                     run_apply(drift, tmp / "drift-out", [ROOT / p for p in listed]).returncode != 0)
-            # C13, C14: fixture trees, written as Unix Makefiles writes them: the bare submodule's file by its absolute
-            # path, the patched copy (APPLY's, copied into the tree) and the objects relative to the tree's top.
-            src_ok = tmp / "ok" / TARGET
-            for label, stale in (("C13 a tree compiling the bare submodule's file fails BUILT", False),
-                                 ("C14 a tree whose object predates its patched source fails BUILT", True)):
-                t = tmp / ("t14" if stale else "t13")
+            # C13, C14, C20: fixture trees holding both wrapper files, written as Unix Makefiles writes them: the bare
+            # submodule's file by its absolute path, the patched copy (APPLY's, copied into the tree) and the objects
+            # relative to the tree's top. Each breaks one file and keeps the other patched and fresh, so it is red for
+            # that file alone; the calibration below (both patched, fresh) reads clean.
+            def fixture(name, bare=None, stale=None):
+                t = tmp / name
                 d = t / "CMakeFiles/x.dir"
                 d.mkdir(parents=True)
-                if stale:
-                    src = "clap-wrapper-patched/" + TARGET
-                    (t / src).parent.mkdir(parents=True)
-                    shutil.copyfile(src_ok, t / src)
-                else:
-                    src = str(pristine)
-                obj = f"CMakeFiles/x.dir/{src.lstrip('/')}.o"
-                (d / "build.make").write_text(f"{obj}: {src}\n", encoding="utf-8")
-                o = t / obj
-                o.parent.mkdir(parents=True, exist_ok=True)
-                o.write_bytes(b"")
-                if stale:
-                    m = (t / src).stat().st_mtime - 60
-                    os.utime(o, (m, m))
-                control(label, tree_problems(t, strict=True)[0])
-            # The calibration of C14: the same tree with its object fresh reads clean, so C14 is red for the age alone.
-            t = tmp / "t14"
-            os.utime(next(t.rglob("*.o")), None)
-            if tree_problems(t, strict=True)[0]:
-                errs.append(f"BUILT miscalibrated: a fixture tree compiling the patched copy, fresh, reads {tree_problems(t, strict=True)[0]}")
+                rules = []
+                for target in (TARGET, AU_TARGET):
+                    if target == bare:
+                        src = str(WRAPPER.parent / target)
+                    else:
+                        src = "clap-wrapper-patched/" + target
+                        (t / src).parent.mkdir(parents=True, exist_ok=True)
+                        shutil.copyfile(tmp / "ok" / target, t / src)
+                    obj = f"CMakeFiles/x.dir/{src.lstrip('/')}.o"
+                    rules.append(f"{obj}: {src}\n")
+                    o = t / obj
+                    o.parent.mkdir(parents=True, exist_ok=True)
+                    o.write_bytes(b"")
+                    if target == stale:
+                        m = (t / src).stat().st_mtime - 60
+                        os.utime(o, (m, m))
+                (d / "build.make").write_text("".join(rules), encoding="utf-8")
+                return t
+
+            if (tmp / "ok" / AU_TARGET).is_file():
+                for label, name, bare, stale, needle in (
+                        ("C13 a tree compiling the bare submodule's wrapasvst3.cpp fails BUILT", "t13", TARGET, None,
+                         "UNPATCHED wrapper"),
+                        ("C14 a tree whose object predates its patched source fails BUILT", "t14", None, TARGET,
+                         "is older than"),
+                        ("C20 a tree compiling the bare submodule's wrapasauv2.cpp fails BUILT", "t20", AU_TARGET, None,
+                         "UNPATCHED AU wrapper")):
+                    bad = tree_problems(fixture(name, bare, stale), strict=True)[0]
+                    control(label, len(bad) == 1 and needle in bad[0])
+                # The calibration: the same tree with both files patched and fresh reads clean, so each control above is
+                # red for its own file alone.
+                clean = tree_problems(fixture("tclean"), strict=True)[0]
+                if clean:
+                    errs.append(f"BUILT miscalibrated: a fixture tree compiling the patched copy, fresh, reads {clean}")
 
     for t in present_trees():
         problems, n = tree_problems(t, strict=False)
@@ -504,7 +628,7 @@ def main():
     if errs:
         print(f"clap_wrapper_patch_check: RED ({len(errs)} problem(s))")
         return 1
-    print(f"clap_wrapper_patch_check: OK ({len(listed)} patch; list, pin, shape, wiring"
+    print(f"clap_wrapper_patch_check: OK ({len(listed)} patches; list, pin, shape, wiring"
           f"{', apply, upstream' if (WRAPPER / 'src/wrapasvst3.cpp').is_file() else ''}; "
           f"{sum(r for _, r in controls)} controls red as designed; {len(warns)} warning(s))")
     return 0
