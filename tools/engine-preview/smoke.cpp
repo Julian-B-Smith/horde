@@ -373,10 +373,11 @@ std::vector<float> chord_here(Loaded& p) {
 // prepared again, so cleared at its next block, with NO load: the rack's values stay as they are (preview_plugin.cpp,
 // plugin_activate adopts a slot's FX only for a preset change or a state load not yet built). Two instances that hold
 // the same values, each re-activated, then play from the same start whatever brought them there.
-void reactivate(Loaded& p) {
+// `rate` and `max` (ADR-418 stage A review round 2): a host's sample-rate or buffer change is a reactivation too.
+void reactivate(Loaded& p, double rate = 44100, std::uint32_t max = 512) {
   p.plugin->stop_processing(p.plugin);
   p.plugin->deactivate(p.plugin);
-  p.plugin->activate(p.plugin, 44100, 1, 512);
+  p.plugin->activate(p.plugin, rate, 1, max);
   p.plugin->start_processing(p.plugin);
 }
 
@@ -3098,6 +3099,38 @@ int first_flush_guard_run(const char* path, int preset, Guard mode) {
 // The first line of a chunk (its version), for the runs' printed outcome terms.
 std::string head_of(const std::string& chunk) { return chunk.substr(0, chunk.find('\n')); }
 
+// The frame's corner texts and heard texts, as the page reads them: the morph member's `ratios` (four corners' two
+// texts) and `texts` (the two the engine heard last), each as its JSON text. A hello makes the frame that answers it
+// carry everything again, and `want` asks for the morph. Blocks of 128 frames, within every activation these runs make.
+// While the morph is off the sound's texts are state NO save carries (the audible corner is skipped, no row holds a
+// text: r5's self-contained save is a later stage's), so a reactivation run reads them here, never through a save
+// (ADR-418 stage A review round 2: a check through the save shares the save's blind spot).
+struct FrameTexts { std::string corners, heard; bool read = false; };
+std::string member_in(const std::string& frame, const std::string& tag, const char* close) {
+  const std::size_t at = frame.find(tag);
+  if (at == std::string::npos) return "";
+  const std::size_t end = frame.find(close, at + tag.size());
+  return end == std::string::npos ? "" : frame.substr(at, end + std::strlen(close) - at);
+}
+FrameTexts texts_in(Loaded& p, const preview_bridge_ext* bridge, long long& seq) {
+  FrameTexts out;
+  post(p.plugin, bridge, seq, "\"type\":\"want\",\"osc\":[],\"members\":false,\"morph\":true");
+  const long long mine = ++seq;
+  bridge->receive(p.plugin, ("{\"seq\":" + std::to_string(mine) + ",\"type\":\"hello\"}").c_str());
+  for (int round = 0; round < 6; ++round) {
+    float l[128], r[128];
+    Events none;
+    process(p.plugin, none, l, r, 128);
+    const std::string frame = bridge->frame(p.plugin);
+    if (ack_of(frame) < mine) continue;
+    out.corners = member_in(frame, "\"ratios\":[[", "]]");
+    out.heard = member_in(frame, "\"texts\":[", "]");
+    out.read = !out.corners.empty() && !out.heard.empty() && out.heard != "\"texts\":[\"\",\"\"]";
+    break;
+  }
+  return out;
+}
+
 // H1: A REACTIVATION IS NOT A PATCH LOAD. A host deactivates and activates an instance (a track frozen or disabled, a
 // sample-rate or buffer change, an offline render) and every edit must survive it. On `preset`: the S2 fixture (every
 // slot on, every key a step from its default), osc1.detune moved by the host, out.level moved by the page's `set`, and
@@ -3106,11 +3139,17 @@ std::string head_of(const std::string& chunk) { return chunk.substr(0, chunk.fin
 // must be byte-identical, and the render must equal what a never-activated instance plays after a host restore of the
 // first save (a reactivation is the instance restoring its own work). Live: the edits made on the built preset.
 // Restored: a host restore of that save into another instance, built, then the reactivation there (the restored
-// chunk's work survives too). Controls: the first save holds all three edits (so the comparison is of a save with work
-// in it), and an instance on the same preset without them plays otherwise (so the render compares heard edits). The
-// reactivation-resets plant (the build before ADR-418, keeps_shadow alone) must fail it. 1: so; 0: not; -1: no run.
-enum class Rework { Live, Restored };
-int reactivation_keeps_edits_run(const char* path, int preset, Rework mode) {
+// chunk's work survives too). MorphOn (stage A review round 2): Live's edits, then the morph on with a non-default law
+// and glide, the pad between corners (host automation of morph.x and morph.y), a waypoint on osc1.detune, a region
+// lock on osc1.baseWave, a key mode and a count, so the reactivation's fresh resolver has the whole morph system to
+// rebuild. In every mode the frame's corner texts and heard texts after the reactivation must equal those before it
+// (texts_in: state the save comparison cannot see). `rate` and `max`: the reactivation's (and the reference's)
+// activation, 44100 and 512 or a host's other rate and buffer. Controls: the first save holds every edit (so the
+// comparison is of a save with work in it), and an instance on the same preset without them plays otherwise (so the
+// render compares heard edits). The reactivation-resets plant (the build before ADR-418, keeps_shadow alone) must fail
+// it. 1: so; 0: not; -1: no run.
+enum class Rework { Live, Restored, MorphOn };
+int reactivation_keeps_edits_run(const char* path, int preset, Rework mode, double rate = 44100, std::uint32_t max = 512) {
   Loaded a, sub, ref, plain;
   const preview_bridge_ext* bridge = a.open(path) ? bridge_of(a) : nullptr;
   const horde::ParamInfo* detune = horde::find_param("osc1.detune");
@@ -3130,48 +3169,149 @@ int reactivation_keeps_edits_run(const char* path, int preset, Rework mode) {
   set_hosts(a, sets);
   const bool page_set = !send_until_acked(a.plugin, bridge, seq, set_body("out.level", new_level)).empty();
   const bool corner_set = !send_until_acked(a.plugin, bridge, seq, "\"type\":\"corner\",\"index\":2,\"values\":{\"osc1.detune\":0.0625}").empty();
+  bool morph_set = true;
+  if (mode == Rework::MorphOn) {   // after the engine edits: a set of a key the morph resolves is refused while it is on
+    post(a.plugin, bridge, seq, "\"type\":\"morph\",\"settings\":{\"morph.on\":1,\"morph.law\":0.25,\"morph.glide\":0.0625}");
+    post(a.plugin, bridge, seq, "\"type\":\"modes\",\"modes\":{\"osc1.baseWave\":\"quantum\"},\"counts\":{\"out.level\":2}");
+    post(a.plugin, bridge, seq, "\"type\":\"waypoints\",\"key\":\"osc1.detune\",\"points\":[{\"x\":0.5,\"y\":0.5,\"v\":0.9375}]");
+    post(a.plugin, bridge, seq, "\"type\":\"lock\",\"key\":\"osc1.baseWave\",\"offsets\":[0.5,-0.25,0.125]");
+    morph_set = !send_until_acked(a.plugin, bridge, seq, "\"type\":\"waypointLaw\",\"law\":\"tin\",\"clamp\":false").empty();
+    pad_to(a, 0.3125, 0.6875);
+  }
   blocks_of(a.plugin, 2, 256);
   main_if_asked(a);
   std::string first;
-  bool ran = !h.slots.empty() && page_set && corner_set && save_to(a, first);
-  const bool work = ran && has(first, "\nfx.on ") && has(first, "\n" + std::to_string(detune->id) + " " + num17(new_detune) + "\n") &&
-                    has(first, "\n" + std::to_string(level->id) + " " + num17(new_level) + "\n") &&
-                    has(first, "\nmorph corner 2 " + std::to_string(detune->id) + " 0.0625\n");
+  bool ran = !h.slots.empty() && page_set && corner_set && morph_set && save_to(a, first);
+  bool work = ran && has(first, "\nfx.on ") && has(first, "\n" + std::to_string(detune->id) + " " + num17(new_detune) + "\n") &&
+              has(first, "\n" + std::to_string(level->id) + " " + num17(new_level) + "\n") &&
+              has(first, "\nmorph corner 2 " + std::to_string(detune->id) + " 0.0625\n");
+  if (mode == Rework::MorphOn)
+    work = work && has(first, "\nmorph setting morph.on ") && has(first, "\nmorph setting morph.law ") && has(first, "\nmorph position ") &&
+           has(first, "\nmorph mode ") && has(first, "\nmorph waypoints ") && has(first, "\nmorph lock ") && has(first, "\nmorph waypointlaw ");
   Loaded* subject = &a;
+  const preview_bridge_ext* subject_bridge = bridge;
+  long long sub_seq = 0;
+  long long* subject_seq = &seq;
   bool restored_same = true;
   if (ran && mode == Rework::Restored) {
     std::string built;
     ran = sub.open(path) && load_from(sub, first) && save_to(sub, built);
     restored_same = built == first;
     subject = &sub;
+    subject_bridge = ran ? bridge_of(sub) : nullptr;
+    subject_seq = &sub_seq;
+    ran = ran && subject_bridge;
   }
+  FrameTexts before, after;
   std::string second;
   std::vector<float> heard, expected, unedited;
   if (ran) {
-    reactivate(*subject);
+    before = texts_in(*subject, subject_bridge, *subject_seq);
+    std::string again;   // the texts' read changes nothing a save holds
+    ran = save_to(*subject, again) && again == first;
+  }
+  if (ran) {
+    reactivate(*subject, rate, max);
     heard = play_here(*subject, {128});
     ran = save_to(*subject, second);
+    after = texts_in(*subject, subject_bridge, *subject_seq);
   }
   if (ran) {   // the reference: a never-activated instance, a host restore of the first save, its first activation
-    ran = ref.open(path, false) && state_only(ref, first) && ref.plugin->activate(ref.plugin, 44100, 1, 512) && ref.plugin->start_processing(ref.plugin);
+    ran = ref.open(path, false) && state_only(ref, first) && ref.plugin->activate(ref.plugin, rate, 1, max) && ref.plugin->start_processing(ref.plugin);
     if (ran) expected = play_here(ref, {128});
   }
   if (ran && plain.open(path)) {   // the control: the same preset with none of the edits
     fresh(plain, preset);
-    reactivate(plain);
+    reactivate(plain, rate, max);
     unedited = play_here(plain, {128});
   }
   const bool same_save = ran && second == first, same_render = ran && !heard.empty() && heard == expected && peak(heard) > 0;
   const bool edits_heard = !unedited.empty() && unedited != heard;
-  std::printf("     reactivation (%s) on %s: the first save holds the work %d (%s), restored as saved %d, the save after it byte-identical %d (%d lines apart), the render as a restore of the first save's %d, the edits heard (the unedited preset plays otherwise) %d\n",
-              mode == Rework::Live ? "edits on the built preset" : "a restored chunk, built", path, work, head_of(first).c_str(), restored_same, same_save,
-              ran ? lines_apart(first, second) : -1, same_render, edits_heard);
+  const bool texts_read = before.read && after.read, same_texts = texts_read && before.corners == after.corners && before.heard == after.heard;
+  const char* what = mode == Rework::Live ? "edits on the built preset" : mode == Rework::Restored ? "a restored chunk, built" : "the morph on between corners";
+  std::printf("     reactivation (%s, at %.0f Hz, %u frames) on %s: the first save holds the work %d (%s), restored as saved %d, the save after it byte-identical %d (%d lines apart), the render as a restore of the first save's %d, the edits heard (the unedited preset plays otherwise) %d, the frame's corner and heard texts read %d and kept %d\n",
+              what, rate, max, path, work, head_of(first).c_str(), restored_same, same_save, ran ? lines_apart(first, second) : -1, same_render, edits_heard,
+              texts_read, same_texts);
+  if (texts_read && !same_texts)
+    std::printf("       texts before: %s %s\n       texts after:  %s %s\n", before.corners.c_str(), before.heard.c_str(), after.corners.c_str(), after.heard.c_str());
   close_instance(a);
   close_instance(sub);
   close_instance(ref);
   close_instance(plain);
-  if (!ran || !work) return -1;
-  return same_save && same_render && restored_same && edits_heard ? 1 : 0;
+  if (!ran || !work || !texts_read) return -1;
+  return same_save && same_render && restored_same && edits_heard && same_texts ? 1 : 0;
+}
+
+// H1, THE SOUND'S TEXTS (stage A review round 2, the reviewer's finding: with the morph off, a reactivation gave the
+// sound the preset's ratios texts, and no save could see it). While the morph is off the sound's texts are the audible
+// corner's, which a save skips, so this run reads the frame's texts and the render, never the save. Setup: `preset`
+// saved with the morph on, that chunk given corner D (index 3) another ratios text for osc1 (`kOtherText`, the text
+// every other bank entry holds, so the engine takes it), restored; then the page turns the morph off with corner D
+// audible (v 1: the setting's last option), and the hand-over (MO-20) gives the engine corner D's sound, that text
+// included. Then deactivate, activate (`rate`, `max`), play the chord. Kept: the frame's heard texts and corner texts
+// after the reactivation equal those before it, and the heard text before it is kOtherText (the control: the sound's
+// text is not the preset's, so a reset is visible). Heard: the render differs from a never-activated instance
+// restoring the save made before the reactivation, which loses the sound's texts (the save skips that corner: r5's
+// later stage), so the texts the reactivation kept are heard, not only read. `preset` is Clockwork (the call site's),
+// the one entry whose own osc1 text is another, and whose blades play it: on a preset whose texts nothing plays the
+// render cannot hear a reset (measured: Trance jitter's render was the same either way).
+// preview-plant-reactivation-resets-texts (the kept build before this round, which gave the audible corner the
+// preset's texts) and preview-plant-reactivation-resets must fail it. 1: so; 0: not; -1: no run.
+constexpr const char* kOtherText = "1, 5/4, 3/2";
+int reactivation_keeps_texts_run(const char* path, int preset, double rate = 44100, std::uint32_t max = 512) {
+  Loaded maker, a, ref;
+  const preview_bridge_ext* mb = maker.open(path) ? bridge_of(maker) : nullptr;
+  long long mseq = 0;
+  std::string made;
+  if (mb) {
+    fresh(maker, preset);
+    (void)send_until_acked(maker.plugin, mb, mseq, "\"type\":\"morph\",\"settings\":{\"morph.on\":1,\"morph.glide\":0}");
+    blocks_of(maker.plugin, 2, 256);
+  }
+  const std::string on_line = "\nmorph setting morph.on 1\n";
+  const bool saved = mb && save_to(maker, made) && has(made, on_line) && !has(made, "\nmorph ratios ");
+  close_instance(maker);
+  if (!saved) return -1;
+  std::string chunk = made;
+  chunk.insert(chunk.find(on_line) + on_line.size(), std::string("morph ratios 3 0 \"") + kOtherText + "\"\n");
+  const preview_bridge_ext* bridge = a.open(path) ? bridge_of(a) : nullptr;
+  long long seq = 0;
+  bool ran = bridge && load_from(a, chunk);
+  ran = ran && !send_until_acked(a.plugin, bridge, seq, "\"type\":\"morph\",\"settings\":{\"morph.on\":0,\"morph.audible\":1}").empty();
+  if (ran) {
+    blocks_of(a.plugin, 2, 256);
+    main_if_asked(a);
+  }
+  FrameTexts before, after;
+  std::string first, second;
+  std::vector<float> heard, textless;
+  if (ran) {
+    before = texts_in(a, bridge, seq);
+    ran = save_to(a, first);
+  }
+  if (ran) {
+    reactivate(a, rate, max);
+    heard = play_here(a, {128});
+    ran = save_to(a, second);
+    after = texts_in(a, bridge, seq);
+  }
+  if (ran) {   // the save's restore, which plays the preset's texts: the save does not carry the sound's (r5's)
+    ran = ref.open(path, false) && state_only(ref, first) && ref.plugin->activate(ref.plugin, rate, 1, max) && ref.plugin->start_processing(ref.plugin);
+    if (ran) textless = play_here(ref, {128});
+  }
+  const std::string other = std::string("\"texts\":[\"") + kOtherText + "\",";
+  const bool control = before.read && before.heard.rfind(other, 0) == 0;
+  const bool texts_read = before.read && after.read, kept = texts_read && before.corners == after.corners && before.heard == after.heard;
+  const bool same_save = ran && first == second;   // blind to the texts (the audible corner is skipped), held anyway
+  const bool texts_heard = ran && !heard.empty() && !textless.empty() && heard != textless && peak(heard) > 0;
+  std::printf("     reactivation (the morph off on a corner whose texts are not the preset's, at %.0f Hz, %u frames) on %s: the sound's heard text is the corner's %d, the frame's corner and heard texts read %d and kept %d, the save after it byte-identical %d, the render apart from a restore of that save, which loses the texts, %d\n",
+              rate, max, path, control, texts_read, kept, same_save, texts_heard);
+  if (texts_read && !kept)
+    std::printf("       texts before: %s %s\n       texts after:  %s %s\n", before.corners.c_str(), before.heard.c_str(), after.corners.c_str(), after.heard.c_str());
+  close_instance(a);
+  close_instance(ref);
+  if (!ran || !texts_read || !control) return -1;
+  return kept && same_save && texts_heard ? 1 : 0;
 }
 
 // R4 AND H3: AN INSTANCE HOLDS THE DEFAULT PRESET FROM ITS CREATION. A save from an instance never activated and never
@@ -3523,7 +3663,9 @@ struct S2Plants { const char* keeps; const char* stale; const char* shadow_wins;
                   // S2 round 13
                   const char* first_flush_empty_loads;
                   // ADR-418 stage A (H1, H2)
-                  const char* reactivation_resets; const char* inactive_load_no_morph; };
+                  const char* reactivation_resets; const char* inactive_load_no_morph;
+                  // ADR-418 stage A review round 2
+                  const char* reactivation_resets_texts; };
 void preset_load_checks(const char* clap, const char* norack, const S2Plants& plants) {
   const char* keeps = plants.keeps;
   const char* stale = plants.stale;
@@ -3719,16 +3861,38 @@ void preset_load_checks(const char* clap, const char* norack, const S2Plants& pl
   const int kept = reactivation_keeps(clap, preset);
   check(kept == 1, "S2: re-activating on the preset already built is no load: every switch and key stays as it was");
   // ADR-418 H1: a reactivation keeps every edit, the engine's and the morph's too, not only the rack's.
-  for (const Rework mode : {Rework::Live, Rework::Restored}) {
-    const std::string what = mode == Rework::Live ? "edits made on the built preset" : "a host restore of them, built";
-    check(reactivation_keeps_edits_run(clap, preset, mode) == 1,
+  // Stage A review round 2: the morph on between corners with its whole system (MorphOn), the frame's texts read in
+  // every mode, and a host's other rate and buffer (48000 Hz at 128 frames: a rate change makes a host reactivate).
+  struct Reactivation { Rework mode; double rate; std::uint32_t max; };
+  for (const Reactivation r : {Reactivation{Rework::Live, 44100, 512}, Reactivation{Rework::Restored, 44100, 512}, Reactivation{Rework::MorphOn, 44100, 512},
+                               Reactivation{Rework::Live, 48000, 128}, Reactivation{Rework::MorphOn, 48000, 128}}) {
+    const std::string what = std::string(r.mode == Rework::Live ? "edits made on the built preset" : r.mode == Rework::Restored ? "a host restore of them, built"
+                                                                                                  : "those edits with the morph on between corners (law, glide, waypoint, lock, mode)") +
+                             (r.rate == 44100 ? "" : " at 48000 Hz and 128 frames");
+    check(reactivation_keeps_edits_run(clap, preset, r.mode, r.rate, r.max) == 1,
           "S2: a deactivation and activation keeps " + what +
-              " (a host set, a page set and a corner edit, over every slot on): the save after it is byte-identical to the one before, and the chord renders as a never-activated instance restoring that save does");
+              " (a host set, a page set and a corner edit, over every slot on): the save after it is byte-identical to the one before, the chord renders as a never-activated instance restoring that save does, and the frame's corner and heard texts are as before");
     if (plants.reactivation_resets)
-      check(reactivation_keeps_edits_run(plants.reactivation_resets, preset, mode) == 0,
+      check(reactivation_keeps_edits_run(plants.reactivation_resets, preset, r.mode, r.rate, r.max) == 0,
             "control: the build whose reactivation loads the preset again (before ADR-418) resets " + what + " to the bank's");
     else
       check(false, "the build whose reactivation loads the preset again was not given, so its control did not run");
+  }
+  // ADR-418 H1, the sound's texts (stage A review round 2): read in the frame and heard in the render, never the save.
+  const int clockwork = find_preset("Clockwork");
+  for (const Reactivation r : {Reactivation{Rework::Live, 44100, 512}, Reactivation{Rework::Live, 48000, 128}}) {
+    const std::string at = r.rate == 44100 ? "" : " at 48000 Hz and 128 frames";
+    check(clockwork >= 0 && reactivation_keeps_texts_run(clap, clockwork, r.rate, r.max) == 1,
+          "S2: a deactivation and activation" + at +
+              " with the morph off on a corner whose ratios text is not the preset's keeps the sound's texts: the frame's corner and heard texts are as before, and the chord is not the one a restore of the save (which skips that corner) plays");
+    for (const char* plant : {plants.reactivation_resets_texts, plants.reactivation_resets}) {
+      const std::string which = plant == plants.reactivation_resets_texts ? "the build whose kept build gives the audible corner the preset's texts"
+                                                                          : "the build whose reactivation loads the preset again";
+      if (plant)
+        check(clockwork >= 0 && reactivation_keeps_texts_run(plant, clockwork, r.rate, r.max) == 0, "control: " + which + at + " plays the preset's texts after the reactivation");
+      else
+        check(false, which + " was not given, so its control did not run");
+    }
   }
   // ADR-418 H2: a preset loaded while inactive is the patch a load while active makes, byte for byte.
   {
@@ -4796,7 +4960,7 @@ int main(int argc, char** argv) {
                 "                    <testfx-default> <plant-first-flush-unloaded> <plant-late-unindexed> <plant-save-reads-twice>\n"
                 "                    <plant-reload-at-arrival> <plant-reload-keeps-restore> <plant-page-load-no-wait>\n"
                 "                    <plant-page-load-tells-host> <plant-first-flush-reloads> <plant-first-flush-empty-loads>\n"
-                "                    <plant-reactivation-resets> <plant-inactive-load-no-morph>]]]]]]]]]]]\n"
+                "                    <plant-reactivation-resets> <plant-inactive-load-no-morph> <plant-reactivation-resets-texts>]]]]]]]]]]]\n"
                 "       smoke --migration <clap> <reference clap of main, before B714>\n"
                 "       smoke --rack <clap> [<plant-norack> [<plant-rack-idle>]]     the rack's generated checks alone\n"
                 "       smoke --hello <clap> <out.json>                              the frame answering a hello, written whole\n");
@@ -5644,7 +5808,7 @@ int main(int argc, char** argv) {
     const auto at = [&](int i) { return argc > i ? argv[i] : nullptr; };
     preset_load_checks(argv[1], norack, S2Plants{at(13), at(14), at(15), at(16), at(17), at(18), at(19), at(20), at(21), at(22), at(23), at(24), at(25), at(26), at(27), at(28), at(29),
                                                 at(30), at(31), at(32), at(33), at(34), at(35), at(36), at(37), at(38), at(39), at(40), at(41), at(42), at(43),
-                                                at(44), at(45)});
+                                                at(44), at(45), at(46)});
   }
   migration_checks(argv[1], nullptr, std::getenv("HORDE_PREVIEW_ENGINE") ? std::getenv("HORDE_PREVIEW_ENGINE") : "?");
   std::vector<std::string> clean_failed;
