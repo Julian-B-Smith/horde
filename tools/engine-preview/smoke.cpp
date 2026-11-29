@@ -75,7 +75,19 @@ std::atomic<bool> callback_requested{false};
 // (the plug-in reads it at init), so no other check runs against a different host: it counts the rescans of values.
 bool offer_host_params = false;
 int value_rescans = 0;
-const clap_host_params_t kHostParams = {[](const clap_host_t*, clap_param_rescan_flags flags) { value_rescans += (flags & CLAP_PARAM_RESCAN_VALUES) != 0; },
+// ADR-418 stage A review round 4: while `at_rescan` names an instance, a rescan of the values reads every host value
+// there and then, as clap-wrapper's param_rescan does (its cache takes them inside the call): how many are apart from
+// at_rescan's own, or -1 for no rescan yet. restore_rescan_run sets it.
+struct Loaded;
+struct AtRescan { Loaded* on = nullptr; const std::vector<std::pair<clap_id, double>>* want = nullptr; int apart = -1; } at_rescan;
+int values_apart(Loaded& a, const std::vector<std::pair<clap_id, double>>& want);
+void rescan_read() {
+  if (at_rescan.on && at_rescan.want) at_rescan.apart = std::max(at_rescan.apart, values_apart(*at_rescan.on, *at_rescan.want));
+}
+const clap_host_params_t kHostParams = {[](const clap_host_t*, clap_param_rescan_flags flags) {
+                                          value_rescans += (flags & CLAP_PARAM_RESCAN_VALUES) != 0;
+                                          if (flags & CLAP_PARAM_RESCAN_VALUES) rescan_read();
+                                        },
                                         [](const clap_host_t*, clap_id, clap_param_clear_flags) {}, [](const clap_host_t*) {}};
 const void* host_extension(const clap_host_t*, const char* id) { return offer_host_params && !std::strcmp(id, CLAP_EXT_PARAMS) ? &kHostParams : nullptr; }
 void host_noop(const clap_host_t*) {}
@@ -3561,6 +3573,102 @@ int reload_deactivate_run(const char* path, int preset) {
   return ok ? 1 : 0;
 }
 
+// THE HOST READS THE RESTORED VALUES WHEN state_load RETURNS (ADR-418 stage A review round 4, the lead's reading of r5).
+// A wrapped host (clap-wrapper's VST3, and its AU) caches the values it shows and refreshes that cache only inside the
+// host params rescan; pluginval read the wrapped VST3's values right after setState and found the values it had set
+// before the restore. So: the S2 fixture over `preset`, saved (X), then every host parameter but Preset set off X's
+// value (a span's quarter away, or another step), and X state-loaded with no block and no main-thread callback after
+// it. Before state_load returns the host must have seen a rescan of the values, reading inside that rescan every host
+// parameter as it read when X was saved (AtRescan: what a wrapper's cache takes), and so after it; after the load's build (blocks and the main thread, activated again first when inactive)
+// they still must. `active` false: the host deactivates, sets the other values in an inactive flush, then restores.
+// A refused chunk loaded first must ask no rescan. Counted on the host's params extension (offer_host_params).
+struct RestoreRescan {
+  bool ran = false, refused_quiet = false;
+  int rescans = -1, values = 0, apart_set = 0, apart_at_rescan = -1, apart_loaded = 0, apart_built = 0;
+};
+std::vector<std::pair<clap_id, double>> host_values(Loaded& a) {
+  std::vector<std::pair<clap_id, double>> out;
+  for (std::uint32_t i = 0; i < a.params->count(a.plugin); ++i) {
+    clap_param_info_t info{};
+    double v = NAN;
+    if (a.params->get_info(a.plugin, i, &info) && a.params->get_value(a.plugin, info.id, &v)) out.emplace_back(info.id, v);
+  }
+  return out;
+}
+namespace {   // the one declared at the host's params extension above, which reads it inside a rescan
+int values_apart(Loaded& a, const std::vector<std::pair<clap_id, double>>& want) {
+  int apart = 0;
+  for (const auto& [id, v] : want) {
+    double now = NAN;
+    apart += !(a.params->get_value(a.plugin, id, &now) && now == v);
+  }
+  return apart;
+}
+}  // namespace
+RestoreRescan restore_rescan_run(const char* path, int preset, bool active, double rate) {
+  RestoreRescan out;
+  Loaded a;
+  offer_host_params = true;
+  const bool opened = a.open(path, false);
+  offer_host_params = false;
+  const preview_bridge_ext* bridge =
+      opened && a.plugin->activate(a.plugin, rate, 1, 512) && a.plugin->start_processing(a.plugin) ? bridge_of(a) : nullptr;
+  if (!bridge) {
+    if (a.plugin) a.plugin->destroy(a.plugin);
+    return out;
+  }
+  long long seq = 0;
+  const RackHello h = rack_hello(a, bridge, seq);
+  fresh(a, preset);
+  set_hosts(a, s2_fixture(h));
+  main_if_asked(a);
+  std::string chunk;
+  const bool saved = save_to(a, chunk);
+  const std::vector<std::pair<clap_id, double>> at_save = host_values(a);
+  // Every host value moved off the saved one, Preset alone kept: the restore names the same preset, so a stale cache
+  // and a restored one differ on every other parameter.
+  std::vector<std::pair<clap_id, double>> other;
+  for (std::uint32_t i = 0; i < a.params->count(a.plugin); ++i) {
+    clap_param_info_t info{};
+    double v = NAN;
+    if (!a.params->get_info(a.plugin, i, &info) || info.id == 0xB00001 || !a.params->get_value(a.plugin, info.id, &v)) continue;
+    const double span = info.max_value - info.min_value;
+    if (info.flags & CLAP_PARAM_IS_STEPPED) other.emplace_back(info.id, v == info.min_value ? info.min_value + 1 : info.min_value);
+    else other.emplace_back(info.id, v < info.min_value + span / 2 ? v + span / 4 : v - span / 4);
+  }
+  if (active) {
+    set_hosts(a, other);
+  } else {
+    a.plugin->stop_processing(a.plugin);
+    a.plugin->deactivate(a.plugin);
+    Events e;
+    for (const auto& [id, v] : other) e.param(id, v);
+    inactive_flush(a, e);
+  }
+  main_if_asked(a);   // every callback the set asked for is taken, so the host's view is the set values before the restore
+  out.values = int(at_save.size());
+  out.apart_set = values_apart(a, at_save);   // the control: with the values set and no load, the comparison reads them
+  value_rescans = 0;
+  callback_requested = false;
+  out.refused_quiet = !state_only(a, "not a horde state\n") && value_rescans == 0;
+  value_rescans = 0;
+  at_rescan = AtRescan{&a, &at_save, -1};
+  const bool loaded = state_only(a, chunk);
+  out.rescans = value_rescans;   // read before any block or main-thread callback: only state_load itself could ask
+  out.apart_at_rescan = at_rescan.apart;
+  at_rescan = AtRescan{};
+  out.apart_loaded = values_apart(a, at_save);
+  if (!active) a.plugin->activate(a.plugin, rate, 1, 512), a.plugin->start_processing(a.plugin);
+  blocks_of(a.plugin, 1, 64);
+  main_if_asked(a);
+  blocks_of(a.plugin, 2, 256);
+  main_if_asked(a);
+  out.apart_built = values_apart(a, at_save);
+  out.ran = saved && loaded && !h.slots.empty() && out.values > 0 && int(other.size()) == out.values - 1;
+  close_instance(a);
+  return out;
+}
+
 // The page's reload of the preset a host state restore has just named, received after the restore and before the
 // restore's build (S2 round 9, a reviewer's hypothesis: nobody loads it). It arrived after the restore, so it wins
 // (ADR-417 r3): the preset's own patch, its dry FX with the chunk's Device keys kept, and its own engine values, not the
@@ -3704,7 +3812,9 @@ struct S2Plants { const char* keeps; const char* stale; const char* shadow_wins;
                   // ADR-418 stage A (H1, H2)
                   const char* reactivation_resets; const char* inactive_load_no_morph;
                   // ADR-418 stage A review round 2
-                  const char* reactivation_resets_texts; };
+                  const char* reactivation_resets_texts;
+                  // ADR-418 stage A review round 4
+                  const char* restore_no_rescan; };
 void preset_load_checks(const char* clap, const char* norack, const S2Plants& plants) {
   const char* keeps = plants.keeps;
   const char* stale = plants.stale;
@@ -3959,6 +4069,27 @@ void preset_load_checks(const char* clap, const char* norack, const S2Plants& pl
       check(false, "the build whose inactive load sets no corners was not given, so its controls did not run");
     }
   }
+  // ADR-418 stage A review round 4: a host state restore tells the host its values before state_load returns, so a
+  // wrapped host's cache (clap-wrapper's VST3 and AU) shows the restored values, not the ones it set before.
+  for (const bool live : {true, false})
+    for (const double rate : {44100.0, 48000.0}) {
+      const std::string what = std::string(live ? "while active" : "while inactive") + " at " + std::to_string(int(rate)) + " Hz";
+      const RestoreRescan r = restore_rescan_run(clap, preset, live, rate);
+      std::printf("     restore rescan %s: %d rescans of the values before state_load returned; of %d host values, %d apart from the save after the other set, %d inside the rescan, %d after the load, %d after its build; a refused chunk asked none %d\n",
+                  what.c_str(), r.rescans, r.values, r.apart_set, r.apart_at_rescan, r.apart_loaded, r.apart_built, r.refused_quiet);
+      check(r.ran && r.rescans > 0 && r.apart_at_rescan == 0 && r.apart_loaded == 0 && r.apart_built == 0,
+            "S2: a host state restore " + what + " over other host values asks the host to rescan the values before state_load returns, every host parameter read inside that rescan reads as it read when the chunk was saved, and so it reads before the load's build and after it");
+      check(r.ran && r.apart_set > 0, "control: with the other values set and no load, the comparison reads them apart from the save (" + std::to_string(r.apart_set) + " of " +
+                                          std::to_string(r.values) + ", " + what + ")");
+      check(r.ran && r.refused_quiet, "S2: a refused chunk " + what + " is refused and asks the host for no rescan");
+      if (plants.restore_no_rescan) {
+        const RestoreRescan n = restore_rescan_run(plants.restore_no_rescan, preset, live, rate);
+        std::printf("     restore rescan on the build that asks none %s: %d rescans, %d host values apart after the load\n", what.c_str(), n.rescans, n.apart_loaded);
+        check(n.ran && n.rescans == 0, "control: the build whose state_load asks no rescan leaves the host unasked when state_load returns (" + what + ")");
+      } else {
+        check(false, "the build whose state_load asks no rescan was not given, so its control did not run");
+      }
+    }
   // S2 round 4: a deactivation while a changed preset's engine waits, built, for the audio thread.
   check(deactivate_while_waiting(clap, preset, other) == 1,
         "S2: a preset built and waiting when the host deactivates still loads its patch: after re-activation every slot is off, every key but the Device keys at its default, and a save carries it dry");
@@ -5003,7 +5134,8 @@ int main(int argc, char** argv) {
                 "                    <testfx-default> <plant-first-flush-unloaded> <plant-late-unindexed> <plant-save-reads-twice>\n"
                 "                    <plant-reload-at-arrival> <plant-reload-keeps-restore> <plant-page-load-no-wait>\n"
                 "                    <plant-page-load-tells-host> <plant-first-flush-reloads> <plant-first-flush-empty-loads>\n"
-                "                    <plant-reactivation-resets> <plant-inactive-load-no-morph> <plant-reactivation-resets-texts>]]]]]]]]]]]\n"
+                "                    <plant-reactivation-resets> <plant-inactive-load-no-morph> <plant-reactivation-resets-texts>\n"
+                "                    <plant-restore-no-rescan>]]]]]]]]]]]\n"
                 "       smoke --migration <clap> <reference clap of main, before B714>\n"
                 "       smoke --rack <clap> [<plant-norack> [<plant-rack-idle>]]     the rack's generated checks alone\n"
                 "       smoke --hello <clap> <out.json>                              the frame answering a hello, written whole\n");
@@ -5851,7 +5983,7 @@ int main(int argc, char** argv) {
     const auto at = [&](int i) { return argc > i ? argv[i] : nullptr; };
     preset_load_checks(argv[1], norack, S2Plants{at(13), at(14), at(15), at(16), at(17), at(18), at(19), at(20), at(21), at(22), at(23), at(24), at(25), at(26), at(27), at(28), at(29),
                                                 at(30), at(31), at(32), at(33), at(34), at(35), at(36), at(37), at(38), at(39), at(40), at(41), at(42), at(43),
-                                                at(44), at(45), at(46)});
+                                                at(44), at(45), at(46), at(47)});
   }
   migration_checks(argv[1], nullptr, std::getenv("HORDE_PREVIEW_ENGINE") ? std::getenv("HORDE_PREVIEW_ENGINE") : "?");
   std::vector<std::string> clean_failed;
