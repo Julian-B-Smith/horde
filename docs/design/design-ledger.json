@@ -8916,7 +8916,7 @@
   },
   {
    "adr": "ADR-419",
-   "reason": "The human's ruling that horde taps each FX slot's audio at its edge, dry in and wet out, for the module's screen, with no buffer in the module (its memory figure unchanged is the lead's reading): a rack-slot contract ruling (RS-4.13, §12.12) with nothing in the design master. How each module's scope draws the tap is the GUI session's to rule, as GUI-n with its own ledger row, from B724's hand-over note."
+   "reason": "The human's ruling that horde taps each FX slot's audio at its edge, dry in and wet out, for the module's screen, with no buffer of the module's own for that audio (its memory figure unchanged is the lead's reading): a rack-slot contract ruling (RS-4.13, §12.12) with nothing in the design master. How each module's scope draws the tap is the GUI session's to rule, as GUI-n with its own ledger row, from B724's hand-over note."
   }
  ],
  "engine_impact": {
