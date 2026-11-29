@@ -1,0 +1,51 @@
+# b714-s2-stage-a-review-5 — clap-wrapper's VST3 param_rescan guards a null component handler, patched through libs/patches; checked, wired, and measured on the wrapped VST3
+
+- **Queue item:** B714 S2 stage A (ADR-418; B719 folded in by the human's ruling). This is fix round 5 of the stage A review. The lead's direction is dated 2026-11-29, under two rulings by the human: ADR-418 r6 ("Yes, horde should tell the host after every load") and ADR-418 r7 (the poll answer "Patch the wrapper (Recommended)").
+- **Why:** Two reviewers found the same major issue. Since round 4 (`f0145a2c`), `state_load` calls `host_params->rescan` inside clap-wrapper's VST3 `setState`. The wrapper's `ClapAsVst3::param_rescan` then calls `componentHandler->restartComponent` with no null check (`libs/clap-wrapper/src/wrapasvst3.cpp:1245`). The same file guards that pointer at :1302 and :1482. So a host that restores state before it calls `setComponentHandler` would crash at the restore. The human ruled to patch the pinned wrapper. The two blocker findings were that neither oracle had finished. This round reruns both.
+- **What changed:**
+  - `6f69e7a9`:
+    - `libs/patches/clap-wrapper-vst3-rescan-null-handler.patch` is new. Its header follows the choc patches' layout: Base, Applied, Checked, PURPOSE, DEFAULT UNCHANGED, UPSTREAM STATUS, REMOVAL CONDITION. Its one hunk is the file's own idiom: `if (this->componentHandler)` on the line before the call. The value-cache refresh above the call still runs first.
+    - Root `CMakeLists.txt`: `HS_CLAP_WRAPPER_PATCHES`, applied by `apply_patch.cmake` to a build-tree copy of `libs/clap-wrapper`. The submodule's working tree is never written. `add_subdirectory` now names the copy. `CLAP_WRAPPER_CMAKE_CURRENT_SOURCE_DIR` is set `CACHE ... FORCE` to the copy. Without the FORCE, a tree configured before the patch keeps the submodule path, because the wrapper sets that variable CACHE without FORCE. Configure-depends are set as for choc.
+    - `tools/engine-preview/CMakeLists.txt`: the same setup with `PREVIEW_CLAP_WRAPPER_PATCHES`, for non-RTSan builds only.
+    - `tools/gen_sbom.py`: a list name's `_` is read as `-`, so `HS_CLAP_WRAPPER_PATCHES` lands in the `clap-wrapper` component's `pedigree.patches`.
+    - `tools/release_path_check.py` rule 5:
+      - A patch's owner is now the longest component name that prefixes its file name. A split at the first `-` would have named `clap`.
+      - The list name is read the same way as in gen_sbom.
+      - Its six controls now run on every patch file, not only the first. This makes the check stronger, not weaker.
+    - `tools/clap_wrapper_patch_check.py` is new: rows LIST, PIN, SHAPE, APPLY, UPSTREAM, WIRING and BUILT, plus 14 must-fail controls. It is wired into `./verify fast` next to choc_patch. `--built "$build_dir"` runs after the build-release build in `./verify full`, and `--built-preview` runs after `rack_check`. Header: `WIRED:`.
+    - `libs/patches/README.md`: a "how it works" bullet, a table row, and the bump note.
+  - `bcfd2e94`: the BUILT row reads a path inside the build tree relative to the tree's top, which is how Unix Makefiles writes the patched copy's path. Before this fix it read the rebuilt preview tree's rule as a missing file. C13 and C14 fixtures now use that form. C14 is calibrated: the same tree with a fresh object reads clean.
+  - `cfec272e`: `tools/engine-preview/README.md`. The Layer-E bullet names host call order as the risk round 4 opened and the patch closes. It also records the Layer-0 check and the Layer-E measurement. The Live check now opens a saved set fresh, on the AU and the VST3, and stays the human's Layer-E.
+  - `bca28b62`: removes the two `# noqa` markers from the new check. weakening_check counted them as `suppress 0 -> 2`, and the first `./verify fast` went red on that.
+- **Evidence consulted:**
+  - `libs/clap-wrapper/src/wrapasvst3.cpp`: :147-161 (initialize), :271-274 (setState), :608-617 (setComponentHandler), :1198-1246 (param_rescan), :1300-1310, :1429-1484 (onIdle).
+  - `libs/clap-wrapper/CMakeLists.txt:133` (the cache variable without FORCE) and `cmake/wrap_vst3.cmake:6-18`.
+  - `libs/patches/apply_patch.cmake`, `README.md` and the choc patches.
+  - `tools/choc_patch_check.py`.
+  - `tools/gen_sbom.py:60-120` and `tools/release_path_check.py` rule 5.
+  - `tools/engine-preview/preview_plugin.cpp:2783-2865` (state_load).
+  - The round 4 trace.
+  - The rebuilt preview tree's `build.make` and the configure log line `clap-wrapper: source dir is .../build-6cd98b5/clap-wrapper-patched/clap-wrapper`. That tree had been configured before the patch, so this also shows the FORCE works on an existing tree.
+  - A scratch configure of the root `CMakeLists.txt` (exit 0; the clap-wrapper source dir is the copy; the compile rule names `clap-wrapper-patched/clap-wrapper/src/wrapasvst3.cpp`).
+- **Layer-E measurement (scratch harness, not in the tree, never gating):** The harness has no host. It dlopens the bundle and calls `bundleEntry`, then the factory's audio class, `initialize`, `setState` with no handler, then `setComponentHandler`. It then reads every parameter through the controller. Each case runs in its own process. The chunk is the instance's own save with `preset 3` swapped in. It ran on this branch's wrapped VST3, engine `6cd98b5`.
+  - Unpatched: a copy of the bundle built before the patch. `setState` crashed with exit 139. lldb reported `EXC_BAD_ACCESS (code=1, address=0x0)` at `ClapAsVst3::param_rescan(unsigned int) + 504`.
+  - Patched: the bundle rack_check part C built. `setState` returned 0. Once the handler was set, all 2454 parameters read the same as a restore made with the handler set first.
+  - Control: a fresh instance reads 20 of the 2454 parameters differently from the restore.
+  - The tree has no host-free VST3 drive, so the harness stays in scratch. `clap_wrapper_patch_check` is the Layer-0 guard.
+- **Alternatives rejected:**
+  - Guarding the rescan in the plug-in, for example skipping it until the host has a handler. The plug-in cannot see the VST3 handler through CLAP, and r6 rules that it tells the host after every load.
+  - An early return `if (!componentHandler) return;`. It would be just as safe at the call site, but it does not match the file's idiom. Placed earlier, it would skip the value-cache refresh: control C12 holds that.
+  - Editing `apply_patch.cmake` to leave out the copied `.git` file. The file is harmless here: `git apply` runs in the copy's parent, and the apply was checked inside the worktree's build-rack. The shared mechanism stays unchanged.
+  - Making BUILT red in `fast` for a local tree configured before the patch. Every session's next `fast` would go red until it rebuilt, though its source is right. `fast` prints a WARNING, and `full` is red right after the build that made the tree.
+- **Verify:**
+  - `nice -n 10 ./verify fast`: exit 0 at `bca28b62` (`.harness/last-verify.json`: target fast, exit 0, git bca28b62). gui3_browser_check printed GREEN and did not hang this time.
+  - The first run, at `cfec272e`, exited 1 on weakening_check (`suppress 0 -> 2`, the noqa markers). `bca28b62` fixed that.
+  - `HORDE_WEIR_DIR=… HORDE_SCAPE_DIR=… HORDE_PREVIEW_ENGINE=6cd98b5 nice -n 10 python3 tools/rack_check.py`: `rack_check: GREEN`, exit 0, at `bca28b62`. A clean GREEN with 17 plants fired, B GREEN, C GREEN, D GREEN with 0 violations. An earlier run at `6f69e7a9` was also GREEN with exit 0.
+  - `clap_wrapper_patch_check.py --built-preview` OK on the rebuilt tree. Run on the same tree before the rebuild, it was RED.
+- **Open questions:**
+  - Proposing the patch upstream is the lead's outward act (ADR-418 r7). It has not been done.
+  - `ClapAsVst3::tail_changed` (`wrapasvst3.cpp:1309`) is unguarded too. The preview shell does not call `host_tail` (grep), so it is out of this ruling's scope. Unverified for the legacy shell.
+  - The AU wrapper's rescan on a restore before the host is ready was not measured.
+  - In which order Live calls `setState` and `setComponentHandler` is unknown. The Live check stays the human's.
+  - `tools/license_inventory.json` notes that `libs/patches` quotes choc lines. The new patch quotes a few MIT clap-wrapper lines. `license_audit_check` is GREEN without a note, and whether to add one is the lead's call.
+  - After this merges, a local build tree configured before it shows a `fast` WARNING until its next build. `full` rebuilds and checks.
