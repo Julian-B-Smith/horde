@@ -14299,3 +14299,35 @@ The blockers were gate weakening. The checks that the filter filters, and that S
 **FX device (ADR-254):** the same library, with the same refusals and tests. The ledger, the aliases and R7 belong to the test plug-in alone, since the product and the FX device expose only slot macros (RS-5.6).
 
 **Engine impact:** none on the resolver.
+
+## ADR-419 — RULED by the human: horde taps each FX slot's audio at its edge, dry in and wet out, so a module's screen can draw a scope; a module keeps no buffer of its own (B723, B724; 2026-11-29)
+
+**Context.** The FX GUI sweep (B712's glass briefs) found that Mangle's scopes draw dry and out over time, and a spectrum. Mangle's `response-fx-glass` (seq 2, 2026-11-28), Q1: the rack-slot contract "gives a module its meter taps (RS-4.7) but ... no audio tap for a GUI picture. Who provides the samples a scope draws: horde, at the slot boundary (dry in, wet out), or the module?" A tap in the module would change its declared memory figure, which is a manifest change. Every FX module with a scope meets the same gap.
+
+**Ruling** (the human, 2026-11-29, by poll): **"Yes, horde taps the slot."** horde hands each FX module's screen the audio at the slot's edge, dry in and wet out, so a scope can draw it. Then: "Go ahead with the scope audio contract change". It is a contract change for every FX module (Maw, Sluice, Scape, Echo, Bulwark, Mangle, Kiln and Weir): the rack-slot contract gains RS-4.13 (§12.12), and RS-4.7 keeps its words, because sibling code and horde's tools cite it by id for the gain pair and its meter taps.
+- What the tap carries: the slot's input as the module receives it, and the module's output before the slot's own mix and level, each channel at the host rate.
+- Who provides it: horde, at the slot boundary, for every module. A module keeps no GUI audio buffer, and no module's memory figure changes.
+
+**Rejected** (the poll's other options): "Module taps its own" and "After 1.0".
+
+**The lead's readings** (open to overrule; marked P in §12.12, and nothing is built on them until the human rules, by the contract's own rule for the lead's readings):
+- **R1. Real time.** The audio thread writes the tap lock-free and allocation-free into memory preallocated at prepare, and never waits. The GUI reads it off the audio thread, and a reader never changes the audio. SPEC-ENGINE RC-8.1 and RC-8.2 are the model.
+- **R2. Overrun.** A reader that falls behind loses the oldest samples and never blocks the writer. The loss is counted and readable, as the contract's bounded-channels row asks ("An overflow is counted and readable, never dropped silently").
+- **R3. Only while asked.** horde writes a slot's tap only while a screen that asked for it is open (the bridge's `want` is the model), so a closed screen costs nothing.
+- **R4. No state.** The tap is never saved and never morphed; it is no key in the resolver's slot table (MO-28) and no part of the patch's `fx` member (MO-31).
+- **R5. Memory.** The tap's memory is horde's, so no module's declared figure (RS-2.6, RS-8.5) or state budget (§12.9) changes.
+- **R6. Where it sits.** Dry in before `io.inGain` and wet out after `io.outGain`, whoever provides them, so it sits in one place for every module (RS-4.7's meter taps sit after each gain). During a flip, staged swap or spill-over tail, wet out is the sum of the live instances. A settled "off" slot's wet out equals its dry in (true bypass, RS-4.8). A sleeping slot carries silence. Wet out lags dry in by the module's declared latency, unaligned, and the latency is published beside it.
+- **R7. Display path.** The tap reaches the page through the bridge (`docs/proposals/gui-on-engine.md`, B628), beside the module I/O meters B715 publishes. The contract fixes what the display side gets; the bridge's frame member, rate, decimation and size are B724's. The lead's earlier draft said "decimated/bounded per the GUI's frame rate": that is read as the bridge's job, and the tap itself holds host-rate samples.
+
+**Where it lands:**
+- This PR (B723): the contract's §12.12 and its status line, §1's meters row, and RS-4.7's cross-reference. Notices to the eight modules, Mangle's answering its Q1, go to each module's own tree, in the thread where its glass brief lives.
+- B724 (queued): the tap built in the rack and the shell, and its consumer side handed to the GUI session by a note.
+
+**FX device (ADR-254):** the same. The FX device gives the same tap at each of its slots, through the same page with its rack-only target set (`docs/proposals/gui-on-engine.md`'s FX-device note).
+
+**Consequences.**
+- No clean-room consequence, because SPEC-ENGINE section 1 puts "the FX modules and the rack itself" out of scope, and the tap is the rack's. It is not RC-8's snapshot, which "Must not require: the audio thread ... to keep a history". RC-5, RC-8, MO-28 to MO-31 and IF-6 are unchanged, so no spec round or clean-room delivery is needed.
+- FOUNDATIONS: no change. The tap adds no ABI entry, and #124's split (I/O metering on the host side at the slot boundary) stands.
+- Echo pins the contract by sha256 in its `intake/`. Its re-pin is Echo's own human gate, and its notice says so.
+
+**Engine impact:** none on the resolver or the engine. The rack (B724) gains a preallocated tap per slot.

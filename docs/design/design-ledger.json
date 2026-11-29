@@ -8913,6 +8913,10 @@
   {
    "adr": "ADR-413",
    "reason": "The human's rulings on B714 stage 1's tolerance registry (three entries retired with their deleted code, eleven thresholds registered) and Weir's -140 dB idle stop, with the lead's readings for the slot library (its place, the host-id ledger, the page's generated preview keys, chunk v7, the double hop, Weir's manifest default and adapter readings): test-plug-in build and state rulings with nothing in the design master. The page's move to hello.slots is the GUI session's GB42."
+  },
+  {
+   "adr": "ADR-419",
+   "reason": "The human's ruling that horde taps each FX slot's audio at its edge, dry in and wet out, for the module's screen, with no buffer in the module and no change to its memory figure: a rack-slot contract ruling (RS-4.13, §12.12) with nothing in the design master. How each module's scope draws the tap is the GUI session's to rule, as GUI-n with its own ledger row, from B724's hand-over note."
   }
  ],
  "engine_impact": {
