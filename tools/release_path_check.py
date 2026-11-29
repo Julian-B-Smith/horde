@@ -45,8 +45,8 @@ array expansion, an attachment list missing SHA256SUMS, a release step with no
 ancestry check, an upload `path:` naming `dist/`, a download into the workspace,
 a `ditto -c` and a `Compress-Archive` writing into a tracked directory, and a
 third-party release action are each caught; the clean fixture passes. Rule 5's
-own controls run on this tree's SBOM: the pedigree removed, one patch dropped
-from it, a wrong SHA-256, altered patch text, the patches in reverse order, and
+own controls run on this tree's SBOM, for every patch file: the pedigree removed,
+the patch dropped from it, a wrong SHA-256, altered patch text, the patches in reverse order, and
 a patch type outside CycloneDX 1.5's enum are each caught. `--paths
 FILE...` scans the given files instead of the tree (the pre-change control).
 """
@@ -223,11 +223,22 @@ CDX15_PATCH_TYPES = {"unofficial", "monkey", "backport", "cherry-pick"}
 
 
 def apply_orders(cmake_text):
-    """{submodule name: [repo-relative patch path, ...]} in the build's apply order."""
+    """{submodule name: [repo-relative patch path, ...]} in the build's apply order. A list's
+    NAME is the submodule's directory name with `-` written `_` (HS_CLAP_WRAPPER_PATCHES)."""
     out = {}
     for name, body in re.findall(r"^\s*set\(HS_(\w+)_PATCHES\b(.*?)\)", cmake_text, re.M | re.S):
-        out[name.lower()] = re.findall(r"\$\{CMAKE_CURRENT_SOURCE_DIR\}/(\S+?\.patch)\b", body)
+        out[name.lower().replace("_", "-")] = re.findall(r"\$\{CMAKE_CURRENT_SOURCE_DIR\}/(\S+?\.patch)\b", body)
     return out
+
+
+def patch_owner(rel, names):
+    """The submodule a `<submodule>-<what>.patch` belongs to: the LONGEST of NAMES the file
+    name starts with, then `-`, so clap-wrapper-*.patch is clap-wrapper's, not clap's (a
+    split at the first `-` would name clap). The first `-`-part when none matches, so the
+    missing component is still named in the error."""
+    fname = pathlib.PurePosixPath(rel).name
+    hits = [n for n in names if fname.startswith(n + "-")]
+    return max(hits, key=len) if hits else fname.split("-", 1)[0]
 
 
 def pedigree_problems(bom, patches, orders=None):
@@ -247,7 +258,7 @@ def pedigree_problems(bom, patches, orders=None):
                 problems.append(f"SBOM component {name}: pedigree.patches order {got} is not the build's "
                                 f"apply order {orders.get(name, [])} (rule 5)")
     for rel, data in patches.items():
-        owner = pathlib.PurePosixPath(rel).name.split("-", 1)[0]
+        owner = patch_owner(rel, comps)
         comp = comps.get(owner)
         if comp is None:
             problems.append(f"{rel}: no SBOM component named {owner!r} (patch files are named <submodule>-<what>.patch) (rule 5)")
@@ -264,11 +275,19 @@ def pedigree_problems(bom, patches, orders=None):
 
 
 def pedigree_controls(bom, patches, orders):
-    """-> a miscalibration message, or None. Each planted fault must read RED."""
+    """-> a miscalibration message, or None. Each planted fault must read RED, on every patch
+    file (each submodule's pedigree is calibrated, not only the first file's)."""
     if not patches:
         return "no libs/patches/*.patch to calibrate rule 5 on"
-    rel = next(iter(patches))
-    owner = pathlib.PurePosixPath(rel).name.split("-", 1)[0]
+    for rel in patches:
+        why = pedigree_controls_one(bom, patches, orders, rel)
+        if why:
+            return why
+    return None
+
+
+def pedigree_controls_one(bom, patches, orders, rel):
+    owner = patch_owner(rel, [c["name"] for c in bom.get("components", [])])
 
     def planted(fn):
         b = copy.deepcopy(bom)
@@ -305,7 +324,7 @@ def pedigree_controls(bom, patches, orders):
         except (KeyError, StopIteration):
             red = True   # the fixture lacks the shape the fault needs: that, too, is a finding
         if not red:
-            return f"rule 5 control '{label}' read green"
+            return f"rule 5 control '{label}' on {rel} read green"
     return None
 
 

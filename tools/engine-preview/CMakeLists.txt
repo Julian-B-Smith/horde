@@ -51,7 +51,22 @@ set(CLAP_WRAPPER_DOWNLOAD_DEPENDENCIES OFF CACHE BOOL "" FORCE)
 endif()
 add_subdirectory(${HORDE_LIBS_DIR}/clap ${CMAKE_BINARY_DIR}/libs/clap EXCLUDE_FROM_ALL)
 if(NOT HORDE_PREVIEW_RTSAN)
-  add_subdirectory(${HORDE_LIBS_DIR}/clap-wrapper ${CMAKE_BINARY_DIR}/libs/clap-wrapper EXCLUDE_FROM_ALL)
+  # clap-wrapper as the main build compiles it: the vendored copy with libs/patches applied, never the bare submodule
+  # (the root CMakeLists.txt's HS_CLAP_WRAPPER_PATCHES, in the same order; tools/clap_wrapper_patch_check.py guards
+  # this list and the built trees). Its source-location cache variable is FORCEd to the copy, because the wrapper sets
+  # it CACHE without FORCE and a tree configured before the patch would keep compiling the unpatched sources.
+  set(PREVIEW_CLAP_WRAPPER_DIR ${CMAKE_BINARY_DIR}/clap-wrapper-patched)
+  set(PREVIEW_CLAP_WRAPPER_PATCHES
+      ${HORDE_REPO_ROOT}/libs/patches/clap-wrapper-vst3-rescan-null-handler.patch)
+  execute_process(COMMAND ${CMAKE_COMMAND} -DSRC=${HORDE_LIBS_DIR}/clap-wrapper -DOUT=${PREVIEW_CLAP_WRAPPER_DIR}
+                          "-DPATCH=${PREVIEW_CLAP_WRAPPER_PATCHES}" -P ${HORDE_REPO_ROOT}/libs/patches/apply_patch.cmake
+                  RESULT_VARIABLE PREVIEW_CLAP_WRAPPER_RC)
+  if(NOT PREVIEW_CLAP_WRAPPER_RC EQUAL 0)
+    message(FATAL_ERROR "clap-wrapper patch not applied (see the error above)")
+  endif()
+  set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${PREVIEW_CLAP_WRAPPER_PATCHES})
+  set(CLAP_WRAPPER_CMAKE_CURRENT_SOURCE_DIR ${PREVIEW_CLAP_WRAPPER_DIR}/clap-wrapper CACHE STRING "Clap Wrapper Source Location" FORCE)
+  add_subdirectory(${PREVIEW_CLAP_WRAPPER_DIR}/clap-wrapper ${CMAKE_BINARY_DIR}/libs/clap-wrapper EXCLUDE_FROM_ALL)
 endif()
 
 # GUI 3's page in a web view (B628) is the window; OFF builds the plain AppKit one instead, the fallback until the page

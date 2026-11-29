@@ -52,7 +52,39 @@ if(APPLE)
 endif()
 set(CLAP_WRAPPER_DOWNLOAD_DEPENDENCIES OFF CACHE BOOL "" FORCE)
 add_subdirectory(libs/clap EXCLUDE_FROM_ALL)
-add_subdirectory(libs/clap-wrapper EXCLUDE_FROM_ALL)
+# clap-wrapper, PATCHED (B714 S2, ADR-418 r6 and r7): its VST3 param_rescan calls
+# componentHandler->restartComponent with no null check, and state_load asks for
+# that rescan inside the wrapper's setState, which a host may call before it sets a
+# handler. The patches are applied, as choc's below, to a copy in the build tree,
+# and the configure STOPS if one no longer applies (libs/patches/README.md).
+# HS_CLAP_WRAPPER_PATCHES is the one list of them: tools/gen_sbom.py reads it for
+# the SBOM's pedigree.patches. The copy is the wrapper the build compiles, so
+# add_subdirectory names it, never libs/clap-wrapper, and its source-location cache
+# variable is FORCEd to it: the wrapper sets that variable CACHE without FORCE, so
+# a build tree configured before the patch would keep compiling the submodule's
+# unpatched sources. tools/clap_wrapper_patch_check.py checks both, and the built
+# trees.
+set(HS_CLAP_WRAPPER_DIR ${CMAKE_CURRENT_BINARY_DIR}/clap-wrapper-patched)
+set(HS_CLAP_WRAPPER_PATCHES
+    ${CMAKE_CURRENT_SOURCE_DIR}/libs/patches/clap-wrapper-vst3-rescan-null-handler.patch)
+execute_process(COMMAND ${CMAKE_COMMAND} -DSRC=${CMAKE_CURRENT_SOURCE_DIR}/libs/clap-wrapper
+                        -DOUT=${HS_CLAP_WRAPPER_DIR} "-DPATCH=${HS_CLAP_WRAPPER_PATCHES}"
+                        -P ${CMAKE_CURRENT_SOURCE_DIR}/libs/patches/apply_patch.cmake
+                RESULT_VARIABLE HS_CLAP_WRAPPER_RC)
+if(NOT HS_CLAP_WRAPPER_RC EQUAL 0)
+  message(FATAL_ERROR "clap-wrapper patch not applied (see the error above); refusing to configure")
+endif()
+file(GLOB_RECURSE HS_CLAP_WRAPPER_FILES ${CMAKE_CURRENT_SOURCE_DIR}/libs/clap-wrapper/*)
+execute_process(COMMAND git -C ${CMAKE_CURRENT_SOURCE_DIR}/libs/clap-wrapper rev-parse --path-format=absolute --git-path HEAD
+                OUTPUT_VARIABLE HS_CLAP_WRAPPER_HEAD OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET)
+if(HS_CLAP_WRAPPER_HEAD AND EXISTS "${HS_CLAP_WRAPPER_HEAD}")
+  list(APPEND HS_CLAP_WRAPPER_FILES ${HS_CLAP_WRAPPER_HEAD})
+endif()
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
+             ${HS_CLAP_WRAPPER_PATCHES} ${CMAKE_CURRENT_SOURCE_DIR}/libs/patches/apply_patch.cmake
+             ${HS_CLAP_WRAPPER_FILES})
+set(CLAP_WRAPPER_CMAKE_CURRENT_SOURCE_DIR ${HS_CLAP_WRAPPER_DIR}/clap-wrapper CACHE STRING "Clap Wrapper Source Location" FORCE)
+add_subdirectory(${HS_CLAP_WRAPPER_DIR}/clap-wrapper ${CMAKE_CURRENT_BINARY_DIR}/libs/clap-wrapper EXCLUDE_FROM_ALL)
 
 # choc, PATCHED (B446, ADR-194 D-S5, ADR-196; ADR-205 item 3): the WebView2 backend gains an
 # allowNavigation option, which the Windows GUI uses to admit only its embedded

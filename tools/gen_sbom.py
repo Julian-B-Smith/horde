@@ -60,13 +60,15 @@ def github_purl(url, commit):
 def carried_patches(cmake_text):
     """{submodule name: [repo-relative patch path, ...]} in apply order, from each
     `set(HS_<NAME>_PATCHES ...)` in the root CMakeLists.txt, the list the build
-    applies. tools/choc_patch_check.py reads the list through this too."""
+    applies. tools/choc_patch_check.py reads the list through this too. NAME is the
+    submodule's directory name with `-` written `_` (a CMake variable name cannot
+    hold `-`): HS_CLAP_WRAPPER_PATCHES is libs/clap-wrapper's list."""
     out = {}
     for name, body in re.findall(r"^\s*set\(HS_(\w+)_PATCHES\b(.*?)\)", cmake_text, re.M | re.S):
         paths = re.findall(r"\$\{CMAKE_CURRENT_SOURCE_DIR\}/(\S+?\.patch)\b", body)
         if not paths:
             raise SbomError(f"CMakeLists.txt HS_{name}_PATCHES lists no patch file")
-        out[name.lower()] = paths
+        out[name.lower().replace("_", "-")] = paths
     return out
 
 
