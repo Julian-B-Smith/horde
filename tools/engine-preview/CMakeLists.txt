@@ -505,3 +505,9 @@ if(APPLE AND TARGET base-sdk-vst3)
   add_executable(vst3_save_bench ${HORDE_REPO_ROOT}/tools/vst3_save_bench.cpp)
   target_link_libraries(vst3_save_bench PRIVATE base-sdk-vst3 "-framework CoreFoundation")
 endif()
+# Its sibling, on demand the same way (B714 S2, ADR-418 stage A review round 8): tools/clap_state_bench.cpp, the
+# CLAP-level read of a restore and the save that moves every value (the chunk the restore-order check sets).
+if(APPLE)
+  add_executable(clap_state_bench ${HORDE_REPO_ROOT}/tools/clap_state_bench.cpp)
+  target_link_libraries(clap_state_bench PRIVATE clap)
+endif()

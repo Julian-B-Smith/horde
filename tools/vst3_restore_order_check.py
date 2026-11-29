@@ -13,7 +13,9 @@ a time) and ends in componentHandler->restartComponent. The handler is set only 
 may call that after setState. Unpatched, that order crashes in setState (a null dereference);
 libs/patches/clap-wrapper-vst3-rescan-null-handler.patch guards the call (ADR-418 r7). THIS IS THE GATE on that patch:
 it runs the outcome. tools/clap_wrapper_patch_check.py's APPLY rule reads param_rescan's text and is a cheap backup
-only: a text rule can be dodged by another spelling (two review rounds found one each), an outcome cannot.
+only: a text rule can be dodged by another spelling (two review rounds found one each); the outcome over every real
+parameter cannot (round 8: BASELINE's COVERAGE holds the chunk to move each one, so a skip at any loop position reads
+apart).
 
 THE DRIVE. tools/vst3_save_bench.cpp: CFBundle, bundleEntry, GetPluginFactory, createInstance, initialize with a host
 context, then (default) setupProcessing and setActive, or (--inactive) neither, then setState, then its stub component
@@ -22,14 +24,22 @@ parameter, printed as a count and a digest with the handler's restartComponent c
 preview tree's own `vst3_save_bench` target, against that tree's VST3 SDK, so a worktree with no build-release can run
 it.
 
-THE CHUNK. The patched bundle's own fresh save, with its `preset N` line set to another preset, so the restore has
-something to change: a restore that did nothing reads as the fresh save, not as the chunk.
+THE CHUNK (make_chunk, shared with tools/au_restore_order_check.py). Every value the drive's wrapper holds before the
+restore, moved (round 8, reviewer finding: the old chunk, a fresh save naming another preset, moved 34 values, all in
+the first 298 of the 358 real loop positions, so a skip placed after them read green). tools/clap_state_bench.cpp on
+the preview's .clap loads a fresh save naming another preset (that moves Preset), then one params flush gives every
+other parameter an absolute value (the farthest of its range's ends, quarters and middle) apart from both its value and
+its info default where its range allows, and from the default where it does not (--away-from-default: a fresh VST3
+controller holds the info defaults until a rescan, measured; see make_chunk); the chunk is its save, loaded and saved
+once more (a fixed point: a state reloads to the same bytes, so getState can be held to return it). BASELINE's
+COVERAGE then holds it to have moved every real value the VST3 controller held.
 
 ROWS, each order (active: setActive before setState; inactive: setState right after initialize):
   BASELINE  the patched bundle, handler first: exit 0, setState -> kResultOk, every value read, at least one
-            restartComponent (the drive reached the rescan). Its control: a fresh instance (no setState) must read at
-            least 2 values apart from it, or the digest could not tell a whole restore from one that refreshed one
-            value and stopped.
+            restartComponent (the drive reached the rescan). Its control, COVERAGE: a fresh instance (no setState) must
+            read EVERY real parameter (the CLAP ids, not clap-wrapper's MIDI-mapping range) apart from it, so the
+            count moved equals the real count and the highest moved loop position is the last real one; otherwise a
+            refresh skipped anywhere the chunk did not move could not read apart.
   PATCHED   the bundle part C built, no handler at setState: exit 0, `setState(<chunk size> bytes) -> kResultOk`,
             getState right after returns the chunk byte for byte (and not the fresh save), and the controller reads
             every value as BASELINE does (count and digest equal).
@@ -46,18 +56,22 @@ ROWS, each order (active: setActive before setState; inactive: setState right af
             setState -> kResultOk. Calibrated first: its handler-first restore (where the exit is never taken) must read
             BASELINE's digest, so a difference is the early exit's alone. Then, no handler at setState, it must exit 0,
             print kResultOk and read a digest other than BASELINE's: getState cannot see it, only the controller can.
+  TAIL      (must fail, by the digest; round 8, reviewer finding) the same, with the refresh's setNormalized made
+            `if (componentHandler || <not the last real parameter>)`: a handler-conditional skip of the LAST real
+            parameter only, the position the old chunk never moved. Calibrated the same way; then, no handler at
+            setState, it must read apart by the digest at exactly one value, the last real parameter's.
 The control replaces the one file in its own tree rather than giving the preview CMakeLists a no-patch switch: the
 product build gets no seam that builds the wrapper unpatched or planted, and apply_patch.cmake refuses an empty list. If
 a configure re-runs during a control's build it re-applies the patch, that control then does not die or read apart, and
 this reads red: it fails closed. The control tree persists, so after its first build (minutes, -j4, niced) a run
-recompiles one file twice (the control, then the plant).
+recompiles one file three times (the control, the plant, the tail plant).
 
 SKIPPED, never GREEN, only where rack_check's part C had no engine to build on (the same reason
 clap_wrapper_patch_check --built-preview gives). A missing preview tree or bundle otherwise is RED: this runs right
 after the build that makes them.
 
 WHAT THIS DOES NOT SHOW. That Live restores a set this way: the human's Live check (tools/engine-preview/README.md). The
-AU wrapper's rescan on an early restore (not measured). That a host shows the restored values without the
+AU wrapper's restore: tools/au_restore_order_check.py, beside this in ./verify full. That a host shows the restored values without the
 restartComponent the guard skips when no handler is set: the values are in the controller's cache (PATCHED reads them),
 and a host that sets its handler after setState reads them from there.
 """
@@ -83,6 +97,13 @@ VALUES = re.compile(r"^vst3_save_bench: values (\d+) digest ([0-9a-f]{16}) resta
 # this plant is held red by the digest alone.
 PLANT_AT = "          p->setNormalized(newval);"
 PLANT_LINE = "          if (componentHandler == nullptr) return;"
+# The tail plant: the reviewer's class (round 8), a handler-conditional skip the old chunk could not see, put at the one
+# position it moved least, the last real parameter. param_index_for_clap_get_info is the CLAP index the parameter came
+# from, so `+ 1 != count` is every real parameter but the last.
+TAIL_LINE = ("          if (componentHandler || p->param_index_for_clap_get_info + 1 != "
+             "_plugin->_ext._params->count(_plugin->_plugin)) p->setNormalized(newval);")
+CLAP_BUNDLE = "assets/horde-engine-preview.clap"
+CLAP_VALUES = re.compile(r"^clap_state_bench: params (\d+) digest ([0-9a-f]{16}) rescans (\d+)$", re.M)
 
 
 def cache_args(tree):
@@ -110,20 +131,147 @@ def values(text):
     return (int(m.group(1)), m.group(2), int(m.group(3))) if m else None
 
 
+def dump(f):
+    """An id=value dump -> [(id, value text)] in the order written (a bench's own parameter order); [] if missing."""
+    return [tuple(l.split("=", 1)) for l in f.read_text().splitlines() if "=" in l] if f.is_file() else []
+
+
 def diff_count(a, b):
     """How many parameters two id=value dumps read apart (a missing dump reads as every line apart)."""
-    def read(f):
-        return dict(l.split("=", 1) for l in f.read_text().splitlines() if "=" in l) if f.is_file() else {}
-    x, y = read(a), read(b)
+    x, y = dict(dump(a)), dict(dump(b))
     return sum(x.get(k) != y.get(k) for k in set(x) | set(y))
 
 
-def build_replaced(content, what, errs):
-    """The control tree with its copy of wrapasvst3.cpp replaced by `content`, rebuilt, and its object held to be newer
-    than the file written (so the bundle run next is that file's, not the last build's)."""
-    dst = CONTROL / COPY
+def apart_ids(a, b):
+    """The ids two dumps read apart, in a's order."""
+    y = dict(dump(b))
+    return [k for k, v in dump(a) if y.get(k) != v]
+
+
+def coverage(fresh, restored, real):
+    """COVERAGE: '' when the restored dump moves every real id the fresh dump holds and the highest moved position is
+    the last real one; otherwise the named reason. `real` is the CLAP ids (clap_state_bench's dump)."""
+    rows = dump(fresh)
+    want = dict(dump(restored))
+    pos = [i for i, (k, _) in enumerate(rows) if k in real]
+    moved = [i for i in pos if want.get(rows[i][0]) != rows[i][1]]
+    if len(pos) != len(real):
+        return f"the fresh dump holds {len(pos)} of the {len(real)} real (CLAP) ids"
+    if len(moved) != len(real) or not moved or moved[-1] != pos[-1]:
+        still = [rows[i][0] for i in pos if i not in set(moved)]
+        return (f"the chunk moves {len(moved)} of {len(real)} real values (highest moved position "
+                f"{moved[-1] if moved else None}, last real {pos[-1] if pos else None}); unmoved ids {still[:12]}"
+                f"{' ...' if len(still) > 12 else ''}: a refresh skipped there could not read apart")
+    return ""
+
+
+def clap_bench(exe, bundle, chunk, out, values=None, inactive=False, set_all=None):
+    """set_all: None, or the value --set-all avoids first: "default" (--away-from-default) or an id=value file
+    (--away-from)."""
+    flags = [] if not set_all else ["--set-all", "--away-from-default"] if set_all == "default" else \
+        ["--set-all", "--away-from", str(set_all)]
+    cmd = [str(exe)] + (["--inactive"] if inactive else []) + flags + \
+        [str(bundle), str(chunk), str(out)] + ([str(values)] if values else [])
+    try:
+        r = subprocess.run(cmd, capture_output=True, text=True, timeout=TIMEOUT, env=quiet_env())
+    except subprocess.TimeoutExpired:
+        return None, f"timed out after {TIMEOUT} s"
+    return r.returncode, r.stdout + r.stderr
+
+
+def quiet_env():
+    """The benches' environment: HOME under the build folder, so the plug-in's session log is never the human's."""
+    home = rack_check.BUILD / "restore-order-home"
+    home.mkdir(parents=True, exist_ok=True)
+    return dict(os.environ, HOME=str(home))
+
+
+def make_chunk(tree, exe, work, away="default"):
+    """THE CHUNK (module docstring) -> (chunk path, the CLAP ids, the restored CLAP dump, '') or (None, None, None,
+    the named reason). Deterministic: the same preview tree makes the same bytes.
+
+    The order is load, then edit: a fresh instance's save naming another preset is loaded (the instance then holds that
+    preset), --set-all edits every value on it, and the save is loaded and saved once more. A save writes a row only
+    where it differs from the preset it names, so an edit made BEFORE the rename (round 8's first try) that kept a
+    row's value was not written, and the rename then loaded the other preset's value there; edited after it, every row
+    the restore gives is the edit's.
+
+    `away`: what the drive's wrapper holds before a restore, the value every edit avoids first. "default", this
+    check's: clap-wrapper's VST3 controller holds each parameter's info default until a rescan (measured round 8: a
+    fresh controller read 49 parameters apart from the instance's own values; three two-step ones, 4352, 4367 and
+    20489, sat at their default where the instance holds the other step, so a chunk moved from the instance's values
+    left them where the controller started). "current", tools/au_restore_order_check.py's: the AU's store holds a fresh
+    instance's own values, and the restored CLAP read must move from that read at every parameter. The two chunks
+    differ only at parameters with no value apart from all of them."""
+    bundle = tree / CLAP_BUNDLE
+    fresh_c, fresh_v, named, set_c, chunk, clap_v = (work / n for n in (
+        "clap.fresh.chunk", "clap.fresh.values", "clap.named.chunk", "clap.set.chunk", "restore.chunk",
+        "clap.restored.values"))
+    rc, text = clap_bench(exe, bundle, "-", fresh_c, fresh_v)
+    if rc != 0 or CLAP_VALUES.search(text) is None or not fresh_c.is_file():
+        return None, None, None, f"clap_state_bench did not read and save a fresh instance (exit {rc}):\n{text}"
+    saved = fresh_c.read_bytes()
+    m = re.search(rb"^preset (\d+)$", saved, re.M)
+    if not m:
+        return None, None, None, (f"the fresh save has no `preset N` line to change ({saved[:80]!r}); the chunk "
+                                  "format moved: update THE CHUNK here")
+    other = b"3" if m.group(1) != b"3" else b"2"
+    named.write_bytes(saved[:m.start(1)] + other + saved[m.end(1):])
+    rc, text = clap_bench(exe, bundle, named, set_c, inactive=True, set_all="default" if away == "default" else fresh_v)
+    if rc != 0 or "-> true" not in text or not set_c.is_file():
+        return None, None, None, f"clap_state_bench --set-all did not load the named save and save (exit {rc}):\n{text}"
+    rc, text = clap_bench(exe, bundle, set_c, chunk, clap_v)
+    if rc != 0 or "-> true" not in text or not chunk.is_file():
+        return None, None, None, f"clap_state_bench did not load and save the edited chunk (exit {rc}):\n{text}"
+    real = [k for k, _ in dump(fresh_v)]
+    apart = apart_ids(fresh_v, clap_v)
+    if away == "current" and len(apart) != len(real):
+        still = sorted(set(real) - set(apart))
+        return None, None, None, (f"the chunk moves {len(apart)} of {len(real)} CLAP values from a fresh instance's "
+                                  f"(unmoved ids {still[:12]}): --set-all or the preset rename no longer moves them all")
+    print(f"  ok    the chunk: a fresh save naming preset {other.decode()} (not {m.group(1).decode()}), every value "
+          f"edited on it away from the {'info default' if away == 'default' else 'fresh value'} first, saved again "
+          f"({chunk.stat().st_size} bytes): {len(apart)} of the {len(real)} CLAP values moved from a fresh instance's")
+    return chunk, set(real), clap_v, ""
+
+
+def build_tools(tree, targets, log):
+    """Each bench target built in `tree`, one make each. A make that re-runs the configure first (the CMakeLists moved)
+    resolved its targets before the configure added a new one ("No rule to make target"): that one make is run once
+    more, and any other failure, or a second, is a failed build."""
+    for t in targets:
+        cmd = ["nice", "-n", "10", "cmake", "--build", str(tree), "-j4", "--target", t]
+        if rack_check.run(cmd, log) != 0 and ("No rule to make target" not in log.read_text(errors="replace")
+                                              or rack_check.run(cmd, log) != 0):
+            return False
+    return True
+
+
+def configure_control(tree, errs):
+    """The control tree (CONTROL), configured from the patched tree's own cache. True if it configured."""
+    args, libs = cache_args(tree)
+    CONTROL.mkdir(parents=True, exist_ok=True)
+    bank = tree / "generated/bank_embedded.inc"
+    # No build type here, as rack_check's part D: tools/engine-preview/CMakeLists.txt defaults to Release itself, as
+    # the patched tree (build.sh's Release) is built.
+    cfg = ["cmake", "-S", str(cwp.ROOT / "tools/engine-preview"), "-B", str(CONTROL), "-G", "Unix Makefiles",
+           "-DHORDE_PREVIEW_BUILD_LABEL=unpatched-wrapper control"] + args
+    if bank.is_file():
+        cfg.append(f"-DHORDE_PREVIEW_BANK_INC={bank}")   # the bank part C levelled: the same data, not levelled again
+    log = rack_check.BUILD / "vst3-control.configure.log"
+    if rack_check.run(cfg, log) != 0:
+        errs.append(f"the control did not configure ({log})")
+        return False
+    return True
+
+
+def build_replaced(content, what, errs, copy=COPY, rule=cwp.RULE, target="horde-engine-preview_vst3"):
+    """The control tree with its copy of a wrapper file (wrapasvst3.cpp unless told) replaced by `content`, `target`
+    rebuilt, and the file's object held to be newer than the file written (so the bundle run next is that file's, not
+    the last build's)."""
+    dst = CONTROL / copy
     dst.write_bytes(content)
-    objs = [CONTROL / o for bm in CONTROL.rglob("build.make") for o, _ in cwp.RULE.findall(bm.read_text(errors="replace"))]
+    objs = [CONTROL / o for bm in CONTROL.rglob("build.make") for o, _ in rule.findall(bm.read_text(errors="replace"))]
     # A new mtime is not enough: make compares whole seconds here, and the plant is written within a second of the
     # control's build (measured: the plant's object read older than its file, and make had not rebuilt it). The old
     # object is aged instead, so make must recompile it.
@@ -132,15 +280,14 @@ def build_replaced(content, what, errs):
         if o.is_file():
             os.utime(o, (m, m))
     log = rack_check.BUILD / "vst3-control.build.log"
-    if rack_check.run(["nice", "-n", "10", "cmake", "--build", str(CONTROL), "-j4", "--target", "horde-engine-preview_vst3"],
-                      log) != 0:
+    if rack_check.run(["nice", "-n", "10", "cmake", "--build", str(CONTROL), "-j4", "--target", target], log) != 0:
         errs.append(f"the control tree did not build with {what} ({log})")
         return False
     if dst.read_bytes() != content or not objs or any(not o.is_file() or o.stat().st_mtime < dst.stat().st_mtime for o in objs):
         errs.append(f"the control tree's wrapasvst3.cpp object is not built from {what} ({objs}), so its run would not "
                     "be the control it claims")
         return False
-    print(f"  ok    the control tree rebuilt with {what} (its object newer than the file)")
+    print(f"  ok    the control tree rebuilt {target} with {what} (its object newer than the file)")
     return True
 
 
@@ -155,14 +302,14 @@ def main():
         print(f"vst3_restore_order_check: RED: {tree} has no configured tree with {BUNDLE} (rack_check's part C builds it)")
         return 1
     log_dir = rack_check.BUILD
-    if rack_check.run(["nice", "-n", "10", "cmake", "--build", str(tree), "-j4", "--target", "vst3_save_bench"],
-                      log_dir / "vst3-bench.build.log") != 0:
-        print(f"vst3_restore_order_check: RED: vst3_save_bench did not build ({log_dir / 'vst3-bench.build.log'})")
+    if not build_tools(tree, ("vst3_save_bench", "clap_state_bench"), log_dir / "vst3-bench.build.log"):
+        print(f"vst3_restore_order_check: RED: vst3_save_bench or clap_state_bench did not build "
+              f"({log_dir / 'vst3-bench.build.log'})")
         return 1
     exe = tree / "vst3_save_bench"
 
     # The control: the same configure, the bare submodule's wrapasvst3.cpp in place of the patched copy.
-    args, libs = cache_args(tree)
+    _, libs = cache_args(tree)
     pristine = (libs or cwp.ROOT / "libs") / "clap-wrapper/src/wrapasvst3.cpp"
     if not pristine.is_file():
         print(f"vst3_restore_order_check: RED: no bare clap-wrapper at {pristine} to build the control from")
@@ -171,36 +318,24 @@ def main():
         print("vst3_restore_order_check: RED: the bare wrapper already guards param_rescan's handler call, so no "
               "unpatched control can be built (the patch's REMOVAL CONDITION: see clap_wrapper_patch_check UPSTREAM)")
         return 1
-    CONTROL.mkdir(parents=True, exist_ok=True)
-    bank = tree / "generated/bank_embedded.inc"
-    # No build type here, as rack_check's part D: tools/engine-preview/CMakeLists.txt defaults to Release itself, as
-    # the patched tree (build.sh's Release) is built.
-    cfg = ["cmake", "-S", str(cwp.ROOT / "tools/engine-preview"), "-B", str(CONTROL), "-G", "Unix Makefiles",
-           "-DHORDE_PREVIEW_BUILD_LABEL=unpatched-wrapper control"] + args
-    if bank.is_file():
-        cfg.append(f"-DHORDE_PREVIEW_BANK_INC={bank}")   # the bank part C levelled: the same data, not levelled again
-    if rack_check.run(cfg, log_dir / "vst3-control.configure.log") != 0:
-        print(f"vst3_restore_order_check: RED: the control did not configure ({log_dir / 'vst3-control.configure.log'})")
-        return 1
+    if not configure_control(tree, errs):
+        return report(errs)
 
-    # The chunk: the patched bundle's fresh save with another preset named.
+    # The chunk (make_chunk): every value moved. `saved`, the VST3's own fresh save, is what a restore that did nothing
+    # would give back.
     work = rack_check.BUILD / "vst3-restore-order"
     work.mkdir(parents=True, exist_ok=True)
-    fresh, chunk = work / "fresh.chunk", work / "restore.chunk"
+    fresh = work / "fresh.chunk"
     rc, text = bench(exe, tree / BUNDLE, "-", fresh, inactive=False)
     if rc != 0 or not fresh.is_file():
         print(f"vst3_restore_order_check: RED: the fresh save did not run (exit {rc}):\n{text}")
         return 1
     saved = fresh.read_bytes()
-    m = re.search(rb"^preset (\d+)$", saved, re.M)
-    if not m:
-        print(f"vst3_restore_order_check: RED: the fresh save has no `preset N` line to change ({saved[:80]!r}); "
-              "the chunk format moved: update THE CHUNK here")
+    chunk, real, _, why = make_chunk(tree, tree / "clap_state_bench", work)
+    if chunk is None:
+        print(f"vst3_restore_order_check: RED: {why}")
         return 1
-    other = b"3" if m.group(1) != b"3" else b"2"
-    chunk.write_bytes(saved[:m.start(1)] + other + saved[m.end(1):])
     data = chunk.read_bytes()
-    print(f"  ok    the chunk: the fresh save ({len(saved)} bytes, preset {m.group(1).decode()}) naming preset {other.decode()}")
 
     # PATCHED and the outcome's baseline, each order: the handler-first restore (the order the wrapper was written
     # for) is what the controller must read; a fresh instance must read apart from it, or the digest cannot see a
@@ -223,13 +358,14 @@ def main():
                         f"run as a baseline:\n{text}\n{text_h}")
             continue
         apart = diff_count(work / f"{tag[inactive]}.fresh.values", work / f"{tag[inactive]}.handler-first.values")
-        if fv[1] == hv[1] or apart < 2:
-            errs.append(f"control read green: a fresh instance reads {apart} value(s) apart from the handler-first "
-                        f"restore {order}; under 2, a restore that refreshed one value and stopped could not read apart")
+        short = coverage(work / f"{tag[inactive]}.fresh.values", work / f"{tag[inactive]}.handler-first.values", real)
+        if fv[1] == hv[1] or short:
+            errs.append(f"control read green: BASELINE COVERAGE {order}: {short or 'the digests are equal'}")
             continue
         want[inactive] = hv
         print(f"  ok    BASELINE {order}: the handler-first restore reads {hv[0]} values (digest {hv[1]}, {hv[2]} "
-              f"restartComponent); a fresh instance reads {apart} of them apart")
+              f"restartComponent); a fresh instance reads {apart} of them apart, every one of the {len(real)} real "
+              f"parameters among them, the last real loop position included (COVERAGE)")
 
         out = work / f"{tag[inactive]}.patched.chunk"
         out.unlink(missing_ok=True)
@@ -270,38 +406,44 @@ def main():
             errs.append(f"control read green: CONTROL {order} did not die in setState on SIGSEGV/SIGBUS ({name}), so the "
                         f"drive cannot see the crash:\n{text}")
 
-    # PLANT (must fail, by the digest): the patched copy with an early exit inside the refresh loop, right after the
-    # first setNormalized, on the handler being null (round 6's mutation, one line down). It does not crash and setState
-    # returns kResultOk: only the controller's values can see it.
+    # PLANT and TAIL (must fail, by the digest): the patched copy with an early exit inside the refresh loop, right after
+    # the first setNormalized, on the handler being null (round 6's mutation, one line down); then the refresh of the
+    # last real parameter skipped when no handler is set (round 8's class, at the tail). Neither crashes and setState
+    # returns kResultOk: only the controller's values can see them.
     patched_text = (tree / COPY).read_text(encoding="utf-8")
-    planted = patched_text.replace(PLANT_AT, PLANT_AT + "\n" + PLANT_LINE, 1)
     if patched_text.count(PLANT_AT) != 1:
-        errs.append(f"the plant has no single `{PLANT_AT.strip()}` to follow in the patched copy: update PLANT_AT")
+        errs.append(f"the plants have no single `{PLANT_AT.strip()}` to follow in the patched copy: update PLANT_AT")
         return report(errs)
-    if not build_replaced(planted.encode("utf-8"), "the early-exit plant", errs):
-        return report(errs)
-    for inactive in ORDERS:
-        if inactive not in want:
-            continue
-        order, hv = name_of[inactive], want[inactive]
-        rc_h, text_h = bench(exe, CONTROL / BUNDLE, chunk, work / "scratch.chunk", inactive, handler_first=True)
-        cv = values(text_h)
-        if rc_h != 0 or cv is None or cv[:2] != hv[:2]:
-            errs.append(f"PLANT {order} miscalibrated: its handler-first restore (exit {rc_h}, values {cv}) is not the "
-                        f"patched tree's ({hv}), so a difference below would not be the early exit's alone:\n{text_h}")
-            continue
-        rc, text = bench(exe, CONTROL / BUNDLE, chunk, work / "scratch.chunk", inactive,
-                         values=work / f"{tag[inactive]}.plant.values")
-        lv = values(text)
-        said = f"setState({len(data)} bytes) -> kResultOk" in text
-        apart = diff_count(work / f"{tag[inactive]}.plant.values", work / f"{tag[inactive]}.handler-first.values")
-        if rc == 0 and said and lv is not None and lv[1] != hv[1]:
-            print(f"  PASS  control PLANT {order}: the early exit reads {apart} value(s) apart by the digest "
-                  f"({lv[1]}, not {hv[1]}), with exit 0 and setState -> kResultOk")
-        else:
-            errs.append(f"control read green: PLANT {order} (exit {rc}, setState kResultOk "
-                        f"{'printed' if said else 'NOT printed'}, values {lv}) did not read apart from the handler-first "
-                        f"restore by the digest:\n{text}")
+    last = [k for k, _ in dump(work / "active.fresh.values") if k in real][-1:] if real else []
+    plants = (("PLANT", "the early-exit plant", patched_text.replace(PLANT_AT, PLANT_AT + "\n" + PLANT_LINE, 1), None),
+              ("TAIL", "the tail-skip plant", patched_text.replace(PLANT_AT, TAIL_LINE, 1), last))
+    for row, what, planted, only in plants:
+        if not build_replaced(planted.encode("utf-8"), what, errs):
+            return report(errs)
+        for inactive in ORDERS:
+            if inactive not in want:
+                continue
+            order, hv = name_of[inactive], want[inactive]
+            rc_h, text_h = bench(exe, CONTROL / BUNDLE, chunk, work / "scratch.chunk", inactive, handler_first=True)
+            cv = values(text_h)
+            if rc_h != 0 or cv is None or cv[:2] != hv[:2]:
+                errs.append(f"{row} {order} miscalibrated: its handler-first restore (exit {rc_h}, values {cv}) is not "
+                            f"the patched tree's ({hv}), so a difference below would not be the plant's alone:\n{text_h}")
+                continue
+            lv_file = work / f"{tag[inactive]}.{row.lower()}.values"
+            rc, text = bench(exe, CONTROL / BUNDLE, chunk, work / "scratch.chunk", inactive, values=lv_file)
+            lv = values(text)
+            said = f"setState({len(data)} bytes) -> kResultOk" in text
+            ids = apart_ids(lv_file, work / f"{tag[inactive]}.handler-first.values")
+            where = "" if only is None or ids == only else f"; it must read apart at the last real id {only} alone, not {ids[:12]}"
+            if rc == 0 and said and lv is not None and lv[1] != hv[1] and not where:
+                print(f"  PASS  control {row} {order}: {what} reads {len(ids)} value(s) apart by the digest "
+                      f"({lv[1]}, not {hv[1]}){f', id {ids[0]}, the last real parameter' if only else ''}, with exit 0 "
+                      f"and setState -> kResultOk")
+            else:
+                errs.append(f"control read green: {row} {order} (exit {rc}, setState kResultOk "
+                            f"{'printed' if said else 'NOT printed'}, values {lv}) did not read apart from the "
+                            f"handler-first restore by the digest{where}:\n{text}")
     return report(errs)
 
 
@@ -313,7 +455,7 @@ def report(errs):
         return 1
     print("vst3_restore_order_check: GREEN (the patched VST3 restores a chunk with no handler set, active and inactive, "
           "and its controller then reads every value as a handler-first restore; the unpatched control dies in setState "
-          "in both; the early-exit plant reads apart by the digest in both)")
+          "in both; the early-exit and tail-skip plants read apart by the digest in both, the chunk moving every real value)")
     return 0
 
 if __name__ == "__main__":
