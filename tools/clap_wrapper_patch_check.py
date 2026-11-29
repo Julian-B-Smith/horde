@@ -90,7 +90,7 @@ import sys
 import tempfile
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
-import gen_sbom  # noqa: E402  (carried_patches: the one reader of HS_<NAME>_PATCHES)
+import gen_sbom  # after the path insert above: carried_patches is the one reader of HS_<NAME>_PATCHES
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 PATCH_DIR = ROOT / "libs/patches"
@@ -292,7 +292,7 @@ def other_cmakelists():
 
 
 def preview_tree():
-    import rack_check  # noqa: E402  (its engine choice and its build folder: the tree it built)
+    import rack_check  # its engine choice and its build folder: the tree its part C built
     engine, repo, why = rack_check.preview_engine()
     if engine is None:
         return None, why
