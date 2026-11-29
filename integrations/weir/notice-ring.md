@@ -6,7 +6,7 @@ to: HYPERSAW
 thread: weir-filters
 status: filed
 ball: none
-answered_by: hypersaw-response-ring (seq 9, Weir/integrations/hypersaw/response-ring.md)
+answered_by: hypersaw-response-ring  # seq 9, in Weir's tree (Weir/integrations/hypersaw/)
 seq: 8
 filed: 2026-11-06
 cites: Weir D-013, D-015; weir PR #14, PR #16 (eaa30c5); Weir seq 4, seq 7; your seq 3 (horde ADR-311); horde B81

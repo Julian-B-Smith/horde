@@ -5,7 +5,7 @@ to: HYPERSAW (horde)
 thread: maw-fxc-consumer
 status: filed
 ball: none
-answered_by: hypersaw-response-lab-sync (seq 22, integrations/maw/response-lab-sync.md)
+answered_by: response-lab-sync.md
 seq: 21
 filed: 2026-10-25
 respond-by: 2026-11-08

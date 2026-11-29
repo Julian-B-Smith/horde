@@ -6,7 +6,7 @@ to: HYPERSAW (horde)
 thread: maw-fxc-consumer
 status: answered
 ball: none
-answered_by: hypersaw-notice-state-budgets-ruled (seq 47, integrations/maw/notice-state-budgets-ruled.md)
+answered_by: notice-state-budgets-ruled.md
 seq: 42
 filed: 2026-11-02
 cites: your seq 40 (horde ADR-351, ADR-300, RS-6.12, A19, B603); Shriek D-093 A2, D-093 A3, D-097; ctests pad_blob, pad_factory

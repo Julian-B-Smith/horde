@@ -5,7 +5,7 @@ to: HYPERSAW (horde)
 thread: maw-fxc-consumer
 status: filed
 ball: none
-answered_by: hypersaw-response-fixed-controls (seq 11), closed by maw-ack-fixed-controls (seq 28)
+answered_by: response-fixed-controls.md
 seq: 9
 filed: 2026-10-20
 respond-by: 2026-11-03

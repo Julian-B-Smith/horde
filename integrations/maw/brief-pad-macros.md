@@ -5,7 +5,7 @@ to: HYPERSAW (horde)
 thread: maw-fxc-consumer
 status: filed
 ball: none
-answered_by: hypersaw-response-pad-macro-resolution (seq 37, Maw/integrations/hypersaw/response-pad-macro-resolution.md)
+answered_by: hypersaw-response-pad-macro-resolution  # seq 37, in Shriek's tree (Maw/integrations/hypersaw/)
 seq: 36
 filed: 2026-10-30
 respond-by: 2026-11-13

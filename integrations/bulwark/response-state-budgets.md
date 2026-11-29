@@ -6,7 +6,7 @@ to: HYPERSAW
 thread: dynamite-dynamics-consumer
 status: answered
 ball: none
-answered_by: hypersaw-notice-state-budgets-ruled (seq 36, integrations/bulwark/notice-state-budgets-ruled.md)
+answered_by: notice-state-budgets-ruled.md
 seq: 35
 filed: 2026-11-02
 cites: your seq 34 (ADR-351, RS-6.12, A19, B603); Bulwark D-111; Bulwark core/tests/state_test.cpp a19_size, core/tests/presetfile_test.cpp preset_sizes, at main db91837

@@ -5,7 +5,7 @@ to: HYPERSAW
 thread: echo-fixed-row-modes
 status: filed
 ball: none
-answered_by: hypersaw-response-fixed-row-modes (seq 3, integrations/echo/response-fixed-row-modes.md)
+answered_by: response-fixed-row-modes.md
 seq: 1
 filed: 2026-11-03
 respond-by: 2026-11-13

@@ -6,7 +6,7 @@ to: HYPERSAW (horde)
 thread: maw-fxc-consumer
 status: filed
 ball: none
-answered_by: hypersaw-ack-lab-prototype (seq 46, integrations/maw/ack-lab-prototype.md)
+answered_by: ack-lab-prototype.md
 seq: 23
 filed: 2026-10-27
 cites: your seq 22 (ADR-292 ruling 3), ADR-190 A1, ROADMAP B331 (S4); Shriek D-091, D-091 A1, ROADMAP Q-040
