@@ -39,11 +39,15 @@ ROWS.
   APPLY    libs/patches/apply_patch.cmake (the build's own mechanism, run here)
            applies the list to a copy of libs/clap-wrapper, and in the result's
            param_rescan every componentHandler-> call is guarded on the line before
-           (the file's own idiom, latency_changed and onIdle), and the value cache is
-           refreshed (setNormalized) BEFORE the guard, so a handler set later reads
-           the restored values: above the first setNormalized( there is no guard, no
-           return but upstream's `if (vstflags == 0) return;` (no flag asked, nothing
-           to refresh) and no other line naming componentHandler, however written.
+           (the file's own idiom, latency_changed and onIdle), the guard comes after
+           the first setNormalized, and from the signature to the guard, the refresh
+           loop included, there is no return but upstream's `if (vstflags == 0)
+           return;` (no flag asked, nothing to refresh), no break, continue, goto or
+           throw, and no line naming componentHandler. A BACKUP ONLY: the gate on
+           "a handler set later reads the restored values" is the outcome,
+           tools/vst3_restore_order_check.py reading every value through the built
+           VST3's controller (./verify full). A text rule can be dodged by another
+           spelling; review rounds 5 and 6 each found one.
   UPSTREAM the unpatched param_rescan has an unguarded componentHandler-> call. Red
            the day upstream guards it: that is the removal condition arriving.
   WIRING   in both CMakeLists: apply_patch.cmake runs on libs/clap-wrapper with the
@@ -73,14 +77,16 @@ the list unquoted (C8), and a preview CMakeLists adding the bare submodule (C9) 
 WIRING; a list missing the patch (C10) and a preview list in another order or set
 (C11) fail LIST; a guard that returns before the value cache is refreshed fails APPLY,
 written `!componentHandler` (C12a) or `== nullptr` (C12b, so the position rule, not the
-negation's spelling, holds it), as does the guarded call moved above the refresh (C12c) and
-the upstream no-flags return widened to test the handler (C12d), each by its own rule's
-message; a fixture build tree compiling the bare submodule's file (C13), and one whose
+negation's spelling, holds it), as does the guarded call moved above the refresh (C12c),
+the upstream no-flags return widened to test the handler (C12d), and an exit inside the
+refresh loop right after its first setNormalized, a `return` (C12e) or a `break` (C12f),
+each by its own rule's message; a fixture build tree compiling the bare submodule's file (C13), and one whose
 object predates its patched source (C14), fail BUILT. If any control reads green the
 check is red.
 
 WHAT THIS DOES NOT SHOW. That the built bundle restoring a chunk before a handler is set
-now loads it: tools/vst3_restore_order_check.py runs that (./verify full), and which order
+now loads it and its controller reads every restored value: tools/vst3_restore_order_check.py
+runs that, and it is the gate (./verify full), and which order
 Live uses stays the human's Live check (tools/engine-preview/README.md). That the object compiled
 from the patched file is the one linked into the bundle (CMake's own dependency
 graph is trusted for that).
@@ -110,6 +116,9 @@ GUARD = re.compile(r"^\s*if \((this->)?componentHandler\)\s*$")
 # The one return param_rescan has before its refresh upstream: it leaves when the host asked for no flag, so there is no
 # value to refresh and nothing to tell the host. Exempt by its exact text: any other return there is red (C12d).
 NO_FLAGS_RETURN = re.compile(r"^\s*if \(vstflags == 0\) return;\s*$")
+# Every way out of the refresh region (a return, or a jump out of the per-parameter loop): any one above the guard can stop
+# the refresh part-way.
+EXIT = re.compile(r"\b(return|break|continue|goto|throw)\b")
 RULE = re.compile(r"^(\S+wrapasvst3\.cpp\.o): (\S+wrapasvst3\.cpp)\s*$", re.M)
 
 
@@ -193,17 +202,20 @@ def rescan_body(text):
 
 
 def rule_guarded(text):
-    """param_rescan's every componentHandler-> call is guarded on the line before, and the cache is refreshed first:
-    before the first setNormalized( there is no return (but the upstream no-flags one), no handler test (but a guard
-    line with its guarded call) and no guard. Read by position, not by spelling: `if (componentHandler == nullptr)
-    return;` there is as red as `if (!componentHandler) return;` (C12b)."""
+    """param_rescan's every componentHandler-> call is guarded on the line before, and nothing above that guard can
+    leave early or test the handler. A BACKUP to tools/vst3_restore_order_check.py, whose digest of the controller's
+    values is the gate: a text rule can always be dodged by another spelling, so this one reads by position over the
+    whole region from the signature to the guard, the refresh loop included (round 6 scanned only to the first
+    setNormalized( and missed an exit one line below it, C12e). In that region: no return but upstream's no-flags one,
+    no break, continue, goto or throw, and no line naming componentHandler at all."""
     body = rescan_body(text)
     if body is None:
         return ["wrapasvst3.cpp has no ClapAsVst3::param_rescan"]
     lines = body.splitlines()
-    errs, guards = [], []
+    errs, guards, calls = [], [], []
     for i, l in enumerate(lines):
         if "componentHandler->" in l:
+            calls.append(i)
             if i == 0 or not GUARD.match(lines[i - 1]):
                 errs.append(f"param_rescan calls `{l.strip()}` with no `if (this->componentHandler)` on the line before")
             else:
@@ -213,16 +225,19 @@ def rule_guarded(text):
     refresh = next((i for i, l in enumerate(lines) if "setNormalized(" in l), None)
     if refresh is None:
         errs.append("param_rescan no longer refreshes the value cache (setNormalized)")
-    else:
-        if any(g < refresh for g in guards):
-            errs.append("param_rescan's handler guard comes before the value cache is refreshed")
-        for i in range(1, refresh):   # line 0 is the signature
-            l = lines[i]
-            if re.search(r"\breturn\b", l) and not NO_FLAGS_RETURN.match(l):
-                errs.append(f"param_rescan returns before the value cache is refreshed: `{l.strip()}`")
-            guard_or_call = GUARD.match(l) or ("componentHandler->" in l and GUARD.match(lines[i - 1]))
-            if "componentHandler" in l and not guard_or_call:
-                errs.append(f"param_rescan tests the handler before the value cache is refreshed: `{l.strip()}`")
+        return errs
+    if any(g < refresh for g in guards):
+        errs.append("param_rescan's handler guard comes before the value cache is refreshed")
+    # The region: from the signature (line 0) to the first guard, or to the first handler call where none is guarded.
+    end = min(guards + calls) if guards + calls else len(lines)
+    for i in range(1, end):
+        l = lines[i]
+        if EXIT.search(l) and not NO_FLAGS_RETURN.match(l):
+            errs.append(f"param_rescan can leave before the value cache is fully refreshed (an exit above its handler "
+                        f"guard): `{l.strip()}`")
+        if "componentHandler" in l:
+            errs.append(f"param_rescan tests the handler before its guard, where the value cache is refreshed: "
+                        f"`{l.strip()}`")
     return errs
 
 
@@ -409,20 +424,31 @@ def main():
             def fires(errs, needle, absent=()):
                 return any(needle in e for e in errs) and not any(a in e for e in errs for a in absent)
 
+            leave = "leave before the value cache"
             control("C12a a guard written `!componentHandler` that returns before the cache refresh fails APPLY",
                     fires(rule_guarded(guarded.replace(len_line, "  if (!this->componentHandler) return;\n" + len_line, 1)),
-                          "returns before the value cache"))
+                          leave))
             control("C12b the same return written `== nullptr` fails APPLY by position, not by the negation",
                     fires(rule_guarded(guarded.replace(len_line, "  if (componentHandler == nullptr)\n    return;\n" + len_line, 1)),
-                          "returns before the value cache", absent=("negated handler test",)))
+                          leave, absent=("negated handler test",)))
             control("C12c the guarded call moved before the cache refresh fails APPLY (the guard's position)",
                     fires(rule_guarded(text.replace(call, "", 1).replace(
                         len_line, "  if (this->componentHandler)\n  " + call + "\n" + len_line, 1)),
-                          "guard comes before", absent=("returns before", "tests the handler before")))
+                          "guard comes before", absent=("leave before", "tests the handler before")))
             control("C12d the upstream no-flags return widened to the handler fails APPLY (its exemption is exact)",
                     fires(rule_guarded(guarded.replace("  if (vstflags == 0) return;",
                                                        "  if (vstflags == 0 || componentHandler == nullptr) return;", 1)),
-                          "returns before the value cache"))
+                          leave))
+            # C12e, C12f: round 6's mutation one line down, inside the refresh loop right after its first setNormalized
+            # (the region the old scan stopped short of); tools/vst3_restore_order_check.py's PLANT is the same line,
+            # held red by the controller's values.
+            refreshed = "          p->setNormalized(newval);"
+            for label, exit_line in (("C12e an in-loop `== nullptr) return;` after the first setNormalized fails APPLY",
+                                      "if (componentHandler == nullptr) return;"),
+                                     ("C12f the same exit written as a `break` out of the refresh loop fails APPLY",
+                                      "if (componentHandler == nullptr) break;")):
+                control(label, guarded.count(refreshed) == 1 and fires(rule_guarded(
+                    guarded.replace(refreshed, refreshed + "\n          " + exit_line, 1)), leave))
             # C1: the call's context moved under the patch: apply_patch.cmake must stop.
             drift = tmp / "drift/clap-wrapper"
             shutil.copytree(WRAPPER, drift, ignore=shutil.ignore_patterns(".git"))
