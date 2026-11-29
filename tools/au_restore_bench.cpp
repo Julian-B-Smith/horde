@@ -2,7 +2,7 @@
  * au_restore_bench — an AU host's restore, host-free: the built .component, a chunk set as its ClassInfo, and what the
  * host then reads (B714 S2, ADR-418 stage A review round 8; the human: "Yes, check the AU in Live too").
  *
- *   au_restore_bench [--save-in-listener] <path/to/x.component> <state-chunk-file|-> [values-out] [save-out]
+ *   au_restore_bench [--save-in-listener] [--leg <leg>] <path/to/x.component> <state-chunk-file|-> [values-out] [save-out]
  *
  * WHY. state_load asks its host to rescan values before it returns (ADR-418 r6). Inside clap-wrapper's AU that rescan
  * is not a cache refresh: WrapAsAUV2::param_rescan ignores its flags, rebuilds the parameter list (setupParameters)
@@ -22,12 +22,28 @@
  * chunk (`-`: no SetProperty, a fresh instance's read). --save-in-listener: the ClassInfo listener calls
  * GetProperty(ClassInfo), as a host that saves on change would, and prints what it got.
  *
- * PRINTS, one line each: the SetProperty result; per property, the notifications and how many fired while
+ * THE LEGS (--leg; stage A review round 9, ADR-418 r8: "AU saves and loads always reach horde"). Each sets the chunk in
+ * a dictionary the bench makes as the wrapper's SaveState writes one (version 0, the component's type, subtype and
+ * manufacturer, `data` the chunk, name "Program"; RestoreState reads only `data` and the name), because the host's
+ * fresh dictionary is a save, and in two legs no save has been made yet:
+ *   uninit-save            AudioUnitInitialize, SetProperty(ClassInfo), AudioUnitUninitialize (the wrapper's Cleanup
+ *                          deactivates the CLAP), then the save: a host saving its document with the unit
+ *                          uninitialised (its audio engine off, mid sample-rate change).
+ *   pre-init-restore       SetProperty(ClassInfo) right after the instance is made, before any AudioUnitInitialize,
+ *                          then AudioUnitInitialize: a host restoring a document before it starts the unit.
+ *   after-cleanup-restore  AudioUnitInitialize, AudioUnitUninitialize, SetProperty(ClassInfo), AudioUnitInitialize: a
+ *                          restore while the unit is stopped between two runs.
+ * The listeners are added right before the SetProperty in each, so their counts cover it and every step after.
+ *
+ * PRINTS, one line each: each AudioUnitInitialize / AudioUnitUninitialize result; the fresh ClassInfo's `data` size and
+ * FNV-1a 64 digest (default run only); the SetProperty result; per property, the notifications and how many fired while
  * SetProperty(ClassInfo) was on the stack; the deepest listener nesting; with --save-in-listener, every in-listener
  * GetProperty's result and its data's size and FNV-1a 64 digest; then
  *   `au_restore_bench: values <n> digest <FNV-1a 64 of the id=value lines>`
  * over AudioUnitGetParameter for every id in the global ParameterList, sorted by id, as %.9g of the Float32 the AU
- * holds. values-out gets those lines; save-out the `data` of a GetProperty(ClassInfo) after the restore.
+ * holds. values-out gets those lines; save-out the `data` of a GetProperty(ClassInfo) after the restore (its result,
+ * size and digest printed as `GetProperty(ClassInfo) after -> <r>, data <n> bytes digest <d>`), made after the leg's
+ * last step.
  *
  * Asserts nothing: tools/au_restore_order_check.py (./verify full) reads it. Exits nonzero only when the bundle, its
  * factory or an instance could not be made: a measurement that did not happen. Listener nesting is capped at 8 (a
@@ -59,6 +75,7 @@ Count counts[] = {{kAudioUnitProperty_ParameterList, "ParameterList"},
 int in_set = 0;           // SetProperty(ClassInfo) frames on the stack
 int nesting = 0, deepest = 0;
 bool save_in_listener = false, recursion = false;
+std::string leg;          // --leg: empty is the default run
 std::vector<std::string> listener_saves;
 
 std::uint64_t fnv(const std::string& text) {   // FNV-1a 64, as vst3_save_bench's
@@ -104,6 +121,43 @@ OSType code(CFDictionaryRef d, CFStringRef key) {
   return OSType(std::uint8_t(s[0])) << 24 | OSType(std::uint8_t(s[1])) << 16 | OSType(std::uint8_t(s[2])) << 8 | OSType(std::uint8_t(s[3]));
 }
 
+// The dictionary the wrapper's SaveState writes (clap-wrapper's default stream format), `data` the chunk.
+CFMutableDictionaryRef made_dict(const AudioComponentDescription& desc, const std::string& chunk) {
+  CFMutableDictionaryRef d =
+      CFDictionaryCreateMutable(nullptr, 0, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+  auto num = [&](CFStringRef key, SInt32 v) {
+    CFNumberRef n = CFNumberCreate(nullptr, kCFNumberSInt32Type, &v);
+    CFDictionarySetValue(d, key, n);
+    CFRelease(n);
+  };
+  num(CFSTR(kAUPresetVersionKey), 0);
+  num(CFSTR(kAUPresetTypeKey), SInt32(desc.componentType));
+  num(CFSTR(kAUPresetSubtypeKey), SInt32(desc.componentSubType));
+  num(CFSTR(kAUPresetManufacturerKey), SInt32(desc.componentManufacturer));
+  CFDataRef data = CFDataCreate(nullptr, reinterpret_cast<const UInt8*>(chunk.data()), CFIndex(chunk.size()));
+  CFDictionarySetValue(d, CFSTR(kAUPresetDataKey), data);
+  CFRelease(data);
+  CFDictionarySetValue(d, CFSTR(kAUPresetNameKey), CFSTR("Program"));
+  return d;
+}
+
+std::string read_file(const char* path) {
+  std::ifstream f(path, std::ios::binary);
+  std::stringstream ss;
+  ss << f.rdbuf();
+  return ss.str();
+}
+
+// SetProperty(ClassInfo) with `dict`, counted as on the stack for the listeners; prints and returns the result.
+OSStatus set_class_info(AudioUnit unit, CFDictionaryRef dict, std::size_t bytes) {
+  CFPropertyListRef plist = dict;
+  ++in_set;
+  const OSStatus r = AudioUnitSetProperty(unit, kAudioUnitProperty_ClassInfo, kAudioUnitScope_Global, 0, &plist, sizeof plist);
+  --in_set;
+  std::printf("au_restore_bench: SetProperty(ClassInfo, %zu bytes) -> %d\n", bytes, int(r));
+  return r;
+}
+
 bool write_file(const char* path, const std::string& text) {
   std::FILE* f = std::fopen(path, "wb");
   if (!f) return false;
@@ -117,10 +171,13 @@ int main(int argc, char** argv) {
   std::setvbuf(stdout, nullptr, _IONBF, 0);   // a plug-in that dies takes a buffered stdout with it
   for (; argc >= 2 && std::strncmp(argv[1], "--", 2) == 0; ++argv, --argc) {
     if (std::strcmp(argv[1], "--save-in-listener") == 0) save_in_listener = true;
+    else if (std::strcmp(argv[1], "--leg") == 0 && argc >= 3) { leg = argv[2]; ++argv; --argc; }
     else { std::printf("au_restore_bench: unknown flag %s\n", argv[1]); return 2; }
   }
-  if (argc < 3) {
-    std::printf("usage: au_restore_bench [--save-in-listener] <x.component> <state-chunk-file|-> [values-out] [save-out]\n");
+  if (argc < 3 || (!leg.empty() && leg != "uninit-save" && leg != "pre-init-restore" && leg != "after-cleanup-restore")
+      || (!leg.empty() && std::strcmp(argv[2], "-") == 0)) {
+    std::printf("usage: au_restore_bench [--save-in-listener] [--leg uninit-save|pre-init-restore|after-cleanup-restore] "
+                "<x.component> <state-chunk-file|-> [values-out] [save-out] (a leg needs a chunk)\n");
     return 2;
   }
   CFStringRef path = CFStringCreateWithCString(nullptr, argv[1], kCFStringEncodingUTF8);
@@ -147,33 +204,53 @@ int main(int argc, char** argv) {
     std::printf("au_restore_bench: no instance (AudioComponentRegister/InstanceNew)\n");
     return 1;
   }
-  std::printf("au_restore_bench: AudioUnitInitialize -> %d\n", int(AudioUnitInitialize(unit)));
-
+  auto initialize = [&] { std::printf("au_restore_bench: AudioUnitInitialize -> %d\n", int(AudioUnitInitialize(unit))); };
+  auto uninitialize = [&] { std::printf("au_restore_bench: AudioUnitUninitialize -> %d\n", int(AudioUnitUninitialize(unit))); };
+  auto listen = [&] { for (const Count& c : counts) AudioUnitAddPropertyListener(unit, c.id, listener, nullptr); };
   CFPropertyListRef fresh = nullptr;
   UInt32 size = sizeof fresh;
-  const OSStatus got = AudioUnitGetProperty(unit, kAudioUnitProperty_ClassInfo, kAudioUnitScope_Global, 0, &fresh, &size);
-  std::printf("au_restore_bench: fresh GetProperty(ClassInfo) -> %d, data %zu bytes\n", int(got), data_of(fresh).size());
-  for (const Count& c : counts) AudioUnitAddPropertyListener(unit, c.id, listener, nullptr);
 
-  if (std::strcmp(argv[2], "-") != 0) {
-    if (got != noErr || !fresh || CFGetTypeID(fresh) != CFDictionaryGetTypeID()) {
-      std::printf("au_restore_bench: no fresh ClassInfo dictionary to restore into\n");
-      return 1;
+  if (!leg.empty()) {
+    std::printf("au_restore_bench: --leg %s\n", leg.c_str());
+    const std::string chunk = read_file(argv[2]);
+    CFMutableDictionaryRef dict = made_dict(desc, chunk);
+    if (leg == "uninit-save") {
+      initialize();
+      listen();
+      set_class_info(unit, dict, chunk.size());
+      uninitialize();
+    } else if (leg == "pre-init-restore") {
+      listen();
+      set_class_info(unit, dict, chunk.size());
+      initialize();
+    } else {   // after-cleanup-restore
+      initialize();
+      uninitialize();
+      listen();
+      set_class_info(unit, dict, chunk.size());
+      initialize();
     }
-    std::ifstream f(argv[2], std::ios::binary);
-    std::stringstream ss;
-    ss << f.rdbuf();
-    const std::string chunk = ss.str();
-    CFMutableDictionaryRef dict = CFDictionaryCreateMutableCopy(nullptr, 0, CFDictionaryRef(fresh));
-    CFDataRef data = CFDataCreate(nullptr, reinterpret_cast<const UInt8*>(chunk.data()), CFIndex(chunk.size()));
-    CFDictionarySetValue(dict, CFSTR(kAUPresetDataKey), data);
-    CFRelease(data);
-    CFPropertyListRef plist = dict;
-    ++in_set;
-    const OSStatus r = AudioUnitSetProperty(unit, kAudioUnitProperty_ClassInfo, kAudioUnitScope_Global, 0, &plist, sizeof plist);
-    --in_set;
     CFRelease(dict);
-    std::printf("au_restore_bench: SetProperty(ClassInfo, %zu bytes) -> %d\n", chunk.size(), int(r));
+  } else {
+    initialize();
+    const OSStatus got = AudioUnitGetProperty(unit, kAudioUnitProperty_ClassInfo, kAudioUnitScope_Global, 0, &fresh, &size);
+    const std::string fresh_data = data_of(fresh);
+    std::printf("au_restore_bench: fresh GetProperty(ClassInfo) -> %d, data %zu bytes digest %016llx\n", int(got),
+                fresh_data.size(), static_cast<unsigned long long>(fnv(fresh_data)));
+    listen();
+    if (std::strcmp(argv[2], "-") != 0) {
+      if (got != noErr || !fresh || CFGetTypeID(fresh) != CFDictionaryGetTypeID()) {
+        std::printf("au_restore_bench: no fresh ClassInfo dictionary to restore into\n");
+        return 1;
+      }
+      const std::string chunk = read_file(argv[2]);
+      CFMutableDictionaryRef dict = CFDictionaryCreateMutableCopy(nullptr, 0, CFDictionaryRef(fresh));
+      CFDataRef data = CFDataCreate(nullptr, reinterpret_cast<const UInt8*>(chunk.data()), CFIndex(chunk.size()));
+      CFDictionarySetValue(dict, CFSTR(kAUPresetDataKey), data);
+      CFRelease(data);
+      set_class_info(unit, dict, chunk.size());
+      CFRelease(dict);
+    }
   }
   for (const Count& c : counts)
     std::printf("au_restore_bench: notified %s %d (%d during SetProperty)\n", c.name, c.all, c.during);
@@ -204,7 +281,8 @@ int main(int argc, char** argv) {
     size = sizeof after;
     const OSStatus r = AudioUnitGetProperty(unit, kAudioUnitProperty_ClassInfo, kAudioUnitScope_Global, 0, &after, &size);
     const std::string back = data_of(after);
-    std::printf("au_restore_bench: GetProperty(ClassInfo) after -> %d, data %zu bytes\n", int(r), back.size());
+    std::printf("au_restore_bench: GetProperty(ClassInfo) after -> %d, data %zu bytes digest %016llx\n", int(r),
+                back.size(), static_cast<unsigned long long>(fnv(back)));
     if (after) CFRelease(after);
     if (!write_file(argv[4], back)) { std::printf("au_restore_bench: could not write %s\n", argv[4]); return 1; }
   }

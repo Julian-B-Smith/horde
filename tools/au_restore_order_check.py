@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """au_restore_order_check -- an AU host that sets a chunk as the plug-in's ClassInfo gets noErr and then reads every
-restored value, the CLAP plug-in's own, through the wrapper's parameter store (B714 S2, ADR-418 r6 and r7, stage A
-review round 8; the human: "Yes, check the AU in Live too").
+restored value, the CLAP plug-in's own, through the wrapper's parameter store; and a save or a restore made while the
+unit is uninitialised reaches horde (B714 S2, ADR-418 r6, r7 and r8, stage A review rounds 8 and 9; the human: "Yes,
+check the AU in Live too", and r8: "AU saves and loads always reach horde").
 
 WIRED: ./verify full (right after vst3_restore_order_check, on the preview tree rack_check's part C built)
 
@@ -14,11 +15,16 @@ property changes, synchronously, while the host's SetProperty(ClassInfo) is stil
 vst3_restore_order_check.py drives only the VST3; this is its AU twin (round 8 reviewer finding: nothing checked the AU
 path). It GATES what a host reads after the restore; it REPORTS, never gates, the notifications and their re-entry:
 whether the rescan should behave otherwise is the lead's and the human's call, not this check's.
+Round 9 (review finding, ruled r8): the wrapper's SaveState and RestoreState refused while the unit was uninitialised
+(`if (!IsInitialized()) return kAudioUnitErr_Uninitialized;`), so a host saving its document with its audio engine off,
+or restoring before it initialises, lost the work; libs/patches/clap-wrapper-auv2-state-uninitialized.patch guards on
+the CLAP instance alone. THIS IS THE GATE on that patch, by outcome (the LEGS below); tools/clap_wrapper_patch_check.py's
+AU text rule is a cheap backup to it.
 
 THE DRIVE. tools/au_restore_bench.cpp: the built .component's factory (CFBundle, the Info.plist's factoryFunction),
 registered for this process only (AudioComponentRegister: nothing installed, the system registrar untouched), then
-AudioComponentInstanceNew, AudioUnitInitialize (the wrapper activates the CLAP there; it refuses a ClassInfo set before
-it), property listeners counting ParameterList, ParameterInfo and ClassInfo and how many fired inside SetProperty, then
+AudioComponentInstanceNew, AudioUnitInitialize (the wrapper activates the CLAP there; unpatched, it refused a ClassInfo
+set before it, which THE LEGS drive since round 9), property listeners counting ParameterList, ParameterInfo and ClassInfo and how many fired inside SetProperty, then
 SetProperty(ClassInfo) with the host's own fresh dictionary, its `data` the chunk, then AudioUnitGetParameter for every
 id. THE CHUNK is vst3_restore_order_check's make_chunk, moved from what the AU holds before a restore (the instance's
 own values, away="current"; the VST3 check's chunk moves from the info defaults its controller starts at, and the two
@@ -28,29 +34,50 @@ value is a Float32, so the two are compared as Float32.
 
 ROWS:
   BASELINE  a fresh AU (no SetProperty): exit 0, its parameter ids are the CLAP ids, each reads a fresh CLAP instance's
-            value (the drive reads the values at all), and COVERAGE: each reads apart from the restored CLAP value, so
-            a refresh skipped at any parameter reads apart below.
+            value (the drive reads the values at all), its fresh ClassInfo `data` is not the chunk (by digest: a
+            restore that did nothing cannot hand back the chunk), and COVERAGE: each value reads apart from the
+            restored CLAP value, so a refresh skipped at any parameter reads apart below.
   RESTORE   the patched preview's AU, the chunk set: exit 0, SetProperty -> 0, no unread parameter, every value the
             restored CLAP value, and GetProperty(ClassInfo) after returns the chunk byte for byte. Its notification
             lines are printed verbatim (REPORTED).
   LISTENER  the same with the ClassInfo listener calling GetProperty(ClassInfo), as a host that saves on change would:
-            the same requirements; the in-listener saves are printed verbatim with whether each returned the chunk
-            (REPORTED). A listener nesting past 8 (a recursion) is red.
+            the same requirements, and every in-listener save must return noErr with the chunk (by digest): a save a
+            host makes on the change notification is the work. Their count is printed on the GREEN line (whether a
+            notification fires at all stays REPORTED, not gated). A listener nesting past 8 (a recursion) is red.
+  THE LEGS (round 9, ADR-418 r8), au_restore_bench --leg, each with the bench's own dictionary (the wrapper's save
+  format, `data` the chunk), on the patched preview's AU:
+  UNINIT-SAVE            AudioUnitInitialize, SetProperty(ClassInfo) -> 0, AudioUnitUninitialize (Cleanup deactivates
+                         the CLAP), then GetProperty(ClassInfo) -> 0 with the chunk byte for byte.
+  PRE-INIT-RESTORE       SetProperty(ClassInfo) -> 0 before any AudioUnitInitialize, AudioUnitInitialize -> 0, every
+                         AudioUnitGetParameter the restored CLAP value (no unread), GetProperty(ClassInfo) the chunk.
+  AFTER-CLEANUP-RESTORE  AudioUnitInitialize, AudioUnitUninitialize, SetProperty(ClassInfo) -> 0, AudioUnitInitialize,
+                         the same equalities.
+            The notification lines of PRE-INIT-RESTORE and AFTER-CLEANUP-RESTORE are printed verbatim (REPORTED).
   NORESCAN  (must fail) the control tree's AU (vst3_restore_order_check's tree, configured from this tree's cache) with
             param_rescan returning at once: calibrated first (its fresh read is the patched fresh read), then the chunk
             set must give exit 0, SetProperty -> 0 and values apart from the restored CLAP values: the store is stale.
   TAIL      (must fail) the same with setupParameters skipping the store write of the LAST parameter on a rescan only
             (`piter == end` keeps the first build's): it must read apart at exactly that parameter's id.
+  UNPATCHED (must fail, each leg) the control tree's AU built from the bare submodule's wrapasauv2.cpp: every leg must
+            read red by its outcome, the refused call answering kAudioUnitErr_Uninitialized (-10867): UNINIT-SAVE's
+            save, PRE-INIT-RESTORE's and AFTER-CLEANUP-RESTORE's SetProperty.
+  SAVE-REFUSAL (must fail, in UNINIT-SAVE alone) the patched copy with SaveState's refusal restored and RestoreState's
+            guard kept: UNINIT-SAVE must read red (the save answers -10867) and the two restore legs green, so each leg
+            is red for its own call.
+  Every control build is calibrated first: its fresh read must be the patched AU's (the digest), so a difference is the
+  plant's alone.
 The plants replace the control tree's copy of wrapasauv2.cpp (as vst3_restore_order_check replaces wrapasvst3.cpp
 there), so the product build gets no seam; the copy persists planted until the next run writes it again.
 
 SKIPPED, never GREEN, only where rack_check's part C had no engine to build on (vst3_restore_order_check's reason). A
 missing preview tree or bundle otherwise is RED.
 
-WHAT THIS DOES NOT SHOW. What Live does with a ClassInfo change sent while it is restoring, or whether it restores on
-the main thread: the human's Live check (tools/engine-preview/README.md). A restore before AudioUnitInitialize: the
-wrapper refuses it (RestoreState: kAudioUnitErr_Uninitialized), not measured here. A refused chunk: the wrapper's
-RestoreState returns noErr whatever state_load returns (upstream), so an AU host is not told; not driven here.
+WHAT THIS DOES NOT SHOW. What Live does with a ClassInfo change sent while it is restoring, whether it restores on the
+main thread, and whether it saves or restores with the unit uninitialised at all: the human's Live check
+(tools/engine-preview/README.md), which includes saving a Set with Live's audio engine off and reopening it. A refused
+chunk: the wrapper's RestoreState returns noErr whatever state_load returns (upstream, unchanged by the r8 patch), so an
+AU host is never told; the plug-in's refusal is loud in its session log and frame; not driven here. The legs drive no
+render and no run loop: the wrapper's onIdle second rescan (after the load's build, through on_main_thread) is not run.
 """
 import pathlib
 import re
@@ -69,13 +96,23 @@ AU_RULE = re.compile(r"^(\S+wrapasauv2\.cpp\.o): (\S+wrapasauv2\.cpp)\s*$", re.M
 AU_TARGET = "horde-engine-preview_auv2"
 AU_VALUES = re.compile(r"^au_restore_bench: values (\d+) digest ([0-9a-f]{16}) unread (\d+)$", re.M)
 REPORTED = re.compile(r"^au_restore_bench: (notified .*|listener nesting .*|GetProperty\(ClassInfo\) in the listener.*)$", re.M)
+FRESH_INFO = re.compile(r"^au_restore_bench: fresh GetProperty\(ClassInfo\) -> (-?\d+), data (\d+) bytes digest ([0-9a-f]{16})$", re.M)
+SET_RESULT = re.compile(r"^au_restore_bench: SetProperty\(ClassInfo, (\d+) bytes\) -> (-?\d+)$", re.M)
+STEP_RESULT = re.compile(r"^au_restore_bench: (AudioUnitInitialize|AudioUnitUninitialize) -> (-?\d+)$", re.M)
+AFTER_RESULT = re.compile(r"^au_restore_bench: GetProperty\(ClassInfo\) after -> (-?\d+), data (\d+) bytes digest ([0-9a-f]{16})$", re.M)
+LISTENER_SAVE = re.compile(r"in the listener, (inside|outside) SetProperty -> (-?\d+), data (\d+) bytes digest ([0-9a-f]{16})")
+UNINITIALIZED = -10867   # kAudioUnitErr_Uninitialized (AudioToolbox/AUComponent.h)
+LEGS = ("uninit-save", "pre-init-restore", "after-cleanup-restore")
+# The SAVE-REFUSAL plant's anchor: SaveState's guard in the patched copy (the first of the two the patch writes).
+SAVE_AT = "OSStatus WrapAsAUV2::SaveState(CFPropertyListRef *ptPList)\n{\n  if (!ptPList) return kAudioUnitErr_InvalidParameter;\n\n"
 RESCAN_AT = "void WrapAsAUV2::param_rescan(clap_param_rescan_flags flags)\n{\n"
 STORE_AT = "          Globals()->SetParameter(paraminfo.id, result);"
 STORE_TAIL = "          if (piter == _parametertree.end() || i + 1 != numparams) Globals()->SetParameter(paraminfo.id, result);"
 
 
-def au_bench(exe, bundle, chunk, values=None, save=None, in_listener=False):
-    cmd = [str(exe)] + (["--save-in-listener"] if in_listener else []) + [str(bundle), str(chunk)] + \
+def au_bench(exe, bundle, chunk, values=None, save=None, in_listener=False, leg=None):
+    cmd = [str(exe)] + (["--save-in-listener"] if in_listener else []) + (["--leg", leg] if leg else []) + \
+        [str(bundle), str(chunk)] + \
         ([str(values)] if values else []) + ([str(save)] if save else [])
     try:
         r = subprocess.run(cmd, capture_output=True, text=True, timeout=vro.TIMEOUT, env=vro.quiet_env())
@@ -100,6 +137,47 @@ def apart(au, clap):
     """The ids an AU dump and a CLAP dump read apart as Float32, in the CLAP dump's order (an id one lacks is apart)."""
     a = dict(vro.dump(au))
     return [k for k, v in vro.dump(clap) if k not in a or f32(a[k]) != f32(v)]
+
+
+def leg_problems(leg, rc, text, vals, back, data, clap_v):
+    """One leg's outcome -> [] (green) or the named failures. UNINIT-SAVE gates the save alone (the values it reads after
+    AudioUnitUninitialize are printed, not gated); the restore legs gate the restore, every value and the save after."""
+    errs = []
+    sets = [int(r) for _, r in SET_RESULT.findall(text)]
+    steps = [(s, int(r)) for s, r in STEP_RESULT.findall(text)]
+    after = AFTER_RESULT.search(text)
+    got = back.read_bytes() if back.is_file() else None
+    if rc != 0:
+        errs.append(f"exit {rc}")
+    if sets != [0]:
+        errs.append(f"SetProperty(ClassInfo) -> {sets or 'not printed'}")
+    if not steps or any(r != 0 for _, r in steps):
+        errs.append(f"the Initialize/Uninitialize steps {steps or 'not printed'}")
+    if after is None or after.group(1) != "0" or got != data:
+        errs.append(f"the save after -> {after.group(1) if after else 'not printed'} with "
+                    f"{'no data' if got is None else 'the chunk' if got == data else f'{len(got)} bytes, not the chunk'}")
+    if leg != "uninit-save":
+        rv = AU_VALUES.search(text)
+        off = apart(vals, clap_v)
+        if rv is None or rv.group(3) != "0" or off:
+            errs.append(f"values {rv and rv.groups()}, {len(off)} apart from the restored CLAP values ({off[:12]})")
+    return errs
+
+
+def refused_call(leg, text):
+    """The leg's refused call answered kAudioUnitErr_Uninitialized: the save (UNINIT-SAVE) or the SetProperty."""
+    if leg == "uninit-save":
+        after = AFTER_RESULT.search(text)
+        return after is not None and int(after.group(1)) == UNINITIALIZED
+    return [int(r) for _, r in SET_RESULT.findall(text)][:1] == [UNINITIALIZED]
+
+
+def run_leg(exe, bundle, leg, chunk, work, tag):
+    vals, back = work / f"au.{tag}.{leg}.values", work / f"au.{tag}.{leg}.chunk"
+    for p in (vals, back):
+        p.unlink(missing_ok=True)
+    rc, text = au_bench(exe, bundle, chunk, values=vals, save=back, leg=leg)
+    return rc, text, vals, back
 
 
 def main():
@@ -132,6 +210,7 @@ def main():
     # BASELINE: a fresh AU reads the CLAP ids and a fresh CLAP instance's values, and every one apart from the restore.
     rc, text = au_bench(exe, tree / AU_BUNDLE, "-", values=work / "au.fresh.values")
     fv = AU_VALUES.search(text)
+    fi = FRESH_INFO.search(text)
     ids = {k for k, _ in vro.dump(work / "au.fresh.values")}
     off_fresh = apart(work / "au.fresh.values", clap_fresh)
     covered = apart(work / "au.fresh.values", clap_v)
@@ -140,15 +219,22 @@ def main():
               f"({'the CLAP ids' if ids == real else 'NOT the CLAP ids'}), {len(off_fresh)} of them not a fresh CLAP "
               f"instance's ({off_fresh[:12]}):\n{text}")
         return 1
+    if fi is None or fi.group(1) != "0" or fi.group(3) == fnv(data):
+        print(f"au_restore_order_check: RED: control read green: BASELINE: the fresh ClassInfo "
+              f"({fi.groups() if fi else 'not printed'}) {'IS the chunk' if fi and fi.group(3) == fnv(data) else 'was not read'}"
+              f", so a restore that did nothing could hand back the chunk and read as one:\n{text}")
+        return 1
     if len(covered) != len(real):
         print(f"au_restore_order_check: RED: control read green: BASELINE COVERAGE: a fresh AU reads {len(covered)} of "
               f"{len(real)} values apart from the restored CLAP values, so a refresh skipped elsewhere could not read "
               "apart")
         return 1
     print(f"  ok    BASELINE: a fresh AU reads the {len(real)} CLAP ids at a fresh CLAP instance's values (digest "
-          f"{fv.group(2)}), every one apart from the restored CLAP value (COVERAGE)")
+          f"{fv.group(2)}), every one apart from the restored CLAP value (COVERAGE); its fresh ClassInfo is "
+          f"{fi.group(2)} bytes, not the chunk (digest {fi.group(3)}, the chunk's {fnv(data)})")
 
     # RESTORE and LISTENER: the patched preview's AU.
+    listener_saves = 0
     for row, in_listener in (("RESTORE", False), ("LISTENER", True)):
         vals, back = work / f"au.{row.lower()}.values", work / f"au.{row.lower()}.chunk"
         back.unlink(missing_ok=True)
@@ -160,11 +246,15 @@ def main():
         for line in REPORTED.findall(text):
             print(f"  REPORTED {row}: {line}")
         if in_listener:
-            saves = re.findall(r"in the listener, (inside|outside) SetProperty -> (-?\d+), data (\d+) bytes digest "
-                               r"([0-9a-f]{16})", text)
+            saves = LISTENER_SAVE.findall(text)
+            listener_saves = len(saves)
             for where, r, n, d in saves:
                 print(f"  REPORTED {row}: the in-listener save, {where} SetProperty, returned {r} with "
                       f"{'the chunk, byte for byte by its digest' if d == fnv(data) else f'{n} bytes, NOT the chunk'}")
+                if r != "0" or d != fnv(data):
+                    errs.append(f"{row}: an in-listener save, {where} SetProperty, returned {r} with {n} bytes "
+                                f"{'(the chunk)' if d == fnv(data) else f'digest {d}, not the chunk'}: a host saving on "
+                                f"the change notification would save that:\n{text}")
             if not saves:
                 print(f"  REPORTED {row}: no ClassInfo notification fired, so no in-listener save was made")
         if "RECURSION" in text:
@@ -177,6 +267,22 @@ def main():
             errs.append(f"{row}: exit {rc}, SetProperty -> 0 {'printed' if said else 'NOT printed'}, values {rv and rv.groups()}, "
                         f"{len(off)} apart from the restored CLAP values ({off[:12]}), ClassInfo after "
                         f"{'missing' if got is None else 'the chunk' if got == data else f'{len(got)} other bytes'}:\n{text}")
+
+    # THE LEGS (ADR-418 r8): a save and two restores made with the unit uninitialised, on the patched preview's AU.
+    for leg in LEGS:
+        rc, text, vals, back = run_leg(exe, tree / AU_BUNDLE, leg, chunk, work, "patched")
+        if leg != "uninit-save":
+            for line in REPORTED.findall(text):
+                print(f"  REPORTED {leg.upper()}: {line}")
+        bad = leg_problems(leg, rc, text, vals, back, data, clap_v)
+        if bad:
+            errs.append(f"{leg.upper()}: {'; '.join(bad)}:\n{text}")
+        else:
+            rv = AU_VALUES.search(text)
+            what = ("the save made after AudioUnitUninitialize returns noErr and the chunk" if leg == "uninit-save" else
+                    f"SetProperty -> 0 with the unit uninitialised, then every one of the {rv.group(1)} AU values the "
+                    f"restored CLAP value (digest {rv.group(2)}) and the ClassInfo the chunk")
+            print(f"  ok    {leg.upper()}: exit 0, {what}")
 
     # NORESCAN and TAIL (must fail): the control tree's AU, its wrapasauv2.cpp planted.
     if not vro.configure_control(tree, errs):
@@ -208,18 +314,59 @@ def main():
         else:
             errs.append(f"control read green: {row} (exit {rc}, SetProperty -> 0 {'printed' if said else 'NOT printed'}, "
                         f"{len(off)} apart) did not read apart from the restored CLAP values{where}:\n{text}")
-    return report(errs)
+
+    # UNPATCHED and SAVE-REFUSAL (must fail): the bare wrapper's AU is refused in every leg; the patched one with
+    # SaveState's refusal alone restored is refused in UNINIT-SAVE alone.
+    _, libs = vro.cache_args(tree)
+    pristine = (libs or cwp.ROOT / "libs") / "clap-wrapper/src/wrapasauv2.cpp"
+    guard = "  " + cwp.AU_GUARD + "\n"
+    if not pristine.is_file() or patched.count(SAVE_AT + guard) != 1:
+        errs.append(f"the refusal controls have no bare wrapasauv2.cpp at {pristine} or no single SaveState guard in "
+                    "the patched copy: update SAVE_AT")
+        return report(errs)
+    save_refusal = patched.replace(SAVE_AT + guard, SAVE_AT + "  " + cwp.AU_REFUSAL + "\n", 1)
+    for row, what, content, red_in in (("UNPATCHED", "the bare wrapper's wrapasauv2.cpp", pristine.read_bytes(), LEGS),
+                                       ("SAVE-REFUSAL", "the SaveState-refusal AU plant", save_refusal.encode("utf-8"),
+                                        ("uninit-save",))):
+        if not vro.build_replaced(content, what, errs, copy=AU_COPY, rule=AU_RULE, target=AU_TARGET):
+            return report(errs)
+        rc, text = au_bench(exe, vro.CONTROL / AU_BUNDLE, "-")
+        cv = AU_VALUES.search(text)
+        if rc != 0 or cv is None or cv.group(2) != want_fresh:
+            errs.append(f"{row} miscalibrated: its fresh read (exit {rc}, digest {cv and cv.group(2)}) is not the "
+                        f"patched AU's ({want_fresh}):\n{text}")
+            continue
+        for leg in LEGS:
+            rc, text, vals, back = run_leg(exe, vro.CONTROL / AU_BUNDLE, leg, chunk, work, row.lower())
+            bad = leg_problems(leg, rc, text, vals, back, data, clap_v)
+            if leg in red_in:
+                if bad and refused_call(leg, text):
+                    print(f"  PASS  control {row} {leg.upper()}: {what} is refused (kAudioUnitErr_Uninitialized, "
+                          f"{UNINITIALIZED}) and the leg reads red by its outcome: {'; '.join(bad)}")
+                else:
+                    errs.append(f"control read green: {row} {leg.upper()}: {what} was not refused with "
+                                f"kAudioUnitErr_Uninitialized and red by its outcome ({'; '.join(bad) or 'it reads green'}):"
+                                f"\n{text}")
+            elif bad:
+                errs.append(f"{row} {leg.upper()}: {what} must read green here (it restores only SaveState's refusal), "
+                            f"so the leg that reads it red is red for its own call alone: {'; '.join(bad)}:\n{text}")
+            else:
+                print(f"  ok    {row} {leg.upper()}: {what} reads green here, as it must (only the save is refused)")
+    return report(errs, listener_saves)
 
 
-def report(errs):
+def report(errs, listener_saves=None):
     for e in errs:
         print(f"  FAIL  {e}")
     if errs:
         print(f"au_restore_order_check: RED ({len(errs)} problem(s))")
         return 1
-    print("au_restore_order_check: GREEN (the patched AU takes the chunk as its ClassInfo with noErr and then reads "
-          "every value as the CLAP plug-in does, with a host saving inside the notification too; the no-rescan and "
-          "tail-store plants read apart; notifications REPORTED above, not gated)")
+    print(f"au_restore_order_check: GREEN (the patched AU takes the chunk as its ClassInfo with noErr and then reads "
+          f"every value as the CLAP plug-in does, with a host saving inside the notification too ({listener_saves} "
+          f"in-listener save(s), each noErr and the chunk); it saves with the unit uninitialised and restores before "
+          f"its first AudioUnitInitialize and after an AudioUnitUninitialize, each noErr, the chunk and every value; "
+          f"the no-rescan and tail-store plants read apart; the bare wrapper is refused in all three legs and the "
+          f"SaveState-refusal plant in UNINIT-SAVE alone; notifications REPORTED above, not gated)")
     return 0
 
 
