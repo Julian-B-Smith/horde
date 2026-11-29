@@ -1,0 +1,54 @@
+# b714-s2-stage-a-review-4 — state_load rescans the host's values before it returns; checked, controlled and planted; pluginval on the wrapped VST3 now passes state restoration
+
+- **Queue item:** B714 S2 stage A (ADR-418; B719 folded in by the human's ruling), fix round 4 of the stage A review. Lead direction 2026-11-29 (the lead's reading of ADR-418 r5 and the human's "when ableton saves, whatever was being worked on is what loads"; open to the human's overrule).
+- **Why:** The reviewers found three major issues, all about one hole. pluginval failed the wrapped VST3's state restoration (230 failures), and no Layer-0 check could see why. From the code: clap-wrapper's VST3 `setState` only calls the plug-in's load (`libs/clap-wrapper/src/wrapasvst3.cpp:271`). Its cached parameter values change only inside `param_rescan` (:1198-1240). Its `request_callback` only sets a flag (:1317). `state_load` asked for a rescan only through `on_main_thread`, and while inactive it asked for no callback at all (`preview_plugin.cpp`, `if (s.active) s.host->request_callback(s.host);`).
+- **What changed:**
+  - Commit `f0145a2c`: `tools/engine-preview/preview_plugin.cpp`, `CMakeLists.txt`, `build.sh`.
+    - At the end of a successful `state_load`, on the main thread, active or inactive, `state_load` now calls `s.host_params->rescan(s.host, CLAP_PARAM_RESCAN_VALUES)`, guarded on `host_params` and its `rescan` member. A refused load returns earlier and calls nothing.
+    - New plant `preview-plant-restore-no-rescan` (`HORDE_PREVIEW_PLANT_RESTORE_NO_RESCAN`) drops that call. It is registered in the CMake plant list and in build.sh's target list and smoke arguments (argv 47).
+  - Commit `b2eeb467`: `tools/engine-preview/smoke.cpp`.
+    - New `restore_rescan_run`, using the S2 fixture over Trance jitter. The run saves chunk X, then sets every host parameter except Preset off X's value (a quarter span away, or another step). It sets them in a block when active, or in an inactive flush after a deactivation. Then it state-loads X with no block and no main-thread callback after it.
+    - The run requires all of these:
+      - the host saw at least one rescan of the values before `state_load` returned;
+      - inside that rescan, every host value read equals its value at the save (the `AtRescan` hook reads values the way clap-wrapper's `param_rescan` fills its cache);
+      - the values are still equal right after the load, and after the load's build.
+    - The run covers active and inactive, at 44100 and 48000 Hz.
+    - Control: before the load, the comparison reads 357 of 358 values apart.
+    - A refused chunk loaded first asks for no rescan.
+    - On the plant, 0 rescans are made.
+    - Wired into `preset_load_checks` through `S2Plants::restore_no_rescan`.
+  - Commit `2f4fcdeb`: `tools/engine-preview/README.md`. The Layer-E bullet now names the mechanism instead of "not established". It also describes the fix and its check, control and plant, and records the pluginval rerun. The AU stays unmeasured.
+- **Evidence consulted:**
+  - The three review findings, and the round 3 trace and its pluginval logs (scratchpad `pluginval-vst3.txt`: seed `0x6838e25`, 230 failures).
+  - In `wrapasvst3.cpp`: `setState`, `setComponentState`, `param_rescan` and `request_callback`.
+  - `wrapasauv2.cpp:454` (`param_rescan`).
+  - In `preview_plugin.cpp`: `state_load`, `params_get_value`, and the rescan in `on_main_thread` (:2196-2198).
+  - In `smoke.cpp`: `kHostParams`, `inactive_load_run` and `reload_deactivate_run`. Neither of these runs a state load between resetting the rescan counter and reading it, so the new call cannot move their counts.
+- **Measured:**
+  - Smoke: in all 4 cases, 1 rescan before `state_load` returned; 0 values apart inside the rescan, after the load and after the build; and a refused chunk asked no rescan.
+  - Plant: 0 rescans, and also 0 values apart at the CLAP level after the load. This is the gap the reviewers named: the CLAP read was already right, and only a wrapper's cache was stale.
+  - Smoke went from 546 to 562 ok lines (+16: 4 cases × 4 checks).
+- **Layer-E, measured, never gating:**
+  - Setup: pluginval 1.0.4, `--strictness-level 10 --validate-in-process --skip-gui-tests`, on `build-rack/preview/build-6cd98b5/assets/horde-engine-preview.vst3` as rebuilt by this round's rack_check. It was copied with `ditto` into `scratchpad/pv-r4-owdfbj/` (`codesign --verify --deep` ok), and nothing was installed.
+  - Seed `0x6838e25`, the same as round 3's run: **SUCCESS**, exit 0, 0 "not restored on setStateInformation" (230 before). Between the two VST3s, the only change to the plug-in source is the rescan call.
+  - A default random seed (`0x70f3d43`): SUCCESS, exit 0, 0 failures.
+  - Nothing fails, so no sub-test is left to blame on pluginval's randomised Preset parameter. The Preset parameter is unchanged.
+  - The reviewer's second finding said the "Expected" values in round 3's log look bank-like. That fits a test that compares against the values read before its random set, with the restore's values never reaching the wrapper cache. This reading is a hypothesis: pluginval's source was not read.
+  - The vst3 validator was skipped (no path set). The AU was not run.
+  - Logs: `scratchpad/pv-r4-owdfbj/pluginval-r4.txt` and `pluginval-r4-seed2.txt` (untracked).
+- **Alternatives rejected:**
+  - Setting `rescan_pending` and keeping the callback route. It is still too late for clap-wrapper's VST3, whose `request_callback` waits for idle.
+  - Rescanning only while inactive. The VST3 cache is stale in both states.
+  - A scratch build with no Preset parameter. It was not needed, since no sub-test still fails.
+- **Verify:**
+  - `nice -n 10 ./verify fast`: exit 0, "verify: 6 gates recorded, 1 skipped: sluice_hold". `.harness/last-verify.json` has git `2f4fcdeb` and tree `8f45c7d6`, with `tree_start` equal to tree.
+  - `HORDE_WEIR_DIR=… HORDE_SCAPE_DIR=… HORDE_PREVIEW_ENGINE=6cd98b5 nice -n 10 python3 tools/rack_check.py`: exit 0, `rack_check: GREEN`.
+    - A: clean GREEN, 17 plants FIRED.
+    - B: 0 violations.
+    - C: smoke `GREEN (0 failed)`, bridge_test GREEN, gui GREEN.
+    - D: 0 violations, the schedule ran whole.
+    - It ran on the uncommitted tree before the commits. That tree's sources equal `b2eeb467`, and `2f4fcdeb` changes only the README.
+- **Open questions:**
+  1. The AU path is unmeasured. Its `param_rescan` re-runs `setupParameters` and posts ParameterList, ParameterInfo and ClassInfo property changes. A restore now makes that happen twice: here, and again from `on_main_thread` after the build. Whether Live reacts to the extra early notification (for example, marking the set dirty on open) is not known. The human's Live check covers it.
+  2. ROADMAP B427 (the pluginval gate) may want this mechanism named, and the human's request is still unmet on the wrapper path until the Live check runs. That is the lead's call, since only the lead writes ROADMAP.
+  3. This is a behaviour change toward the host, made on the lead's reading. The human may overrule it.
