@@ -796,7 +796,7 @@ void load_preset_morph(Plugin& s, int preset, const std::array<std::string, 2>& 
 // The slot's morph (B636), on the main thread beside its engine: a fresh resolver at clock 0, as the engine is, fed
 // the whole morph system at sample 0 (IF-12's calls), so the first boundary resolves what the state says. A preset load
 // (not a saved state's) is load_preset_morph's, with the texts the engine was just given. While the morph is off the
-// audible corner is the sound the engine was just given.
+// audible corner is the sound the engine was just given (its values; on a kept build its texts are the corner's).
 void build_morph(Plugin& s, Slot& slot, int preset, bool keep_shadow) {
   const Rows& t = rows();
   slot.initial.resize(t.all.size());
@@ -810,6 +810,20 @@ void build_morph(Plugin& s, Slot& slot, int preset, bool keep_shadow) {
   if (!slot.settings.on) {
     const int a = slot.settings.audible;
     for (std::size_t m = 0; m < t.all.size(); ++m) corner_at(s, a, m).store(slot.initial[m], std::memory_order_relaxed);
+    // A KEPT build keeps the sound's ratios texts too (ADR-418 H1, stage A review round 2). The engine was just loaded
+    // from the bank state, so it holds the preset's own texts; but while the morph is off the sound's texts are the
+    // audible corner's (the hand-over gave the engine that corner's, MO-20), and nothing else holds them: no row carries
+    // a text, and a save skips the audible corner (morph_state). So the engine takes them from the corner here, as
+    // the hand-over did, and only a text the engine refuses falls back to the preset's below. Before this, a
+    // reactivation wrote the preset's texts over the corner, so a sound whose corner held other texts (a restored chunk's,
+    // turned off on that corner) played the preset's after it; a restore's build is unchanged for every chunk a save
+    // writes (load_morph gives that corner the preset's own). smoke.cpp, reactivation_keeps_texts_run, reads the frame's
+    // texts and the render; preview-plant-reactivation-resets-texts puts the old overwrite back.
+#ifndef HORDE_PREVIEW_PLANT_REACTIVATION_RESETS_TEXTS
+    if (keep_shadow)
+      for (int o = 0; o < 2; ++o)
+        if (slot.engine->set_ratios(o, texts.t[a][o])) std::snprintf(slot.heard_text[o], kTextBytes, "%s", texts.t[a][o]);
+#endif
     for (int o = 0; o < 2; ++o) std::snprintf(texts.t[a][o], kTextBytes, "%s", slot.heard_text[o]);
   }
   s.corner_texts.write(texts);
@@ -2561,6 +2575,14 @@ void inactive_load(Plugin& s, int preset, bool tell_host) {
 #if !defined(HORDE_PREVIEW_PLANT_INACTIVE_LOAD_NO_MORPH) && !defined(HORDE_PREVIEW_PLANT_FIRST_FLUSH_EMPTY_LOADS)
   CornerTexts texts = s.corner_texts.read();
   load_preset_morph(s, preset, s.preset_text[std::size_t(preset)], texts);
+  // As a build's load leaves it (build_morph): while the morph is off the audible corner is the sound the preset's
+  // engine plays, so its texts are the preset's own. The activation's kept build plays that corner's texts (ADR-418
+  // H1), so without this a demo loaded inactive with the morph off on a corner whose texts are the demo's own would
+  // play those, where the same load while active plays the preset's.
+  double v[kSettings];
+  for (int i = 0; i < kSettings; ++i) v[i] = s.morph_v[i].load(std::memory_order_relaxed);
+  if (const horde::MorphSettings set = preview::morph::decode(v); !set.on)
+    for (int o = 0; o < 2; ++o) std::snprintf(texts.t[set.audible][o], kTextBytes, "%s", s.preset_text[std::size_t(preset)][std::size_t(o)].c_str());
   s.corner_texts.write(texts);
 #endif
   if (const auto fx = preset_fx(s, preset)) (void)adopt_patch(s, s.rack, *fx, read_wanted(s).count, fx->epoch);
