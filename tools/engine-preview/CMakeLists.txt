@@ -496,3 +496,12 @@ target_link_libraries(preview-morph-hole PRIVATE horde_engine2)
 add_executable(preview-demo-render demo_render.cpp demo_bank.cpp morph_core.cpp)
 target_include_directories(preview-demo-render PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${HORDE_REPO_ROOT}/h2 ${PREVIEW_CHOC_DIR})
 target_link_libraries(preview-demo-render PRIVATE horde_engine2_bank)
+
+# The root build's VST3 host drive (tools/vst3_save_bench.cpp: CFBundle, bundleEntry, the factory, initialize, setState
+# with no setComponentHandler), built here on demand, against this tree's own VST3 SDK, so tools/vst3_restore_order_check.py
+# can run it on this tree's wrapped VST3 and on its unpatched control in a worktree that has no build-release (B714 S2,
+# ADR-418 r7). Not in build.sh's target list: the human's preview build does not pay for it.
+if(APPLE AND TARGET base-sdk-vst3)
+  add_executable(vst3_save_bench ${HORDE_REPO_ROOT}/tools/vst3_save_bench.cpp)
+  target_link_libraries(vst3_save_bench PRIVATE base-sdk-vst3 "-framework CoreFoundation")
+endif()

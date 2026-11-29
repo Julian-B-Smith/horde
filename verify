@@ -1591,6 +1591,10 @@ full() {
   # The preview tree rack_check's part C just built compiled the PATCHED clap-wrapper
   # (B714 S2, ADR-418 r7); SKIPPED when part C had no engine to build. Added under ADR-180 §1.
   python3 tools/clap_wrapper_patch_check.py --built-preview || return 1
+  # The outcome that patch is for: the preview's wrapped VST3, loaded as a host loads it (tools/vst3_save_bench.cpp),
+  # restores a chunk with no component handler set, active and inactive; its must-fail control, the same preview
+  # built with the bare wrapasvst3.cpp, must die in setState. SKIPPED with the line above. Added under ADR-180 §1.
+  gate vst3_restore_order_check python3 tools/vst3_restore_order_check.py || return 1
 
   # THREAD SAFETY, THE MAIN-THREAD/AUDIO-THREAD HANDOFF (B448 B2, ADR-197 risk
   # row 2, ADR-199). The real shell under ThreadSanitizer: the audio thread

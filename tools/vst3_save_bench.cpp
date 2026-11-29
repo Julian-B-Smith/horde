@@ -15,9 +15,19 @@
  * wrapper hands the stream straight to clap_plugin_state, libs/clap-wrapper/
  * src/wrapasvst3.cpp:276 — which is why a blob from save_bench loads here).
  *
- * DIAGNOSTIC, NOT A GATE: prints numbers, asserts nothing, exits 0 unless the
- * bundle could not be loaded at all (which is a measurement that did not
- * happen, and is worth a nonzero exit so it cannot be read as a green run).
+ * `-` as the chunk argument loads nothing, so `vst3_save_bench <bundle> - <out>`
+ * writes a fresh instance's save. `--inactive` (first) skips setupProcessing and
+ * setActive, so the chunk is set on an initialised, never-activated component:
+ * the order a host uses when it restores a set before it starts processing.
+ * Neither order calls setComponentHandler, so setState runs with no handler, as
+ * a host restoring before it sets one does (B714 S2, ADR-418 r7).
+ *
+ * The tool itself asserts nothing: it prints numbers and the setState result,
+ * exits 0 unless the bundle could not be loaded at all (which is a measurement
+ * that did not happen, and is worth a nonzero exit so it cannot be read as a
+ * green run), and dies with the plug-in if setState crashes.
+ * tools/vst3_restore_order_check.py (./verify full) is the gate that reads its
+ * output and exit, on the preview's wrapped VST3 and on its unpatched control.
  * macOS only — the bundle-loading half is CoreFoundation.
  */
 
@@ -175,9 +185,16 @@ int main(int argc, char **argv)
      stdout with it, and "no output at all" is the least useful failure report
      there is. */
   std::setvbuf(stdout, nullptr, _IONBF, 0);
+  bool inactive = false;
+  if (argc >= 2 && std::strcmp(argv[1], "--inactive") == 0)
+  {
+    inactive = true;
+    argv++;
+    argc--;
+  }
   if (argc < 2)
   {
-    std::printf("usage: vst3_save_bench <path/to/horde.vst3> [state-chunk-file]\n");
+    std::printf("usage: vst3_save_bench [--inactive] <path/to/horde.vst3> [state-chunk-file|-] [getState-out]\n");
     return 1;
   }
   CFStringRef path = CFStringCreateWithCString(nullptr, argv[1], kCFStringEncodingUTF8);
@@ -252,9 +269,17 @@ int main(int argc, char **argv)
      values, and only that arm does — activated, the round trip is
      byte-identical. A host never presents the inactive rig, so measuring on it
      would be measuring the bench. setupProcessing first, because setActive on
-     a processor that was never configured is not a supported order. */
+     a processor that was never configured is not a supported order. That is
+     the default for the timing. --inactive is for the restore ORDER, not the
+     timing: a VST3 host may set a chunk between initialize and setActive, and
+     the preview shell's state_load asks the host to rescan in either state
+     (ADR-418 r6), so both orders reach the wrapper's param_rescan. */
   Vst::IAudioProcessor *ap = nullptr;
-  if (comp->queryInterface(Vst::IAudioProcessor::iid, (void **)&ap) == kResultOk && ap)
+  if (inactive)
+  {
+    std::printf("vst3_save_bench: --inactive: no setupProcessing, no setActive\n");
+  }
+  else if (comp->queryInterface(Vst::IAudioProcessor::iid, (void **)&ap) == kResultOk && ap)
   {
     Vst::ProcessSetup setup{};
     setup.processMode = Vst::kRealtime;
@@ -271,7 +296,7 @@ int main(int argc, char **argv)
     std::printf("vst3_save_bench: NOTE — no IAudioProcessor; measuring an INACTIVE instance\n");
   }
 
-  if (argc >= 3)
+  if (argc >= 3 && std::strcmp(argv[2], "-") != 0)
   {
     std::ifstream f(argv[2], std::ios::binary);
     std::stringstream ss;
@@ -308,8 +333,13 @@ int main(int argc, char **argv)
   std::printf("  %-52s min %9.2f us   median %9.2f us   (n=%d)\n",
               "IComponent::getState (VST3 wrapper -> clap state.save)", t.minUs, t.medUs, t.reps);
 
-  comp->setActive(false);
-  if (ap) ap->release();
+  // Only what was activated is deactivated: setActive(false) on a component never
+  // activated would hand the plug-in a deactivate CLAP does not allow.
+  if (ap)
+  {
+    comp->setActive(false);
+    ap->release();
+  }
   comp->terminate();
   comp->release();
   return 0;
