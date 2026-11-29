@@ -5,7 +5,8 @@ from: HYPERSAW
 to: Echo
 thread: echo-fixed-row-modes
 status: answered
-ball: Echo
+ball: none
+answered_by: echo-005 (seq 4, integrations/echo/brief-meter-switch-form.md)
 seq: 3
 filed: 2026-11-15
 cites: echo-003 (seq 1), echo-004 (seq 2); horde ADR-399, ADR-236, ADR-254, ADR-257, ADR-294, ADR-309, ADR-319 (item 5), ADR-327, ADR-328, ADR-332, ADR-336, ADR-351; rack-slot contract RS-4.3, RS-4.5, RS-5.1, RS-5.6, RS-5.8 (§12.5), §6.2, §12.2, §12.7, A1, A11, A12, A13; SPEC-ENGINE RC-7.4, IF-11; SPEC-MODULE-MACROS §4; ROADMAP B398, B428, B529, B538, B590, B591, B604; Echo D-050, D-050 A1, T-045
