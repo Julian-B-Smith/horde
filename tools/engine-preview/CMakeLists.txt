@@ -325,6 +325,9 @@ endforeach()
 #   preview-plant-reactivation-resets-texts  a kept build with the morph off gives the audible corner the preset's own
 #                        ratios texts (stage A's first build), so a reactivation plays the preset's texts over a sound whose
 #                        corner held others, alone
+# ADR-418 stage A review round 4 (pluginval: the wrapped VST3's values "not restored on setStateInformation"):
+#   preview-plant-restore-no-rescan  a host state restore asks the host to rescan its values only later, from
+#                        on_main_thread (before this round), so a wrapper's cached values stay the ones the host set, alone
 foreach(plant preview-plant preview-plant-map preview-plant-morph preview-plant-norack preview-plant-rack-idle
               preview-plant-silent-refusal preview-plant-droptest preview-plant-rack-noftz preview-plant-rack-novalues
               preview-plant-preset-keeps-fx preview-plant-stale-fx preview-plant-shadow-wins preview-plant-inactive-no-rescan
@@ -337,7 +340,7 @@ foreach(plant preview-plant preview-plant-map preview-plant-morph preview-plant-
               preview-plant-reload-at-arrival preview-plant-reload-keeps-restore preview-plant-page-load-no-wait
               preview-plant-page-load-tells-host preview-plant-first-flush-reloads
               preview-plant-first-flush-empty-loads preview-plant-reactivation-resets preview-plant-inactive-load-no-morph
-              preview-plant-reactivation-resets-texts)
+              preview-plant-reactivation-resets-texts preview-plant-restore-no-rescan)
   add_library(${plant} MODULE preview_plugin.cpp bridge_core.cpp morph_core.cpp preview_gui.mm preview_entry.cpp)
   add_dependencies(${plant} bank_embedded)
   target_compile_definitions(${plant} PRIVATE "HORDE_PREVIEW_BUILD_LABEL=\"${HORDE_PREVIEW_BUILD_LABEL}\"")
@@ -400,6 +403,7 @@ target_compile_definitions(preview-plant-first-flush-empty-loads PRIVATE HORDE_P
 target_compile_definitions(preview-plant-reactivation-resets PRIVATE HORDE_PREVIEW_PLANT_REACTIVATION_RESETS)
 target_compile_definitions(preview-plant-inactive-load-no-morph PRIVATE HORDE_PREVIEW_PLANT_INACTIVE_LOAD_NO_MORPH)
 target_compile_definitions(preview-plant-reactivation-resets-texts PRIVATE HORDE_PREVIEW_PLANT_REACTIVATION_RESETS_TEXTS)
+target_compile_definitions(preview-plant-restore-no-rescan PRIVATE HORDE_PREVIEW_PLANT_RESTORE_NO_RESCAN)
 # B714, acceptance (1): the TEST CONFIGURATION. The same preview_plugin.cpp and bridge_core.cpp, with the registry of
 # every modules.json entry (its test-only ones too: a module added by data alone) and the test module's own ledger block
 # beside the plug-in's. Never installed, never the plug-in. preview-plant-module-branch is the same build with one

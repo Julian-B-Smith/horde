@@ -2850,6 +2850,16 @@ bool state_load(const clap_plugin_t* p, const clap_istream_t* stream) {
   s.session.state = text;
   s.session.state_due = true;
   if (s.active) s.host->request_callback(s.host);
+  // THE HOST READS THE RESTORED VALUES BEFORE THIS RETURNS (ADR-418 stage A review round 4, the lead's reading of r5).
+  // A wrapper caches the values it shows its host: clap-wrapper's VST3 refreshes that cache only inside the host
+  // params rescan (wrapasvst3.cpp's param_rescan), and its request_callback is only a flag its onIdle takes later, so
+  // the rescan on_main_thread asks for comes too late for a host that reads the values right after setState
+  // (pluginval did: "not restored on setStateInformation"). state_load runs on the main thread, where CLAP allows a
+  // rescan, and params_get_value already reads the shadow and the rack written above, so the rescan is made here,
+  // active or not. A refused load returned above and asks nothing: nothing of it was applied.
+#ifndef HORDE_PREVIEW_PLANT_RESTORE_NO_RESCAN   // smoke.cpp's must-fail build: the host learns of the restore only later
+  if (s.host_params && s.host_params->rescan) s.host_params->rescan(s.host, CLAP_PARAM_RESCAN_VALUES);
+#endif
   return true;
 }
 const clap_plugin_state_t kState = {state_save, state_load};
