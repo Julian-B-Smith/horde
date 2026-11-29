@@ -1920,7 +1920,8 @@ int restore_while_waiting(const char* path, int preset, int other) {
       double got = NAN;
       same = same && a.params->get_value(a.plugin, id, &got) && got == v;
     }
-    result = same && save_to(a, again) && fx_lines(again) == fx_lines(with_fx) ? 1 : 0;
+    // The whole save (ADR-418 r1, stage A review round 3): the restore is the patch, engine values and morph with the FX.
+    result = same && save_to(a, again) && again == with_fx ? 1 : 0;
   }
   close_instance(a);
   return result;
@@ -2218,6 +2219,9 @@ int save_while_waiting(const char* path, int preset, int other, bool stopped) {
   bool dry = !has(during, "\nfx.key ") && lines_of(during, "fx.device ") == lines_of(with_fx, "fx.device ");
   for (const SlotDesc& sd : h.slots)
     for (int c = 0; c < 4; ++c) dry = dry && !has(during, "\nfx.on " + std::to_string(sd.n) + " " + std::to_string(c) + " 1\n");
+  // The fx lines alone, not the whole save: `during` is made while a preset change is due and not yet built, whose
+  // engine values a save writes from the shadow, the old preset's under the new index (ADR-418 H4). The stage that fixes
+  // H4 (a save writes what the plug-in has been sent, r2) makes this comparison whole.
   const bool same = lines_of(during, "preset ") == "preset " + std::to_string(other) + "\n" && fx_lines(during) == fx_lines(after) &&
                     lines_of(after, "preset ") == lines_of(during, "preset ");
   return dry && same ? 1 : 0;
@@ -2300,6 +2304,9 @@ int late_set_run(const char* path, int preset, int other, Order order, std::uint
   bool ok = waiting && reads(h.slots[0].on.id) == (kept ? 1 : 0) && reads(key->id) == (kept ? kLate : host_form(*key, key->def));
   for (std::size_t i = 1; i < h.slots.size(); ++i) ok = ok && reads(h.slots[i].on.id) == 0;
   std::string after;
+  // The fx lines alone, not the whole save: `during` is made while a preset change is due and not yet built, whose
+  // engine values a save writes from the shadow, the old preset's under the new index (ADR-418 H4). The stage that fixes
+  // H4 (a save writes what the plug-in has been sent, r2) makes this comparison whole.
   ok = ok && save_to(a, after) && fx_lines(during) == fx_lines(after) && has(after, "\nfx.on " + std::to_string(h.slots[0].n) + " 0 1\n") == kept;
   ok = ok && none_lost(bridge, a.plugin);
   if (lost) *lost = bridge->late_lost(a.plugin);
@@ -2424,6 +2431,9 @@ int second_change_run(const char* path, int preset, int other, int third, Second
   for (std::size_t i = 2; i < h.slots.size(); ++i) ok = ok && reads(h.slots[i].on.id) == 0;
   std::string after;
   ok = ok && save_to(a, after) && none_lost(bridge, a.plugin);
+  // The fx lines alone, not the whole save: `during` is made while a preset change is due and not yet built, whose
+  // engine values a save writes from the shadow, the old preset's under the new index (ADR-418 H4). The stage that fixes
+  // H4 (a save writes what the plug-in has been sent, r2) makes this comparison whole.
   if (mode == Second::Save)
     ok = ok && saved && lines_of(during, "preset ") == "preset " + std::to_string(third) + "\n" && fx_lines(during) == fx_lines(after);
   close_instance(a);
@@ -2531,7 +2541,8 @@ int replay_race_run(const char* path, int preset, int other) {
       same = same && a.params->get_value(a.plugin, id, &got) && got == v;
     }
     std::string again;
-    result = !race.returned_inside && same && save_to(a, again) && fx_lines(again) == fx_lines(chunk) ? 1 : 0;
+    // The whole save (ADR-418 r1, stage A review round 3): the restore is the patch, engine values and morph with the FX.
+    result = !race.returned_inside && same && save_to(a, again) && again == chunk ? 1 : 0;
   }
   close_instance(a);
   return result;
@@ -2905,7 +2916,8 @@ int page_load_race_run(const char* path, int preset, int other, bool race, bool 
     std::printf("     page-load race control on %s: host told %d on the draining block, the later capture hears a later load %d\n", path, told, heard_later);
   } else if (x.calls > 0 && x.loaded && (need_wait ? x.waited : x.returned_inside)) {
     std::string again;
-    const bool named = preset_of(a) == preset, held = holds(a, fixture), saved = save_to(a, again) && fx_lines(again) == fx_lines(chunk);
+    // The whole save (ADR-418 r1, stage A review round 3): the restore is the patch, engine values and morph with the FX.
+    const bool named = preset_of(a) == preset, held = holds(a, fixture), saved = save_to(a, again) && again == chunk;
     const bool acked = ack_of(frame) >= page_seq;
     // The restore's standing is the outcome; the frame's ack is the page's, and the no-wait plant is not judged on it.
     const bool stands = !told && !told_after && named && held && saved;
@@ -3145,22 +3157,31 @@ FrameTexts texts_in(Loaded& p, const preview_bridge_ext* bridge, long long& seq)
 // rebuild. In every mode the frame's corner texts and heard texts after the reactivation must equal those before it
 // (texts_in: state the save comparison cannot see). `rate` and `max`: the reactivation's (and the reference's)
 // activation, 44100 and 512 or a host's other rate and buffer. Controls: the first save holds every edit (so the
-// comparison is of a save with work in it), and an instance on the same preset without them plays otherwise (so the
-// render compares heard edits). The reactivation-resets plant (the build before ADR-418, keeps_shadow alone) must fail
-// it. 1: so; 0: not; -1: no run.
+// comparison is of a save with work in it), and an instance on the same preset with the same fixture and (MorphOn) the
+// same morph system, but without the engine and corner edits, plays otherwise (so the render compares heard edits, not
+// the rack or the morph settings, which a reset keeps). In MorphOn (stage A review round 3, the reviewer's finding: the
+// render could not tell a reset from a kept patch there) a second corner edit, mix.osc1 in corner C, carries the
+// render: with the morph on, osc1.detune is the waypoint's at every pad position and out.level is under a count, so the
+// first corner edit and the engine edits are not heard, but corner C weighs at the pad (0.3125, 0.6875) and mix.osc1 has
+// no waypoint, mode or lock. The reactivation-resets plant (the build before ADR-418, keeps_shadow alone) must fail it,
+// and `legs` reports the save and render legs on their own so the call site holds each to 0 on it: a conjunction that
+// reads 0 on one leg alone hides a blind render (it did, in MorphOn, before round 3). 1: so; 0: not; -1: no run.
 enum class Rework { Live, Restored, MorphOn };
-int reactivation_keeps_edits_run(const char* path, int preset, Rework mode, double rate = 44100, std::uint32_t max = 512) {
+struct ReworkLegs { int save = -1, render = -1; };
+int reactivation_keeps_edits_run(const char* path, int preset, Rework mode, double rate = 44100, std::uint32_t max = 512, ReworkLegs* legs = nullptr) {
   Loaded a, sub, ref, plain;
   const preview_bridge_ext* bridge = a.open(path) ? bridge_of(a) : nullptr;
   const horde::ParamInfo* detune = horde::find_param("osc1.detune");
   const horde::ParamInfo* level = horde::find_param("out.level");
-  if (!bridge || !detune || !level) {
+  const horde::ParamInfo* mix = horde::find_param("mix.osc1");
+  if (!bridge || !detune || !level || !mix) {
     close_instance(a);
     return -1;
   }
   long long seq = 0;
   const RackHello h = rack_hello(a, bridge, seq);
-  std::vector<std::pair<clap_id, double>> sets = s2_fixture(h);
+  const std::vector<std::pair<clap_id, double>> fixture = s2_fixture(h);
+  std::vector<std::pair<clap_id, double>> sets = fixture;
   fresh(a, preset);
   // Dyadic values a step from the preset's own (no threshold: a value, not a tolerance).
   const double own_detune = bridge->engine_v(a.plugin, detune->id), own_level = bridge->engine_v(a.plugin, level->id);
@@ -3169,15 +3190,23 @@ int reactivation_keeps_edits_run(const char* path, int preset, Rework mode, doub
   set_hosts(a, sets);
   const bool page_set = !send_until_acked(a.plugin, bridge, seq, set_body("out.level", new_level)).empty();
   const bool corner_set = !send_until_acked(a.plugin, bridge, seq, "\"type\":\"corner\",\"index\":2,\"values\":{\"osc1.detune\":0.0625}").empty();
-  bool morph_set = true;
-  if (mode == Rework::MorphOn) {   // after the engine edits: a set of a key the morph resolves is refused while it is on
-    post(a.plugin, bridge, seq, "\"type\":\"morph\",\"settings\":{\"morph.on\":1,\"morph.law\":0.25,\"morph.glide\":0.0625}");
-    post(a.plugin, bridge, seq, "\"type\":\"modes\",\"modes\":{\"osc1.baseWave\":\"quantum\"},\"counts\":{\"out.level\":2}");
-    post(a.plugin, bridge, seq, "\"type\":\"waypoints\",\"key\":\"osc1.detune\",\"points\":[{\"x\":0.5,\"y\":0.5,\"v\":0.9375}]");
-    post(a.plugin, bridge, seq, "\"type\":\"lock\",\"key\":\"osc1.baseWave\",\"offsets\":[0.5,-0.25,0.125]");
-    morph_set = !send_until_acked(a.plugin, bridge, seq, "\"type\":\"waypointLaw\",\"law\":\"tin\",\"clamp\":false").empty();
-    pad_to(a, 0.3125, 0.6875);
-  }
+  // MorphOn's heard corner edit (round 3): mix.osc1 in corner C, a step from that corner's own value (a value, not a
+  // tolerance), the one edit the morph lets the render hear.
+  const double own_mix = bridge->engine_v(a.plugin, mix->id), new_mix = own_mix == 0.9375 ? 0.0625 : 0.9375;
+  const bool mix_set = mode != Rework::MorphOn ||
+                       !send_until_acked(a.plugin, bridge, seq, "\"type\":\"corner\",\"index\":2,\"values\":{\"mix.osc1\":" + num17(new_mix) + "}").empty();
+  // The morph system, after the engine edits (a set of a key the morph resolves is refused while it is on), on the
+  // subject and on the unedited control alike, so the control differs from the subject by the edits alone.
+  const auto morph_system = [](Loaded& p, const preview_bridge_ext* b, long long& n) {
+    post(p.plugin, b, n, "\"type\":\"morph\",\"settings\":{\"morph.on\":1,\"morph.law\":0.25,\"morph.glide\":0.0625}");
+    post(p.plugin, b, n, "\"type\":\"modes\",\"modes\":{\"osc1.baseWave\":\"quantum\"},\"counts\":{\"out.level\":2}");
+    post(p.plugin, b, n, "\"type\":\"waypoints\",\"key\":\"osc1.detune\",\"points\":[{\"x\":0.5,\"y\":0.5,\"v\":0.9375}]");
+    post(p.plugin, b, n, "\"type\":\"lock\",\"key\":\"osc1.baseWave\",\"offsets\":[0.5,-0.25,0.125]");
+    const bool acked = !send_until_acked(p.plugin, b, n, "\"type\":\"waypointLaw\",\"law\":\"tin\",\"clamp\":false").empty();
+    pad_to(p, 0.3125, 0.6875);
+    return acked;
+  };
+  const bool morph_set = mix_set && (mode != Rework::MorphOn || morph_system(a, bridge, seq));
   blocks_of(a.plugin, 2, 256);
   main_if_asked(a);
   std::string first;
@@ -3187,7 +3216,8 @@ int reactivation_keeps_edits_run(const char* path, int preset, Rework mode, doub
               has(first, "\nmorph corner 2 " + std::to_string(detune->id) + " 0.0625\n");
   if (mode == Rework::MorphOn)
     work = work && has(first, "\nmorph setting morph.on ") && has(first, "\nmorph setting morph.law ") && has(first, "\nmorph position ") &&
-           has(first, "\nmorph mode ") && has(first, "\nmorph waypoints ") && has(first, "\nmorph lock ") && has(first, "\nmorph waypointlaw ");
+           has(first, "\nmorph mode ") && has(first, "\nmorph waypoints ") && has(first, "\nmorph lock ") && has(first, "\nmorph waypointlaw ") &&
+           has(first, "\nmorph corner 2 " + std::to_string(mix->id) + " ");
   Loaded* subject = &a;
   const preview_bridge_ext* subject_bridge = bridge;
   long long sub_seq = 0;
@@ -3220,16 +3250,25 @@ int reactivation_keeps_edits_run(const char* path, int preset, Rework mode, doub
     ran = ref.open(path, false) && state_only(ref, first) && ref.plugin->activate(ref.plugin, rate, 1, max) && ref.plugin->start_processing(ref.plugin);
     if (ran) expected = play_here(ref, {128});
   }
-  if (ran && plain.open(path)) {   // the control: the same preset with none of the edits
+  const preview_bridge_ext* plain_bridge = ran && plain.open(path) ? bridge_of(plain) : nullptr;
+  if (plain_bridge) {   // the control: the same preset, fixture and morph system, with none of the engine or corner edits
+    long long plain_seq = 0;
+    (void)rack_hello(plain, plain_bridge, plain_seq);
     fresh(plain, preset);
-    reactivate(plain, rate, max);
-    unedited = play_here(plain, {128});
+    set_hosts(plain, fixture);
+    if (mode != Rework::MorphOn || morph_system(plain, plain_bridge, plain_seq)) {
+      blocks_of(plain.plugin, 2, 256);
+      main_if_asked(plain);
+      reactivate(plain, rate, max);
+      unedited = play_here(plain, {128});
+    }
   }
   const bool same_save = ran && second == first, same_render = ran && !heard.empty() && heard == expected && peak(heard) > 0;
   const bool edits_heard = !unedited.empty() && unedited != heard;
+  if (legs) *legs = ReworkLegs{ran ? int(same_save) : -1, ran ? int(same_render) : -1};
   const bool texts_read = before.read && after.read, same_texts = texts_read && before.corners == after.corners && before.heard == after.heard;
   const char* what = mode == Rework::Live ? "edits on the built preset" : mode == Rework::Restored ? "a restored chunk, built" : "the morph on between corners";
-  std::printf("     reactivation (%s, at %.0f Hz, %u frames) on %s: the first save holds the work %d (%s), restored as saved %d, the save after it byte-identical %d (%d lines apart), the render as a restore of the first save's %d, the edits heard (the unedited preset plays otherwise) %d, the frame's corner and heard texts read %d and kept %d\n",
+  std::printf("     reactivation (%s, at %.0f Hz, %u frames) on %s: the first save holds the work %d (%s), restored as saved %d, the save after it byte-identical %d (%d lines apart), the render as a restore of the first save's %d, the edits heard (the same fixture and morph without them plays otherwise) %d, the frame's corner and heard texts read %d and kept %d\n",
               what, rate, max, path, work, head_of(first).c_str(), restored_same, same_save, ran ? lines_apart(first, second) : -1, same_render, edits_heard,
               texts_read, same_texts);
   if (texts_read && !same_texts)
@@ -3872,10 +3911,14 @@ void preset_load_checks(const char* clap, const char* norack, const S2Plants& pl
     check(reactivation_keeps_edits_run(clap, preset, r.mode, r.rate, r.max) == 1,
           "S2: a deactivation and activation keeps " + what +
               " (a host set, a page set and a corner edit, over every slot on): the save after it is byte-identical to the one before, the chord renders as a never-activated instance restoring that save does, and the frame's corner and heard texts are as before");
-    if (plants.reactivation_resets)
-      check(reactivation_keeps_edits_run(plants.reactivation_resets, preset, r.mode, r.rate, r.max) == 0,
+    if (plants.reactivation_resets) {
+      // Each leg on its own (stage A review round 3): the save and the render must each see the reset, in every mode.
+      ReworkLegs legs;
+      check(reactivation_keeps_edits_run(plants.reactivation_resets, preset, r.mode, r.rate, r.max, &legs) == 0,
             "control: the build whose reactivation loads the preset again (before ADR-418) resets " + what + " to the bank's");
-    else
+      check(legs.save == 0, "control: on the build whose reactivation loads the preset again, the save after it differs from the save before (" + what + ")");
+      check(legs.render == 0, "control: on the build whose reactivation loads the preset again, the chord after it is not the one a restore of the first save plays (" + what + ")");
+    } else
       check(false, "the build whose reactivation loads the preset again was not given, so its control did not run");
   }
   // ADR-418 H1, the sound's texts (stage A review round 2): read in the frame and heard in the render, never the save.
