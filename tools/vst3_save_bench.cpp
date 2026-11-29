@@ -23,6 +23,11 @@
  * it sets one does (B714 S2, ADR-418 r7), and the bench sets its stub handler
  * right after. `--handler-first` (also first, with or without --inactive) sets
  * it before setState instead: the order the wrapper was written for.
+ * `--pump <n>` (stage A review round 9, REPORTED only): right after setActive,
+ * runs this thread's CFRunLoop n times for 20 ms each, so the wrapper's idle
+ * timer (a 10 ms CFRunLoopTimer, detail/os/macos.mm) fires and its onIdle runs
+ * the plug-in's on_main_thread, as a host with a run loop does after an
+ * activation. Without it the drive runs no idle at all.
  *
  * THE CONTROLLER'S VALUES. After the restore and the handler, the bench reads
  * IEditController::getParamNormalized for every parameter (ClapAsVst3 is one
@@ -230,10 +235,16 @@ int main(int argc, char **argv)
      there is. */
   std::setvbuf(stdout, nullptr, _IONBF, 0);
   bool inactive = false, handlerFirst = false;
+  int pump = 0;
   for (; argc >= 2 && std::strncmp(argv[1], "--", 2) == 0; argv++, argc--)
   {
     if (std::strcmp(argv[1], "--inactive") == 0) inactive = true;
     else if (std::strcmp(argv[1], "--handler-first") == 0) handlerFirst = true;
+    else if (std::strcmp(argv[1], "--pump") == 0 && argc >= 3)
+    {
+      pump = std::atoi(argv[2]);
+      argv++, argc--;
+    }
     else
     {
       std::printf("vst3_save_bench: unknown flag %s\n", argv[1]);
@@ -242,7 +253,7 @@ int main(int argc, char **argv)
   }
   if (argc < 2)
   {
-    std::printf("usage: vst3_save_bench [--inactive] [--handler-first] <path/to/horde.vst3> [state-chunk-file|-] "
+    std::printf("usage: vst3_save_bench [--inactive] [--handler-first] [--pump <n>] <path/to/horde.vst3> [state-chunk-file|-] "
                 "[getState-out] [values-out]\n");
     return 1;
   }
@@ -339,6 +350,8 @@ int main(int argc, char **argv)
     const tresult ac = comp->setActive(true);
     std::printf("vst3_save_bench: setupProcessing -> %s, setActive(true) -> %s\n",
                 sr == kResultOk ? "ok" : "NOT ok", ac == kResultOk ? "ok" : "NOT ok");
+    for (int i = 0; i < pump; i++) CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.02, false);
+    if (pump > 0) std::printf("vst3_save_bench: --pump: CFRunLoop run %d x 20 ms after setActive\n", pump);
   }
   else
   {
