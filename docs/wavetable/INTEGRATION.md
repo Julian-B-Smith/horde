@@ -444,9 +444,11 @@ in 1.0.
   clean-room `ANSWERS.md`). The spec is at round 64 (`e72a092`). Round 62 (Appendix E, the modulation system) is BD-8's
   stage 9 and waits on the test author's items 36 to 39; rounds 63 (unison 9) and 64 (the shared switch pick) are
   queued with it. PF-3's timed run waits on the quiet window.
-- The seam CONTRACT §1 read is at `e72a092`, so S7 re-reads it at its own pinned commit, today's engine, without
-  waiting for stage 9 (ADR-421; CONTRACT §9 item 10). The modulation destinations follow when stage 9 lands, as
-  step 11b (CONTRACT §6.1).
+- The seam CONTRACT §1 read is at `e72a092`, so S7 re-reads it at its own pinned commit (CONTRACT §9 item 10), today's
+  engine, without waiting for stage 9 (ADR-421; CONTRACT §6.1). The modulation destinations follow when stage 9
+  lands, as step 11b (CONTRACT §6.1). ADR-421 releases stage 9 only: S8 adds osc 3 to round 64's shared switch pick
+  (five sources, decision 14), which the engine at round 61 does not have, and whether S8 waits for rounds 63 and 64
+  or carries round 64 itself is not ruled.
 
 ### 8.2 How the wavetable lands there (CONTRACT §5.8)
 
@@ -500,7 +502,7 @@ in 1.0.
 |---|---|
 | the human | decisions in section 12; the listening batches (CONTRACT §5.5); the factory patch session |
 | lead | SPEC-WAVETABLE and CONTRACT rework for ADR-387; the SPEC-ENGINE round(s); S0 and every gate, measurement and listening page; `gen_random_roles_data.py`; the bridge and the test plug-in; the demo section; delivering rounds to both clean-room repos |
-| GUI session | every page in section 7; the Random roles and the Tables tab; GN rows; the random roles lab page |
+| GUI session | every page in section 7; the Random roles (the Tables tab is not in 1.0: decision 18, ADR-421); GN rows; the random roles lab page |
 | wavetable builders | S1 to S8 in `horde-wavetable` and the patch series: the first on S1 to S5b; the second (lane 2, ADR-421) on the C++ generators (S6b), then S6 |
 | clean-room builder | stage 9 (rounds 62 to 64); then the wavetable round and the patch series (F3); later the retirement round |
 | clean-room test author | items 36 to 39; the harness header change; tests from the wavetable round, blind to the build |
@@ -516,7 +518,7 @@ CONTRACT's stages S0 to S8 are the spine. The clean room's queue runs beside it 
 | 0 | The human rules the "now" decisions of section 12 (1 to 5, 7, 14) in one poll batch | human; lead | this file | — | decisions 1–5, 7, 14 |
 | 1 | Rework SPEC-WAVETABLE and CONTRACT for ADR-387: replace (A1 answered); K = 3 at the seam; osc 3's real block; `member`'s sunset; the lab-derived rows once ruled; MO-27's one-hot rule; WT-P7 restated from the B648 follow-up; critic review | lead (Opus critic) | step 0 | 2, 3, 4 | — |
 | 2 | **S0**: the repo, harness, alias meter, click detector, instruction counter, plants and controls; **the B648 follow-up cells timed** in the 2–6 am window; the conversion factor | lead | CONTRACT §5 (not step 1) | 1, 3, 4 | WT-BUDGET (decision 7) with the timed figure |
-| 3 | Clean room: stage 9 (round 62), rounds 63 and 64, PF-3's timed run | clean-room builder and test author | items 36 to 39 | everything but step 11b (S7 no longer waits for it, ADR-421) | — |
+| 3 | Clean room: stage 9 (round 62), rounds 63 and 64, PF-3's timed run | clean-room builder and test author | items 36 to 39 | everything but step 11b, which needs round 62 (S7 no longer waits for it, ADR-421); whether step 11 needs rounds 63 and 64 is not ruled (section 8.1) | — |
 | 4 | GUI session: design labs for section 7's pages; GN-56 onward | GUI session | step 0 for osc 3 and the table pickers | 1 to 11 | GUI rulings |
 | 5 | **S1 to S4** (one stage at a time in the first builder's lane, each closed by CONTRACT §6.1; the human signs off at its checkpoints, ADR-421) | wavetable builder; lead | step 2 | 3, 4, 8 | after S1: G1 (the factory set, with "Basic shapes"); after S2: C6, C7, both laws; after S3: C1 (spacing); after S4: C9, C4 and **decision 6** |
 | 6 | TABLECASTER's generators specified for C++, its goldens: **not in 1.0** (decision 18, ADR-421); after 1.0 | — | — | — | — |
@@ -525,8 +527,8 @@ CONTRACT's stages S0 to S8 are the spine. The clean room's queue runs beside it 
 | 9 | The SPEC-ENGINE round(s): sections 2 to 6 of this file; critic; ratified; both clean-room repos the same turn; the harness header change request; worked ahead so S7 opens as soon as possible (ADR-421) | lead (lane 3); test author; human | step 1; S5b (engine-free numbers only) | 8 | ratification; decisions 11, 12, 15, 17, 19 |
 | 10 | **S7**: the seam at today's clean-room commit, not after stage 9, opening when S5b, step 8 and step 9 are all done (ADR-421; CONTRACT §6.1), **K = 3**, both render modes, the loop amendment; WT-P4 (the 83 bit-identical with `member` at `base`) | wavetable builder; lead | S5b; 8, 9 | 4; the bridge's preparation (11a) | — |
 | 11a | The bridge prepared against S7's seam: three oscillators, the messages, version 5, the oracles | lead | 10 | 10, 4 | — |
-| 11 | **S8**: the spectral-blend class, `set_corner_tables`, the `wt` state and migration, osc 3's sources (the destinations: step 11b); the test plug-in built from `seam/`; the "Demo (wavetable)" section | wavetable builder (engine); lead (bridge, demos); GUI session (pages) | 10, 11a, 4 | — | **the wavetable in the test plug-in: the human plays it** (`s8-4-human-take`), at checkpoint 4 with S7 (ADR-421); decision 21 |
-| 11b | The modulation destinations, after stage 9 (ADR-421), as their own row (CONTRACT §5.7) closed by CONTRACT §6.1, with MS-29's refusals and BB-F10's routes as its gates (the lead's reading, open to overrule: CONTRACT §6.1) | wavetable builder; lead | 3, 11 | — | the session for its night and `s8-3` (not yet ruled; CONTRACT §6.1) |
+| 11 | **S8**: the spectral-blend class, `set_corner_tables`, the `wt` state and migration, osc 3's sources (the destinations: step 11b); the test plug-in built from `seam/`; the "Demo (wavetable)" section | wavetable builder (engine); lead (bridge, demos); GUI session (pages) | 10, 11a, 4; whether also rounds 63 and 64 (step 3) is not ruled (section 8.1) | — | **the wavetable in the test plug-in: the human plays it** (`s8-4-human-take`), at checkpoint 4 with S7 (ADR-421); decision 21 |
+| 11b | The modulation destinations, after stage 9 (ADR-421), as their own row (CONTRACT §5.7) closed by CONTRACT §6.1, with MS-29's refusals and BB-F10's routes as its gates (the lead's reading, open to overrule: CONTRACT §6.1) | wavetable builder; lead | 3, 11 | — | — |
 | 12 | After: the patch series lands in the clean-room engine (F3); the test author's tests from the round | clean-room builder and test author | 11 | — | decision 23 |
 | 13 | After: the factory patch session; then one retirement round removes the blade code, retires B.1's bank tests, re-anchors PF-1 | human; lead; clean room | 11, 12 | — | decision 22 |
 
@@ -550,7 +552,7 @@ GUI session's design work for the parts that do not depend on osc 3.
 | F3 how the patch lands | decision 23 |
 | G1 the factory set | unchanged, plus "Basic shapes" (decision 4) |
 | G2 the random generator's slot | superseded by TABLECASTER (decision 18), which is not in 1.0 (ADR-421) |
-| G3 import | unchanged (after 1.0); see decision 20 (ADR-421) |
+| G3 import | unchanged (after 1.0) |
 | H1 to H8 | unchanged; ruled at S5a and S5b |
 | H9 the real engine's third oscillator | **answered: in 1.0** (ADR-387); decisions 1 and 2 |
 
@@ -614,10 +616,8 @@ Numbered once; **Needed** says by when. Step 0 of section 11 puts the "now" ones
 20. **The oscillator preset tier.** **Answered** (ADR-421), the human: "Just the table, not the settings. This way we
     can write a contract for ingest of custom wavetable files." The tier is a table preset: one table and no
     oscillator settings, slot-agnostic (section 6.3). A contract for ingesting custom wavetable files is to be written
-    (the lead's); its place in or after 1.0 is the human's to rule (G3, ADR-390, put the import of wavetable files
-    made elsewhere after 1.0; whether this contract reopens G3 is part of that ruling). *Was needed: before S6.* One
-    oscillator's rows and one table (a capture where the corners differ), with its recipe closure; slot-agnostic.
-    *Recommendation: approve.*
+    (the lead's); its place in or after 1.0 is the human's to rule. *Was needed: before S6.* One oscillator's rows and
+    one table (a capture where the corners differ), with its recipe closure; slot-agnostic. *Recommendation: approve.*
 21. **The banks.** *Needed: at S8.* A "Demo (wavetable)" section seeded from the lab's 24 presets at S8; the 16 blade
     demos kept until the retirement round; the factory bank not translated, re-voiced at the factory patch session,
     B.1 kept as a test fixture meanwhile. *Recommendation: approve.*

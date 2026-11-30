@@ -439,8 +439,8 @@ routing, a verbatim report is a Haiku role and an analysis a Sonnet role, each p
 stay with the lead.
 
 **CPU caps on tests.** A recording or analysis job runs under the shared-machine rule above; parallel renders are
-never used to save time. The 1,000-roll battery of E2E-7 and the full scenario stream of section 6 are the heaviest
-jobs and run alone.
+never used to save time. The 1,000-roll battery of E2E-7 (not in 1.0, ADR-421) and the full scenario stream of
+section 6 are the heaviest jobs and run alone.
 
 ---
 
