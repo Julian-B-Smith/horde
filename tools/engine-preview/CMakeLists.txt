@@ -345,6 +345,12 @@ endforeach()
 # ADR-418 stage A review round 4 (pluginval: the wrapped VST3's values "not restored on setStateInformation"):
 #   preview-plant-restore-no-rescan  a host state restore asks the host to rescan its values only later, from
 #                        on_main_thread (before this round), so a wrapper's cached values stay the ones the host set, alone
+# ADR-418 stage A review round 13 (r3 for every window and page edit; r2, the save holds what was sent). The AU and VST3
+# order checks plant the same two defines into their control tree's copy of preview-impl, so all three formats fail:
+#   preview-plant-edit-beats-restore  the drain applies a window or page edit whatever restore it arrived before (only a
+#                        page preset load stamped, as before this round), alone
+#   preview-plant-save-no-drain  an inactive save leaves the window's and the page's queued edits unapplied (before this
+#                        round), alone
 foreach(plant preview-plant preview-plant-map preview-plant-morph preview-plant-norack preview-plant-rack-idle
               preview-plant-silent-refusal preview-plant-droptest preview-plant-rack-noftz preview-plant-rack-novalues
               preview-plant-preset-keeps-fx preview-plant-stale-fx preview-plant-shadow-wins preview-plant-inactive-no-rescan
@@ -357,7 +363,8 @@ foreach(plant preview-plant preview-plant-map preview-plant-morph preview-plant-
               preview-plant-reload-at-arrival preview-plant-reload-keeps-restore preview-plant-page-load-no-wait
               preview-plant-page-load-tells-host preview-plant-first-flush-reloads
               preview-plant-first-flush-empty-loads preview-plant-reactivation-resets preview-plant-inactive-load-no-morph
-              preview-plant-reactivation-resets-texts preview-plant-restore-no-rescan)
+              preview-plant-reactivation-resets-texts preview-plant-restore-no-rescan preview-plant-edit-beats-restore
+              preview-plant-save-no-drain)
   add_library(${plant} MODULE preview_plugin.cpp bridge_core.cpp morph_core.cpp preview_gui.mm preview_entry.cpp)
   add_dependencies(${plant} bank_embedded)
   target_compile_definitions(${plant} PRIVATE "HORDE_PREVIEW_BUILD_LABEL=\"${HORDE_PREVIEW_BUILD_LABEL}\"")
@@ -421,6 +428,8 @@ target_compile_definitions(preview-plant-reactivation-resets PRIVATE HORDE_PREVI
 target_compile_definitions(preview-plant-inactive-load-no-morph PRIVATE HORDE_PREVIEW_PLANT_INACTIVE_LOAD_NO_MORPH)
 target_compile_definitions(preview-plant-reactivation-resets-texts PRIVATE HORDE_PREVIEW_PLANT_REACTIVATION_RESETS_TEXTS)
 target_compile_definitions(preview-plant-restore-no-rescan PRIVATE HORDE_PREVIEW_PLANT_RESTORE_NO_RESCAN)
+target_compile_definitions(preview-plant-edit-beats-restore PRIVATE HORDE_PREVIEW_PLANT_EDIT_BEATS_RESTORE)
+target_compile_definitions(preview-plant-save-no-drain PRIVATE HORDE_PREVIEW_PLANT_SAVE_NO_DRAIN)
 # B714, acceptance (1): the TEST CONFIGURATION. The same preview_plugin.cpp and bridge_core.cpp, with the registry of
 # every modules.json entry (its test-only ones too: a module added by data alone) and the test module's own ledger block
 # beside the plug-in's. Never installed, never the plug-in. preview-plant-module-branch is the same build with one
@@ -505,7 +514,10 @@ target_link_libraries(preview-demo-render PRIVATE horde_engine2_bank)
 # ADR-418 r7). Not in build.sh's target list: the human's preview build does not pay for it.
 if(APPLE AND TARGET base-sdk-vst3)
   add_executable(vst3_save_bench ${HORDE_REPO_ROOT}/tools/vst3_save_bench.cpp)
-  target_link_libraries(vst3_save_bench PRIVATE base-sdk-vst3 "-framework CoreFoundation")
+  target_link_libraries(vst3_save_bench PRIVATE base-sdk-vst3 clap "-framework CoreFoundation")
+  # Stage A review round 13: the window legs reach the preview's bridge extension (bridge_ext.h), headers only; the
+  # root build's copy has neither, and prints NO BRIDGE there.
+  target_include_directories(vst3_save_bench PRIVATE ${HORDE_REPO_ROOT}/tools/engine-preview)
 endif()
 # Its two siblings, on demand the same way (B714 S2, ADR-418 stage A review round 8): tools/clap_state_bench.cpp, the
 # CLAP-level read of a restore and the save that moves every value (the chunk both restore-order checks set), and

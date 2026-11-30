@@ -1530,6 +1530,13 @@ void close_instance(Loaded& l) {
   l.plugin->deactivate(l.plugin);
   l.plugin->destroy(l.plugin);
 }
+// An instance a run left deactivated: destroyed as it is (CLAP allows no deactivate of an inactive plug-in).
+void close_inactive(Loaded& l) {
+  if (!l.plugin) return;
+  for (std::size_t i = held_fx.size(); i-- > 0;)
+    if (held_fx[i].plugin == l.plugin) held_fx.erase(held_fx.begin() + std::ptrdiff_t(i));
+  l.plugin->destroy(l.plugin);
+}
 const preview_bridge_ext* bridge_of(Loaded& l) {
   return l.plugin ? static_cast<const preview_bridge_ext*>(l.plugin->get_extension(l.plugin, kPreviewBridgeExt)) : nullptr;
 }
@@ -3480,6 +3487,135 @@ int inactive_vs_active_run(const char* path, int from, int to, Via via) {
   return inactive == active && after == active ? 1 : 0;
 }
 
+// ADR-418 stage A review round 13: the window's and the page's edits of the order runs below: the window's Preset menu
+// to `other` (preview::edit, the call its menu, Prev and Next make), the page's value set and its corner edit, each a
+// value apart from what the patch `preset` holds.
+constexpr double kOrderSet = 0.8125, kOrderCorner = 0.6875;
+const char* const kOrderKey = "voice.gravity";   // a continuous host parameter, its host form its v
+void order_edits(Loaded& a, const preview_bridge_ext* bridge, long long& seq, int other) {
+  bridge->edit(a.plugin, 0xB00001, other);
+  post(a.plugin, bridge, seq, set_body(kOrderKey, kOrderSet));
+  post(a.plugin, bridge, seq, std::string("\"type\":\"corner\",\"index\":2,\"values\":{\"") + kOrderKey + "\":" + num17(kOrderCorner) + "}");
+}
+// ORDER OF ARRIVAL FOR EVERY WINDOW AND PAGE EDIT (ADR-418 r3, stage A review round 13, reviewer finding: a window Preset
+// pick queued before a host state restore and drained after it replaced the whole restored document, FX included; only
+// page preset loads were stamped). The chunk: `preset` saved as it plays. Then the window's Preset `other`, the page's
+// value set and its corner edit (order_edits) arrive BEFORE the restore of that chunk (`after` false: the rule), with
+// no block, flush or main-thread callback between, and the queue is then drained: by blocks (`how` Active), by an
+// inactive flush (Flushed), or by the save alone (Saved: a host that saves with neither, the VST3's inactive case).
+// The save after it must be the chunk BYTE FOR BYTE: every edit lost to the restore. `after` true is the run's control:
+// the same edits arriving AFTER the restore win (the plug-in names `other`) and the save reads apart from the chunk, so
+// the comparison sees them. 1: so; 0: not; -1: no run. The edit-beats-restore plant (the drain's check removed) must
+// read 0 in the rule.
+enum class Drain { Active, Flushed, Saved };
+int edit_restore_order_run(const char* path, int preset, int other, Drain how, bool after) {
+  Loaded a;
+  const preview_bridge_ext* bridge = a.open(path) ? bridge_of(a) : nullptr;
+  if (!bridge || preset == other) {
+    close_instance(a);
+    return -1;
+  }
+  long long seq = 0;
+  fresh(a, preset);
+  std::string chunk;
+  if (!save_to(a, chunk)) {
+    close_instance(a);
+    return -1;
+  }
+  if (how != Drain::Active) {
+    a.plugin->stop_processing(a.plugin);
+    a.plugin->deactivate(a.plugin);
+    main_if_asked(a);
+  }
+  callback_requested = false;
+  bool restored = false;
+  if (after) {
+    restored = state_only(a, chunk);
+    order_edits(a, bridge, seq, other);
+  } else {
+    order_edits(a, bridge, seq, other);
+    restored = state_only(a, chunk);
+  }
+  if (how == Drain::Active) {
+    for (int i = 0; i < 3; ++i) {
+      blocks_of(a.plugin, 1, 64);
+      main_if_asked(a);
+      blocks_of(a.plugin, 2, 256);
+      (void)bridge->frame(a.plugin);
+      main_if_asked(a);
+    }
+  } else if (how == Drain::Flushed) {
+    Events none;
+    inactive_flush(a, none);
+    (void)bridge->frame(a.plugin);
+    main_if_asked(a);
+  }
+  std::string got;
+  const bool saved = save_to(a, got);
+  const char* drain = how == Drain::Active ? "blocks" : how == Drain::Flushed ? "an inactive flush" : "the save alone";
+  std::printf("     window and page edits %s a restore, drained by %s, on %s: the save as the chunk %d (%d lines apart; \"%s\" against \"%s\"), the plug-in names %s\n",
+              after ? "after" : "before", drain, path, saved && got == chunk, saved ? lines_apart(got, chunk) : -1, head_of(got).c_str(), head_of(chunk).c_str(),
+              kBank[preset_of(a)].name);
+  const bool ran = restored && saved;
+  const bool ok = after ? got != chunk && preset_of(a) == other : got == chunk && preset_of(a) == preset;
+  if (how == Drain::Active) close_instance(a);
+  else close_inactive(a);
+  if (!ran) return -1;
+  return ok ? 1 : 0;
+}
+
+// THE SAVE HOLDS WHAT THE PLUG-IN HAS BEEN SENT (ADR-418 r2, stage A review round 13). Inactive (the host deactivated
+// it), the window's Preset `other` and the page's value set arrive and nothing drains them: no block, no flush (a VST3
+// host's inactive instance gets no idle). The save must be byte for byte the save of the same instance after an
+// inactive flush applied them (`b`, the reference: a host that flushes), the host must be asked to read the values
+// again inside the save (no output event reaches it from there), and a fresh instance given that save reads `other`
+// and the page's value (each KEPT). The save-no-drain plant must read 0. 1: so; 0: not; -1: no run.
+int inactive_save_edits_run(const char* path, int preset, int other) {
+  Loaded a, b, c;
+  offer_host_params = true;
+  const preview_bridge_ext* ba = a.open(path) ? bridge_of(a) : nullptr;
+  offer_host_params = false;
+  const preview_bridge_ext* bb = b.open(path) ? bridge_of(b) : nullptr;
+  if (!ba || !bb || !c.open(path) || preset == other) {
+    close_instance(a);
+    close_instance(b);
+    close_instance(c);
+    return -1;
+  }
+  long long sa = 0, sb = 0;
+  fresh(a, preset);
+  fresh(b, preset);
+  for (Loaded* l : {&a, &b}) {
+    l->plugin->stop_processing(l->plugin);
+    l->plugin->deactivate(l->plugin);
+    main_if_asked(*l);
+  }
+  callback_requested = false;
+  ba->edit(a.plugin, 0xB00001, other);
+  post(a.plugin, ba, sa, set_body(kOrderKey, kOrderSet));
+  bb->edit(b.plugin, 0xB00001, other);
+  post(b.plugin, bb, sb, set_body(kOrderKey, kOrderSet));
+  Events none;
+  inactive_flush(b, none);
+  main_if_asked(b);
+  const int rescans = value_rescans;
+  std::string unflushed, flushed;
+  const bool saves = save_to(a, unflushed) && save_to(b, flushed);
+  const int asked = value_rescans - rescans;
+  const clap_id key = horde::find_param(kOrderKey)->id;
+  double set = NAN;
+  const bool reopened = saves && load_from(c, unflushed) && c.params->get_value(c.plugin, key, &set);
+  const bool kept = reopened && preset_of(c) == other && set == kOrderSet;
+  std::printf("     an inactive save with the window's Preset and the page's value queued on %s: as the flushed save %d (%d lines apart; \"%s\" against \"%s\"), the host asked to rescan %d time(s) inside it, reopened: Preset %s, %s %.17g (set %.17g)\n",
+              path, saves && unflushed == flushed, saves ? lines_apart(unflushed, flushed) : -1, head_of(unflushed).c_str(), head_of(flushed).c_str(), asked,
+              reopened ? kBank[preset_of(c)].name : "-", kOrderKey, set, kOrderSet);
+  close_inactive(a);
+  close_inactive(b);
+  close_instance(c);
+  if (!saves || !reopened) return -1;
+  return unflushed == flushed && asked > 0 && kept ? 1 : 0;
+}
+
 // A save racing an audio-thread Preset change (S2 round 9, reviewer finding: the save read the wanted preset once for
 // the chunk's index and again for its FX, and the count a third time). On preview-testfx, whose Glass horde pad carries
 // FX: `dry` built and playing, then a save whose seam (preview_bridge_ext::save_seam, right after the save's one read of
@@ -3814,7 +3950,9 @@ struct S2Plants { const char* keeps; const char* stale; const char* shadow_wins;
                   // ADR-418 stage A review round 2
                   const char* reactivation_resets_texts;
                   // ADR-418 stage A review round 4
-                  const char* restore_no_rescan; };
+                  const char* restore_no_rescan;
+                  // ADR-418 stage A review round 13
+                  const char* edit_beats_restore; const char* save_no_drain; };
 void preset_load_checks(const char* clap, const char* norack, const S2Plants& plants) {
   const char* keeps = plants.keeps;
   const char* stale = plants.stale;
@@ -4226,6 +4364,28 @@ void preset_load_checks(const char* clap, const char* norack, const S2Plants& pl
     else
       check(false, "the build where a page load beats a later restore was not given, so its control did not run");
   }
+  // ADR-418 r3 for every window and page edit (stage A review round 13): the window's Preset, the page's value set and
+  // its corner edit against a restore, drained by blocks, an inactive flush, or the save alone.
+  for (const Drain how : {Drain::Active, Drain::Flushed, Drain::Saved}) {
+    const std::string where = how == Drain::Active ? " (active: blocks drain them)" : how == Drain::Flushed ? " (inactive: a flush drains them)" : " (inactive: the save alone drains them)";
+    check(edit_restore_order_run(clap, preset, other, how, false) == 1,
+          "S2: the window's Preset menu, the page's value set and its corner edit that arrived BEFORE a host state restore lose to it although they drain after it: the save is the restored chunk byte for byte" + where);
+    check(edit_restore_order_run(clap, preset, other, how, true) == 1,
+          "control: the same edits arriving AFTER the restore win: the plug-in names the window's preset and the save reads apart from the chunk" + where);
+    if (plants.edit_beats_restore)
+      check(edit_restore_order_run(plants.edit_beats_restore, preset, other, how, false) == 0,
+            "control: the build whose drain drops no edit by its arrival lets the earlier window and page edits over the restore" + where);
+    else
+      check(false, "the build whose drain drops no edit by its arrival was not given, so its control did not run");
+  }
+  // ADR-418 r2 (stage A review round 13): an inactive save holds the window's and the page's edits still queued.
+  check(inactive_save_edits_run(clap, preset, other) == 1,
+        "S2: an inactive save with the window's Preset and the page's value set queued and nothing drained is the save a flush would have made, byte for byte; the host is asked to rescan inside it; a fresh instance given it reads both (KEPT)");
+  if (plants.save_no_drain)
+    check(inactive_save_edits_run(plants.save_no_drain, preset, other) == 0,
+          "control: the build whose save leaves the queue writes neither edit (each LOST)");
+  else
+    check(false, "the build whose save leaves the queue was not given, so its control did not run");
   // ... and the restore that begins inside the page load's drain, past its check: it waits for the drain and stands.
   check(page_load_race_run(clap, preset, other, false) == 1,
         "control: the page's preset load drained by an audio block with no restore applies, and the host hears Preset = that preset on the block's output events; a later load on a block after the three cycles is heard by the same capture");
@@ -6037,7 +6197,7 @@ int main(int argc, char** argv) {
     const auto at = [&](int i) { return argc > i ? argv[i] : nullptr; };
     preset_load_checks(argv[1], norack, S2Plants{at(13), at(14), at(15), at(16), at(17), at(18), at(19), at(20), at(21), at(22), at(23), at(24), at(25), at(26), at(27), at(28), at(29),
                                                 at(30), at(31), at(32), at(33), at(34), at(35), at(36), at(37), at(38), at(39), at(40), at(41), at(42), at(43),
-                                                at(44), at(45), at(46), at(47)});
+                                                at(44), at(45), at(46), at(47), at(48), at(49)});
   }
   migration_checks(argv[1], nullptr, std::getenv("HORDE_PREVIEW_ENGINE") ? std::getenv("HORDE_PREVIEW_ENGINE") : "?");
   std::vector<std::string> clean_failed;
