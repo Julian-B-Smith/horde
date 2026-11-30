@@ -356,6 +356,9 @@ endforeach()
 #                        change's swap replaces, so its build loses them (before this round), alone
 #   preview-plant-restore-no-resync  a restore that drops a page edit sends the page nothing again, so it keeps showing
 #                        the dropped edit (before this round), alone
+# ADR-418 stage A review round 15 (load_on_its_way's reload half had no test that failed without it):
+#   preview-plant-reload-passes-drain  the drain stops only at a preset change on its way, not at a page reload of the
+#                        preset playing, so edits after the reload land on the engine its build replaces, alone
 foreach(plant preview-plant preview-plant-map preview-plant-morph preview-plant-norack preview-plant-rack-idle
               preview-plant-silent-refusal preview-plant-droptest preview-plant-rack-noftz preview-plant-rack-novalues
               preview-plant-preset-keeps-fx preview-plant-stale-fx preview-plant-shadow-wins preview-plant-inactive-no-rescan
@@ -369,7 +372,8 @@ foreach(plant preview-plant preview-plant-map preview-plant-morph preview-plant-
               preview-plant-page-load-tells-host preview-plant-first-flush-reloads
               preview-plant-first-flush-empty-loads preview-plant-reactivation-resets preview-plant-inactive-load-no-morph
               preview-plant-reactivation-resets-texts preview-plant-restore-no-rescan preview-plant-edit-beats-restore
-              preview-plant-save-no-drain preview-plant-edits-before-swap preview-plant-restore-no-resync)
+              preview-plant-save-no-drain preview-plant-edits-before-swap preview-plant-restore-no-resync
+              preview-plant-reload-passes-drain)
   add_library(${plant} MODULE preview_plugin.cpp bridge_core.cpp morph_core.cpp preview_gui.mm preview_entry.cpp)
   add_dependencies(${plant} bank_embedded)
   target_compile_definitions(${plant} PRIVATE "HORDE_PREVIEW_BUILD_LABEL=\"${HORDE_PREVIEW_BUILD_LABEL}\"")
@@ -437,6 +441,7 @@ target_compile_definitions(preview-plant-edit-beats-restore PRIVATE HORDE_PREVIE
 target_compile_definitions(preview-plant-save-no-drain PRIVATE HORDE_PREVIEW_PLANT_SAVE_NO_DRAIN)
 target_compile_definitions(preview-plant-edits-before-swap PRIVATE HORDE_PREVIEW_PLANT_EDITS_BEFORE_SWAP)
 target_compile_definitions(preview-plant-restore-no-resync PRIVATE HORDE_PREVIEW_PLANT_RESTORE_NO_RESYNC)
+target_compile_definitions(preview-plant-reload-passes-drain PRIVATE HORDE_PREVIEW_PLANT_RELOAD_PASSES_DRAIN)
 # B714, acceptance (1): the TEST CONFIGURATION. The same preview_plugin.cpp and bridge_core.cpp, with the registry of
 # every modules.json entry (its test-only ones too: a module added by data alone) and the test module's own ledger block
 # beside the plug-in's. Never installed, never the plug-in. preview-plant-module-branch is the same build with one

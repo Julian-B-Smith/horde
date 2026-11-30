@@ -59,6 +59,7 @@ nice -n 10 cmake --build "$build_dir" -j4 --target horde-engine-preview_all prev
   preview-plant-page-load-no-wait preview-plant-page-load-tells-host preview-plant-first-flush-reloads preview-plant-first-flush-empty-loads \
   preview-plant-reactivation-resets preview-plant-inactive-load-no-morph preview-plant-reactivation-resets-texts preview-plant-restore-no-rescan \
   preview-plant-edit-beats-restore preview-plant-save-no-drain preview-plant-edits-before-swap preview-plant-restore-no-resync \
+  preview-plant-reload-passes-drain \
   preview-smoke preview-gui-shot preview-bridge-test preview-frames-dump
 
 # Every configure rewrites the AU bundle's Info.plist from CMake's template, and only a relink copies the wrapper's real
@@ -119,6 +120,7 @@ plant_edit_beats_restore="$(find "$build_dir" -name 'preview-plant-edit-beats-re
 plant_save_no_drain="$(find "$build_dir" -name 'preview-plant-save-no-drain.clap' -maxdepth 3 | head -1)"
 plant_edits_before_swap="$(find "$build_dir" -name 'preview-plant-edits-before-swap.clap' -maxdepth 3 | head -1)"
 plant_restore_no_resync="$(find "$build_dir" -name 'preview-plant-restore-no-resync.clap' -maxdepth 3 | head -1)"
+plant_reload_passes_drain="$(find "$build_dir" -name 'preview-plant-reload-passes-drain.clap' -maxdepth 3 | head -1)"
 smoke="$(find "$build_dir" -name 'preview-smoke' -type f -maxdepth 3 | head -1)"
 "$(dirname "$smoke")/preview-bridge-test"
 # B714: the migration goldens (fixtures/migration-goldens.json) are held only where they were made on this engine commit.
@@ -133,7 +135,7 @@ HORDE_PREVIEW_ENGINE="$full" HORDE_PREVIEW_GOLDENS="$here/fixtures/migration-gol
   "$plant_save_reads_twice" "$plant_reload_at_arrival" "$plant_reload_keeps_restore" \
   "$plant_page_load_no_wait" "$plant_page_load_tells_host" "$plant_first_flush_reloads" "$plant_first_flush_empty_loads" \
   "$plant_reactivation_resets" "$plant_inactive_load_no_morph" "$plant_reactivation_resets_texts" "$plant_restore_no_rescan" \
-  "$plant_edit_beats_restore" "$plant_save_no_drain" "$plant_edits_before_swap" "$plant_restore_no_resync"
+  "$plant_edit_beats_restore" "$plant_save_no_drain" "$plant_edits_before_swap" "$plant_restore_no_resync" "$plant_reload_passes_drain"
 # B714: what the idle path costs, and for how long, on this machine under its load now: printed (and kept in $out) after
 # every smoke, reported, never gating (ADR-347), so a change to a slot's tail shows up in the next build's output.
 "$smoke" --idle-cost "$clap" | tee "$out/idle-cost.txt"

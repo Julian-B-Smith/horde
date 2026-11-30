@@ -3581,6 +3581,53 @@ int edit_restore_order_run(const char* path, int preset, int other, Drain how, b
   return ok ? 1 : 0;
 }
 
+// EDITS AFTER A PAGE RELOAD LAND ON ITS PATCH (ADR-418 r3, stage A review round 15, reviewer finding: the reload half
+// of load_on_its_way had no test that failed without it). While active the page reloads the preset playing, then sends
+// its value set and its corner edit, and one block drains all three. A reload changes no preset, so only the count of
+// reloads drained (Plugin::reloads_drained against the live slot's) tells the drain a build is on its way; that build
+// loads the preset over the shadow (keeps_shadow: a reload is due), so the two edits must wait for its swap. After
+// main-thread callbacks, blocks and frames, the save must hold the set and the corner edit, and a fresh instance given
+// it must read the set (each KEPT). The reload-passes-drain plant (load_on_its_way without its reload half) must read
+// 0. The CLAP smoke is this run's level: the drain is format-neutral (the AU and VST3 reach the same queue through
+// clap-wrapper), and the reload is a page message no host format carries. 1: so; 0: not; -1: no run.
+int reload_then_edits_run(const char* path, int preset) {
+  Loaded a;
+  const preview_bridge_ext* bridge = a.open(path) ? bridge_of(a) : nullptr;
+  if (!bridge) {
+    close_instance(a);
+    return -1;
+  }
+  long long seq = 0;
+  fresh(a, preset);
+  callback_requested = false;
+  page_preset(a, bridge, seq, preset);
+  post(a.plugin, bridge, seq, set_body(kOrderKey, kOrderSet));
+  post(a.plugin, bridge, seq, std::string("\"type\":\"corner\",\"index\":2,\"values\":{\"") + kOrderKey + "\":" + num17(kOrderCorner) + "}");
+  blocks_of(a.plugin, 1, 64);   // the one block that drains the reload and, under the plant, both edits after it
+  for (int i = 0; i < 3; ++i) {
+    main_if_asked(a);
+    blocks_of(a.plugin, 2, 256);
+    (void)bridge->frame(a.plugin);
+  }
+  main_if_asked(a);
+  std::string got;
+  const bool saved = save_to(a, got);
+  const clap_id key = horde::find_param(kOrderKey)->id;
+  const bool corner_kept = has(got, "\nmorph corner 2 " + std::to_string(key) + " " + num17(kOrderCorner) + "\n");
+  double reopened = NAN;
+  if (saved) {
+    Loaded c;
+    if (c.open(path) && load_from(c, got)) (void)c.params->get_value(c.plugin, key, &reopened);
+    close_instance(c);
+  }
+  std::printf("     the page's reload of %s, then its value set and corner edit, drained by one block, on %s: the save names %s, reopened %s %.17g (set %.17g), its corner edit %s\n",
+              kBank[preset].name, path, kBank[preset_of(a)].name, kOrderKey, reopened, kOrderSet, corner_kept ? "KEPT" : "LOST");
+  const bool same = preset_of(a) == preset;
+  close_instance(a);
+  if (!saved) return -1;
+  return same && reopened == kOrderSet && corner_kept ? 1 : 0;
+}
+
 // THE SAVE HOLDS WHAT THE PLUG-IN HAS BEEN SENT (ADR-418 r2, stage A review round 13). Inactive (the host deactivated
 // it), the window's Preset `other` and the page's value set arrive and nothing drains them: no block, no flush (a VST3
 // host's inactive instance gets no idle). The save must be byte for byte the save of the same instance after an
@@ -4068,7 +4115,9 @@ struct S2Plants { const char* keeps; const char* stale; const char* shadow_wins;
                   // ADR-418 stage A review round 13
                   const char* edit_beats_restore; const char* save_no_drain;
                   // ADR-418 stage A review round 14
-                  const char* edits_before_swap; const char* restore_no_resync; };
+                  const char* edits_before_swap; const char* restore_no_resync;
+                  // ADR-418 stage A review round 15
+                  const char* reload_passes_drain; };
 void preset_load_checks(const char* clap, const char* norack, const S2Plants& plants) {
   const char* keeps = plants.keeps;
   const char* stale = plants.stale;
@@ -4504,6 +4553,14 @@ void preset_load_checks(const char* clap, const char* norack, const S2Plants& pl
           "control: the build whose drain applies edits queued after a preset change to the engine its swap replaces loses the page's value set and its corner edit (active: blocks drain them)");
   else
     check(false, "the build whose drain passes a preset load on its way was not given, so its control did not run");
+  // Stage A review round 15: edits after the page's reload of the preset playing wait for its build.
+  check(reload_then_edits_run(clap, preset) == 1,
+        "S2: the page's value set and corner edit after its reload of the preset playing, drained by one active block with it, land on the reload's patch: the save holds both and a fresh instance given it reads the set (each KEPT)");
+  if (plants.reload_passes_drain)
+    check(reload_then_edits_run(plants.reload_passes_drain, preset) == 0,
+          "control: the build whose drain passes a page reload on its way applies both edits to the engine the reload's build replaces, and loses them (each LOST)");
+  else
+    check(false, "the build whose drain passes a page reload on its way was not given, so its control did not run");
   // Stage A review round 14: the page shows what a restore kept of its edits.
   for (const Drain how : {Drain::Active, Drain::Flushed}) {
     const std::string where = how == Drain::Active ? " (active: blocks drain them)" : " (inactive: a flush drains them)";
@@ -6336,7 +6393,7 @@ int main(int argc, char** argv) {
     const auto at = [&](int i) { return argc > i ? argv[i] : nullptr; };
     preset_load_checks(argv[1], norack, S2Plants{at(13), at(14), at(15), at(16), at(17), at(18), at(19), at(20), at(21), at(22), at(23), at(24), at(25), at(26), at(27), at(28), at(29),
                                                 at(30), at(31), at(32), at(33), at(34), at(35), at(36), at(37), at(38), at(39), at(40), at(41), at(42), at(43),
-                                                at(44), at(45), at(46), at(47), at(48), at(49), at(50), at(51)});
+                                                at(44), at(45), at(46), at(47), at(48), at(49), at(50), at(51), at(52)});
   }
   migration_checks(argv[1], nullptr, std::getenv("HORDE_PREVIEW_ENGINE") ? std::getenv("HORDE_PREVIEW_ENGINE") : "?");
   std::vector<std::string> clean_failed;

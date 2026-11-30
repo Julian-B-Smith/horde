@@ -1513,6 +1513,8 @@ bool load_on_its_way(const Plugin& s) {
 #ifdef HORDE_PREVIEW_PLANT_EDITS_BEFORE_SWAP   // smoke.cpp's must-fail build: the drain applies later edits to the engine the swap replaces
   (void)s;
   return false;
+#elif defined(HORDE_PREVIEW_PLANT_RELOAD_PASSES_DRAIN)   // smoke.cpp's must-fail build: the reload half gone, so edits after
+  return s.live && wanted_preset(s) != s.live->preset;   // a page reload of the preset playing land on the engine its build replaces
 #else
   return s.live && (wanted_preset(s) != s.live->preset || s.reloads_drained.load(std::memory_order_acquire) != s.live->reloads);
 #endif
