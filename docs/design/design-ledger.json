@@ -8916,7 +8916,7 @@
   },
   {
    "adr": "ADR-415",
-   "reason": "The human's rulings on wavetable S1's listening notes (the frame count ruled after S2 is heard, audio import after 1.0, REPORT.md committed by the lead word for word) and, in A1, on S2's preparation (WT-9 in S2 measured first, the frame count one named constant, the builder fits the rebuild's CPU first, crossfade scheme (ii) at 5 %, a Quantum flip and a corner's table change over 5.3 ms, S2's seam fixed): oscillator build and spec rulings (SPEC-WAVETABLE WT-15, WT-38; CONTRACT C2, C7) with nothing in the design master."
+   "reason": "The human's rulings on wavetable S1's listening notes (the frame count ruled after S2 is heard, audio import after 1.0, REPORT.md committed by the lead word for word) and, in A1, on S2's preparation (WT-9 in S2 measured first, the frame count one named constant, the builder fits the rebuild's CPU first, crossfade scheme (ii) at 5 %, a corner's table, the law and any jump between exact corners over 5.3 ms, S2's seam fixed): oscillator build and spec rulings (SPEC-WAVETABLE WT-15, WT-38; CONTRACT C2, C7) with nothing in the design master."
   },
   {
    "adr": "ADR-418",

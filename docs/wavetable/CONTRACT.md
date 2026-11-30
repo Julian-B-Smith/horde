@@ -29,8 +29,8 @@
 
 > Amended 2026-11-30 on ADR-415 A1 (the human, by poll, on the build's P-11): the rebuild crossfade is built at
 > scheme (ii), judged against WT-BUDGET's 5 % at S2's timed run, in place of ADR-390's (iii) (§5.4, §5.6's S2 row,
-> §7's ADR-390 line, C2, C7); a corner's table and a Quantum flip crossfade over 2R, 5.3 ms at 44.1 kHz, the law
-> keeping R (§4.2).
+> §7's ADR-390 line, C2, C7); a corner's table, the law, a Quantum flip and a step between exact
+> corners crossfade over 2R, 5.3 ms at 44.1 kHz (§4.2).
 
 **Status.** DRAFT for the lead and the human. The seam was read from the clean-room engine at commit `e72a092`
 (spec round 64, 2026-11-07) in `~/Documents/Claude/cleanroom-engine/engine2/`. Line numbers below are at that
@@ -465,8 +465,7 @@ other Structural key keeps following its quantum picks under ADR-377.
 | Blend, Stepped | MO-4's unglided weights (the stepped position's under Stepped), identical tables pooled, Count Two by MO-9, glided by MO-5 (b), restricted to on corners (MO-26 (2)) |
 | Quantum | one-hot at the pick and latch (MO-7, MO-8) |
 | an exact corner | one-hot publishes that corner's own level sets under both laws, with no blend arithmetic (MO-27; §7 I11) |
-| a law change | WT-15's rebuild crossfade (R) |
-| a change of pick or a table change | WT-15's stretched crossfade (2R, 5.3 ms at 44.1 kHz; ADR-415 A1) |
+| a change of pick, a law or table change, a step between exact corners | WT-15's stretched crossfade (2R, 5.3 ms at 44.1 kHz; ADR-415 A1) |
 | Exempt | corner A |
 | morph off | `morph.audible`, one-hot |
 | Save current sound (MO-25) | a capture recipe of the heard blend where the corners differ (WT-55) |
