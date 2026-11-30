@@ -526,7 +526,7 @@ CONTRACT's stages S0 to S8 are the spine. The clean room's queue runs beside it 
 | 10 | **S7**: the seam at today's clean-room commit, not after stage 9, opening when S5b, step 8 and step 9 are all done (ADR-421; CONTRACT §6.1), **K = 3**, both render modes, the loop amendment; WT-P4 (the 83 bit-identical with `member` at `base`) | wavetable builder; lead | S5b; 8, 9 | 4; the bridge's preparation (11a) | — |
 | 11a | The bridge prepared against S7's seam: three oscillators, the messages, version 5, the oracles | lead | 10 | 10, 4 | — |
 | 11 | **S8**: the spectral-blend class, `set_corner_tables`, the `wt` state and migration, osc 3's sources (the destinations: step 11b); the test plug-in built from `seam/`; the "Demo (wavetable)" section | wavetable builder (engine); lead (bridge, demos); GUI session (pages) | 10, 11a, 4 | — | **the wavetable in the test plug-in: the human plays it** (`s8-4-human-take`), at checkpoint 4 with S7 (ADR-421); decision 21 |
-| 11b | The modulation destinations, after stage 9 (ADR-421), as their own row (CONTRACT §5.7) closed by CONTRACT §6.1, with MS-29's refusals and BB-F10's routes as its gates (the lead's reading, open to overrule: CONTRACT §6.1) | wavetable builder; lead | 3, 11 | — | — |
+| 11b | The modulation destinations, after stage 9 (ADR-421), as their own row (CONTRACT §5.7) closed by CONTRACT §6.1, with MS-29's refusals and BB-F10's routes as its gates (the lead's reading, open to overrule: CONTRACT §6.1) | wavetable builder; lead | 3, 11 | — | the session for its night and `s8-3` (not yet ruled; CONTRACT §6.1) |
 | 12 | After: the patch series lands in the clean-room engine (F3); the test author's tests from the round | clean-room builder and test author | 11 | — | decision 23 |
 | 13 | After: the factory patch session; then one retirement round removes the blade code, retires B.1's bank tests, re-anchors PF-1 | human; lead; clean room | 11, 12 | — | decision 22 |
 
@@ -549,8 +549,8 @@ GUI session's design work for the parts that do not depend on osc 3.
 | F1, F2 | unchanged |
 | F3 how the patch lands | decision 23 |
 | G1 the factory set | unchanged, plus "Basic shapes" (decision 4) |
-| G2 the random generator's slot | superseded by TABLECASTER (decision 18) |
-| G3 import | unchanged (after 1.0) |
+| G2 the random generator's slot | superseded by TABLECASTER (decision 18), which is not in 1.0 (ADR-421) |
+| G3 import | unchanged (after 1.0); see decision 20 (ADR-421) |
 | H1 to H8 | unchanged; ruled at S5a and S5b |
 | H9 the real engine's third oscillator | **answered: in 1.0** (ADR-387); decisions 1 and 2 |
 
@@ -614,9 +614,10 @@ Numbered once; **Needed** says by when. Step 0 of section 11 puts the "now" ones
 20. **The oscillator preset tier.** **Answered** (ADR-421), the human: "Just the table, not the settings. This way we
     can write a contract for ingest of custom wavetable files." The tier is a table preset: one table and no
     oscillator settings, slot-agnostic (section 6.3). A contract for ingesting custom wavetable files is to be written
-    (the lead's); its place in or after 1.0 is the human's to rule. *Was needed: before S6.* One oscillator's rows and
-    one table (a capture where the corners differ), with its recipe closure; slot-agnostic. *Recommendation:
-    approve.*
+    (the lead's); its place in or after 1.0 is the human's to rule (G3, ADR-390, put the import of wavetable files
+    made elsewhere after 1.0; whether this contract reopens G3 is part of that ruling). *Was needed: before S6.* One
+    oscillator's rows and one table (a capture where the corners differ), with its recipe closure; slot-agnostic.
+    *Recommendation: approve.*
 21. **The banks.** *Needed: at S8.* A "Demo (wavetable)" section seeded from the lab's 24 presets at S8; the 16 blade
     demos kept until the retirement round; the factory bank not translated, re-voiced at the factory patch session,
     B.1 kept as a test fixture meanwhile. *Recommendation: approve.*
