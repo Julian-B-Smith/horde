@@ -149,6 +149,12 @@ can't judge. It has three parts and fits on one screen.
    worst-measured patch per engine. This is where the human's sound-design judgment does the work
    that tests can't.
 
+A named open hole that waits on a ruling is written into its row's gaps in `docs/armor/catalogue.json`,
+which the report draws. Open now, row 8 (host integration), the human's ruling pending the Live check
+(ADR-418 r10): on the AU, an edit made while horde is initialised but renders nothing is not in its
+save; on the VST3, a value a host sets without a processing call is not in its save. Both are pinned
+at their measured verdicts, so any change turns red.
+
 The lead's per-message FOUNDATIONS roundup carries one armor line (for example "armor: 0/12 green, 11
 partial, 1 hole"). The dashboard carries the detail.
 
