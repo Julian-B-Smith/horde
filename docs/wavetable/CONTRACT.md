@@ -751,10 +751,11 @@ S8 (the wavetable in the plug-in in Live). A checkpoint passes on these, recorde
 lane 2's stages build ahead and close at checkpoint 3, with S5b. (b) Checkpoint 4 passes with the wavetable playing
 in Live without the modulation destinations, which land later as their own §5.7 row closed by §6.1 (INTEGRATION §11
 step 11b, after steps 3 and 11), so MS-29's refusals and BB-F10's routes are that row's gates. Round 62 also brings
-the global LFOs and the routes other checkpoint-4 items use: WT-P2's judged cells move X and Y by a 5 Hz global LFO
-(S7's and S8's cells, checkpoint 4's night, TEST-PLAN's E2E-8), the baked presets are states with their routes (S8's
+the global LFOs and the routes other checkpoint-4 items use: WT-P2's judged cells move X and Y by a 5 Hz global LFO, and
+cells 2 to 5 scan the frame by an envelope, a route to `wt.frame`, one of step 11b's destinations (S7's and S8's cells, checkpoint 4's night, TEST-PLAN's E2E-8), the baked presets are states with their routes (S8's
 BB-F3 (b) and BB-F4, E2E-5), and E2E-3 moves X and Y by a global LFO. Whether S7, S8 and checkpoint 4 drive X and Y
-by host automation and load the baked states without their routes, or wait for step 11b, is not ruled.
+by host automation, run cells 2 to 5 without the frame envelope and load the baked states without their routes, or
+wait for step 11b, is not ruled.
 
 ### 6.2 What happens on red
 

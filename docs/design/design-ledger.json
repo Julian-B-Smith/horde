@@ -8919,6 +8919,10 @@
    "reason": "The human's rulings on wavetable S1's listening notes (the frame count ruled after S2 is heard, audio import after 1.0, REPORT.md committed by the lead word for word) and, in A1, on S2's preparation (WT-9 in S2 measured first, the frame count one named constant, the builder fits the rebuild's CPU first, crossfade scheme (ii) at 5 %, a corner's table, the law and any jump between exact corners over 5.3 ms, S2's seam fixed): oscillator build and spec rulings (SPEC-WAVETABLE WT-15, WT-38; CONTRACT C2, C7) with nothing in the design master."
   },
   {
+   "adr": "ADR-421",
+   "reason": "The human's refocus of the wavetable build (three lanes, four checkpoint sign-offs, S7 before the engine's modulation, FX work paused after B714 S2's stage A, TABLECASTER after 1.0, a table-only preset tier): build-process and scope rulings with nothing in the design master. The table preset tier's GUI, when built, is the GUI session's to rule."
+  },
+  {
    "adr": "ADR-418",
    "reason": "The human's rulings that people's work survives sessions: what a restore is, a self-contained save of the current state, edits before a host load dropped, the default preset from creation, the host told after every load, and the wrapper's null guard. State and host behaviour of the shell and spec round 68, with nothing in the design master."
   },

@@ -446,8 +446,8 @@ in 1.0.
   queued with it. PF-3's timed run waits on the quiet window.
 - The seam CONTRACT §1 read is at `e72a092`, so S7 re-reads it at its own pinned commit (CONTRACT §9 item 10), today's
   engine, without waiting for stage 9 (ADR-421; CONTRACT §6.1). The modulation destinations follow when stage 9
-  lands, as step 11b (CONTRACT §6.1). ADR-421 releases stage 9 only: S8 adds osc 3 to round 64's shared switch pick
-  (five sources, decision 14), which the engine at round 61 does not have, and whether S8 waits for rounds 63 and 64
+  lands, as step 11b (CONTRACT §6.1). S8 adds osc 3 to round 64's shared switch pick
+  (five sources, decision 14), which the engine at round 61 does not have; whether S8 waits for rounds 63 and 64
   or carries round 64 itself is not ruled.
 
 ### 8.2 How the wavetable lands there (CONTRACT §5.8)
