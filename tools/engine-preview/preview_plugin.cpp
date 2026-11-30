@@ -290,7 +290,7 @@ struct Edit {
   bool load = false;
   // Plugin::state_restores when the edit arrived: every window and page edit carries it (ADR-418 r3, stage A review
   // round 13), stamped at its arrival (edit(), bridge_receive), and is dropped at its drain when a restore has been
-  // counted since (drain_edits; a page load: page_load). Ack, Begin and End pass whatever their stamp.
+  // counted since (drain_edits; a page load: page_load). Ack, Begin and End are never dropped.
   std::uint64_t restores = 0;
   clap_id id = 0;
   double value = 0;
