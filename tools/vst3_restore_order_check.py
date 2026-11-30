@@ -99,7 +99,8 @@ ROWS, each order (active: setActive before setState; inactive: setState right af
             no idle, setState with the chunk, getState: the chunk byte for byte. INACTIVE-WINDOW-EDIT (gated)
             setActive(true), setActive(false), the two edits, getState, a reopened instance: both KEPT (the VST3
             wrapper runs no idle while inactive, so horde's own save applies them). WINDOW-ACTIVE-UNPROCESSED PINNED
-            (ADR-418 r10's window: processing, no process call before getState) at its measured verdict.
+            (processing, no process call before getState) at its measured verdict, an OPEN HOLE pending the human's
+            ruling: ADR-418 r2 names a queued edit, and r10 ruled on the host's edits, not horde's queue (round 14).
   HORDE'S PLANTS (round 13, must fail) the patched wrapper with the control tree's preview-impl compiled with smoke.cpp's
             plant define (build_horde_planted, the define in its flags.make): EDIT-BEATS-RESTORE reads
             WINDOW-THEN-SETSTATE red (getState is not the chunk) and INACTIVE-WINDOW-EDIT green; SAVE-NO-DRAIN reads
@@ -802,16 +803,18 @@ def main():
     else:
         print(f"  ok    INACTIVE-WINDOW-EDIT: setActive(false), the window's Preset {W} and the page's set, getState, a "
               f"reopened instance reads {v} (ADR-418 r2)")
-    # PINNED (ADR-418 r10, the lead's direction: window and page edits queued while active but rendering nothing belong
-    # to the pinned window, measured, not fixed): setProcessing(true), the steps, getState with no process call.
+    # PINNED (the lead's direction: window and page edits queued while active but rendering nothing, measured, not
+    # fixed): setProcessing(true), the steps, getState with no process call. Round 14 (reviewer finding): r10 does not
+    # cover them (ADR-418 r2 names a queued edit), so the pin is an open hole pending the human's ruling, said as one.
     calls, text, _, v = window_leg(tree / BUNDLE, "window-active-unprocessed", "patched")
     if calls or len(v) != 2 or any(x != "LOST" for _, _, x in v):
         errs.append(f"PINNED WINDOW-ACTIVE-UNPROCESSED CHANGED: {'; '.join(calls) or 'the calls ran'}, the reopened save "
                     f"reads {v}, not every step LOST as measured. The window's behaviour moved: look at it; the pin moves "
-                    f"only with the human's ruling (ADR-418 r10):\n{text}")
+                    f"only with the human's ruling (ADR-418 r2's queued edit, not covered by r10):\n{text}")
     else:
         print(f"  PINNED WINDOW-ACTIVE-UNPROCESSED: the window's and the page's edits made while processing with no "
-              f"process call read {v} in the reopened save, as measured; pinned pending the human's ruling (ADR-418 r10)")
+              f"process call read {v} in the reopened save, as measured; an OPEN HOLE, pinned pending the human's ruling "
+              f"(ADR-418 r2 names a queued edit; r10 does not cover it)")
 
     # CONTROL (must fail): the bare wrapper dies in setState.
     if not build_replaced(pristine.read_bytes(), "the unpatched wrapper", errs):

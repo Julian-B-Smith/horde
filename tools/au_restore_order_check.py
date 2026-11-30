@@ -128,9 +128,10 @@ ROWS:
   WINDOW-PRESET-HEARD     the window's Preset W with the unit never initialised, 50 ms of run loop, then the host's
                           panel (AudioUnitGetParameter) before any save: W. The leg the carry's flush on request is
                           kept for: horde's save drain makes it unneeded for the save, never for the panel.
-  INIT-WINDOW-UNRENDERED  PINNED (the lead's direction: the initialised-but-not-rendering window's own edits belong to
-                          ADR-418 r10's pin): the window's and the page's edits with the unit initialised, the save
-                          before any render, at their measured verdict.
+  INIT-WINDOW-UNRENDERED  PINNED at its measured verdict, an OPEN HOLE pending the human's ruling: the window's and the
+                          page's edits with the unit initialised, the save before any render. ADR-418 r2 names a
+                          queued edit; r10 ruled on the host's own edits there, not horde's queue (stage A review
+                          round 14), so no ruling covers this LOST yet.
   HORDE'S PLANTS (round 13, vst3_restore_order_check.build_horde_planted: the control tree's preview-impl compiled with
   smoke.cpp's plant defines, the patched wrapper or ASKED-IGNORED's; calibrated as every control):
   EDIT-BEATS-RESTORE (must fail in WINDOW-THEN-RESTORE alone) the drain applies an edit whatever restore it arrived
@@ -819,17 +820,20 @@ def main():
 
     # THE WINDOW PINNED (round 11; ADR-418 r10, the human: "Find out first"): the AU's initialised-but-not-rendering
     # window at its measured verdicts, pending the human's ruling on the Live check; and the control that renders.
-    # Round 13 (the lead's direction): the window's and the page's edits made there are that window's too, pinned.
+    # Round 13 (the lead's direction): the window's and the page's edits made there, pinned at their measured LOST.
+    # Round 14 (reviewer finding): r10 does not cover them (ADR-418 r2 names a queued edit), so the pin is an open hole
+    # pending the human's ruling, said as one.
     rc, text, _, _ = run_steps(exe, tree / AU_BUNDLE, "init-edit-unrendered", both, None, work, "pinned.window")
     calls, v = step_calls(rc, text, 2), step_verdicts(text, fresh_au, clap_v)
     if calls or len(v) != 2 or any(x != PINNED_WINDOW for _, _, x in v):
         errs.append(f"PINNED INIT-WINDOW-UNRENDERED CHANGED (the window's and the page's edits with the unit initialised, "
                     f"saved before any render): {'; '.join(calls) or 'the calls ran'}, the reopened save reads {v}, not "
                     f"every step {PINNED_WINDOW} as measured. The window's behaviour moved: look at it, and the pin moves "
-                    f"only with the human's ruling (ADR-418 r10):\n{text}")
+                    f"only with the human's ruling (ADR-418 r2's queued edit, not covered by r10):\n{text}")
     else:
         print(f"  PINNED INIT-WINDOW-UNRENDERED (the window's and the page's edits with the unit initialised, saved before "
-              f"any render): {v}, as measured; pinned pending the human's ruling (ADR-418 r10)")
+              f"any render): {v}, as measured; an OPEN HOLE, pinned pending the human's ruling (ADR-418 r2 names a queued "
+              f"edit; r10 does not cover it)")
     for leg, want, what in PINNED:
         rc, text, vals = run_edit_leg(exe, tree / AU_BUNDLE, leg, picks, None, work, "pinned")
         v = edit_verdicts(text, picks, fresh_au, clap_v)
