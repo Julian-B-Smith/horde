@@ -224,6 +224,10 @@ struct Slot {
   // patch this slot will make (saved_fx). Release by the taker, acquire by the save.
   std::uint64_t late_since = 0;
   std::atomic<bool> fx_done{false};
+  // Stage A review round 14: the page reloads drained (Plugin::reloads_drained) when this slot was built, so the drain
+  // can tell a reload still on its way from one this slot already loads (load_on_its_way). Set before the slot is
+  // published, read only by the audio thread once it is live.
+  std::uint64_t reloads = 0;
   std::uint64_t ci = 29;
   std::uint64_t counter[kMaxVoices] = {};
   double last[kMaxVoices][kMaxRouteKeys] = {};
@@ -361,6 +365,15 @@ struct Session {
   std::string events;            // gesture echoes waiting for the next frame, JSON objects joined by commas
   std::string state;
   bool state_due = false;
+  // THE PAGE SEES WHAT A RESTORE KEPT (stage A review round 14, reviewer finding). A page edit a host state restore
+  // arrived after is dropped at its drain (ADR-418 r3), but the page already shows it, and a frame between the restore
+  // and that drain told the page the restored value under an ack below the edit's seq, which the page skips as stale
+  // (device.js: sentSeq, cornerSeq); after the drain the value no longer changes, so no frame said it again. So a
+  // restore made while any edit is still waiting or queued marks it here (state_load), and the first frame whose ack
+  // reaches the newest page message's seq (`last_seq`) then sends everything again (resend_all), as a completed load
+  // does. The page then takes the restored value and corner, each an engine change it has seen after its own send.
+  std::int64_t last_seq = 0, resync_after = 0;
+  bool resync_due = false;
   std::vector<std::string> unknown, reserved, types;
   bool refused_due = false;
   std::vector<bool> gesture_open;   // per manifest row
@@ -1482,6 +1495,29 @@ bool drain_edit(Plugin& s, const Edit& edit, double& value) {
   return heard;
 }
 
+// AN EDIT AFTER A PRESET CHANGE LANDS ON THAT PRESET (stage A review round 14, reviewer finding: the window's Preset
+// pick, then the page's value set and its corner edit, all drained by one active block, saved the pick with neither
+// edit; the same edits drained by an inactive flush kept both). While active a preset change is built on the main
+// thread and adopted at a later swap, and that build loads the preset's values, corners and morph over everything
+// set before it. An edit queued after the change is later than it (ADR-418 r3: an edit applies in its order of
+// arrival), so it must land on the new patch, not on the engine the swap replaces. So the drain stops at a load still
+// on its way: the live slot is not the wanted preset's (a change from the window, the page, the host, or a restore
+// naming another preset), or a page reload drained since the live slot was built has no slot yet. The rest of the
+// queue waits in its order for the first drain after the swap (an ack next in line excepted, drain_edits), as the
+// late sets (Plugin::late) carry the host's rack values over it. Inactive there is no live slot: a change is loaded when it drains
+// (flushed_preset), and the queue drains whole. A change and its return (P1, P2, P1 before a build) needs no build,
+// and the drain goes on. Audio thread (or a flush while active); reads two atomics.
+// NOT covered: a host's own engine value set between a change and its build (a host event, not the queue) is still
+// replaced by the build, as before this round (ADR-418 H4's family: the engine values of a change due).
+bool load_on_its_way(const Plugin& s) {
+#ifdef HORDE_PREVIEW_PLANT_EDITS_PASS_LOAD   // smoke.cpp's must-fail build: the drain applies later edits to the engine the swap replaces
+  (void)s;
+  return false;
+#else
+  return s.live && (wanted_preset(s) != s.live->preset || s.reloads_drained.load(std::memory_order_acquire) != s.live->reloads);
+#endif
+}
+
 // The window's and the page's edits become parameter changes here, and the host hears of those that are its
 // parameters, so its automation and panel keep up.
 void drain_edits(Plugin& s, const clap_output_events_t* out) {
@@ -1489,6 +1525,10 @@ void drain_edits(Plugin& s, const clap_output_events_t* out) {
   const std::uint32_t head = s.edit_head.load(std::memory_order_acquire);
   for (; tail != head; ++tail) {
     const Edit& edit = s.edits[tail % kEditQueue];
+    // The rest lands on the patch that load makes, after its swap. An ack still passes when it is next: every edit
+    // before it has drained (nothing is ever skipped), so it confirms a whole message, the change's own message among
+    // them, and the page's frame, which builds a load it sees acknowledged (load_completes), is never left waiting.
+    if (edit.kind != Edit::Ack && load_on_its_way(s)) break;
     if (edit.kind == Edit::Ack) {
       // Release: the main thread that reads this seq then reads every shadow value written before it.
       s.acked.store(edit.seq, std::memory_order_release);
@@ -2251,6 +2291,7 @@ clap_process_status plugin_process(const clap_plugin_t* p, const clap_process_t*
   s.frames_since_callback += frames;
   if (wanted_preset(s) != preset || s.frames_since_callback >= std::uint64_t(2 * s.sample_rate)) want_callback = true;
   if (s.rescan_pending.load(std::memory_order_relaxed)) want_callback = true;   // the morph's hand-over moved values
+  if (load_on_its_way(s)) want_callback = true;   // a page reload has no preset change for the test above to see
   if (want_callback) {
     s.frames_since_callback = 0;
     s.host->request_callback(s.host);   // thread-safe by CLAP's contract, and the only way to reach the main thread
@@ -2277,6 +2318,7 @@ bool build_wanted(Plugin& s) {
   Slot* fresh = build_slot(s, wanted, keeps_shadow(s, wanted, reload));
   if (!fresh) return false;
   fresh->late_since = since;
+  fresh->reloads = reloads;   // the reloads this build loads (load_on_its_way)
   s.incoming.store(fresh, std::memory_order_release);
   s.newest = fresh;
   s.built_preset = wanted;
@@ -2340,6 +2382,7 @@ bool plugin_activate(const clap_plugin_t* p, double sample_rate, std::uint32_t, 
 #endif
   if (s.live->fx && (wanted != s.built_preset || s.force_build || reload)) (void)adopt_patch(s, s.rack, *s.live->fx, read_wanted(s).count, s.live->fx->epoch);
   s.reloads_taken = reloads;
+  s.live->reloads = reloads;   // none on its way for the drain to wait for (load_on_its_way)
   s.live->fx_done.store(true, std::memory_order_release);   // taken or not, never a waiting load a save should write
   s.newest = s.live;
   s.live_tag.store(s.live->generation << 8 | std::uint64_t(s.live->preset), std::memory_order_release);
@@ -2623,7 +2666,7 @@ void params_flush(const clap_plugin_t* p, const clap_input_events_t* in, const c
   s.pitch.n_changes = 0;
   if (s.live) s.live->engine->flush(s.events.data(), s.events.size());
   else s.apply_shadow = n > 0 || edits_waiting || s.apply_shadow;   // inactive: the next build must keep these values
-  if (wanted_preset(s) != s.built_preset) s.host->request_callback(s.host);
+  if (wanted_preset(s) != s.built_preset || load_on_its_way(s)) s.host->request_callback(s.host);
 }
 
 const clap_plugin_params_t kParams = {params_count, params_get_info, params_get_value, params_value_to_text, params_text_to_value, params_flush};
@@ -2815,8 +2858,14 @@ bool state_save(const clap_plugin_t* p, const clap_ostream_t* stream) {
   // that flush itself first, on the main thread, where CLAP lets the plug-in change its own state while inactive
   // (activation is the main thread's too, so nothing races it), the flush an inactive host's would be (params_flush,
   // with no host events: each edit in its order, an earlier restore's drop included), then asks the host to read the
-  // values again, since no output events reach it from here. Active, the next block drains the queue as always, and a
-  // save before it is the window ADR-418 r10 pins.
+  // values again, since no output events reach it from here. Active, the next block drains the queue as always.
+  // NOT covered, an OPEN HOLE pending the human's ruling (stage A review round 14, reviewer finding): a save made while
+  // active before any block drains the queue (a host that keeps horde active and stops calling process) writes none
+  // of the queued edits. ADR-418 r2 names this case ("a page or window edit queued"); r10 ruled only on the host's own
+  // edits in the wrapper's initialised-but-not-rendering window, so it does not cover this one. While active only the
+  // audio thread may apply edits; holding them in the save would mean drawing the queue onto copies of the state here
+  // (values and corners in place, and a queued preset change as a whole patch load), a second apply path. The AU's
+  // INIT-WINDOW-UNRENDERED and the VST3's WINDOW-ACTIVE-UNPROCESSED rows measure it (LOST).
   if (!s.active) {
     pump(s);
     if (s.edit_tail.load(std::memory_order_relaxed) != s.edit_head.load(std::memory_order_acquire)) {
@@ -2964,6 +3013,14 @@ bool state_load(const clap_plugin_t* p, const clap_istream_t* stream) {
   }
 #endif
   s.reloads_taken = s.reloads_drained.load(std::memory_order_acquire);
+#ifndef HORDE_PREVIEW_PLANT_RESTORE_NO_RESYNC   // smoke.cpp's must-fail build: the page keeps showing an edit the restore dropped
+  // A page edit this restore may drop: anything still waiting or queued (Session::resync_due). Main thread, the
+  // queue's producer, so the head it reads is its own.
+  if (!s.session.waiting.empty() || s.edit_tail.load(std::memory_order_acquire) != s.edit_head.load(std::memory_order_relaxed)) {
+    s.session.resync_after = s.session.last_seq;
+    s.session.resync_due = true;
+  }
+#endif
   if (s.session.load.pending && s.session.load.preset) {
     s.session.load.index = preset;
     s.session.load.after = s.generations;
@@ -3071,6 +3128,8 @@ void open_session(Plugin& s) {
   s.want_morph.store(false, std::memory_order_relaxed);
   ss.load = Load{};
   ss.saw_hello = ss.hello_due = false;
+  ss.last_seq = ss.resync_after = 0;   // a new page counts its own seqs
+  ss.resync_due = false;
   std::fill(ss.gesture_open.begin(), ss.gesture_open.end(), false);
   std::fill(ss.test_gesture_open.begin(), ss.test_gesture_open.end(), false);
   resend_all(s);
@@ -3331,6 +3390,7 @@ void bridge_receive(Plugin& s, std::string_view json) {
   ack.kind = Edit::Ack;
   ack.seq = m.seq;
   batch.push_back(ack);
+  ss.last_seq = m.seq;   // a restore before its ack resends what it kept (Session::resync_due)
   // ORDER OF ARRIVAL (ADR-417 r3, ADR-418 r3): every edit of this message carries the restores it arrived after, so
   // one a later restore follows is dropped at its drain however long it waits here or in the queue (drain_edits).
   const std::uint64_t restores = s.state_restores.load(std::memory_order_acquire);
@@ -3450,6 +3510,10 @@ const std::string& bridge_frame(Plugin& s) {
   if (completes) {
     resend_all(s);   // every row, the presets and `plugin`, in this one frame
     ss.load.pending = false;
+  }
+  if (ss.resync_due && acked >= ss.resync_after) {   // past every page edit a restore may have dropped: say it all again
+    resend_all(s);
+    ss.resync_due = false;
   }
 
   FrameInputs in;
