@@ -515,5 +515,16 @@ if(APPLE)
   add_executable(clap_state_bench ${HORDE_REPO_ROOT}/tools/clap_state_bench.cpp)
   target_link_libraries(clap_state_bench PRIVATE clap)
   add_executable(au_restore_bench ${HORDE_REPO_ROOT}/tools/au_restore_bench.cpp)
-  target_link_libraries(au_restore_bench PRIVATE "-framework AudioToolbox" "-framework CoreFoundation")
+  target_link_libraries(au_restore_bench PRIVATE clap "-framework AudioToolbox" "-framework CoreFoundation")
+  # Stage A review round 12: the window legs reach horde's window edit call through the wrapper's own UI connection
+  # property (the struct its Cocoa view reads, detail/auv2/auv2_shared.h) and the preview's bridge extension
+  # (bridge_ext.h). Headers only; the patches touch none of them, so a tree without the patched copy (an RTSan tree)
+  # reads the submodule's.
+  if(DEFINED PREVIEW_CLAP_WRAPPER_DIR)
+    set(AU_BENCH_WRAPPER ${PREVIEW_CLAP_WRAPPER_DIR}/clap-wrapper)
+  else()
+    set(AU_BENCH_WRAPPER ${HORDE_LIBS_DIR}/clap-wrapper)
+  endif()
+  target_include_directories(au_restore_bench PRIVATE ${AU_BENCH_WRAPPER}/src ${AU_BENCH_WRAPPER}/include
+                                                      ${HORDE_REPO_ROOT}/tools/engine-preview)
 endif()

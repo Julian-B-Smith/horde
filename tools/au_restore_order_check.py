@@ -87,6 +87,34 @@ ROWS:
                           FIRST, then the three edits: every edit KEPT, Preset P, and every other value of the reopened
                           document P's own (the CLAP read of a fresh save naming P); the edits FIRST, then Preset: P's
                           values everywhere, the edits included (each reads PRESET).
+  THE WINDOW'S OWN EDITS (round 12, review finding: horde's window and page edits, its preset menu, Prev and Next among
+  them, wait in horde's queue while the CLAP is inactive, and the carry's flush applied that queue BEFORE the host's
+  marked values, so a host edit made before a window preset pick landed after it, ADR-417 r3 and ADR-418 r3). The
+  bench's --window step is the window's own edit call (preview::edit, through the bridge extension on the AU's own CLAP
+  instance) and --idle runs the main run loop, so the wrapper's onIdle timer does (the patch carries there and makes
+  the flush horde asks for). Preset P through the window, the three edits picked apart from P's values through the
+  host, 50 ms of run loop after each, on uninit-edit-never and uninit-edit-cleanup:
+  WINDOW-PRESET-LAST      the host's edits, then the window's Preset P: every edit reads PRESET (lost to the pick made
+                          after it), the window's Preset P in the reopened save, the whole reopened document P's, and
+                          the first instance SHOWS P (the host's panel heard the window's pick while uninitialised).
+  WINDOW-PRESET-FIRST     the window's Preset P, then the host's edits: every edit KEPT, Preset P, and the reopened
+                          document P's but exactly at the edits.
+  UNINIT-EDIT-CLEANUP-IDLE UNINIT-EDIT-CLEANUP with 50 ms of run loop between the edits and the save, as a host's main
+                          thread runs between a user's edit and the save: every edit KEPT, as UNINIT-EDIT-CLEANUP.
+                          Measured in round 12: without the idle carry every edit is LOST here (the rescan horde asks
+                          for when deactivated runs on that tick, from on_main_thread, and writes horde's values into
+                          the AU's store over the edits; the save's carry then hands horde its own values), so round
+                          11's UNINIT-EDIT-CLEANUP was green only because the bench ran no run loop.
+  IDLE-ABSENT (must fail) the patch without its onIdle carry: UNINIT-EDIT-CLEANUP-IDLE reads every edit LOST with the
+            save noErr; WINDOW-PRESET-LAST (uninit-edit-never) every edit KEPT over P with the save noErr (the save's
+            carry applies the window's queue first); green in both WINDOW-PRESET-FIRST legs. Its WINDOW-PRESET-LAST
+            (uninit-edit-cleanup) is REPORTED: the edits are wiped as in UNINIT-EDIT-CLEANUP-IDLE before the pick, and
+            at the picked ids P's value is a fresh instance's, so LOST reads as PRESET there.
+  ASKED-IGNORED (must fail, both WINDOW-PRESET-LAST legs) the carry ignoring horde's flush request (no flush with
+            nothing marked): the window's pick is never flushed, and horde's save writes no queued edit, so the
+            reopened save reads the previous preset with the save noErr (measured in round 12: the pick LOST, the host's
+            edits KEPT); green in WINDOW-PRESET-FIRST (the host's later edits make a flush, which drains the pick first)
+            and in UNINIT-EDIT-CLEANUP-IDLE.
   THE WINDOW PINNED (round 11; the human ruled round 10's open window "Find out first", ADR-418 r10: Live is measured
   before anything is patched): the AU's initialised-but-not-rendering window, at its measured verdicts as EXPECTED
   values, so a change either way turns red and is looked at; each line says "pinned pending the human's ruling", never
@@ -124,7 +152,9 @@ round 11 horde's session log (its `# host session` lines) says whether horde was
 each edit arrived by a flush or a process, so the check can say which window it ran. A refused
 chunk: the wrapper's RestoreState returns noErr whatever state_load returns (upstream, unchanged by the r8 patch), so an
 AU host is never told; the plug-in's refusal is loud in its session log and frame; not driven here. The legs drive no
-render and no run loop: the wrapper's onIdle second rescan (after the load's build, through on_main_thread) is not run.
+render and no run loop: the wrapper's onIdle second rescan (after the load's build, through on_main_thread) is not run,
+except in the WINDOW-PRESET legs, which run it. A host value and a window edit that arrive within one idle tick (10 ms)
+still meet in one flush, the window's first, as they meet in one process block while the CLAP is active: not driven.
 """
 import pathlib
 import re
@@ -166,6 +196,16 @@ PINNED = (("init-edit-unrendered", "LOST", "the edits with the unit initialised,
                                         "render, then the save"))
 RENDERED = "init-edit-rendered"
 RENDER_RESULT = re.compile(r"^au_restore_bench: AudioUnitRender\((\d+) frames, .*\) -> (-?\d+)$", re.M)
+# Round 12: the window's own edits against the host's while uninitialised (the WINDOW-PRESET legs and their plants).
+WINDOW_ORDERS = ("first", "last")
+IDLE_MS = 50   # five of the wrapper's 10 ms idle ticks after each group of steps
+WINDOW_LINE = re.compile(r"^au_restore_bench: window (\d+) set (\S+) shows (\S+) reopen (UNREAD )?(\S+)$", re.M)
+WINDOW_QUEUED = re.compile(r"^au_restore_bench: window edit\((\d+), \S+\) -> (\S+.*)$", re.M)
+# IDLE-ABSENT's anchor: onIdle's carry (the patch's one call there); ASKED-IGNORED's: the carry's return with nothing
+# marked, made deaf to horde's flush request.
+IDLE_AT = "    if (carryLock.owns_lock()) carryPendingParameters();\n"
+ASKED_AT = "  if (events.empty() && !asked) return;\n"
+ASKED_IGNORED = "  (void)asked;  // the ASKED-IGNORED plant: the request read and ignored\n  if (events.empty()) return;\n"
 # The ID-ORDER plant's anchor: the carry's sort by stamp (clap_wrapper_patch_check.CARRY_SORT, the same two lines).
 SORT_AT = cwp.CARRY_SORT
 # The carry patch's one RestoreState line, the anchor of the two restore plants.
@@ -243,14 +283,15 @@ def leg_problems(leg, rc, text, vals, back, data, clap_v):
     return errs
 
 
-def run_edit_leg(exe, bundle, leg, picks, chunk, work, tag):
+def run_edit_leg(exe, bundle, leg, picks, chunk, work, tag, after=()):
+    """`after`: bench steps after the edits (round 12: ["--idle", ms] for UNINIT-EDIT-CLEANUP-IDLE)."""
     vals, back = work / f"au.{tag}.{leg}.values", work / f"au.{tag}.{leg}.chunk"
     for p in (vals, back):
         p.unlink(missing_ok=True)
     cmd = [str(exe), "--leg", leg]
     for i, _, v, _, _ in picks:
         cmd += ["--edit", f"{i}={v!r}"]
-    cmd += [str(bundle), str(chunk) if chunk else "-", str(vals), str(back)]
+    cmd += list(after) + [str(bundle), str(chunk) if chunk else "-", str(vals), str(back)]
     try:
         r = subprocess.run(cmd, capture_output=True, text=True, timeout=vro.TIMEOUT, env=vro.quiet_env())
         return r.returncode, r.stdout + r.stderr, vals
@@ -332,6 +373,52 @@ def preset_verdicts(text, preset_v, fresh):
         out[i] = ("UNREAD" if unread else "KEPT" if got == f32(set_) else "PRESET" if i in pv and got == f32(pv[i]) else
                   "LOST" if i in a and got == f32(a[i]) else f"OTHER ({reopen})")
     return out
+
+
+def run_window_leg(exe, bundle, base, order, edits, preset_id, preset, work, tag):
+    """A WINDOW-PRESET leg: on `base`, Preset `preset` through the window and `edits` through the host, in `order`
+    (the window's pick first or last), the run loop for IDLE_MS after each, then the save and the reopen."""
+    vals, back = work / f"au.{tag}.window-{order}.{base}.values", work / f"au.{tag}.window-{order}.{base}.chunk"
+    for p in (vals, back):
+        p.unlink(missing_ok=True)
+    host = [a for i, _, v, _, _ in edits for a in ("--edit", f"{i}={v!r}")]
+    window = ["--window", f"{preset_id}={float(preset)!r}"]
+    pause = ["--idle", str(IDLE_MS)]
+    steps = (window + pause + host + pause) if order == "first" else (host + pause + window + pause)
+    cmd = [str(exe), "--leg", base] + steps + [str(bundle), "-", str(vals), str(back)]
+    try:
+        r = subprocess.run(cmd, capture_output=True, text=True, timeout=vro.TIMEOUT, env=vro.quiet_env())
+        return r.returncode, r.stdout + r.stderr, vals
+    except subprocess.TimeoutExpired:
+        return None, f"timed out after {vro.TIMEOUT} s", vals
+
+
+def window_problems(order, rc, text, vals, edits, preset, preset_v, fresh):
+    """A WINDOW-PRESET leg's outcome -> (problems, the verdicts, the window's Preset in the reopened save). The window's
+    edit queued and its Preset P in the reopened save in both. FIRST: every host edit KEPT and the reopened document
+    P's but exactly at the edits; LAST: every host edit PRESET, the whole reopened document P's, and the first instance
+    showing P (the host's panel heard the pick)."""
+    errs = ([f"exit {rc}"] if rc != 0 else []) + edit_calls(text, len(edits))
+    queued = WINDOW_QUEUED.findall(text)
+    if [q for _, q in queued] != ["queued"]:
+        errs.append(f"the window's edit -> {queued or 'not printed'} (the bridge on the AU's own CLAP instance)")
+    w = WINDOW_LINE.findall(text)
+    if len(w) != 1 or w[0][3] or f32(w[0][4]) != f32(preset):
+        errs.append(f"the window's Preset reads {w[0][4] if w else 'nothing'} in the reopened save, not P {preset}")
+    v = preset_verdicts(text, preset_v, fresh)
+    want = "KEPT" if order == "first" else "PRESET"
+    if len(v) != len(edits) or any(x != want for x in v.values()):
+        errs.append(f"the host's edits read {v} (each must read {want})")
+    off = sorted(apart(vals, preset_v), key=int)
+    edited = sorted((i for i, *_ in edits), key=int)
+    if order == "first" and off != edited:
+        errs.append(f"the reopened document reads {off[:12]} apart from preset P's, not exactly the edits {edited}")
+    if order == "last" and off:
+        errs.append(f"the reopened document reads {len(off)} values apart from preset P's ({off[:12]})")
+    if order == "last" and (len(w) != 1 or f32(w[0][2]) != f32(preset)):
+        errs.append(f"the first instance shows Preset {w[0][2] if w else 'nothing'}, not the window's pick P {preset}: "
+                    "the host's panel never heard it while the unit was uninitialised")
+    return errs, v, (w[0][4] if len(w) == 1 and not w[0][3] else None)
 
 
 def preset_problems(order, rc, text, vals, edits, preset_id, preset_v, fresh):
@@ -559,6 +646,40 @@ def main():
                   f"reads {v}, " + ("the rest preset P's: each edit lands on the preset picked before it" if order == "first"
                                     else "everything preset P's: the preset picked after the edits replaces them"))
 
+    # THE WINDOW'S OWN EDITS (round 12): Preset P through horde's window, the edits through the host, the run loop
+    # between, so the wrapper's onIdle carries and flushes as a host's main thread lets it.
+    def window_legs(bundle, tag):
+        """-> {(order, base): (problems, verdicts, the window's reopened Preset, text)} for the four WINDOW-PRESET legs."""
+        out = {}
+        for order in WINDOW_ORDERS:
+            for base in PRESET_BASES:
+                rc, text, vals = run_window_leg(exe, bundle, base, order, picks_p, preset_id, P, work, tag)
+                out[(order, base)] = window_problems(order, rc, text, vals, picks_p, P, preset_v, fresh_au) + (text,)
+        return out
+    for (order, base), (bad, v, _, text) in window_legs(tree / AU_BUNDLE, "patched").items():
+        row = f"WINDOW-PRESET-{order.upper()} ({base})"
+        if bad:
+            errs.append(f"{row}: {'; '.join(bad)}:\n{text}")
+        else:
+            print(f"  ok    {row}: the window's Preset P {'before' if order == 'first' else 'after'} the host's edits, "
+                  f"the reopened save reads {v}, " +
+                  ("the rest preset P's: each host edit lands on the window's pick made before it" if order == "first"
+                   else "everything preset P's, and the first instance shows P: the window's pick made after the "
+                        "host's edits replaces them, and the host heard it"))
+    # UNINIT-EDIT-CLEANUP-IDLE (round 12): the cleanup keep leg with the run loop running before the save.
+    idle_after = ("--idle", str(IDLE_MS))
+
+    def cleanup_idle(bundle, tag):
+        rc, text, vals = run_edit_leg(exe, bundle, "uninit-edit-cleanup", picks, None, work, f"{tag}.idle", idle_after)
+        bad, v = edit_problems("uninit-edit-cleanup", rc, text, vals, picks, fresh_au, clap_v)
+        return bad, v, text
+    bad, v, text = cleanup_idle(tree / AU_BUNDLE, "patched")
+    if bad:
+        errs.append(f"UNINIT-EDIT-CLEANUP-IDLE: {'; '.join(bad)}:\n{text}")
+    else:
+        print(f"  ok    UNINIT-EDIT-CLEANUP-IDLE: {IDLE_MS} ms of run loop between the edits and the save, the edits read "
+              f"{v} in the reopened save; the first instance shows them, and no other value moved")
+
     # THE WINDOW PINNED (round 11; ADR-418 r10, the human: "Find out first"): the AU's initialised-but-not-rendering
     # window at its measured verdicts, pending the human's ruling on the Live check; and the control that renders.
     for leg, want, what in PINNED:
@@ -730,6 +851,64 @@ def main():
                             f"leg it reads red is red for its order alone: {'; '.join(bad)}:\n{text}")
             else:
                 print(f"  ok    {row} {leg}: {what} reads green here, as it must")
+    # IDLE-ABSENT and ASKED-IGNORED (round 12, the rows in the docstring): the patch without its onIdle carry, and the
+    # carry deaf to horde's flush request.
+    if patched.count(IDLE_AT) != 1 or patched.count(ASKED_AT) != 1:
+        errs.append("the round-12 plants have no single IDLE_AT or ASKED_AT anchor in the patched copy: update them")
+        return report(errs, listener_saves)
+    for row, what, content in (("IDLE-ABSENT", "the carry patch without its onIdle carry", patched.replace(IDLE_AT, "", 1)),
+                               ("ASKED-IGNORED", "the carry deaf to horde's flush request",
+                                patched.replace(ASKED_AT, ASKED_IGNORED, 1))):
+        if not vro.build_replaced(content.encode("utf-8"), what, errs, copy=AU_COPY, rule=AU_RULE, target=AU_TARGET):
+            return report(errs, listener_saves)
+        rc, text = au_bench(exe, vro.CONTROL / AU_BUNDLE, "-")
+        cv = AU_VALUES.search(text)
+        if rc != 0 or cv is None or cv.group(2) != want_fresh:
+            errs.append(f"{row} miscalibrated: its fresh read (exit {rc}, digest {cv and cv.group(2)}) is not the "
+                        f"patched AU's ({want_fresh}):\n{text}")
+            continue
+        bad, v, text = cleanup_idle(vro.CONTROL / AU_BUNDLE, row.lower())
+        saved_ok = (AFTER_RESULT.search(text) or [None, None])[1] == "0"
+        if row == "IDLE-ABSENT":
+            if bad and saved_ok and v and all(x == "LOST" for x in v.values()):
+                print(f"  PASS  control {row} UNINIT-EDIT-CLEANUP-IDLE: {what} reads every edit LOST with the save "
+                      "noErr (horde's rescan on that tick wrote its own values over them), red by its outcome")
+            else:
+                errs.append(f"control read green: {row} UNINIT-EDIT-CLEANUP-IDLE: {what} did not read every edit LOST "
+                            f"with the save noErr (edits {v}; {'; '.join(bad) or 'it reads green'}):\n{text}")
+        elif bad:
+            errs.append(f"{row} UNINIT-EDIT-CLEANUP-IDLE: {what} must read green here (the host's marks still make a "
+                        f"flush), so the legs it reads red are red for the request alone: {'; '.join(bad)}:\n{text}")
+        else:
+            print(f"  ok    {row} UNINIT-EDIT-CLEANUP-IDLE: {what} reads green here, as it must")
+        for (order, base), (bad, v, wp, text) in window_legs(vro.CONTROL / AU_BUNDLE, row.lower()).items():
+            leg = f"WINDOW-PRESET-{order.upper()} ({base})"
+            saved_ok = (AFTER_RESULT.search(text) or [None, None])[1] == "0"
+            if order == "first":
+                if bad:
+                    errs.append(f"{row} {leg}: {what} must read green here (the window's pick comes first, so the "
+                                f"order it breaks is not in play), so the leg it reads red is red for its order alone: "
+                                f"{'; '.join(bad)}:\n{text}")
+                else:
+                    print(f"  ok    {row} {leg}: {what} reads green here, as it must")
+            elif row == "IDLE-ABSENT" and base == "uninit-edit-cleanup":
+                print(f"  REPORTED {row} {leg}: {what} reads the edits {v} ({'red' if bad else 'green'}): wiped before "
+                      "the pick, as in UNINIT-EDIT-CLEANUP-IDLE, and LOST reads as PRESET at these ids")
+            elif row == "IDLE-ABSENT":
+                if bad and saved_ok and v and all(x == "KEPT" for x in v.values()):
+                    print(f"  PASS  control {row} {leg}: {what} reads every host edit KEPT over the window's later "
+                          "pick with the save noErr, red by its outcome")
+                else:
+                    errs.append(f"control read green: {row} {leg}: {what} did not read every host edit KEPT over the "
+                                f"window's later pick with the save noErr (edits {v}; {'; '.join(bad) or 'it reads green'}):"
+                                f"\n{text}")
+            elif bad and saved_ok and wp is not None and f32(wp) != f32(P):
+                print(f"  PASS  control {row} {leg}: {what} reads Preset {wp} in the reopened save, not the window's "
+                      f"pick P {P} (never flushed, and horde's save writes no queued edit), with the save noErr, red by "
+                      "its outcome")
+            else:
+                errs.append(f"control read green: {row} {leg}: {what} did not lose the window's pick from the reopened "
+                            f"save with the save noErr (Preset {wp}; {'; '.join(bad) or 'it reads green'}):\n{text}")
     return report(errs, listener_saves)
 
 
@@ -750,6 +929,10 @@ def report(errs, listener_saves=None):
           f"NEVER-INIT-SAVE alone; without the carry patch every edit reads LOST and the held-across-restore plant "
           f"reads every edit KEPT over the restore; a refused restore keeps the edits; the carry keeps the host's "
           f"order, Preset before the edits or after them, and the id-order plant reads the edits lost to the preset; "
+          f"a window preset pick after the host's edits replaces them in the save and shows on the host's panel, one "
+          f"before them stays under them, and edits made after an Uninitialize survive the run loop; without the idle "
+          f"carry they are lost to horde's rescan and kept over a later window pick, and a carry deaf to horde's flush "
+          f"request loses the pick from the save; "
           f"notifications and RESTORE-CARRIES REPORTED above, not gated. NOT A PASS: the initialised-but-not-"
           f"rendering window, INIT-EDIT-UNRENDERED and INIT-EDIT-CLEANUP, is PINNED above at its measured LOST, "
           f"pending the human's ruling on the Live check, ADR-418 r10)")

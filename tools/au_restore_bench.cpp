@@ -2,7 +2,8 @@
  * au_restore_bench — an AU host's restore, host-free: the built .component, a chunk set as its ClassInfo, and what the
  * host then reads (B714 S2, ADR-418 stage A review round 8; the human: "Yes, check the AU in Live too").
  *
- *   au_restore_bench [--save-in-listener] [--leg <leg>] [--edit <id>=<value> ...] <path/to/x.component> <state-chunk-file|-> [values-out] [save-out]
+ *   au_restore_bench [--save-in-listener] [--leg <leg>] [--edit <id>=<value> | --window <id>=<value> | --idle <ms> ...]
+ *                    <path/to/x.component> <state-chunk-file|-> [values-out] [save-out]
  *
  * WHY. state_load asks its host to rescan values before it returns (ADR-418 r6). Inside clap-wrapper's AU that rescan
  * is not a cache refresh: WrapAsAUV2::param_rescan ignores its flags, rebuilds the parameter list (setupParameters)
@@ -62,6 +63,13 @@
  * Each edit prints `edit <id> set <v> shows <first instance's AudioUnitGetParameter after the leg> reopen <second
  * instance's>`; values-out gets the SECOND instance's id=value lines (the first's for never-init-save, which reopens
  * nothing), save-out the first instance's save. A chunk is needed only by uninit-edit-then-restore (`-` elsewhere).
+ * THE WINDOW STEPS (stage A review round 12). An edit leg's steps run in the order given: `--edit` a host's
+ * AudioUnitSetParameter, `--window <id>=<value>` horde's own window edit call (preview::edit, the call its preset menu,
+ * Prev and Next make, queued in horde and flushed on request), reached through the bridge extension's test-only `edit`
+ * on the wrapper's own CLAP instance (the clap_plugin_t the AU's UI connection property hands its Cocoa view), and
+ * `--idle <ms>` the main run loop for that long, so the wrapper's 10 ms onIdle timer runs, as a host's main thread
+ * does between a user's actions. Without --window and --idle the steps are the edits alone, as before. Each window edit
+ * prints `window <id> set <v> shows <first instance's value after the leg> reopen <second instance's>`.
  *
  * PRINTS, one line each: each AudioUnitInitialize / AudioUnitUninitialize result; the fresh ClassInfo's `data` size and
  * FNV-1a 64 digest (default run only); the SetProperty result; per property, the notifications and how many fired while
@@ -81,7 +89,11 @@
 #include <AudioToolbox/AudioToolbox.h>
 #include <CoreFoundation/CoreFoundation.h>
 
+#include "bridge_ext.h"                  // the preview's bridge extension: its test-only window edit call
+#include "detail/auv2/auv2_shared.h"     // the wrapper's UI connection property: the CLAP instance its view drives
+
 #include <algorithm>
+#include <chrono>
 #include <cstdint>
 #include <cstdio>
 #include <cstddef>
@@ -106,6 +118,15 @@ int nesting = 0, deepest = 0;
 bool save_in_listener = false, recursion = false;
 std::string leg;          // --leg: empty is the default run
 std::vector<std::pair<AudioUnitParameterID, AudioUnitParameterValue>> edits;   // --edit id=value, in order
+// Round 12: every step of an edit leg in command-line order: a host edit (--edit), a window edit (--window) or an idle
+// (--idle, `value` its milliseconds). The window edits are listed apart as well, for their lines.
+struct Step {
+  enum Kind { Host, Window, Idle } kind;
+  AudioUnitParameterID id;
+  AudioUnitParameterValue value;
+};
+std::vector<Step> steps;
+std::vector<std::pair<AudioUnitParameterID, AudioUnitParameterValue>> window_edits;
 std::vector<std::string> listener_saves;
 
 std::uint64_t fnv(const std::string& text) {   // FNV-1a 64, as vst3_save_bench's
@@ -178,6 +199,26 @@ std::string read_file(const char* path) {
   return ss.str();
 }
 
+// Round 12: the preview's bridge extension on the AU's own CLAP instance, through the UI connection property the
+// wrapper's Cocoa view reads (wrappedview.asinclude.mm); null if the unit is not the preview or the property fails.
+const preview_bridge_ext* bridge_of(AudioUnit unit, const clap_plugin_t** plugin) {
+  static free_audio::auv2_wrapper::ui_connection conn;   // the view keeps its copy static too: it holds std::functions
+  UInt32 size = sizeof conn;
+  if (AudioUnitGetProperty(unit, kAudioUnitProperty_ClapWrapper_UIConnection_id, kAudioUnitScope_Global, 0, &conn, &size) != noErr ||
+      !conn._plugin || !conn._plugin->_plugin)
+    return nullptr;
+  *plugin = conn._plugin->_plugin;
+  return static_cast<const preview_bridge_ext*>((*plugin)->get_extension(*plugin, kPreviewBridgeExt));
+}
+
+// The main run loop for `ms`: the wrapper's onIdle timer (os::attach, on the run loop the instance was made on) fires
+// every 10 ms. Looped on a steady clock: CFRunLoopRunInMode may return before its timeout.
+void idle(double ms) {
+  const auto until = std::chrono::steady_clock::now() + std::chrono::duration<double, std::milli>(ms);
+  while (std::chrono::steady_clock::now() < until)
+    CFRunLoopRunInMode(kCFRunLoopDefaultMode, std::chrono::duration<double>(until - std::chrono::steady_clock::now()).count(), false);
+}
+
 // SetProperty(ClassInfo) with `dict`, counted as on the stack for the listeners; prints and returns the result.
 OSStatus set_class_info(AudioUnit unit, CFDictionaryRef dict, std::size_t bytes) {
   CFPropertyListRef plist = dict;
@@ -207,6 +248,23 @@ int main(int argc, char** argv) {
       float v = 0;
       if (std::sscanf(argv[2], "%u=%f", &id, &v) != 2) { std::printf("au_restore_bench: --edit wants id=value, not %s\n", argv[2]); return 2; }
       edits.emplace_back(AudioUnitParameterID(id), AudioUnitParameterValue(v));
+      steps.push_back({Step::Host, AudioUnitParameterID(id), AudioUnitParameterValue(v)});
+      ++argv;
+      --argc;
+    }
+    else if (std::strcmp(argv[1], "--window") == 0 && argc >= 3) {
+      unsigned id = 0;
+      float v = 0;
+      if (std::sscanf(argv[2], "%u=%f", &id, &v) != 2) { std::printf("au_restore_bench: --window wants id=value, not %s\n", argv[2]); return 2; }
+      window_edits.emplace_back(AudioUnitParameterID(id), AudioUnitParameterValue(v));
+      steps.push_back({Step::Window, AudioUnitParameterID(id), AudioUnitParameterValue(v)});
+      ++argv;
+      --argc;
+    }
+    else if (std::strcmp(argv[1], "--idle") == 0 && argc >= 3) {
+      float ms = 0;
+      if (std::sscanf(argv[2], "%f", &ms) != 1 || ms < 0) { std::printf("au_restore_bench: --idle wants milliseconds, not %s\n", argv[2]); return 2; }
+      steps.push_back({Step::Idle, 0, AudioUnitParameterValue(ms)});
       ++argv;
       --argc;
     }
@@ -220,12 +278,13 @@ int main(int argc, char** argv) {
   const bool wants_chunk = !leg.empty() && !edit_leg && leg != "never-init-save";
   const bool chunk_given = argc >= 3 && std::strcmp(argv[2], "-") != 0;
   if (argc < 3 || !known || (wants_chunk && !chunk_given) || ((leg == "uninit-edit-then-restore") != (edit_leg && chunk_given)) ||
-      (edit_leg != !edits.empty())) {
+      (edit_leg != !edits.empty()) || (!edit_leg && steps.size() != edits.size())) {
     std::printf("usage: au_restore_bench [--save-in-listener] [--leg uninit-save|pre-init-restore|after-cleanup-restore|"
                 "uninit-edit-cleanup|uninit-edit-never|uninit-edit-reinit|uninit-edit-then-restore|init-edit-unrendered|"
                 "init-edit-cleanup|init-edit-rendered|never-init-save] "
-                "[--edit id=value ...] <x.component> <state-chunk-file|-> [values-out] [save-out] (the three restore "
-                "legs and uninit-edit-then-restore need a chunk, the other edit legs `-`; --edit with an edit leg only)\n");
+                "[--edit id=value | --window id=value | --idle ms ...] <x.component> <state-chunk-file|-> [values-out] "
+                "[save-out] (the three restore legs and uninit-edit-then-restore need a chunk, the other edit legs `-`; "
+                "--edit, --window and --idle with an edit leg only, which needs one --edit at least)\n");
     return 2;
   }
   CFStringRef path = CFStringCreateWithCString(nullptr, argv[1], kCFStringEncodingUTF8);
@@ -261,9 +320,21 @@ int main(int argc, char** argv) {
   if (edit_leg || leg == "never-init-save") {
     std::printf("au_restore_bench: --leg %s\n", leg.c_str());
     auto set_edits = [&] {
-      for (const auto& [id, v] : edits)
-        std::printf("au_restore_bench: AudioUnitSetParameter(%u, %.9g) -> %d\n", unsigned(id), double(v),
-                    int(AudioUnitSetParameter(unit, id, kAudioUnitScope_Global, 0, v, 0)));
+      for (const Step& st : steps) {
+        if (st.kind == Step::Host) {
+          std::printf("au_restore_bench: AudioUnitSetParameter(%u, %.9g) -> %d\n", unsigned(st.id), double(st.value),
+                      int(AudioUnitSetParameter(unit, st.id, kAudioUnitScope_Global, 0, st.value, 0)));
+        } else if (st.kind == Step::Window) {
+          const clap_plugin_t* plugin = nullptr;
+          const preview_bridge_ext* bridge = bridge_of(unit, &plugin);
+          if (bridge && bridge->edit) bridge->edit(plugin, st.id, double(st.value));
+          std::printf("au_restore_bench: window edit(%u, %.9g) -> %s\n", unsigned(st.id), double(st.value),
+                      bridge && bridge->edit ? "queued" : "NO BRIDGE");
+        } else {
+          idle(double(st.value));
+          std::printf("au_restore_bench: idle %.9g ms\n", double(st.value));
+        }
+      }
     };
     if (leg == "uninit-edit-cleanup") { initialize(); uninitialize(); set_edits(); }
     else if (leg == "uninit-edit-never") set_edits();
@@ -310,11 +381,16 @@ int main(int argc, char** argv) {
     std::printf("au_restore_bench: GetProperty(ClassInfo) after -> %d, data %zu bytes digest %016llx\n", int(sr),
                 back.size(), static_cast<unsigned long long>(fnv(back)));
     if (argc >= 5 && !write_file(argv[4], back)) { std::printf("au_restore_bench: could not write %s\n", argv[4]); return 1; }
-    std::vector<AudioUnitParameterValue> shows;
+    std::vector<AudioUnitParameterValue> shows, window_shows;
     for (const auto& [id, v] : edits) {
       AudioUnitParameterValue s = 0;
       AudioUnitGetParameter(unit, id, kAudioUnitScope_Global, 0, &s);
       shows.push_back(s);
+    }
+    for (const auto& [id, v] : window_edits) {
+      AudioUnitParameterValue s = 0;
+      AudioUnitGetParameter(unit, id, kAudioUnitScope_Global, 0, &s);
+      window_shows.push_back(s);
     }
     // The reopened document: a second instance, initialised, given the save. never-init-save reopens nothing.
     AudioComponentInstance reopened = nullptr;
@@ -334,6 +410,12 @@ int main(int argc, char** argv) {
       const OSStatus g = reopened ? AudioUnitGetParameter(reopened, edits[i].first, kAudioUnitScope_Global, 0, &r) : -1;
       std::printf("au_restore_bench: edit %u set %.9g shows %.9g reopen %s%.9g\n", unsigned(edits[i].first),
                   double(edits[i].second), double(shows[i]), g == noErr ? "" : "UNREAD ", double(r));
+    }
+    for (std::size_t i = 0; i < window_edits.size(); ++i) {
+      AudioUnitParameterValue r = 0;
+      const OSStatus g = reopened ? AudioUnitGetParameter(reopened, window_edits[i].first, kAudioUnitScope_Global, 0, &r) : -1;
+      std::printf("au_restore_bench: window %u set %.9g shows %.9g reopen %s%.9g\n", unsigned(window_edits[i].first),
+                  double(window_edits[i].second), double(window_shows[i]), g == noErr ? "" : "UNREAD ", double(r));
     }
     UInt32 nb = 0;
     std::vector<AudioUnitParameterID> all;
