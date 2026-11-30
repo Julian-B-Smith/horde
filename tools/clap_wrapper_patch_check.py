@@ -104,9 +104,11 @@ RestoreState's alone (C17); an AU patch adding any other line fails SHAPE (C18);
 missing the AU patch fails LIST (C19); a fixture tree compiling the bare wrapasauv2.cpp
 fails BUILT (C20). The carry patch: a gitlink other than its Base fails PIN (C21); the wrapper
 without it fails CARRY APPLY (C22), as does RestoreState sending the marks (C23) and, since
-round 11, a carry in id order with its sort by stamp deleted (C26); a list missing it fails
-LIST (C24); a carry patch writing another file fails SHAPE (C25). If any control reads green
-the check is red.
+round 11, a carry in id order with its sort by stamp deleted (C26), and, since round 12, onIdle
+without its carry (C27), the carry deaf to the plug-in's flush request (C28) and an empty
+param_request_flush (C29), each for its own rule alone; a list missing it fails LIST (C24); a
+carry patch writing another file fails SHAPE (C25). If any control reads green the check is
+red.
 
 WHAT THIS DOES NOT SHOW. That the built bundle restoring a chunk before a handler is set
 now loads it and its controller reads every restored value: tools/vst3_restore_order_check.py
@@ -163,6 +165,12 @@ CARRY_DROP = "      if (_plugin->_ext._state->load(_plugin->_plugin, chunk)) dro
 # deletes exactly these two lines).
 CARRY_SORT = ("  std::sort(_carryOrder.begin(), _carryOrder.end(),\n"
               "            [](const auto &a, const auto &b) { return a.first < b.first; });\n")
+# Round 12: onIdle carries (tried, never waited for), the carry makes a flush the plug-in asked for with nothing marked,
+# and param_request_flush (the header) records the request. au_restore_order_check's IDLE-ABSENT and ASKED-IGNORED
+# plants delete or deafen exactly CARRY_IDLE and CARRY_ASKED.
+CARRY_IDLE = "    if (carryLock.owns_lock()) carryPendingParameters();\n"
+CARRY_ASKED = "  if (events.empty() && !asked) return;\n"
+CARRY_REQUEST = "    _carryFlushAsked.store(true, std::memory_order_release);\n"
 
 
 # ---------------------------------------------------------------- pure rules
@@ -277,12 +285,14 @@ def rule_shape_carry(patch_text):
     return errs
 
 
-def rule_carry(text, param_h):
+def rule_carry(text, param_h, base_h):
     """CARRY APPLY, a BACKUP to tools/au_restore_order_check.py's UNINIT-EDIT legs (the gate, by outcome): the parameter
     carries its mark (an arrival stamp since round 11), SetParameter with no ProcessAdapter stamps it from the wrapper's
     one clock, the carry sends the marked values in stamp order (CARRY_SORT; the PRESET-FIRST leg is its gate),
     Initialize carries before activateCLAP, SaveState carries, and RestoreState clears the marks after a load the
-    plug-in took and sends none."""
+    plug-in took and sends none; since round 12 onIdle carries (CARRY_IDLE; WINDOW-PRESET-LAST is its gate), the
+    carry flushes when the plug-in asked with nothing marked (CARRY_ASKED, after taking the flag), and the header's
+    param_request_flush records the request (CARRY_REQUEST)."""
     errs = []
     if "std::atomic<uint64_t> pendingCarry" not in param_h:
         errs.append("Clap::AUv2::Parameter has no std::atomic<uint64_t> pendingCarry (the arrival stamp)")
@@ -304,6 +314,17 @@ def rule_carry(text, param_h):
         errs.append("WrapAsAUV2::RestoreState does not clear the marks after a load the plug-in took")
     if "carryPendingParameters" in rs:
         errs.append("WrapAsAUV2::RestoreState sends the marked values: an edit made before a restore would land on it")
+    if CARRY_IDLE not in (func_body(text, "void WrapAsAUV2::onIdle()") or ""):
+        errs.append("WrapAsAUV2::onIdle does not carry: the plug-in's queued window edits wait for the save's carry, "
+                    "which applies them before every host value marked earlier")
+    if CARRY_ASKED not in carry or "_carryFlushAsked.exchange(" not in carry:
+        errs.append("WrapAsAUV2::carryPendingParameters makes no flush the plug-in asked for: with nothing marked its "
+                    "queued edits are never flushed while it is inactive")
+    # The header's inline member: its body ends at the first two-space-indented brace after the signature.
+    at = base_h.find("  void param_request_flush() override")
+    rf = base_h[at:base_h.find("\n  }\n", at) + 5] if at >= 0 else ""
+    if CARRY_REQUEST not in rf:
+        errs.append("WrapAsAUV2::param_request_flush does not record the plug-in's request (upstream's empty body)")
     return errs
 
 
@@ -580,22 +601,35 @@ def main():
                 errs += [f"APPLY (AU): {e}" for e in rule_au_state((tmp / "ok" / AU_TARGET).read_text(encoding="utf-8"))]
                 carried = (tmp / "ok" / AU_TARGET).read_text(encoding="utf-8")
                 param_h = (tmp / "ok" / CARRY_TARGETS[1]).read_text(encoding="utf-8")
-                errs += [f"APPLY (carry): {e}" for e in rule_carry(carried, param_h)]
+                base_h = (tmp / "ok" / CARRY_TARGETS[0]).read_text(encoding="utf-8")
+                errs += [f"APPLY (carry): {e}" for e in rule_carry(carried, param_h, base_h)]
                 # C22, C23: the wrapper without the carry (the state patch alone), and RestoreState sending the marks
                 # (au_restore_order_check's RESTORE-CARRIES plant, as text).
                 state_only = (WRAPPER / "src/wrapasauv2.cpp").read_text(encoding="utf-8").replace(
                     "  " + AU_REFUSAL, "  " + AU_GUARD)
-                control("C22 the wrapper without the carry patch fails CARRY APPLY", rule_carry(state_only, param_h))
+                control("C22 the wrapper without the carry patch fails CARRY APPLY", rule_carry(state_only, param_h, base_h))
                 sends = carried.replace(CARRY_DROP, CARRY_DROP.replace("dropPendingParameters", "carryPendingParameters"), 1)
-                bad = rule_carry(sends, param_h)
+                bad = rule_carry(sends, param_h, base_h)
                 control("C23 RestoreState sending the marks fails CARRY APPLY",
-                        sends != carried and bad and all("RestoreState" in e for e in bad) and not rule_carry(carried, param_h))
+                        sends != carried and bad and all("RestoreState" in e for e in bad) and not rule_carry(carried, param_h, base_h))
                 # C26 (round 11): the carry without its sort, the id order (au_restore_order_check's ID-ORDER plant, as
                 # text), must fail for the order alone.
                 id_order = carried.replace(CARRY_SORT, "", 1)
-                bad = rule_carry(id_order, param_h)
+                bad = rule_carry(id_order, param_h, base_h)
                 control("C26 a carry in id order (no sort by stamp) fails CARRY APPLY",
                         id_order != carried and bad and all("order the marked values" in e for e in bad))
+                # C27-C29 (round 12): onIdle without its carry (au_restore_order_check's IDLE-ABSENT plant, as text),
+                # the carry deaf to the request (ASKED-IGNORED, as text), and upstream's empty param_request_flush; each
+                # must fail for its own rule alone.
+                for name, said, t_cpp, t_h in (
+                        ("C27 onIdle without its carry fails CARRY APPLY", "WrapAsAUV2::onIdle does not carry",
+                         carried.replace(CARRY_IDLE, "", 1), base_h),
+                        ("C28 a carry deaf to the plug-in's flush request fails CARRY APPLY", "makes no flush the plug-in",
+                         carried.replace(CARRY_ASKED, "  if (events.empty()) return;\n", 1), base_h),
+                        ("C29 an empty param_request_flush fails CARRY APPLY", "param_request_flush does not record",
+                         carried, base_h.replace(CARRY_REQUEST, "", 1))):
+                    bad = rule_carry(t_cpp, param_h, t_h)
+                    control(name, (t_cpp, t_h) != (carried, base_h) and bad and all(said in e for e in bad))
             text = pristine.read_text(encoding="utf-8")
             if not rule_guarded(text):
                 errs.append("UPSTREAM: the pinned clap-wrapper already guards every componentHandler call in "

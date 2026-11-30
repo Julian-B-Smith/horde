@@ -1,7 +1,8 @@
 clap-wrapper-auv2-uninit-param-carry.patch: a value the host sets while the AU
-wrapper's CLAP is inactive reaches the plug-in before the next save or
-activation, in the order the host set it (B714 S2, ADR-418 r9; the order since
-stage A review round 11).
+wrapper's CLAP is inactive reaches the plug-in at the next idle tick, save or
+activation, in the order the host set it, and a flush the plug-in asks for
+while inactive is made at the next idle tick (B714 S2, ADR-418 r9; the order
+since stage A review round 11, the idle tick since round 12).
 
 Base:     clap-wrapper 35f524b771ec09f54c164720bb90f271273b37d3 (the libs/clap-wrapper pin, v0.15.1)
 Applied:  at configure time, to a build-tree copy of libs/clap-wrapper, by
@@ -12,8 +13,8 @@ Applied:  at configure time, to a build-tree copy of libs/clap-wrapper, by
           The submodule is never edited.
 Checked:  tools/au_restore_order_check.py (./verify full) is the gate, by outcome
           (the UNINIT-EDIT legs, the PRESET-FIRST and PRESET-LAST order legs
-          among them); tools/clap_wrapper_patch_check.py (./verify fast) is a
-          text backup.
+          among them, and since round 12 the WINDOW-PRESET legs);
+          tools/clap_wrapper_patch_check.py (./verify fast) is a text backup.
 
 PURPOSE. WrapAsAUV2::SetParameter handed a host's value to the plug-in only
 through the ProcessAdapter, which exists from activateCLAP (Initialize) to
@@ -50,8 +51,32 @@ WHAT IT DOES.
   the ProcessAdapter sends them (value, gesture begin and end to the
   IAutomation queue that onIdle drains). With nothing marked no flush is
   made.
-- It runs at the start of SaveState's CLAP-state branch and in Initialize
-  before activateCLAP.
+- It runs at the start of SaveState's CLAP-state branch, in Initialize
+  before activateCLAP, and (stage A review round 12) at the start of every
+  onIdle tick, the wrapper's 10 ms main run-loop timer, attached when the
+  instance is made (os::attach), so with or without the view open.
+- THE PLUG-IN'S OWN FLUSH (round 12). Upstream's param_request_flush is
+  empty, so while the CLAP was inactive nothing flushed what the plug-in
+  queued and asked to have flushed (horde's window and page edits, the
+  window's preset menu, Prev and Next among them) until a save or Initialize
+  carried a host value; the carry's flush applied that queue first (horde
+  drains its queue at the start of every flush) and the host's marked values
+  after it, so a host edit made BEFORE a window preset pick landed AFTER it,
+  for as long as the unit stayed uninitialised (ADR-417 r3, ADR-418 r3: the
+  later event wins). Now param_request_flush sets an atomic flag, and the
+  carry, taking it, makes a flush even with nothing marked. With the carry
+  in onIdle too, a host value and a window edit meet in one flush only when
+  both arrive within one tick, as a host value and a window edit meet in one
+  process block while the CLAP is active.
+- THE LOCK (round 12). A carry now runs from the timer as well as from the
+  host's calls, and a host may call Initialize off the main thread (Logic;
+  upstream's note in Initialize), so a std::recursive_mutex keeps a carry
+  from overlapping Initialize (held across activateCLAP), Cleanup (across
+  deactivateCLAP), SaveState (across the save) and RestoreState (across the
+  load and the clearing of the marks). onIdle only tries it: a tick that
+  finds it held does nothing and the next tick carries. Recursive because a
+  host's ClassInfo listener may save inside a restore on the same thread.
+  It is never taken on the render path or in SetParameter.
 - RestoreState clears every mark, without sending them, once the plug-in has
   taken the chunk (its state load returned true): an edit that arrived before
   a host restore loses to it (ADR-418 r3). The plug-in's own rescan inside the
@@ -60,8 +85,10 @@ WHAT IT DOES.
   in the AU's store, are carried at the next save or activation: clearing them
   there would leave the host showing a value the plug-in never got.
 
-DEFAULT UNCHANGED. With the CLAP active, SetParameter runs exactly as upstream.
-With nothing marked, Initialize and SaveState run exactly as upstream.
+DEFAULT UNCHANGED. With the CLAP active, SetParameter and onIdle's carry do
+nothing new (the carry returns at once while active; the flag waits). With
+nothing marked and no flush asked for, Initialize, Cleanup, SaveState,
+RestoreState and onIdle run as upstream but for an uncontended lock.
 
 UPSTREAM STATUS. Not yet proposed. Suggesting it upstream is the lead's
 outward act (ADR-418 r9), not part of this change.
@@ -74,18 +101,38 @@ the question is asked at every bump.
 
 --- a/clap-wrapper/src/detail/auv2/auv2_base_classes.h
 +++ b/clap-wrapper/src/detail/auv2/auv2_base_classes.h
-@@ -518,6 +518,10 @@
+@@ -20,6 +20,7 @@
+ #include <iostream>
+ #include <memory>
+ #include <map>
++#include <mutex>  // clap-wrapper-auv2-uninit-param-carry.patch: std::recursive_mutex
+ 
+ #include "process.h"
+ #include "parameter.h"
+@@ -385,6 +386,10 @@
+   }
+   void param_request_flush() override
+   {
++    // clap-wrapper-auv2-uninit-param-carry.patch: upstream ignored the plug-in's request, so with the CLAP inactive
++    // nothing flushed what it queued (its window's edits) until a save or Initialize carried the host's values; onIdle
++    // now makes the flush the plug-in asked for (carryPendingParameters). Any thread but audio (CLAP): an atomic store.
++    _carryFlushAsked.store(true, std::memory_order_release);
+   }
+ 
+   void latency_changed() override;
+@@ -518,6 +523,11 @@
  
    void activateCLAP();
    void deactivateCLAP();
 +  // clap-wrapper-auv2-uninit-param-carry.patch: hand the plug-in every value the host set while the
-+  // CLAP was inactive (main thread, inactive only), or drop them (a restore replaces them).
++  // CLAP was inactive, with any flush it asked for (main thread, inactive only), or drop them (a restore
++  // replaces them).
 +  void carryPendingParameters();
 +  void dropPendingParameters();
    bool IsBypassEffect()
    {
      return false;
-@@ -550,6 +554,12 @@
+@@ -550,6 +560,19 @@
    bool _midi_dualscheduling_mode = false;
  #endif
    std::map<uint32_t, std::unique_ptr<Clap::AUv2::Parameter>> _parametertree;
@@ -95,6 +142,13 @@ the question is asked at every bump.
 +  std::atomic<uint64_t> _carryClock{0};
 +  std::vector<std::pair<uint64_t, Clap::AUv2::Parameter *>> _carryOrder;
 +  std::vector<clap_event_param_value_t> _carryEvents;
++  // clap-wrapper-auv2-uninit-param-carry.patch (stage A review round 12): the plug-in asked for a flush (set by
++  // param_request_flush, taken by the next carry); and the lock that keeps a carry and the host's Initialize, Cleanup,
++  // SaveState and RestoreState from overlapping, now that onIdle carries too (a host may call Initialize off the main
++  // thread: Logic, upstream's note in Initialize). onIdle only tries it and skips the tick; recursive because a host's
++  // listener may save inside a restore on the same thread (AUBase::PropertyChanged calls it synchronously).
++  std::atomic<bool> _carryFlushAsked{false};
++  std::recursive_mutex _carryMutex;
    std::vector<AudioUnitParameterID> _orderedParameterList;
    bool _paramOrderingProvided{false};
    Clumps _clumps;
@@ -133,15 +187,18 @@ the question is asked at every bump.
  
  extern bool fillAudioUnitCocoaView(AudioUnitCocoaViewInfo *viewInfo, std::shared_ptr<Clap::Plugin>);
  
-@@ -192,6 +193,7 @@
+@@ -192,6 +193,10 @@
    // CLAP does not want it, therefore the wrapper insists on being in the
    // main thread
    auto guarantee_mainthread = _plugin->AlwaysMainThread();
++  // clap-wrapper-auv2-uninit-param-carry.patch: no idle carry between this one and the activation (onIdle skips a
++  // tick while it is held), so nothing is flushed into the plug-in while it activates.
++  std::lock_guard<std::recursive_mutex> carryLock(_carryMutex);
 +  carryPendingParameters();  // clap-wrapper-auv2-uninit-param-carry.patch: before the activation
    activateCLAP();
  
  #if 0
-@@ -432,6 +434,10 @@
+@@ -432,6 +437,10 @@
          }
        }
      }
@@ -152,7 +209,7 @@ the question is asked at every bump.
    }
  }
  
-@@ -555,12 +561,99 @@
+@@ -555,12 +564,103 @@
        {
          auto &param = p->second.get()->info();
          _processAdapter->addParameterEvent(param, inValue, inBufferOffsetInFrames);
@@ -177,19 +234,23 @@ the question is asked at every bump.
      }
    }
    return AUBase::SetParameter(inID, inScope, inElement, inValue, inBufferOffsetInFrames);
-+}
-+
+ }
+ 
 +// clap-wrapper-auv2-uninit-param-carry.patch. Main thread, CLAP inactive (a params flush is legal there):
 +// every marked value, read from the AU's own store, as one CLAP_EVENT_PARAM_VALUE each in one flush, IN THE
 +// ORDER THE HOST SET THEM (their stamps), never the parameter tree's id order: a plug-in applies a flush's
 +// events in order and the later one wins, so a preset change set before an edit must reach it first, and
 +// one set after it last (the id order put a high-id Preset last whatever came after it). What the plug-in
 +// sends back is handled as the ProcessAdapter handles it (value, gesture begin and end to the IAutomation
-+// queue onIdle drains). With nothing marked no flush is made: upstream's behaviour. The storage is sized in
-+// setupParameters, so nothing here grows it.
++// queue onIdle drains). With nothing marked and no flush asked for, no flush is made: upstream's behaviour.
++// The storage is sized in setupParameters, so nothing here grows it. Callers hold _carryMutex (onIdle tries
++// it; Initialize, SaveState take it).
 +void WrapAsAUV2::carryPendingParameters()
 +{
 +  if (_initialized || !_plugin || !_plugin->_ext._params) return;
++  // Stage A review round 12: the plug-in asked for a flush (param_request_flush) while inactive, so what it queued
++  // (its window's edits) is applied now, by this flush, even with nothing marked: a flush with no host value.
++  const bool asked = _carryFlushAsked.exchange(false, std::memory_order_acq_rel);
 +  _carryOrder.clear();
 +  for (auto &i : _parametertree)
 +  {
@@ -218,7 +279,7 @@ the question is asked at every bump.
 +    e.value = Globals()->GetParameter(info.id);
 +    events.push_back(e);
 +  }
-+  if (events.empty()) return;
++  if (events.empty() && !asked) return;
 +  const clap_input_events_t in{
 +      &events,
 +      [](const clap_input_events_t *l) -> uint32_t
@@ -239,8 +300,8 @@ the question is asked at every bump.
 +        return true;
 +      }};
 +  _plugin->_ext._params->flush(_plugin->_plugin, &in, &out);
- }
- 
++}
++
 +// clap-wrapper-auv2-uninit-param-carry.patch: a host restore the plug-in took replaces every edit that
 +// arrived before it (ADR-418 r3), so the marks are cleared, never sent. (The plug-in's rescan inside its
 +// load has already written the restored values into the AU's store.)
@@ -252,16 +313,48 @@ the question is asked at every bump.
  OSStatus WrapAsAUV2::CopyClumpName(AudioUnitScope inScope, UInt32 inClumpID, UInt32 inDesiredNameLength,
                                     CFStringRef *outClumpName)
  {
-@@ -1209,6 +1302,7 @@
+@@ -609,6 +709,8 @@
+       }
+     }
+   }
++  // clap-wrapper-auv2-uninit-param-carry.patch: no idle carry while the plug-in deactivates.
++  std::lock_guard<std::recursive_mutex> carryLock(_carryMutex);
+   deactivateCLAP();
+   Base::Cleanup();
+ }
+@@ -1141,6 +1243,17 @@
+ void WrapAsAUV2::onIdle()
+ {
+   if (!_plugin) return;
++  {
++    // clap-wrapper-auv2-uninit-param-carry.patch (stage A review round 12): with the CLAP inactive, every tick hands
++    // the plug-in the host's marked values and makes any flush it asked for (carryPendingParameters does nothing while
++    // active). Without it, the plug-in's own queued edits (its window's) waited for the next save or Initialize and
++    // were applied there BEFORE every host value marked since, so a host edit made before a window preset pick landed
++    // after it. Now the two orders meet only within one tick, as within one process block while active. Tried, never
++    // waited for: a host call holding the lock (Initialize, Cleanup, SaveState, RestoreState) means this tick skips.
++    std::unique_lock<std::recursive_mutex> carryLock(_carryMutex, std::try_to_lock);
++    auto guarantee_mainthread = _plugin->AlwaysMainThread();
++    if (carryLock.owns_lock()) carryPendingParameters();
++  }
+   // run queue stuff
+   queueEvent e;
+   while (this->_queueToUI.pop(e))
+@@ -1209,6 +1322,8 @@
    }
    else
    {
++    std::lock_guard<std::recursive_mutex> carryLock(_carryMutex);  // clap-wrapper-auv2-uninit-param-carry.patch
 +    carryPendingParameters();  // clap-wrapper-auv2-uninit-param-carry.patch: the save holds them
      Clap::StateMemento chunk;
      _plugin->_ext._state->save(_plugin->_plugin, chunk);
  
-@@ -1326,7 +1420,9 @@
+@@ -1324,9 +1439,13 @@
+     UInt8 *pData = (UInt8 *)(CFDataGetBytePtr(tData));
+     if (lLen > 0 && pData)
      {
++      // clap-wrapper-auv2-uninit-param-carry.patch: no idle carry hands over a mark while the plug-in loads.
++      std::lock_guard<std::recursive_mutex> carryLock(_carryMutex);
        Clap::StateMemento chunk;
        chunk.setData(pData, lLen);
 -      _plugin->_ext._state->load(_plugin->_plugin, chunk);
