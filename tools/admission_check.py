@@ -107,6 +107,10 @@ PATCH_TEXT_PLANTS = ("patch-text-over", "preset-text-over")
 # Kiln's sources and the harness's, for naming a sanitizer report's frame (both Kiln modules)
 KILN_SOURCES = ("eq.cpp", "eq_design.cpp", "drive.cpp", "drive_dsp.cpp", "manifest.cpp", "patch.cpp", "eq.h", "drive.h",
                 "io_gain.h", "ramp.h", "nonfinite.h", "harness.cpp", "kiln_adapter.cpp", "plants.h")
+# Mangle's (its seq 8 §1 list, plus period lock, which reached Mangle's main after the brief)
+MANGLE_SOURCES = ("classic_crush.cpp", "engine.cpp", "modes.cpp", "period_lock.cpp", "mangle_module.cpp", "manifest.cpp",
+                  "patch.cpp", "classic_crush_impl.h", "engine_impl.h", "period_lock_impl.h", "mangle_module_impl.h",
+                  "harness.cpp", "mangle_adapter.cpp", "plants.h")
 
 MODULES = {
     "scape": {
@@ -144,6 +148,18 @@ MODULES = {
         "build": "kiln",
         "needs_foundations": True,
         "sources": KILN_SOURCES,
+    },
+    # Mangle (B726, Mangle seq 8): one module, its own build directory. Like Kiln it vendors no
+    # foundations/fx_operator.h, so the FOUNDATIONS lookup serves it too.
+    "mangle": {
+        "name": "Mangle",
+        "env": "HORDE_MANGLE_DIR",
+        "rev_env": "HORDE_MANGLE_REV",
+        "default": "~/Documents/Claude/synthetic-worlds/Mangle",
+        "marker": os.path.join("core", "include", "mangle", "mangle_module.h"),
+        "cmake_var": "HORDE_MANGLE_DIR",
+        "needs_foundations": True,
+        "sources": MANGLE_SOURCES,
     },
 }
 
@@ -315,7 +331,9 @@ def manifest_half(exe, module, tree):
         mb = json.loads(out).get("memory_bytes")
         if isinstance(mb, dict) and mb:
             lo, hi = min(mb.values()), max(mb.values())
-            mem = f"memory per instance (RS-2.6, the module's figure): {lo / 2**20:.1f} MiB to {hi / 2**20:.1f} MiB over {len(mb)} rates"
+            # the bytes too: a figure under 0.05 MiB (Mangle's) would otherwise print as 0.0
+            mem = (f"memory per instance (RS-2.6, the module's figure): {lo / 2**20:.1f} MiB to {hi / 2**20:.1f} MiB "
+                   f"({lo} B to {hi} B) over {len(mb)} rates")
     except ValueError:
         pass
     return faults, fired, mem
