@@ -73,6 +73,17 @@ ROWS, each order (active: setActive before setState; inactive: setState right af
             `if (componentHandler || <not the last real parameter>)`: a handler-conditional skip of the LAST real
             parameter only, the position the old chunk never moved. Calibrated the same way; then, no handler at
             setState, it must read apart by the digest at exactly one value, the last real parameter's.
+  EDIT      (round 10, REPORTED; ADR-418 r9 and the human: "Let's make sure to remember to test the VST as well")
+            vst3_save_bench --leg, one edit of each parameter kind (pick_edits), normalised as the wrapper does: a host's
+            value change made while the component is not processing, getState, then a reopened instance given that save;
+            each edit reads KEPT, LOST (the fresh value) or RESTORED. setParamNormalized while inactive, then active, or
+            processing with no process after it; a 0-sample process carrying IParameterChanges while inactive or
+            active-but-not-processing (the wrapper answers kNotInitialized); setState after the edits. Its control,
+            gated: a 0-sample process while processing must read every edit KEPT, or the drive cannot see a kept edit.
+            No leg is gated otherwise: the SDK gives setParamNormalized to the display only and process to the value
+            (libs/patches/README.md's carry row and tools/engine-preview/README.md say why no VST3 carry was made).
+  CALIBRATION (round 9's minor) CONTROL's BUILT calibration matches only a VST3-file problem; a fixture tree whose AU file
+            alone is bare must not satisfy it, and one whose VST3 file alone is bare must.
 The control replaces the one file in its own tree rather than giving the preview CMakeLists a no-patch switch: the
 product build gets no seam that builds the wrapper unpatched or planted, and apply_patch.cmake refuses an empty list. If
 a configure re-runs during a control's build it re-applies the patch, that control then does not die or read apart, and
@@ -105,6 +116,7 @@ import rack_check  # after the path insert above: the build folder and its run()
 CONTROL = rack_check.BUILD / "preview-vst3-unpatched-control"
 BUNDLE = "assets/horde-engine-preview.vst3"
 COPY = "clap-wrapper-patched/" + cwp.TARGET   # the build tree's copy of wrapasvst3.cpp that the VST3 compiles
+AU_COPY_FOR_CALIB = "clap-wrapper-patched/" + cwp.AU_TARGET   # the patched tree's AU copy, for the calibration fixtures
 CARRIED = re.compile(r"^((?:HORDE_|FETCHCONTENT_SOURCE_DIR_)\w+):\w+=(.*)$", re.M)
 TIMEOUT = 300
 VALUES = re.compile(r"^vst3_save_bench: values (\d+) digest ([0-9a-f]{16}) restarts (\d+)$", re.M)
@@ -119,6 +131,15 @@ PLANT_LINE = "          if (componentHandler == nullptr) return;"
 TAIL_LINE = ("          if (componentHandler || p->param_index_for_clap_get_info + 1 != "
              "_plugin->_ext._params->count(_plugin->_plugin)) p->setNormalized(newval);")
 CLAP_BUNDLE = "assets/horde-engine-preview.clap"
+# The edit legs (round 10): clap_param_info flags (clap/ext/params.h) and the order the kinds are picked in.
+CLAP_STEPPED, CLAP_HIDDEN, CLAP_READONLY, CLAP_ENUM = 1 << 0, 1 << 2, 1 << 3, 1 << 16
+KINDS = ("continuous", "stepped", "enum")
+EDIT_AT = (0.37, 0.63, 0.21, 0.83)   # a continuous edit's place in its range, tried in order: not an end or a quarter
+VST3_EDIT_LEGS = ("edit-inactive", "edit-inactive-process0", "edit-active-process0", "edit-inactive-then-active",
+                  "edit-inactive-then-setstate", "edit-processing-unprocessed", "edit-processing-process0")
+VST3_EDIT_CONTROL = "edit-processing-process0"
+VST3_EDIT = re.compile(r"^vst3_save_bench: edit (\d+) set (\S+) shows (\S+) reopen (\S+)$", re.M)
+VST3_PROCESS = re.compile(r"^vst3_save_bench: process\(0 samples, \d+ changes\) -> (\w+)$", re.M)
 CLAP_VALUES = re.compile(r"^clap_state_bench: params (\d+) digest ([0-9a-f]{16}) rescans (\d+)$", re.M)
 
 
@@ -182,12 +203,14 @@ def coverage(fresh, restored, real):
     return ""
 
 
-def clap_bench(exe, bundle, chunk, out, values=None, inactive=False, set_all=None, vst3_out=None):
+def clap_bench(exe, bundle, chunk, out, values=None, inactive=False, set_all=None, vst3_out=None, info_out=None):
     """set_all: None, or the value --set-all avoids first: "default" (--away-from-default) or an id=value file
-    (--away-from). vst3_out: also write the values as clap-wrapper's VST3 controller normalises them."""
+    (--away-from). vst3_out: also write the values as clap-wrapper's VST3 controller normalises them. info_out: also
+    write each parameter's params_get_info (id, flags, min, max, name)."""
     flags = [] if not set_all else ["--set-all", "--away-from-default"] if set_all == "default" else \
         ["--set-all", "--away-from", str(set_all)]
     flags += ["--vst3-out", str(vst3_out)] if vst3_out else []
+    flags += ["--info-out", str(info_out)] if info_out else []
     cmd = [str(exe)] + (["--inactive"] if inactive else []) + flags + \
         [str(bundle), str(chunk), str(out)] + ([str(values)] if values else [])
     try:
@@ -255,6 +278,82 @@ def make_chunk(tree, exe, work, away="default"):
           f"edited on it away from the {'info default' if away == 'default' else 'fresh value'} first, saved again "
           f"({chunk.stat().st_size} bytes): {len(apart)} of the {len(real)} CLAP values moved from a fresh instance's")
     return chunk, set(real), clap_v, ""
+
+
+def param_info(f):
+    """clap_state_bench --info-out -> [(id, flags, min, max, name)], in params_get_info order."""
+    out = []
+    for line in f.read_text().splitlines() if f.is_file() else []:
+        i, fl, lo, hi, name = line.split(" ", 4)
+        out.append((i, int(fl), float(lo), float(hi), name))
+    return out
+
+
+def kind_of(flags):
+    return "enum" if flags & CLAP_ENUM else "stepped" if flags & CLAP_STEPPED else "continuous"
+
+
+def pick_edits(info, avoid):
+    """THE EDITS (round 10): one parameter of each kind (continuous, stepped, enum), the first in params_get_info order
+    that is neither hidden nor read-only, is not Preset (a Preset value is a preset change, not an edit), has, if
+    stepped or enum, at least three values, and has a value apart (as Float32, the AU's type) from what every dump in
+    `avoid` reads there (a fresh instance's and the restored chunk's). -> [(id, kind, plain value, min, max)], or []
+    if a kind has none. A continuous value sits at EDIT_AT of its range, a stepped or enum one on a step."""
+    import struct
+
+    def f32(x):
+        return struct.unpack("f", struct.pack("f", float(x)))[0]
+    reads = [dict(dump(a)) for a in avoid]
+    picks = []
+    for kind in KINDS:
+        for i, fl, lo, hi, name in info:
+            if kind_of(fl) != kind or fl & (CLAP_HIDDEN | CLAP_READONLY) or name == "Preset":
+                continue
+            if kind == "continuous":
+                cands = [lo + (hi - lo) * a for a in EDIT_AT]
+            else:
+                cands = [float(v) for v in range(int(lo), int(hi) + 1)] if int(hi) - int(lo) >= 2 else []
+            taken = {f32(r[i]) for r in reads if i in r}
+            v = next((c for c in cands if f32(c) not in taken), None)
+            if v is not None:
+                picks.append((i, kind, v, lo, hi))
+                break
+        else:
+            return []
+    return picks
+
+
+def vst3_norm(kind, v, lo, hi):
+    """A plain value as clap-wrapper's VST3 parameter normalises it (Vst3Parameter::asVst3Value, as
+    clap_state_bench --vst3-out writes it): stepped and enum floor(v - min) / steps, steps the range as an int."""
+    import math
+    if kind != "continuous":
+        return math.floor(v - lo) / int(hi - lo)
+    return (v - lo) / (hi - lo)
+
+
+def vst3_unpatched(problems):
+    """CONTROL's calibration: a BUILT problem naming the VST3 file unpatched (`compiles the UNPATCHED wrapper
+    <...>wrapasvst3.cpp (...`). The AU file's problem reads `UNPATCHED AU wrapper` and must not satisfy it (stage A
+    review round 9's minor: `"UNPATCHED" in p` matched it, so a control tree whose AU file alone was planted passed)."""
+    return any("compiles the UNPATCHED wrapper " in p and "wrapasvst3.cpp (" in p for p in problems)
+
+
+def calibration_fixture(base, vst3_src, au_src):
+    """A fixture build tree, as Unix Makefiles writes one, compiling the two named wrapper files (absolute paths), each
+    object fresh: for the calibration's own must-fail controls, no build."""
+    import shutil
+    if base.exists():
+        shutil.rmtree(base)
+    d = base / "CMakeFiles/x.dir"
+    d.mkdir(parents=True)
+    rules = []
+    for src in (vst3_src, au_src):
+        obj = d / (pathlib.Path(src).name + ".o")
+        obj.write_bytes(b"")
+        rules.append(f"{obj}: {src}\n")
+    (d / "build.make").write_text("".join(rules), encoding="utf-8")
+    return base
 
 
 def normalised_apart(controller, clap_vst3, real):
@@ -479,11 +578,82 @@ def main():
                         f"{'missing' if back is None else 'the chunk' if back == data else 'the fresh save' if back == saved else 'other bytes'}, "
                         f"controller values {pv} against the handler-first {hv} ({apart} apart):\n{text}")
 
+    # THE EDIT LEGS (round 10, REPORTED; ADR-418 r9 and the human: "Let's make sure to remember to test the VST as
+    # well"): a host's value change made while the component is not processing, then getState, then a reopened instance
+    # given that save. Each edit reads KEPT (the reopened controller reads the value the edit set), LOST (it reads the
+    # fresh instance's value, the CLAP plug-in's own normalised) or the restored chunk's (RESTORED). The control,
+    # edit-processing-process0 (the one channel the VST3 SDK gives a host to hand the processor a value, process,
+    # here a 0-sample parameter flush while processing), must read KEPT at every edit, or the drive cannot see a kept
+    # edit and every LOST below means nothing: that alone is gated.
+    info = work / "clap.info"
+    rc_i, text_i = clap_bench(clap_exe, tree / CLAP_BUNDLE, "-", work / "scratch.chunk", info_out=info,
+                              vst3_out=work / "clap.fresh.vst3")
+    picks = pick_edits(param_info(info), [work / "clap.fresh.values", work / "clap.restored.values"])
+    if rc_i != 0 or len(picks) != len(KINDS):
+        errs.append(f"EDIT: no edit of every kind {KINDS} to make (clap_state_bench --info-out exit {rc_i}, picked "
+                    f"{picks}):\n{text_i}")
+        return report(errs)
+    fresh_n = {k: float(v) for k, v in dump(work / "clap.fresh.vst3")}
+    restored_n = work / "clap.restored.vst3"
+    clap_bench(clap_exe, tree / CLAP_BUNDLE, chunk, work / "scratch.chunk", vst3_out=restored_n)
+    restored_n = {k: float(v) for k, v in dump(restored_n)}
+    edit_args = []
+    for i, kind, v, lo, hi in picks:
+        edit_args += ["--edit", f"{int(i) & 0x7FFFFFFF}={vst3_norm(kind, v, lo, hi)!r}"]
+    print(f"  ok    EDIT: the edits, one per kind: " + ", ".join(
+        f"{kind} {i} to {v!r} (normalised {vst3_norm(kind, v, lo, hi)!r})" for i, kind, v, lo, hi in picks))
+    control_kept = None
+    for leg in VST3_EDIT_LEGS:
+        inp = chunk if leg == "edit-inactive-then-setstate" else "-"
+        try:
+            r = subprocess.run([str(exe), "--leg", leg] + edit_args + [str(tree / BUNDLE), str(inp), str(work / f"{leg}.chunk")],
+                               capture_output=True, text=True, timeout=TIMEOUT, env=quiet_env())
+            rc, text = r.returncode, r.stdout + r.stderr
+        except subprocess.TimeoutExpired:
+            rc, text = None, f"timed out after {TIMEOUT} s"
+        rows = VST3_EDIT.findall(text)
+        proc = VST3_PROCESS.search(text)
+        verdicts = []
+        for i, set_, shows, reopen in rows:
+            got = float(reopen)
+            what = ("KEPT" if got == float(set_) else "LOST" if got == fresh_n.get(i) else
+                    "RESTORED" if got == restored_n.get(i) else f"OTHER ({reopen})")
+            kind = next((k for j, k, *_ in picks if int(j) & 0x7FFFFFFF == int(i)), "?")
+            verdicts.append(what)
+            print(f"  REPORTED EDIT {leg.upper()}: {kind} {i} set {set_}, the first controller shows {shows}, the "
+                  f"reopened save reads {reopen}: {what}")
+        if proc:
+            print(f"  REPORTED EDIT {leg.upper()}: process(0 samples) -> {proc.group(1)}")
+        if rc != 0 or len(rows) != len(picks):
+            errs.append(f"EDIT {leg.upper()}: the leg did not run (exit {rc}, {len(rows)} of {len(picks)} edit lines):\n{text}")
+        if leg == VST3_EDIT_CONTROL:
+            control_kept = rc == 0 and len(rows) == len(picks) and all(v == "KEPT" for v in verdicts)
+    if control_kept:
+        print(f"  PASS  control EDIT {VST3_EDIT_CONTROL.upper()}: a value handed over in a 0-sample process while "
+              "processing reads KEPT at every edit, so the drive sees a kept edit and the LOST rows above are real")
+    else:
+        errs.append(f"control read red: EDIT {VST3_EDIT_CONTROL.upper()} did not read KEPT at every edit, so the drive "
+                    "cannot tell a kept edit from a lost one")
+
     # CONTROL (must fail): the bare wrapper dies in setState.
     if not build_replaced(pristine.read_bytes(), "the unpatched wrapper", errs):
         return report(errs)
+    # The calibration's own controls (round 9's minor), on fixture trees: the AU file alone bare must NOT read as the
+    # VST3 control, and the VST3 file alone bare must.
+    au_pristine = pristine.parent / "wrapasauv2.cpp"
+    au_only = cwp.tree_problems(calibration_fixture(work / "calib-au-only", tree / COPY, au_pristine), strict=True)[0]
+    vst3_only = cwp.tree_problems(calibration_fixture(work / "calib-vst3-only", pristine, tree / AU_COPY_FOR_CALIB),
+                                  strict=True)[0]
+    if vst3_unpatched(au_only) or not any("UNPATCHED AU wrapper" in p for p in au_only):
+        errs.append(f"control read green: a tree whose AU file alone is bare ({au_only}) satisfies the VST3 CONTROL "
+                    "calibration, or does not read UNPATCHED AU at all")
+    elif not vst3_unpatched(vst3_only):
+        errs.append(f"the VST3 CONTROL calibration does not see a tree whose VST3 file alone is bare ({vst3_only})")
+    else:
+        print("  PASS  control CALIBRATION: a tree whose AU file alone is bare does not satisfy the VST3 CONTROL "
+              "calibration, and one whose VST3 file alone is bare does")
     problems, _ = cwp.tree_problems(CONTROL, strict=True)
-    if not any("UNPATCHED" in p for p in problems):
+    if not vst3_unpatched(problems):
         errs.append(f"the control tree does not read as compiling the unpatched wrapper ({problems or 'it reads clean'}), "
                     "so its run would not be the control it claims")
     else:

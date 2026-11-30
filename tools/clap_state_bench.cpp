@@ -2,7 +2,7 @@
  * clap_state_bench — the CLAP-level read of a restore, and the chunk that moves every value (B714 S2, ADR-418 stage A
  * review round 8).
  *
- *   clap_state_bench [--inactive] [--set-all [--away-from-default | --away-from <values>]] [--vst3-out <file>] <path/to/x.clap> <state-chunk-file|-> [save-out] [values-out]
+ *   clap_state_bench [--inactive] [--set-all [--away-from-default | --away-from <values>]] [--vst3-out <file>] [--info-out <file>] <path/to/x.clap> <state-chunk-file|-> [save-out] [values-out]
  *
  * Loads the built .clap bundle as a host does (dlopen of its executable, clap_entry, the factory, create_plugin, init),
  * activates it (44.1 kHz, 1 to 512 frames; --inactive: never), state-loads the chunk (`-`: none), then:
@@ -27,6 +27,10 @@
  * int32 as Vst3Parameter::create stores it; any other `(v - min) / (max - min)`), clamped to [0, 1] as the VST3 SDK's
  * Parameter::setNormalized clamps, so tools/vst3_restore_order_check.py compares the controller's read with the CLAP
  * plug-in's own values at the wrapper's precision.
+ *
+ * --info-out (stage A review round 10): every parameter's params_get_info as `<id> <flags> <min> <max> <name>` (flags
+ * decimal, min and max %.17g), so tools/au_restore_order_check.py picks a continuous, a stepped and an enum parameter by
+ * the plug-in's own declaration, not by a guess from the AU side.
  *
  * Asserts nothing: it prints, and exits nonzero only when the bundle could not be loaded or the plug-in not made, a
  * measurement that did not happen. tools/vst3_restore_order_check.py and tools/au_restore_order_check.py
@@ -112,12 +116,14 @@ int main(int argc, char** argv) {
   std::setvbuf(stdout, nullptr, _IONBF, 0);   // a plug-in that dies takes a buffered stdout with it
   bool inactive = false, set_all = false, away_from_default = false;
   const char* vst3_out = nullptr;
+  const char* info_out = nullptr;   // --info-out: params_get_info, one line each
   std::vector<std::pair<unsigned, double>> away_from;   // --away-from's id=value lines
   for (; argc >= 2 && std::strncmp(argv[1], "--", 2) == 0; ++argv, --argc) {
     if (std::strcmp(argv[1], "--inactive") == 0) inactive = true;
     else if (std::strcmp(argv[1], "--set-all") == 0) set_all = true;
     else if (std::strcmp(argv[1], "--away-from-default") == 0) away_from_default = true;
     else if (std::strcmp(argv[1], "--vst3-out") == 0 && argc >= 3) { vst3_out = argv[2]; ++argv, --argc; }
+    else if (std::strcmp(argv[1], "--info-out") == 0 && argc >= 3) { info_out = argv[2]; ++argv, --argc; }
     else if (std::strcmp(argv[1], "--away-from") == 0 && argc >= 3) {
       std::ifstream f(argv[2]);
       unsigned id = 0;
@@ -130,7 +136,7 @@ int main(int argc, char** argv) {
     else { std::printf("clap_state_bench: unknown flag %s\n", argv[1]); return 2; }
   }
   if (argc < 3) {
-    std::printf("usage: clap_state_bench [--inactive] [--set-all [--away-from-default | --away-from <values>]] [--vst3-out <file>] <x.clap> <state-chunk-file|-> [save-out] [values-out]\n");
+    std::printf("usage: clap_state_bench [--inactive] [--set-all [--away-from-default | --away-from <values>]] [--vst3-out <file>] [--info-out <file>] <x.clap> <state-chunk-file|-> [save-out] [values-out]\n");
     return 2;
   }
   std::string binary = argv[1];
@@ -182,13 +188,17 @@ int main(int argc, char** argv) {
     std::printf("clap_state_bench: --set-all: one flush moving %zu of %u values\n", events.size(), n);
   }
 
-  std::string lines, vst3_lines;
+  std::string lines, vst3_lines, info_lines;
   for (std::uint32_t i = 0; i < n; ++i) {
     clap_param_info_t info{};
     double v = NAN;
     if (!params->get_info(plugin, i, &info)) continue;
     if (!params->get_value(plugin, info.id, &v)) v = NAN;
     char buf[64];
+    char ibuf[192];
+    std::snprintf(ibuf, sizeof ibuf, "%u %u %.17g %.17g %s\n", unsigned(info.id), unsigned(info.flags), info.min_value,
+                  info.max_value, info.name);
+    info_lines += ibuf;
     std::snprintf(buf, sizeof buf, "%u=%.17g\n", unsigned(info.id), v);
     lines += buf;
     // clap-wrapper's VST3 normalisation, expression for expression (see --vst3-out above).
@@ -200,6 +210,7 @@ int main(int argc, char** argv) {
     std::snprintf(buf, sizeof buf, "%u=%.17g\n", unsigned(info.id) & 0x7FFFFFFFu, norm);
     vst3_lines += buf;
   }
+  if (info_out && !write_file(info_out, info_lines)) { std::printf("clap_state_bench: could not write %s\n", info_out); return 1; }
   if (vst3_out && !write_file(vst3_out, vst3_lines)) { std::printf("clap_state_bench: could not write %s\n", vst3_out); return 1; }
   std::uint64_t h = 1469598103934665603ull;   // FNV-1a 64, as vst3_save_bench's
   for (const unsigned char c : lines) h = (h ^ c) * 1099511628211ull;

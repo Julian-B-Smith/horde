@@ -2,7 +2,7 @@
  * au_restore_bench — an AU host's restore, host-free: the built .component, a chunk set as its ClassInfo, and what the
  * host then reads (B714 S2, ADR-418 stage A review round 8; the human: "Yes, check the AU in Live too").
  *
- *   au_restore_bench [--save-in-listener] [--leg <leg>] <path/to/x.component> <state-chunk-file|-> [values-out] [save-out]
+ *   au_restore_bench [--save-in-listener] [--leg <leg>] [--edit <id>=<value> ...] <path/to/x.component> <state-chunk-file|-> [values-out] [save-out]
  *
  * WHY. state_load asks its host to rescan values before it returns (ADR-418 r6). Inside clap-wrapper's AU that rescan
  * is not a cache refresh: WrapAsAUV2::param_rescan ignores its flags, rebuilds the parameter list (setupParameters)
@@ -34,6 +34,25 @@
  *   after-cleanup-restore  AudioUnitInitialize, AudioUnitUninitialize, SetProperty(ClassInfo), AudioUnitInitialize: a
  *                          restore while the unit is stopped between two runs.
  * The listeners are added right before the SetProperty in each, so their counts cover it and every step after.
+ *
+ * THE EDIT LEGS (stage A review round 10, ADR-418 r9, the human: "Carry them over"). A host's AudioUnitSetParameter
+ * while the wrapper's CLAP is inactive reached only the AU's store (WrapAsAUV2::SetParameter queues it only through a
+ * ProcessAdapter, which exists from Initialize to Uninitialize). Each takes one or more `--edit <id>=<value>` (plain
+ * values, as AudioUnitSetParameter takes them) and makes the host's save after them (GetProperty(ClassInfo)); then a
+ * SECOND instance of the same component, as a reopened document is: AudioUnitInitialize and SetProperty(ClassInfo)
+ * with that save, then its AudioUnitGetParameter of every id:
+ *   uninit-edit-cleanup       AudioUnitInitialize, AudioUnitUninitialize, the edits, the save.
+ *   uninit-edit-never         the edits and the save, no AudioUnitInitialize at all.
+ *   uninit-edit-reinit        the edits, then AudioUnitInitialize, then the save.
+ *   uninit-edit-then-restore  the edits (no AudioUnitInitialize), SetProperty(ClassInfo) with the chunk (the bench's
+ *                             dictionary), then the save: a restore after the edits, which it must replace.
+ *   init-edit-unrendered      AudioUnitInitialize, the edits, the save, no render between (REPORTED: the wrapper queues
+ *                             an edit for the next render while the unit is initialised; round 10's question 3).
+ *   never-init-save           no edit and no AudioUnitInitialize: the save alone (round 10's minor: a host saving a
+ *                             unit it never started).
+ * Each edit prints `edit <id> set <v> shows <first instance's AudioUnitGetParameter after the leg> reopen <second
+ * instance's>`; values-out gets the SECOND instance's id=value lines (the first's for never-init-save, which reopens
+ * nothing), save-out the first instance's save. A chunk is needed only by uninit-edit-then-restore (`-` elsewhere).
  *
  * PRINTS, one line each: each AudioUnitInitialize / AudioUnitUninitialize result; the fresh ClassInfo's `data` size and
  * FNV-1a 64 digest (default run only); the SetProperty result; per property, the notifications and how many fired while
@@ -76,6 +95,7 @@ int in_set = 0;           // SetProperty(ClassInfo) frames on the stack
 int nesting = 0, deepest = 0;
 bool save_in_listener = false, recursion = false;
 std::string leg;          // --leg: empty is the default run
+std::vector<std::pair<AudioUnitParameterID, AudioUnitParameterValue>> edits;   // --edit id=value, in order
 std::vector<std::string> listener_saves;
 
 std::uint64_t fnv(const std::string& text) {   // FNV-1a 64, as vst3_save_bench's
@@ -172,12 +192,28 @@ int main(int argc, char** argv) {
   for (; argc >= 2 && std::strncmp(argv[1], "--", 2) == 0; ++argv, --argc) {
     if (std::strcmp(argv[1], "--save-in-listener") == 0) save_in_listener = true;
     else if (std::strcmp(argv[1], "--leg") == 0 && argc >= 3) { leg = argv[2]; ++argv; --argc; }
+    else if (std::strcmp(argv[1], "--edit") == 0 && argc >= 3) {
+      unsigned id = 0;
+      float v = 0;
+      if (std::sscanf(argv[2], "%u=%f", &id, &v) != 2) { std::printf("au_restore_bench: --edit wants id=value, not %s\n", argv[2]); return 2; }
+      edits.emplace_back(AudioUnitParameterID(id), AudioUnitParameterValue(v));
+      ++argv;
+      --argc;
+    }
     else { std::printf("au_restore_bench: unknown flag %s\n", argv[1]); return 2; }
   }
-  if (argc < 3 || (!leg.empty() && leg != "uninit-save" && leg != "pre-init-restore" && leg != "after-cleanup-restore")
-      || (!leg.empty() && std::strcmp(argv[2], "-") == 0)) {
-    std::printf("usage: au_restore_bench [--save-in-listener] [--leg uninit-save|pre-init-restore|after-cleanup-restore] "
-                "<x.component> <state-chunk-file|-> [values-out] [save-out] (a leg needs a chunk)\n");
+  const bool edit_leg = leg.rfind("uninit-edit-", 0) == 0 || leg == "init-edit-unrendered";
+  const bool known = leg.empty() || leg == "uninit-save" || leg == "pre-init-restore" || leg == "after-cleanup-restore" ||
+                     leg == "uninit-edit-cleanup" || leg == "uninit-edit-never" || leg == "uninit-edit-reinit" ||
+                     leg == "uninit-edit-then-restore" || leg == "never-init-save" || leg == "init-edit-unrendered";
+  const bool wants_chunk = !leg.empty() && !edit_leg && leg != "never-init-save";
+  const bool chunk_given = argc >= 3 && std::strcmp(argv[2], "-") != 0;
+  if (argc < 3 || !known || (wants_chunk && !chunk_given) || ((leg == "uninit-edit-then-restore") != (edit_leg && chunk_given)) ||
+      (edit_leg != !edits.empty())) {
+    std::printf("usage: au_restore_bench [--save-in-listener] [--leg uninit-save|pre-init-restore|after-cleanup-restore|"
+                "uninit-edit-cleanup|uninit-edit-never|uninit-edit-reinit|uninit-edit-then-restore|init-edit-unrendered|never-init-save] "
+                "[--edit id=value ...] <x.component> <state-chunk-file|-> [values-out] [save-out] (the three restore "
+                "legs and uninit-edit-then-restore need a chunk, the other edit legs `-`; --edit with an edit leg only)\n");
     return 2;
   }
   CFStringRef path = CFStringCreateWithCString(nullptr, argv[1], kCFStringEncodingUTF8);
@@ -210,6 +246,84 @@ int main(int argc, char** argv) {
   CFPropertyListRef fresh = nullptr;
   UInt32 size = sizeof fresh;
 
+  if (edit_leg || leg == "never-init-save") {
+    std::printf("au_restore_bench: --leg %s\n", leg.c_str());
+    auto set_edits = [&] {
+      for (const auto& [id, v] : edits)
+        std::printf("au_restore_bench: AudioUnitSetParameter(%u, %.9g) -> %d\n", unsigned(id), double(v),
+                    int(AudioUnitSetParameter(unit, id, kAudioUnitScope_Global, 0, v, 0)));
+    };
+    if (leg == "uninit-edit-cleanup") { initialize(); uninitialize(); set_edits(); }
+    else if (leg == "uninit-edit-never") set_edits();
+    else if (leg == "uninit-edit-reinit") { set_edits(); initialize(); }
+    else if (leg == "init-edit-unrendered") { initialize(); set_edits(); }
+    else if (leg == "uninit-edit-then-restore") {
+      set_edits();
+      const std::string chunk = read_file(argv[2]);
+      CFMutableDictionaryRef dict = made_dict(desc, chunk);
+      set_class_info(unit, dict, chunk.size());
+      CFRelease(dict);
+    }
+    CFPropertyListRef saved = nullptr;
+    size = sizeof saved;
+    const OSStatus sr = AudioUnitGetProperty(unit, kAudioUnitProperty_ClassInfo, kAudioUnitScope_Global, 0, &saved, &size);
+    const std::string back = data_of(saved);
+    std::printf("au_restore_bench: GetProperty(ClassInfo) after -> %d, data %zu bytes digest %016llx\n", int(sr),
+                back.size(), static_cast<unsigned long long>(fnv(back)));
+    if (argc >= 5 && !write_file(argv[4], back)) { std::printf("au_restore_bench: could not write %s\n", argv[4]); return 1; }
+    std::vector<AudioUnitParameterValue> shows;
+    for (const auto& [id, v] : edits) {
+      AudioUnitParameterValue s = 0;
+      AudioUnitGetParameter(unit, id, kAudioUnitScope_Global, 0, &s);
+      shows.push_back(s);
+    }
+    // The reopened document: a second instance, initialised, given the save. never-init-save reopens nothing.
+    AudioComponentInstance reopened = nullptr;
+    if (edit_leg) {
+      if (sr != noErr || !saved || AudioComponentInstanceNew(comp, &reopened) != noErr || !reopened) {
+        std::printf("au_restore_bench: reopen: no save to reopen or no second instance (save -> %d)\n", int(sr));
+      } else {
+        std::printf("au_restore_bench: reopen: AudioUnitInitialize -> %d\n", int(AudioUnitInitialize(reopened)));
+        CFPropertyListRef plist = saved;
+        std::printf("au_restore_bench: reopen: SetProperty(ClassInfo, %zu bytes) -> %d\n", back.size(),
+                    int(AudioUnitSetProperty(reopened, kAudioUnitProperty_ClassInfo, kAudioUnitScope_Global, 0, &plist, sizeof plist)));
+      }
+    }
+    AudioUnit read_from = reopened ? reopened : unit;
+    for (std::size_t i = 0; i < edits.size(); ++i) {
+      AudioUnitParameterValue r = 0;
+      const OSStatus g = reopened ? AudioUnitGetParameter(reopened, edits[i].first, kAudioUnitScope_Global, 0, &r) : -1;
+      std::printf("au_restore_bench: edit %u set %.9g shows %.9g reopen %s%.9g\n", unsigned(edits[i].first),
+                  double(edits[i].second), double(shows[i]), g == noErr ? "" : "UNREAD ", double(r));
+    }
+    UInt32 nb = 0;
+    std::vector<AudioUnitParameterID> all;
+    if (AudioUnitGetPropertyInfo(read_from, kAudioUnitProperty_ParameterList, kAudioUnitScope_Global, 0, &nb, nullptr) == noErr) {
+      all.resize(nb / sizeof(AudioUnitParameterID));
+      AudioUnitGetProperty(read_from, kAudioUnitProperty_ParameterList, kAudioUnitScope_Global, 0, all.data(), &nb);
+      all.resize(nb / sizeof(AudioUnitParameterID));
+    }
+    std::sort(all.begin(), all.end());
+    std::string lines;
+    int unread = 0;
+    for (const AudioUnitParameterID id : all) {
+      AudioUnitParameterValue v = 0;
+      if (AudioUnitGetParameter(read_from, id, kAudioUnitScope_Global, 0, &v) != noErr) { ++unread; continue; }
+      char buf[64];
+      std::snprintf(buf, sizeof buf, "%u=%.9g\n", unsigned(id), double(v));
+      lines += buf;
+    }
+    std::printf("au_restore_bench: values %zu digest %016llx unread %d\n", all.size(), static_cast<unsigned long long>(fnv(lines)), unread);
+    if (argc >= 4 && !write_file(argv[3], lines)) { std::printf("au_restore_bench: could not write %s\n", argv[3]); return 1; }
+    if (saved) CFRelease(saved);
+    if (reopened) {
+      AudioUnitUninitialize(reopened);
+      AudioComponentInstanceDispose(reopened);
+    }
+    AudioUnitUninitialize(unit);
+    AudioComponentInstanceDispose(unit);
+    return 0;
+  }
   if (!leg.empty()) {
     std::printf("au_restore_bench: --leg %s\n", leg.c_str());
     const std::string chunk = read_file(argv[2]);

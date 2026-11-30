@@ -64,6 +64,29 @@ ROWS:
   SAVE-REFUSAL (must fail, in UNINIT-SAVE alone) the patched copy with SaveState's refusal restored and RestoreState's
             guard kept: UNINIT-SAVE must read red (the save answers -10867) and the two restore legs green, so each leg
             is red for its own call.
+  NEVER-INIT-SAVE (round 10's minor) GetProperty(ClassInfo) with no AudioUnitInitialize at all: noErr and BASELINE's fresh
+            initialised save (size and digest). UNPATCHED and SAVE-REFUSAL must refuse it (-10867).
+  THE EDIT LEGS (round 10, ADR-418 r9, the human: "Carry them over"; libs/patches/clap-wrapper-auv2-uninit-param-carry.patch),
+  au_restore_bench --leg with one --edit of each parameter kind (vst3_restore_order_check's pick_edits over
+  clap_state_bench --info-out: the first continuous, stepped and enum parameter, not Preset, hidden or read-only, with a
+  value apart from both the fresh AU's and the restored chunk's), then the host's save, then a SECOND instance given it
+  (the reopened document):
+  UNINIT-EDIT-CLEANUP     AudioUnitInitialize, AudioUnitUninitialize, the edits, the save: every edit KEPT (the reopened
+                          document reads the value set, as Float32), the first instance showing it, and the reopened
+                          document a fresh one's at every other id.
+  UNINIT-EDIT-NEVER       the edits and the save with no AudioUnitInitialize at all: the same.
+  UNINIT-EDIT-REINIT      the edits, AudioUnitInitialize, the save: the same.
+  UNINIT-EDIT-THEN-RESTORE the edits, then SetProperty(ClassInfo) with the chunk, then the save: every edit RESTORED (the
+                          chunk's value) and the whole reopened document the chunk's (ADR-418 r3: a restore replaces the
+                          edits before it).
+  REPORTED: the restore leg with a chunk horde refuses (the marks stay, so the edits are carried), and
+  INIT-EDIT-UNRENDERED (edits with the unit initialised, saved before any render: the ProcessAdapter holds them).
+  CARRY-ABSENT (must fail, each keep leg) the wrapper without the carry patch (the bare wrapasauv2.cpp with the round-9
+            patch's two lines): every edit LOST with the save noErr; green in the restore leg.
+  RESTORE-CARRIES (REPORTED) the marks sent where RestoreState clears them: green in every leg, since horde's rescan
+            inside its load has written the restored values into the AU's store before any carry reads it.
+  HELD      (must fail, in UNINIT-EDIT-THEN-RESTORE alone) the marked values read before the load and handed over after
+            it: every edit KEPT over the restore; green in the keep legs.
   Every control build is calibrated first: its fresh read must be the patched AU's (the digest), so a difference is the
   plant's alone.
 The plants replace the control tree's copy of wrapasauv2.cpp (as vst3_restore_order_check replaces wrapasvst3.cpp
@@ -73,7 +96,8 @@ SKIPPED, never GREEN, only where rack_check's part C had no engine to build on (
 missing preview tree or bundle otherwise is RED.
 
 WHAT THIS DOES NOT SHOW. What Live does with a ClassInfo change sent while it is restoring, whether it restores on the
-main thread, and whether it saves or restores with the unit uninitialised at all: the human's Live check
+main thread, and whether it saves or restores with the unit uninitialised at all, and whether it sets a value while the unit is
+uninitialised: the human's Live check
 (tools/engine-preview/README.md), which includes saving a Set with Live's audio engine off and reopening it. A refused
 chunk: the wrapper's RestoreState returns noErr whatever state_load returns (upstream, unchanged by the r8 patch), so an
 AU host is never told; the plug-in's refusal is loud in its session log and frame; not driven here. The legs drive no
@@ -103,6 +127,26 @@ AFTER_RESULT = re.compile(r"^au_restore_bench: GetProperty\(ClassInfo\) after ->
 LISTENER_SAVE = re.compile(r"in the listener, (inside|outside) SetProperty -> (-?\d+), data (\d+) bytes digest ([0-9a-f]{16})")
 UNINITIALIZED = -10867   # kAudioUnitErr_Uninitialized (AudioToolbox/AUComponent.h)
 LEGS = ("uninit-save", "pre-init-restore", "after-cleanup-restore")
+# Round 10 (ADR-418 r9, "Carry them over"): a host's AudioUnitSetParameter while the CLAP is inactive.
+KEEP_LEGS = ("uninit-edit-cleanup", "uninit-edit-never", "uninit-edit-reinit")
+RESTORE_LEG = "uninit-edit-then-restore"
+EDIT_LINE = re.compile(r"^au_restore_bench: edit (\d+) set (\S+) shows (\S+) reopen (UNREAD )?(\S+)$", re.M)
+SET_PARAM = re.compile(r"^au_restore_bench: AudioUnitSetParameter\((\d+), \S+\) -> (-?\d+)$", re.M)
+REOPEN = re.compile(r"^au_restore_bench: reopen: (AudioUnitInitialize|SetProperty\(ClassInfo, \d+ bytes\)) -> (-?\d+)$", re.M)
+# The carry patch's one RestoreState line, the anchor of the two restore plants.
+DROP_AT = "      if (_plugin->_ext._state->load(_plugin->_plugin, chunk)) dropPendingParameters();\n"
+# RESTORE-CARRIES (REPORTED): the lead's plant, the marks sent where they are cleared.
+DROP_SENDS = "      if (_plugin->_ext._state->load(_plugin->_plugin, chunk)) carryPendingParameters();\n"
+# HELD (must fail): the marked values read before the load and handed over after it, so an edit made before a restore
+# lands on it: the failure UNINIT-EDIT-THEN-RESTORE exists to catch, written the one way the store-read carry can make it.
+DROP_HELD = ("      std::vector<std::pair<uint32_t, AudioUnitParameterValue>> held;\n"
+             "      for (auto &i : _parametertree)\n"
+             "        if (i.second->pendingCarry.load()) held.emplace_back(i.first, Globals()->GetParameter(i.first));\n"
+             "      if (_plugin->_ext._state->load(_plugin->_plugin, chunk))\n"
+             "      {\n"
+             "        for (auto &h : held) Globals()->SetParameter(h.first, h.second);\n"
+             "        carryPendingParameters();\n"
+             "      }\n")
 # The SAVE-REFUSAL plant's anchor: SaveState's guard in the patched copy (the first of the two the patch writes).
 SAVE_AT = "OSStatus WrapAsAUV2::SaveState(CFPropertyListRef *ptPList)\n{\n  if (!ptPList) return kAudioUnitErr_InvalidParameter;\n\n"
 RESCAN_AT = "void WrapAsAUV2::param_rescan(clap_param_rescan_flags flags)\n{\n"
@@ -162,6 +206,69 @@ def leg_problems(leg, rc, text, vals, back, data, clap_v):
         if rv is None or rv.group(3) != "0" or off:
             errs.append(f"values {rv and rv.groups()}, {len(off)} apart from the restored CLAP values ({off[:12]})")
     return errs
+
+
+def run_edit_leg(exe, bundle, leg, picks, chunk, work, tag):
+    vals, back = work / f"au.{tag}.{leg}.values", work / f"au.{tag}.{leg}.chunk"
+    for p in (vals, back):
+        p.unlink(missing_ok=True)
+    cmd = [str(exe), "--leg", leg]
+    for i, _, v, _, _ in picks:
+        cmd += ["--edit", f"{i}={v!r}"]
+    cmd += [str(bundle), str(chunk) if chunk else "-", str(vals), str(back)]
+    try:
+        r = subprocess.run(cmd, capture_output=True, text=True, timeout=vro.TIMEOUT, env=vro.quiet_env())
+        return r.returncode, r.stdout + r.stderr, vals
+    except subprocess.TimeoutExpired:
+        return None, f"timed out after {vro.TIMEOUT} s", vals
+
+
+def edit_verdicts(text, picks, fresh, restored):
+    """Each edit -> KEPT (the reopened document reads the value set), LOST (a fresh instance's value), RESTORED (the
+    restored chunk's) or OTHER, as Float32."""
+    a, b = dict(vro.dump(fresh)), dict(vro.dump(restored))
+    out = {}
+    for i, set_, shows, unread, reopen in EDIT_LINE.findall(text):
+        got = f32(reopen)
+        out[i] = ("UNREAD" if unread else "KEPT" if got == f32(set_) else "LOST" if i in a and got == f32(a[i]) else
+                  "RESTORED" if i in b and got == f32(b[i]) else f"OTHER ({reopen})")
+    return out
+
+
+def edit_problems(leg, rc, text, vals, picks, fresh, restored):
+    """An edit leg's outcome -> [] (green) or the named failures. Every call noErr, the save made and reopened; a keep
+    leg reads every edit KEPT, in the first instance and the reopened one, and the reopened document is a fresh one but
+    for the edits (no other value moved); UNINIT-EDIT-THEN-RESTORE reads every edit RESTORED and the whole reopened
+    document the restored chunk's."""
+    errs = []
+    after = AFTER_RESULT.search(text)
+    sets = [int(r) for _, r in SET_PARAM.findall(text)]
+    reopen = [int(r) for _, r in REOPEN.findall(text)]
+    if rc != 0:
+        errs.append(f"exit {rc}")
+    if len(sets) != len(picks) or any(sets):
+        errs.append(f"AudioUnitSetParameter -> {sets or 'not printed'}")
+    if after is None or after.group(1) != "0":
+        errs.append(f"the save -> {after.group(1) if after else 'not printed'}")
+    if reopen != [0, 0]:
+        errs.append(f"the reopen (AudioUnitInitialize, SetProperty) -> {reopen or 'not printed'}")
+    v = edit_verdicts(text, picks, fresh, restored)
+    want = "RESTORED" if leg == RESTORE_LEG else "KEPT"
+    bad = {i: w for i, w in v.items() if w != want}
+    if len(v) != len(picks) or bad:
+        errs.append(f"the edits read {v} (each must read {want})")
+    if leg != RESTORE_LEG:
+        shown = [(i, s) for i, set_, s, _, _ in EDIT_LINE.findall(text) if f32(s) != f32(set_)]
+        if shown:
+            errs.append(f"the first instance shows {shown}, not the values set")
+        moved = sorted(apart(vals, fresh), key=int)
+        if moved != sorted((i for i, *_ in picks), key=int):
+            errs.append(f"the reopened document reads {moved[:12]} apart from a fresh one, not exactly the edits")
+    else:
+        off = apart(vals, restored)
+        if off:
+            errs.append(f"the reopened document reads {len(off)} values apart from the restored chunk ({off[:12]})")
+    return errs, v
 
 
 def refused_call(leg, text):
@@ -279,10 +386,55 @@ def main():
             errs.append(f"{leg.upper()}: {'; '.join(bad)}:\n{text}")
         else:
             rv = AU_VALUES.search(text)
-            what = ("the save made after AudioUnitUninitialize returns noErr and the chunk" if leg == "uninit-save" else
+            what = ("gated: the save alone, made after AudioUnitUninitialize, returns noErr and the restored chunk "
+                    "byte for byte (the values it reads after Uninitialize are printed, not gated)" if leg == "uninit-save" else
                     f"SetProperty -> 0 with the unit uninitialised, then every one of the {rv.group(1)} AU values the "
                     f"restored CLAP value (digest {rv.group(2)}) and the ClassInfo the chunk")
             print(f"  ok    {leg.upper()}: exit 0, {what}")
+
+    # NEVER-INIT-SAVE (round 10's minor): a save of a unit the host never initialised gets noErr and the fresh
+    # initialised save's bytes (BASELINE's fresh ClassInfo, by size and digest).
+    rc, text, _, _ = run_leg(exe, tree / AU_BUNDLE, "never-init-save", "-", work, "patched")
+    after = AFTER_RESULT.search(text)
+    if rc == 0 and after and after.group(1) == "0" and after.group(2) == fi.group(2) and after.group(3) == fi.group(3):
+        print(f"  ok    NEVER-INIT-SAVE: exit 0, a save with no AudioUnitInitialize at all returns noErr and the fresh "
+              f"initialised save ({fi.group(2)} bytes, digest {fi.group(3)})")
+    else:
+        errs.append(f"NEVER-INIT-SAVE: exit {rc}, the save {after.groups() if after else 'not printed'}, not noErr with "
+                    f"the fresh initialised save ({fi.group(2)} bytes, digest {fi.group(3)}):\n{text}")
+
+    # THE EDIT LEGS (round 10, ADR-418 r9, the human: "Carry them over"): a host's AudioUnitSetParameter while the
+    # wrapper's CLAP is inactive, then the save, then a reopened instance given it. One edit of each parameter kind.
+    info = work / "clap.info"
+    rc_i, text_i = vro.clap_bench(tree / "clap_state_bench", tree / vro.CLAP_BUNDLE, "-", work / "scratch.chunk",
+                                  info_out=info)
+    picks = vro.pick_edits(vro.param_info(info), [work / "au.fresh.values", clap_v])
+    if rc_i != 0 or len(picks) != len(vro.KINDS):
+        errs.append(f"EDIT: no edit of every kind {vro.KINDS} (clap_state_bench --info-out exit {rc_i}, picked {picks}):"
+                    f"\n{text_i}")
+        return report(errs)
+    print("  ok    EDIT: the edits, one per kind: " + ", ".join(f"{k} {i} to {v!r}" for i, k, v, _, _ in picks))
+    fresh_au = work / "au.fresh.values"
+    for leg in KEEP_LEGS + (RESTORE_LEG,):
+        rc, text, vals = run_edit_leg(exe, tree / AU_BUNDLE, leg, picks, chunk if leg == RESTORE_LEG else None, work,
+                                      "patched")
+        bad, v = edit_problems(leg, rc, text, vals, picks, fresh_au, clap_v)
+        if bad:
+            errs.append(f"{leg.upper()}: {'; '.join(bad)}:\n{text}")
+        else:
+            print(f"  ok    {leg.upper()}: exit 0, every call noErr, the edits read {v} in the reopened save"
+                  + ("; the whole reopened document is the restored chunk's" if leg == RESTORE_LEG else
+                     "; the first instance shows them, and no other value moved"))
+    # REPORTED (not gated): a chunk the plug-in refuses after the edits (the marks stay, so the edits are carried), and
+    # an edit made with the unit initialised and saved before any render (round 10's question 3: the wrapper queues it
+    # in its ProcessAdapter for the next render).
+    junk = work / "refused.chunk"
+    junk.write_bytes(b"not a horde chunk\n")
+    for leg, inp, what in ((RESTORE_LEG, junk, "a refused chunk after the edits"),
+                           ("init-edit-unrendered", None, "edits with the unit initialised, saved before any render")):
+        rc, text, vals = run_edit_leg(exe, tree / AU_BUNDLE, leg, picks, inp, work, "reported")
+        print(f"  REPORTED {leg.upper()} ({what}): exit {rc}, the edits read "
+              f"{edit_verdicts(text, picks, fresh_au, clap_v)} in the reopened save")
 
     # NORESCAN and TAIL (must fail): the control tree's AU, its wrapasauv2.cpp planted.
     if not vro.configure_control(tree, errs):
@@ -352,6 +504,55 @@ def main():
                             f"so the leg that reads it red is red for its own call alone: {'; '.join(bad)}:\n{text}")
             else:
                 print(f"  ok    {row} {leg.upper()}: {what} reads green here, as it must (only the save is refused)")
+        rc, text, _, _ = run_leg(exe, vro.CONTROL / AU_BUNDLE, "never-init-save", "-", work, row.lower())
+        if refused_call("uninit-save", text):
+            print(f"  PASS  control {row} NEVER-INIT-SAVE: {what} refuses a save with no AudioUnitInitialize "
+                  f"(kAudioUnitErr_Uninitialized, {UNINITIALIZED})")
+        else:
+            errs.append(f"control read green: {row} NEVER-INIT-SAVE: {what} did not refuse a save with no "
+                        f"AudioUnitInitialize with kAudioUnitErr_Uninitialized:\n{text}")
+    # CARRY-ABSENT (must fail, each keep leg): the wrapper without the carry patch, the state patch alone (the bare
+    # wrapasauv2.cpp with its two refusals made the instance guard): every edit must read LOST with the save noErr. And
+    # the restore plants on the patched copy: RESTORE-CARRIES (the marks sent where RestoreState clears them; REPORTED)
+    # and HELD (the marked values read before the load and handed over after it; must fail in UNINIT-EDIT-THEN-RESTORE
+    # alone).
+    if patched.count(DROP_AT) != 1:
+        errs.append("the restore plants have no single DROP_AT anchor in the patched copy: update DROP_AT")
+        return report(errs, listener_saves)
+    state_only = pristine.read_text(encoding="utf-8").replace("  " + cwp.AU_REFUSAL, "  " + cwp.AU_GUARD)
+    for row, what, content in (("CARRY-ABSENT", "the wrapper without the carry patch", state_only),
+                               ("RESTORE-CARRIES", "the restore-carries AU plant", patched.replace(DROP_AT, DROP_SENDS, 1)),
+                               ("HELD", "the held-across-restore AU plant", patched.replace(DROP_AT, DROP_HELD, 1))):
+        if not vro.build_replaced(content.encode("utf-8"), what, errs, copy=AU_COPY, rule=AU_RULE, target=AU_TARGET):
+            return report(errs, listener_saves)
+        rc, text = au_bench(exe, vro.CONTROL / AU_BUNDLE, "-")
+        cv = AU_VALUES.search(text)
+        if rc != 0 or cv is None or cv.group(2) != want_fresh:
+            errs.append(f"{row} miscalibrated: its fresh read (exit {rc}, digest {cv and cv.group(2)}) is not the "
+                        f"patched AU's ({want_fresh}):\n{text}")
+            continue
+        for leg in KEEP_LEGS + (RESTORE_LEG,):
+            rc, text, vals = run_edit_leg(exe, vro.CONTROL / AU_BUNDLE, leg, picks, chunk if leg == RESTORE_LEG else None,
+                                          work, row.lower())
+            bad, v = edit_problems(leg, rc, text, vals, picks, fresh_au, clap_v)
+            if row == "RESTORE-CARRIES":
+                print(f"  REPORTED {row} {leg.upper()}: {what} reads {'green' if not bad else 'red'}, the edits {v}")
+                continue
+            red_here = (row == "CARRY-ABSENT" and leg in KEEP_LEGS) or (row == "HELD" and leg == RESTORE_LEG)
+            saved_ok = (AFTER_RESULT.search(text) or [None, None])[1] == "0"
+            if red_here:
+                wanted = "LOST" if row == "CARRY-ABSENT" else "KEPT"
+                if bad and saved_ok and v and all(w == wanted for w in v.values()):
+                    print(f"  PASS  control {row} {leg.upper()}: {what} reads every edit {wanted} with the save noErr, "
+                          f"red by its outcome")
+                else:
+                    errs.append(f"control read green: {row} {leg.upper()}: {what} did not read every edit {wanted} "
+                                f"with the save noErr (edits {v}; {'; '.join(bad) or 'it reads green'}):\n{text}")
+            elif bad:
+                errs.append(f"{row} {leg.upper()}: {what} must read green here, so the leg it reads red is red for its "
+                            f"own reason alone: {'; '.join(bad)}:\n{text}")
+            else:
+                print(f"  ok    {row} {leg.upper()}: {what} reads green here, as it must")
     return report(errs, listener_saves)
 
 
@@ -365,8 +566,12 @@ def report(errs, listener_saves=None):
           f"every value as the CLAP plug-in does, with a host saving inside the notification too ({listener_saves} "
           f"in-listener save(s), each noErr and the chunk); it saves with the unit uninitialised and restores before "
           f"its first AudioUnitInitialize and after an AudioUnitUninitialize, each noErr, the chunk and every value; "
-          f"the no-rescan and tail-store plants read apart; the bare wrapper is refused in all three legs and the "
-          f"SaveState-refusal plant in UNINIT-SAVE alone; notifications REPORTED above, not gated)")
+          f"a save before any AudioUnitInitialize is the fresh save; a value set while the CLAP is inactive is in "
+          f"the save and the reopened document after Uninitialize, before any Initialize and across a later one, "
+          f"and a restore after it replaces it; the no-rescan and tail-store plants read apart; the bare wrapper is "
+          f"refused in all three legs and NEVER-INIT-SAVE and the SaveState-refusal plant in UNINIT-SAVE and "
+          f"NEVER-INIT-SAVE alone; without the carry patch every edit reads LOST and the held-across-restore plant "
+          f"reads every edit KEPT over the restore; notifications and RESTORE-CARRIES REPORTED above, not gated)")
     return 0
 
 
