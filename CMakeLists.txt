@@ -52,11 +52,13 @@ if(APPLE)
 endif()
 set(CLAP_WRAPPER_DOWNLOAD_DEPENDENCIES OFF CACHE BOOL "" FORCE)
 add_subdirectory(libs/clap EXCLUDE_FROM_ALL)
-# clap-wrapper, PATCHED (B714 S2, ADR-418 r6, r7 and r8): its VST3 param_rescan calls
+# clap-wrapper, PATCHED (B714 S2, ADR-418 r6, r7, r8 and r9): its VST3 param_rescan calls
 # componentHandler->restartComponent with no null check, and state_load asks for
 # that rescan inside the wrapper's setState, which a host may call before it sets a
 # handler; and its AU SaveState and RestoreState refused while the unit was
-# uninitialised, so a host saving with its audio engine off lost the work (r8). The patches are applied, as choc's below, to a copy in the build tree,
+# uninitialised, so a host saving with its audio engine off lost the work (r8); and a
+# value its AU host set while the CLAP was inactive never reached the plug-in, so a
+# save left it out (r9). The patches are applied, as choc's below, to a copy in the build tree,
 # and the configure STOPS if one no longer applies (libs/patches/README.md).
 # HS_CLAP_WRAPPER_PATCHES is the one list of them: tools/gen_sbom.py reads it for
 # the SBOM's pedigree.patches. The copy is the wrapper the build compiles, so
@@ -68,7 +70,8 @@ add_subdirectory(libs/clap EXCLUDE_FROM_ALL)
 set(HS_CLAP_WRAPPER_DIR ${CMAKE_CURRENT_BINARY_DIR}/clap-wrapper-patched)
 set(HS_CLAP_WRAPPER_PATCHES
     ${CMAKE_CURRENT_SOURCE_DIR}/libs/patches/clap-wrapper-vst3-rescan-null-handler.patch
-    ${CMAKE_CURRENT_SOURCE_DIR}/libs/patches/clap-wrapper-auv2-state-uninitialized.patch)
+    ${CMAKE_CURRENT_SOURCE_DIR}/libs/patches/clap-wrapper-auv2-state-uninitialized.patch
+    ${CMAKE_CURRENT_SOURCE_DIR}/libs/patches/clap-wrapper-auv2-uninit-param-carry.patch)
 execute_process(COMMAND ${CMAKE_COMMAND} -DSRC=${CMAKE_CURRENT_SOURCE_DIR}/libs/clap-wrapper
                         -DOUT=${HS_CLAP_WRAPPER_DIR} "-DPATCH=${HS_CLAP_WRAPPER_PATCHES}"
                         -P ${CMAKE_CURRENT_SOURCE_DIR}/libs/patches/apply_patch.cmake

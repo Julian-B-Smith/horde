@@ -1,0 +1,209 @@
+clap-wrapper-auv2-uninit-param-carry.patch: a value the host sets while the AU
+wrapper's CLAP is inactive reaches the plug-in before the next save or
+activation (B714 S2, ADR-418 r9).
+
+Base:     clap-wrapper 35f524b771ec09f54c164720bb90f271273b37d3 (the libs/clap-wrapper pin, v0.15.1)
+Applied:  at configure time, to a build-tree copy of libs/clap-wrapper, by
+          libs/patches/apply_patch.cmake, in every build that compiles the
+          wrapper (the root CMakeLists.txt and tools/engine-preview/CMakeLists.txt),
+          after clap-wrapper-auv2-state-uninitialized.patch. Its hunks touch no
+          line the other two patches change or rely on, so each applies alone.
+          The submodule is never edited.
+Checked:  tools/au_restore_order_check.py (./verify full) is the gate, by outcome
+          (the UNINIT-EDIT legs); tools/clap_wrapper_patch_check.py (./verify
+          fast) is a text backup.
+
+PURPOSE. WrapAsAUV2::SetParameter handed a host's value to the plug-in only
+through the ProcessAdapter, which exists from activateCLAP (Initialize) to
+deactivateCLAP (Cleanup). Before the first AudioUnitInitialize and after an
+AudioUnitUninitialize the value went to the AU's own parameter store (what the
+host shows) and never to the plug-in, and activateCLAP copies nothing across,
+so it never arrived: a save wrote the plug-in's state without the edit, and
+the reopened document lost it while the save reported success (stage A review
+round 9, measured on the built .component: LOST in all three orders). The
+human ruled (ADR-418 r9, "Carry them over"): such a value is marked, and handed
+to the plug-in before the next save and before the next activation.
+
+WHAT IT DOES.
+- Clap::AUv2::Parameter gains `std::atomic<bool> pendingCarry`, one per
+  parameter, made with the parameter (setupParameters, on the main thread).
+- SetParameter with no ProcessAdapter stores the value in the AU's store, then
+  marks the parameter. No allocation, lock or wait, whatever thread the host
+  calls from (the map lookup is the one upstream's active branch makes).
+- carryPendingParameters (main thread; does nothing while the CLAP is active)
+  reads every marked value from the AU's store, clears its mark, and sends them
+  all as CLAP_EVENT_PARAM_VALUE events in one clap_plugin_params::flush, which
+  CLAP allows on the main thread while the plug-in is inactive. The plug-in's
+  output events from that flush go where the ProcessAdapter sends them (value,
+  gesture begin and end to the IAutomation queue that onIdle drains). With
+  nothing marked no flush is made.
+- It runs at the start of SaveState's CLAP-state branch and in Initialize
+  before activateCLAP.
+- RestoreState clears every mark, without sending them, once the plug-in has
+  taken the chunk (its state load returned true): an edit that arrived before
+  a host restore loses to it (ADR-418 r3). The plug-in's own rescan inside the
+  load has already written the restored values into the AU's store. A chunk
+  the plug-in refused replaced nothing, so the marks stay and the edits, still
+  in the AU's store, are carried at the next save or activation: clearing them
+  there would leave the host showing a value the plug-in never got.
+
+DEFAULT UNCHANGED. With the CLAP active, SetParameter runs exactly as upstream.
+With nothing marked, Initialize and SaveState run exactly as upstream.
+
+UPSTREAM STATUS. Not yet proposed. Suggesting it upstream is the lead's
+outward act (ADR-418 r9), not part of this change.
+
+REMOVAL CONDITION. Delete this patch and its wiring (libs/patches/README.md
+lists every piece) when the pinned clap-wrapper delivers a value set while the
+plug-in is inactive itself. Any bump of libs/clap-wrapper turns
+tools/clap_wrapper_patch_check.py red until the Base line above is updated, so
+the question is asked at every bump.
+
+--- a/clap-wrapper/src/detail/auv2/auv2_base_classes.h
++++ b/clap-wrapper/src/detail/auv2/auv2_base_classes.h
+@@ -518,6 +518,10 @@ class WrapAsAUV2 : public ausdk::AUBase,
+ 
+   void activateCLAP();
+   void deactivateCLAP();
++  // clap-wrapper-auv2-uninit-param-carry.patch: hand the plug-in every value the host set while the
++  // CLAP was inactive (main thread, inactive only), or drop them (a restore replaces them).
++  void carryPendingParameters();
++  void dropPendingParameters();
+   bool IsBypassEffect()
+   {
+     return false;
+--- a/clap-wrapper/src/detail/auv2/parameter.h
++++ b/clap-wrapper/src/detail/auv2/parameter.h
+@@ -15,6 +15,7 @@
+  */
+ 
+ #include <clap/clap.h>
++#include <atomic>
+ 
+ #ifdef __GNUC__
+ #pragma GCC diagnostic push
+@@ -53,6 +54,12 @@ class Parameter
+   void updateInfo(const clap_plugin_t *plugin, const clap_plugin_params_t *clap_param_ext,
+                   const clap_param_info_t &i);
+ 
++  // clap-wrapper-auv2-uninit-param-carry.patch: true while a host value set with no CLAP activation
++  // (SetParameter with no ProcessAdapter) is in the AU's store but not yet in the plug-in. Set by
++  // SetParameter on whatever thread the host calls from, read and cleared on the main thread; one
++  // atomic per parameter, made with the parameter, so the host's call allocates, locks and waits on nothing.
++  std::atomic<bool> pendingCarry{false};
++
+  private:
+   clap_param_info_t _info;
+   CFStringRef _cfstring = nullptr;
+--- a/clap-wrapper/src/wrapasauv2.cpp
++++ b/clap-wrapper/src/wrapasauv2.cpp
+@@ -192,6 +192,7 @@ OSStatus WrapAsAUV2::Initialize()
+   // CLAP does not want it, therefore the wrapper insists on being in the
+   // main thread
+   auto guarantee_mainthread = _plugin->AlwaysMainThread();
++  carryPendingParameters();  // clap-wrapper-auv2-uninit-param-carry.patch: before the activation
+   activateCLAP();
+ 
+ #if 0
+@@ -557,10 +558,82 @@ OSStatus WrapAsAUV2::SetParameter(AudioUnitParameterID inID, AudioUnitScope inSc
+         _processAdapter->addParameterEvent(param, inValue, inBufferOffsetInFrames);
+       }
+     }
++    else
++    {
++      // clap-wrapper-auv2-uninit-param-carry.patch: no ProcessAdapter (the CLAP is not active: before
++      // the first Initialize, after Cleanup) used to mean the value reached the AU's store and never the
++      // plug-in, so a save wrote the plug-in's state without it. The value is stored first, then marked,
++      // so the main thread's carry (exchange, then read the store) never reads a mark before its value.
++      auto p = _parametertree.find(inID);
++      if (p != _parametertree.end())
++      {
++        auto res = AUBase::SetParameter(inID, inScope, inElement, inValue, inBufferOffsetInFrames);
++        if (res == noErr) p->second->pendingCarry.store(true, std::memory_order_release);
++        return res;
++      }
++    }
+   }
+   return AUBase::SetParameter(inID, inScope, inElement, inValue, inBufferOffsetInFrames);
+ }
+ 
++// clap-wrapper-auv2-uninit-param-carry.patch. Main thread, CLAP inactive (a params flush is legal there):
++// every marked value, read from the AU's own store, as one CLAP_EVENT_PARAM_VALUE each in one flush. What
++// the plug-in sends back is handled as the ProcessAdapter handles it (value, gesture begin and end to the
++// IAutomation queue onIdle drains). With nothing marked no flush is made: upstream's behaviour.
++void WrapAsAUV2::carryPendingParameters()
++{
++  if (_initialized || !_plugin || !_plugin->_ext._params) return;
++  std::vector<clap_event_param_value_t> events;
++  for (auto &i : _parametertree)
++  {
++    if (!i.second->pendingCarry.exchange(false, std::memory_order_acq_rel)) continue;
++    const auto &info = i.second->info();
++    clap_event_param_value_t e{};
++    e.header.size = sizeof(e);
++    e.header.time = 0;
++    e.header.space_id = CLAP_CORE_EVENT_SPACE_ID;
++    e.header.type = CLAP_EVENT_PARAM_VALUE;
++    e.header.flags = 0;
++    e.param_id = info.id;
++    e.cookie = info.cookie;
++    e.note_id = -1;
++    e.port_index = -1;
++    e.channel = -1;
++    e.key = -1;
++    e.value = Globals()->GetParameter(info.id);
++    events.push_back(e);
++  }
++  if (events.empty()) return;
++  const clap_input_events_t in{
++      &events,
++      [](const clap_input_events_t *l) -> uint32_t
++      { return (uint32_t) static_cast<std::vector<clap_event_param_value_t> *>(l->ctx)->size(); },
++      [](const clap_input_events_t *l, uint32_t index) -> const clap_event_header_t *
++      { return &(*static_cast<std::vector<clap_event_param_value_t> *>(l->ctx))[index].header; }};
++  const clap_output_events_t out{
++      this, [](const clap_output_events_t *l, const clap_event_header_t *h) -> bool
++      {
++        auto self = static_cast<WrapAsAUV2 *>(l->ctx);
++        if (h->space_id != CLAP_CORE_EVENT_SPACE_ID) return true;
++        if (h->type == CLAP_EVENT_PARAM_VALUE)
++          self->onPerformEdit(reinterpret_cast<const clap_event_param_value_t *>(h));
++        else if (h->type == CLAP_EVENT_PARAM_GESTURE_BEGIN)
++          self->onBeginEdit(reinterpret_cast<const clap_event_param_gesture_t *>(h)->param_id);
++        else if (h->type == CLAP_EVENT_PARAM_GESTURE_END)
++          self->onEndEdit(reinterpret_cast<const clap_event_param_gesture_t *>(h)->param_id);
++        return true;
++      }};
++  _plugin->_ext._params->flush(_plugin->_plugin, &in, &out);
++}
++
++// clap-wrapper-auv2-uninit-param-carry.patch: a host restore the plug-in took replaces every edit that
++// arrived before it (ADR-418 r3), so the marks are cleared, never sent. (The plug-in's rescan inside its
++// load has already written the restored values into the AU's store.)
++void WrapAsAUV2::dropPendingParameters()
++{
++  for (auto &i : _parametertree) i.second->pendingCarry.store(false, std::memory_order_release);
++}
++
+ OSStatus WrapAsAUV2::CopyClumpName(AudioUnitScope inScope, UInt32 inClumpID, UInt32 inDesiredNameLength,
+                                    CFStringRef *outClumpName)
+ {
+@@ -1209,6 +1282,7 @@ OSStatus WrapAsAUV2::SaveState(CFPropertyListRef *ptPList)
+   }
+   else
+   {
++    carryPendingParameters();  // clap-wrapper-auv2-uninit-param-carry.patch: the save holds them
+     Clap::StateMemento chunk;
+     _plugin->_ext._state->save(_plugin->_plugin, chunk);
+ 
+@@ -1326,7 +1400,9 @@ OSStatus WrapAsAUV2::RestoreState(CFPropertyListRef plist)
+     {
+       Clap::StateMemento chunk;
+       chunk.setData(pData, lLen);
+-      _plugin->_ext._state->load(_plugin->_plugin, chunk);
++      // clap-wrapper-auv2-uninit-param-carry.patch: a restore the plug-in took replaces the edits that
++      // arrived before it, so their marks are cleared; one it refused replaced nothing, and they stay.
++      if (_plugin->_ext._state->load(_plugin->_plugin, chunk)) dropPendingParameters();
+     }
+   }
+   return noErr;

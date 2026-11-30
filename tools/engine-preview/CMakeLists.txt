@@ -58,7 +58,8 @@ if(NOT HORDE_PREVIEW_RTSAN)
   set(PREVIEW_CLAP_WRAPPER_DIR ${CMAKE_BINARY_DIR}/clap-wrapper-patched)
   set(PREVIEW_CLAP_WRAPPER_PATCHES
       ${HORDE_REPO_ROOT}/libs/patches/clap-wrapper-vst3-rescan-null-handler.patch
-      ${HORDE_REPO_ROOT}/libs/patches/clap-wrapper-auv2-state-uninitialized.patch)
+      ${HORDE_REPO_ROOT}/libs/patches/clap-wrapper-auv2-state-uninitialized.patch
+      ${HORDE_REPO_ROOT}/libs/patches/clap-wrapper-auv2-uninit-param-carry.patch)
   execute_process(COMMAND ${CMAKE_COMMAND} -DSRC=${HORDE_LIBS_DIR}/clap-wrapper -DOUT=${PREVIEW_CLAP_WRAPPER_DIR}
                           "-DPATCH=${PREVIEW_CLAP_WRAPPER_PATCHES}" -P ${HORDE_REPO_ROOT}/libs/patches/apply_patch.cmake
                   RESULT_VARIABLE PREVIEW_CLAP_WRAPPER_RC)

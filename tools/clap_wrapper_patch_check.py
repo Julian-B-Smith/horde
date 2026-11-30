@@ -128,6 +128,7 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 PATCH_DIR = ROOT / "libs/patches"
 PATCH = "libs/patches/clap-wrapper-vst3-rescan-null-handler.patch"
 AU_PATCH = "libs/patches/clap-wrapper-auv2-state-uninitialized.patch"
+CARRY_PATCH = "libs/patches/clap-wrapper-auv2-uninit-param-carry.patch"
 README = PATCH_DIR / "README.md"
 SCRIPT = PATCH_DIR / "apply_patch.cmake"
 WRAPPER = ROOT / "libs/clap-wrapper"
@@ -148,6 +149,12 @@ AU_RULE = re.compile(r"^(\S+wrapasauv2\.cpp\.o): (\S+wrapasauv2\.cpp)\s*$", re.M
 AU_REFUSAL = "if (!IsInitialized()) return kAudioUnitErr_Uninitialized;"
 AU_GUARD = "if (!_plugin) return kAudioUnitErr_Uninitialized;"
 AU_STATE_FUNCS = ("OSStatus WrapAsAUV2::SaveState(", "OSStatus WrapAsAUV2::RestoreState(")
+# The carry patch (ADR-418 r9): the files it writes, in diff order, and the one line it rewrites (RestoreState's load,
+# made conditional so a refused chunk keeps the marks).
+CARRY_TARGETS = ["clap-wrapper/src/detail/auv2/auv2_base_classes.h", "clap-wrapper/src/detail/auv2/parameter.h",
+                 AU_TARGET]
+CARRY_REWRITTEN = ["_plugin->_ext._state->load(_plugin->_plugin, chunk);"]
+CARRY_DROP = "      if (_plugin->_ext._state->load(_plugin->_plugin, chunk)) dropPendingParameters();"
 
 
 # ---------------------------------------------------------------- pure rules
@@ -176,7 +183,7 @@ def rule_list(listed, preview, on_disk, readme_text):
             errs.append(f"HS_CLAP_WRAPPER_PATCHES lists {rel}, which does not exist")
         if pathlib.PurePosixPath(rel).name not in readme_text:
             errs.append(f"libs/patches/README.md does not name {pathlib.PurePosixPath(rel).name}")
-    for rel in (PATCH, AU_PATCH):
+    for rel in (PATCH, AU_PATCH, CARRY_PATCH):
         if rel not in listed:
             errs.append(f"HS_CLAP_WRAPPER_PATCHES does not list {rel}")
     if preview != listed:
@@ -241,6 +248,48 @@ def rule_shape_au(patch_text):
         errs.append(f"the AU patch removes {removed}, not exactly the two `{AU_REFUSAL}` lines")
     if added != [AU_GUARD, AU_GUARD]:
         errs.append(f"the AU patch adds {added}, not exactly the two `{AU_GUARD}` lines")
+    return errs
+
+
+def rule_shape_carry(patch_text):
+    """SHAPE for the carry patch: the header's paragraphs, only its three files written, and the one line it removes
+    RestoreState's load (made conditional): it removes no other behaviour."""
+    body_at = patch_text.find("\n--- a/")
+    if body_at < 0:
+        return ["the carry patch has no `--- a/` diff body"]
+    head, body = patch_text[:body_at], patch_text[body_at + 1:]
+    errs = [f"the carry patch header lacks its {k[:-1]} paragraph"
+            for k in ("PURPOSE.", "UPSTREAM STATUS.", "REMOVAL CONDITION.") if k not in head]
+    targets = re.findall(r"^\+\+\+ b/(\S+)", body, re.M)
+    if targets != CARRY_TARGETS:
+        errs.append(f"the carry patch writes {targets}, not {CARRY_TARGETS}")
+    removed = [l[1:].strip() for l in body.splitlines() if l.startswith("-") and not l.startswith("---")]
+    if removed != CARRY_REWRITTEN:
+        errs.append(f"the carry patch removes {removed}, not only {CARRY_REWRITTEN}")
+    return errs
+
+
+def rule_carry(text, param_h):
+    """CARRY APPLY, a BACKUP to tools/au_restore_order_check.py's UNINIT-EDIT legs (the gate, by outcome): the parameter
+    carries its mark, SetParameter with no ProcessAdapter marks it, Initialize carries before activateCLAP, SaveState
+    carries, and RestoreState clears the marks after a load the plug-in took and sends none."""
+    errs = []
+    if "std::atomic<bool> pendingCarry" not in param_h:
+        errs.append("Clap::AUv2::Parameter has no std::atomic<bool> pendingCarry")
+    sp = func_body(text, "OSStatus WrapAsAUV2::SetParameter(") or ""
+    if "pendingCarry.store(true" not in sp:
+        errs.append("WrapAsAUV2::SetParameter marks no parameter while the CLAP is inactive")
+    init = func_body(text, "OSStatus WrapAsAUV2::Initialize()") or ""
+    at, act = init.find("carryPendingParameters();"), init.find("activateCLAP();")
+    if at < 0 or act < 0 or at > act:
+        errs.append("WrapAsAUV2::Initialize does not carry the marked values before activateCLAP")
+    if "carryPendingParameters();" not in (func_body(text, AU_STATE_FUNCS[0]) or ""):
+        errs.append("WrapAsAUV2::SaveState does not carry the marked values")
+    rs = func_body(text, AU_STATE_FUNCS[1]) or ""
+    if CARRY_DROP.strip() not in [l.strip() for l in rs.splitlines()]:
+        errs.append("WrapAsAUV2::RestoreState does not clear the marks after a load the plug-in took")
+    if "carryPendingParameters" in rs:
+        errs.append("WrapAsAUV2::RestoreState sends the marked values: an edit made before a restore would land on it")
     return errs
 
 
@@ -447,15 +496,17 @@ def main():
     readme_text = README.read_text(encoding="utf-8")
     patch_text = (ROOT / PATCH).read_text(encoding="utf-8") if (ROOT / PATCH).is_file() else ""
     au_patch_text = (ROOT / AU_PATCH).read_text(encoding="utf-8") if (ROOT / AU_PATCH).is_file() else ""
+    carry_text = (ROOT / CARRY_PATCH).read_text(encoding="utf-8") if (ROOT / CARRY_PATCH).is_file() else ""
     listed = listed_patches(cmake_text)
     on_disk = sorted(p.relative_to(ROOT).as_posix() for p in PATCH_DIR.glob("clap-wrapper-*.patch"))
     pin = gitlink()
 
     errs += rule_list(listed, preview_listed(preview_text), on_disk, readme_text)
-    for text in (patch_text, au_patch_text):
+    for text in (patch_text, au_patch_text, carry_text):
         errs += rule_pin(text, pin) if pin else ["libs/clap-wrapper has no gitlink in the index"]
     errs += rule_shape(patch_text)
     errs += rule_shape_au(au_patch_text)
+    errs += rule_shape_carry(carry_text)
     others = other_cmakelists()
     errs += rule_wiring(cmake_text, preview_text, others)
 
@@ -471,6 +522,14 @@ def main():
     control("C19 a list missing the AU patch fails LIST",
             rule_list([p for p in listed if p != AU_PATCH], [p for p in preview_listed(preview_text) if p != AU_PATCH],
                       on_disk, readme_text))
+    if pin:
+        control("C21 a gitlink other than the carry patch's Base fails PIN", rule_pin(carry_text, "0" * 40))
+    control("C24 a list missing the carry patch fails LIST",
+            rule_list([p for p in listed if p != CARRY_PATCH], [p for p in preview_listed(preview_text) if p != CARRY_PATCH],
+                      on_disk, readme_text))
+    control("C25 a carry patch writing another file fails SHAPE",
+            rule_shape_carry(carry_text.replace("+++ b/clap-wrapper/src/detail/auv2/parameter.h",
+                                                "+++ b/clap-wrapper/src/detail/auv2/process.h", 1)))
     control("C4 a patch adding an unguarded call fails SHAPE",
             rule_shape(patch_text.replace("+  if (this->componentHandler)\n", "+  this->componentHandler->restartComponent(0);\n", 1)))
     control("C5 a patch removing a line it does not add back fails SHAPE",
@@ -505,6 +564,18 @@ def main():
                 patched = (tmp / "ok" / TARGET).read_text(encoding="utf-8")
                 errs += [f"APPLY: {e}" for e in rule_guarded(patched)]
                 errs += [f"APPLY (AU): {e}" for e in rule_au_state((tmp / "ok" / AU_TARGET).read_text(encoding="utf-8"))]
+                carried = (tmp / "ok" / AU_TARGET).read_text(encoding="utf-8")
+                param_h = (tmp / "ok" / CARRY_TARGETS[1]).read_text(encoding="utf-8")
+                errs += [f"APPLY (carry): {e}" for e in rule_carry(carried, param_h)]
+                # C22, C23: the wrapper without the carry (the state patch alone), and RestoreState sending the marks
+                # (au_restore_order_check's RESTORE-CARRIES plant, as text).
+                state_only = (WRAPPER / "src/wrapasauv2.cpp").read_text(encoding="utf-8").replace(
+                    "  " + AU_REFUSAL, "  " + AU_GUARD)
+                control("C22 the wrapper without the carry patch fails CARRY APPLY", rule_carry(state_only, param_h))
+                sends = carried.replace(CARRY_DROP, CARRY_DROP.replace("dropPendingParameters", "carryPendingParameters"), 1)
+                bad = rule_carry(sends, param_h)
+                control("C23 RestoreState sending the marks fails CARRY APPLY",
+                        sends != carried and bad and all("RestoreState" in e for e in bad) and not rule_carry(carried, param_h))
             text = pristine.read_text(encoding="utf-8")
             if not rule_guarded(text):
                 errs.append("UPSTREAM: the pinned clap-wrapper already guards every componentHandler call in "
