@@ -2,7 +2,8 @@
  * au_restore_bench — an AU host's restore, host-free: the built .component, a chunk set as its ClassInfo, and what the
  * host then reads (B714 S2, ADR-418 stage A review round 8; the human: "Yes, check the AU in Live too").
  *
- *   au_restore_bench [--save-in-listener] [--leg <leg>] [--edit <id>=<value> | --window <id>=<value> | --idle <ms> ...]
+ *   au_restore_bench [--save-in-listener] [--leg <leg>] [--edit <id>=<value> | --window <id>=<value> |
+ *                    --page <id>=<key>=<v> | --show <id> | --idle <ms> ...]
  *                    <path/to/x.component> <state-chunk-file|-> [values-out] [save-out]
  *
  * WHY. state_load asks its host to rescan values before it returns (ADR-418 r6). Inside clap-wrapper's AU that rescan
@@ -70,6 +71,11 @@
  * `--idle <ms>` the main run loop for that long, so the wrapper's 10 ms onIdle timer runs, as a host's main thread
  * does between a user's actions. Without --window and --idle the steps are the edits alone, as before. Each window edit
  * prints `window <id> set <v> shows <first instance's value after the leg> reopen <second instance's>`.
+ * Round 13 (ADR-418 r2 and r3): `--page <id>=<key>=<v>` is the page's value set of manifest key <key> (host id <id>) to
+ * v, as the page sends it (a `set` message through the bridge extension's receive, the call the web view makes), and
+ * prints `page <id> set <v> shows <...> reopen <...>` as a window edit does; `--show <id>` prints `show <id> <value>`, the
+ * AU's AudioUnitGetParameter at that step, so a leg reads what the host's panel shows BEFORE its save. An edit leg needs
+ * one step at least, of any kind (round 13: a window or page edit alone is a leg).
  *
  * PRINTS, one line each: each AudioUnitInitialize / AudioUnitUninitialize result; the fresh ClassInfo's `data` size and
  * FNV-1a 64 digest (default run only); the SetProperty result; per property, the notifications and how many fired while
@@ -121,12 +127,13 @@ std::vector<std::pair<AudioUnitParameterID, AudioUnitParameterValue>> edits;   /
 // Round 12: every step of an edit leg in command-line order: a host edit (--edit), a window edit (--window) or an idle
 // (--idle, `value` its milliseconds). The window edits are listed apart as well, for their lines.
 struct Step {
-  enum Kind { Host, Window, Idle } kind;
+  enum Kind { Host, Window, Idle, Page, Show } kind;
   AudioUnitParameterID id;
   AudioUnitParameterValue value;
+  std::string key;   // Page: the manifest key the page names
 };
 std::vector<Step> steps;
-std::vector<std::pair<AudioUnitParameterID, AudioUnitParameterValue>> window_edits;
+std::vector<std::pair<AudioUnitParameterID, AudioUnitParameterValue>> window_edits, page_edits;
 std::vector<std::string> listener_saves;
 
 std::uint64_t fnv(const std::string& text) {   // FNV-1a 64, as vst3_save_bench's
@@ -261,6 +268,23 @@ int main(int argc, char** argv) {
       ++argv;
       --argc;
     }
+    else if (std::strcmp(argv[1], "--page") == 0 && argc >= 3) {
+      unsigned id = 0;
+      char key[128] = {};
+      float v = 0;
+      if (std::sscanf(argv[2], "%u=%127[^=]=%f", &id, key, &v) != 3) { std::printf("au_restore_bench: --page wants id=key=v, not %s\n", argv[2]); return 2; }
+      page_edits.emplace_back(AudioUnitParameterID(id), AudioUnitParameterValue(v));
+      steps.push_back({Step::Page, AudioUnitParameterID(id), AudioUnitParameterValue(v), key});
+      ++argv;
+      --argc;
+    }
+    else if (std::strcmp(argv[1], "--show") == 0 && argc >= 3) {
+      unsigned id = 0;
+      if (std::sscanf(argv[2], "%u", &id) != 1) { std::printf("au_restore_bench: --show wants an id, not %s\n", argv[2]); return 2; }
+      steps.push_back({Step::Show, AudioUnitParameterID(id), 0});
+      ++argv;
+      --argc;
+    }
     else if (std::strcmp(argv[1], "--idle") == 0 && argc >= 3) {
       float ms = 0;
       if (std::sscanf(argv[2], "%f", &ms) != 1 || ms < 0) { std::printf("au_restore_bench: --idle wants milliseconds, not %s\n", argv[2]); return 2; }
@@ -278,13 +302,13 @@ int main(int argc, char** argv) {
   const bool wants_chunk = !leg.empty() && !edit_leg && leg != "never-init-save";
   const bool chunk_given = argc >= 3 && std::strcmp(argv[2], "-") != 0;
   if (argc < 3 || !known || (wants_chunk && !chunk_given) || ((leg == "uninit-edit-then-restore") != (edit_leg && chunk_given)) ||
-      (edit_leg != !edits.empty()) || (!edit_leg && steps.size() != edits.size())) {
+      (edit_leg != !steps.empty())) {
     std::printf("usage: au_restore_bench [--save-in-listener] [--leg uninit-save|pre-init-restore|after-cleanup-restore|"
                 "uninit-edit-cleanup|uninit-edit-never|uninit-edit-reinit|uninit-edit-then-restore|init-edit-unrendered|"
                 "init-edit-cleanup|init-edit-rendered|never-init-save] "
-                "[--edit id=value | --window id=value | --idle ms ...] <x.component> <state-chunk-file|-> [values-out] "
-                "[save-out] (the three restore legs and uninit-edit-then-restore need a chunk, the other edit legs `-`; "
-                "--edit, --window and --idle with an edit leg only, which needs one --edit at least)\n");
+                "[--edit id=value | --window id=value | --page id=key=v | --show id | --idle ms ...] <x.component> "
+                "<state-chunk-file|-> [values-out] [save-out] (the three restore legs and uninit-edit-then-restore need a "
+                "chunk, the other edit legs `-`; the steps with an edit leg only, which needs one step at least)\n");
     return 2;
   }
   CFStringRef path = CFStringCreateWithCString(nullptr, argv[1], kCFStringEncodingUTF8);
@@ -330,6 +354,18 @@ int main(int argc, char** argv) {
           if (bridge && bridge->edit) bridge->edit(plugin, st.id, double(st.value));
           std::printf("au_restore_bench: window edit(%u, %.9g) -> %s\n", unsigned(st.id), double(st.value),
                       bridge && bridge->edit ? "queued" : "NO BRIDGE");
+        } else if (st.kind == Step::Page) {
+          const clap_plugin_t* plugin = nullptr;
+          const preview_bridge_ext* bridge = bridge_of(unit, &plugin);
+          char json[256];
+          static int seq = 0;
+          std::snprintf(json, sizeof json, "{\"seq\":%d,\"type\":\"set\",\"values\":{\"%s\":%.9g}}", ++seq, st.key.c_str(), double(st.value));
+          if (bridge && bridge->receive) bridge->receive(plugin, json);
+          std::printf("au_restore_bench: page receive(%s) -> %s\n", json, bridge && bridge->receive ? "queued" : "NO BRIDGE");
+        } else if (st.kind == Step::Show) {
+          AudioUnitParameterValue v = 0;
+          const OSStatus g = AudioUnitGetParameter(unit, st.id, kAudioUnitScope_Global, 0, &v);
+          std::printf("au_restore_bench: show %u %s%.9g\n", unsigned(st.id), g == noErr ? "" : "UNREAD ", double(v));
         } else {
           idle(double(st.value));
           std::printf("au_restore_bench: idle %.9g ms\n", double(st.value));
@@ -381,7 +417,7 @@ int main(int argc, char** argv) {
     std::printf("au_restore_bench: GetProperty(ClassInfo) after -> %d, data %zu bytes digest %016llx\n", int(sr),
                 back.size(), static_cast<unsigned long long>(fnv(back)));
     if (argc >= 5 && !write_file(argv[4], back)) { std::printf("au_restore_bench: could not write %s\n", argv[4]); return 1; }
-    std::vector<AudioUnitParameterValue> shows, window_shows;
+    std::vector<AudioUnitParameterValue> shows, window_shows, page_shows;
     for (const auto& [id, v] : edits) {
       AudioUnitParameterValue s = 0;
       AudioUnitGetParameter(unit, id, kAudioUnitScope_Global, 0, &s);
@@ -391,6 +427,11 @@ int main(int argc, char** argv) {
       AudioUnitParameterValue s = 0;
       AudioUnitGetParameter(unit, id, kAudioUnitScope_Global, 0, &s);
       window_shows.push_back(s);
+    }
+    for (const auto& [id, v] : page_edits) {
+      AudioUnitParameterValue s = 0;
+      AudioUnitGetParameter(unit, id, kAudioUnitScope_Global, 0, &s);
+      page_shows.push_back(s);
     }
     // The reopened document: a second instance, initialised, given the save. never-init-save reopens nothing.
     AudioComponentInstance reopened = nullptr;
@@ -416,6 +457,12 @@ int main(int argc, char** argv) {
       const OSStatus g = reopened ? AudioUnitGetParameter(reopened, window_edits[i].first, kAudioUnitScope_Global, 0, &r) : -1;
       std::printf("au_restore_bench: window %u set %.9g shows %.9g reopen %s%.9g\n", unsigned(window_edits[i].first),
                   double(window_edits[i].second), double(window_shows[i]), g == noErr ? "" : "UNREAD ", double(r));
+    }
+    for (std::size_t i = 0; i < page_edits.size(); ++i) {
+      AudioUnitParameterValue r = 0;
+      const OSStatus g = reopened ? AudioUnitGetParameter(reopened, page_edits[i].first, kAudioUnitScope_Global, 0, &r) : -1;
+      std::printf("au_restore_bench: page %u set %.9g shows %.9g reopen %s%.9g\n", unsigned(page_edits[i].first),
+                  double(page_edits[i].second), double(page_shows[i]), g == noErr ? "" : "UNREAD ", double(r));
     }
     UInt32 nb = 0;
     std::vector<AudioUnitParameterID> all;

@@ -57,6 +57,20 @@
  *                              control that the drive can see a kept edit at all.
  * The chunk argument is `-` for every leg but edit-inactive-then-setstate. The getState-out argument gets the save.
  *
+ * THE WINDOW AND PAGE LEGS (stage A review round 13; ADR-418 r2 and r3, the human: "test the VST as well"). The steps
+ * `--window <id>=<plain>` (horde's own window edit call, preview::edit: the one its Preset menu, Prev and Next make) and
+ * `--page <id>=<key>=<v>` (the page's value set of manifest key <key>, host id <id>, as the web view sends it: a `set`
+ * message through the bridge extension's receive), in the order given, reach the wrapper's own CLAP instance through
+ * the preview's test-only export preview_test_newest_plugin (the VST3 wrapper hands its host no way to it). A
+ * build without the preview's headers (the root build's horde) prints NO BRIDGE. The legs:
+ *   window-then-setstate     initialize only; the steps; setState with the chunk argument; getState (getState-out).
+ *   window-inactive          initialize, setupProcessing, setActive(true), setActive(false); the steps; getState.
+ *   window-active-unprocessed initialize, setupProcessing, setActive(true), setProcessing(true); the steps; getState
+ *                            with no process call between (ADR-418 r10's pinned window).
+ * Then, as the edit legs, a reopened instance given the save, and per step `window <id> set <v> reopen <plain value>`
+ * or `page <id> set <v> reopen <plain value>`: the reopened CLAP instance's own params get_value (the save's outcome,
+ * in plain units, the instance reached the same way).
+ *
  * The tool itself asserts nothing: it prints numbers and the setState result,
  * exits 0 unless the bundle could not be loaded at all (which is a measurement
  * that did not happen, and is worth a nonzero exit so it cannot be read as a
@@ -85,6 +99,12 @@
 #include "pluginterfaces/vst/ivsteditcontroller.h"   // IEditController, IComponentHandler
 #include "pluginterfaces/vst/ivsthostapplication.h"
 #include "pluginterfaces/vst/ivstparameterchanges.h"   // the edit legs' 0-sample process
+
+// Round 13: the preview's bridge extension (its window edit and page receive calls), where the build has its headers.
+#if __has_include(<clap/clap.h>) && __has_include("bridge_ext.h")
+#include "bridge_ext.h"
+#define VST3_BENCH_BRIDGE 1
+#endif
 
 #if defined(__APPLE__)
 #include <CoreFoundation/CoreFoundation.h>
@@ -310,6 +330,14 @@ int main(int argc, char **argv)
   int pump = 0;
   std::string leg;   // --leg: the edit legs (REPORTED)
   std::vector<std::pair<Vst::ParamID, Vst::ParamValue>> edits;
+  struct Step
+  {
+    bool page;   // false: a window edit
+    unsigned id;
+    double value;
+    std::string key;
+  };
+  std::vector<Step> steps;   // round 13: --window and --page, in order
   for (; argc >= 2 && std::strncmp(argv[1], "--", 2) == 0; argv++, argc--)
   {
     if (std::strcmp(argv[1], "--inactive") == 0) inactive = true;
@@ -331,6 +359,31 @@ int main(int argc, char **argv)
       edits.emplace_back((Vst::ParamID)id, v);
       argv++, argc--;
     }
+    else if (std::strcmp(argv[1], "--window") == 0 && argc >= 3)
+    {
+      unsigned id = 0;
+      double v = 0;
+      if (std::sscanf(argv[2], "%u=%lf", &id, &v) != 2)
+      {
+        std::printf("vst3_save_bench: --window wants id=plain, not %s\n", argv[2]);
+        return 1;
+      }
+      steps.push_back({false, id, v, ""});
+      argv++, argc--;
+    }
+    else if (std::strcmp(argv[1], "--page") == 0 && argc >= 3)
+    {
+      unsigned id = 0;
+      char key[128] = {};
+      double v = 0;
+      if (std::sscanf(argv[2], "%u=%127[^=]=%lf", &id, key, &v) != 3)
+      {
+        std::printf("vst3_save_bench: --page wants id=key=v, not %s\n", argv[2]);
+        return 1;
+      }
+      steps.push_back({true, id, v, key});
+      argv++, argc--;
+    }
     else if (std::strcmp(argv[1], "--pump") == 0 && argc >= 3)
     {
       pump = std::atoi(argv[2]);
@@ -345,6 +398,7 @@ int main(int argc, char **argv)
   if (argc < 2)
   {
     std::printf("usage: vst3_save_bench [--inactive] [--handler-first] [--pump <n>] [--leg <edit leg> --edit id=normalized ...] "
+                "[--leg <window leg> --window id=plain | --page id=key=v ...] "
                 "<path/to/horde.vst3> [state-chunk-file|-] [getState-out] [values-out]\n");
     return 1;
   }
@@ -419,14 +473,18 @@ int main(int argc, char **argv)
   {
     static const char *kLegs[] = {"edit-inactive", "edit-inactive-process0", "edit-active-process0",
                                   "edit-inactive-then-active", "edit-inactive-then-setstate",
-                                  "edit-processing-unprocessed", "edit-processing-process0"};
+                                  "edit-processing-unprocessed", "edit-processing-process0",
+                                  "window-then-setstate", "window-inactive", "window-active-unprocessed"};
     bool knownLeg = false;
     for (const char *l : kLegs) knownLeg = knownLeg || leg == l;
+    const bool windowLeg = leg.rfind("window-", 0) == 0;
     const bool chunkGiven = argc >= 3 && std::strcmp(argv[2], "-") != 0;
-    if (!knownLeg || edits.empty() || chunkGiven != (leg == "edit-inactive-then-setstate"))
+    const bool takesChunk = leg == "edit-inactive-then-setstate" || leg == "window-then-setstate";
+    if (!knownLeg || (windowLeg ? steps.empty() || !edits.empty() : edits.empty() || !steps.empty()) || chunkGiven != takesChunk)
     {
-      std::printf("vst3_save_bench: --leg %s: unknown, no --edit, or a chunk where the leg takes none (only "
-                  "edit-inactive-then-setstate takes one)\n", leg.c_str());
+      std::printf("vst3_save_bench: --leg %s: unknown, no --edit (an edit leg) or no --window/--page (a window leg), the "
+                  "other kind given, or a chunk where the leg takes none (only edit-inactive-then-setstate and "
+                  "window-then-setstate take one)\n", leg.c_str());
       return 1;
     }
     std::printf("vst3_save_bench: --leg %s\n", leg.c_str());
@@ -475,7 +533,59 @@ int main(int argc, char **argv)
       std::printf("vst3_save_bench: process(0 samples, %zu changes) -> %s\n", changes.queues.size(),
                   r == kResultOk ? "kResultOk" : r == kNotInitialized ? "kNotInitialized" : "NOT ok");
     };
-    if (leg == "edit-inactive") setNormalized();
+    // Round 13: the window's and the page's edits on the wrapper's own CLAP instance (preview_test_newest_plugin).
+    auto newestPlugin = [&]() -> const void * {
+      auto *f = (const void *(*)())sym("preview_test_newest_plugin");
+      return f ? f() : nullptr;
+    };
+    auto windowSteps = [&] {
+#if defined(VST3_BENCH_BRIDGE)
+      const auto *plugin = static_cast<const clap_plugin_t *>(newestPlugin());
+      const auto *bridge = plugin ? static_cast<const preview_bridge_ext *>(plugin->get_extension(plugin, kPreviewBridgeExt)) : nullptr;
+      int seq = 0;
+      for (const Step &st : steps)
+      {
+        if (!st.page)
+        {
+          if (bridge && bridge->edit) bridge->edit(plugin, st.id, st.value);
+          std::printf("vst3_save_bench: window edit(%u, %.17g) -> %s\n", st.id, st.value, bridge && bridge->edit ? "queued" : "NO BRIDGE");
+          continue;
+        }
+        char json[256];
+        std::snprintf(json, sizeof json, "{\"seq\":%d,\"type\":\"set\",\"values\":{\"%s\":%.17g}}", ++seq, st.key.c_str(), st.value);
+        if (bridge && bridge->receive) bridge->receive(plugin, json);
+        std::printf("vst3_save_bench: page receive(%s) -> %s\n", json, bridge && bridge->receive ? "queued" : "NO BRIDGE");
+      }
+#else
+      for (const Step &st : steps) std::printf("vst3_save_bench: %s %u -> NO BRIDGE (built without the preview's headers)\n", st.page ? "page" : "window", st.id);
+#endif
+    };
+    if (leg == "window-then-setstate")
+    {
+      windowSteps();
+      std::ifstream f(argv[2], std::ios::binary);
+      std::stringstream ss;
+      ss << f.rdbuf();
+      MemStream in;
+      in.data = ss.str();
+      const tresult r = comp->setState(&in);
+      std::printf("vst3_save_bench: setState(%zu bytes) -> %s\n", in.data.size(), r == kResultOk ? "kResultOk" : "NOT ok");
+    }
+    else if (leg == "window-inactive")
+    {
+      const bool was = activate(comp, lap, "");
+      std::printf("vst3_save_bench: setActive(false) -> %s\n", was && comp->setActive(false) == kResultOk ? "ok" : "NOT ok");
+      windowSteps();
+    }
+    else if (leg == "window-active-unprocessed")
+    {
+      active = activate(comp, lap, "");
+      const tresult pr = lap->setProcessing(true);
+      processing = pr == kResultOk;
+      std::printf("vst3_save_bench: setProcessing(true) -> %s\n", processing ? "kResultOk" : "NOT ok");
+      windowSteps();
+    }
+    else if (leg == "edit-inactive") setNormalized();
     else if (leg == "edit-inactive-process0")
     {
       std::printf("vst3_save_bench: setupProcessing -> %s (no setActive)\n", lap->setupProcessing(setup) == kResultOk ? "ok" : "NOT ok");
@@ -542,6 +652,20 @@ int main(int argc, char **argv)
     for (size_t i = 0; i < edits.size(); i++)
       std::printf("vst3_save_bench: edit %u set %.17g shows %.17g reopen %.17g\n", (unsigned)edits[i].first, edits[i].second,
                   shows[i], rec->getParamNormalized(edits[i].first));
+#if defined(VST3_BENCH_BRIDGE)
+    if (!steps.empty())
+    {
+      // The reopened instance is the newest one: its own params, in plain units.
+      const auto *rp = static_cast<const clap_plugin_t *>(newestPlugin());
+      const auto *params = rp ? static_cast<const clap_plugin_params_t *>(rp->get_extension(rp, CLAP_EXT_PARAMS)) : nullptr;
+      for (const Step &st : steps)
+      {
+        double v = 0;
+        const bool got = params && params->get_value(rp, st.id, &v);
+        std::printf("vst3_save_bench: %s %u set %.17g reopen %s%.17g\n", st.page ? "page" : "window", st.id, st.value, got ? "" : "UNREAD ", v);
+      }
+    }
+#endif
     if (reActive) re->setActive(false);
     rap->release();
     rec->release();

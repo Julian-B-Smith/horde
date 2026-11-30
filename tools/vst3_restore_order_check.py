@@ -91,6 +91,19 @@ ROWS, each order (active: setActive before setState; inactive: setState right af
             the restore's order, not a pin).
   CALIBRATION (round 9's minor) CONTROL's BUILT calibration matches only a VST3-file problem; a fixture tree whose AU file
             alone is bare must not satisfy it, and one whose VST3 file alone is bare must.
+  THE WINDOW LEGS (round 13; ADR-418 r3 for every window and page edit and r2, the save holds what the plug-in was
+            sent; the human: "test the VST as well"). vst3_save_bench's window legs, horde's own window edit call and the
+            page's value set reaching the wrapper's CLAP instance through the preview's test-only export; W a preset
+            neither a fresh instance nor the chunk names, the page's set the continuous edit's key on a 0..1 row:
+            WINDOW-THEN-SETSTATE (gated) the window's Preset W and the page's set with the component only initialised,
+            no idle, setState with the chunk, getState: the chunk byte for byte. INACTIVE-WINDOW-EDIT (gated)
+            setActive(true), setActive(false), the two edits, getState, a reopened instance: both KEPT (the VST3
+            wrapper runs no idle while inactive, so horde's own save applies them). WINDOW-ACTIVE-UNPROCESSED PINNED
+            (ADR-418 r10's window: processing, no process call before getState) at its measured verdict.
+  HORDE'S PLANTS (round 13, must fail) the patched wrapper with the control tree's preview-impl compiled with smoke.cpp's
+            plant define (build_horde_planted, the define in its flags.make): EDIT-BEATS-RESTORE reads
+            WINDOW-THEN-SETSTATE red (getState is not the chunk) and INACTIVE-WINDOW-EDIT green; SAVE-NO-DRAIN reads
+            INACTIVE-WINDOW-EDIT LOST at both edits and WINDOW-THEN-SETSTATE green. The tree is unplanted after them.
 The control replaces the one file in its own tree rather than giving the preview CMakeLists a no-patch switch: the
 product build gets no seam that builds the wrapper unpatched or planted, and apply_patch.cmake refuses an empty list. If
 a configure re-runs during a control's build it re-applies the patch, that control then does not die or read apart, and
@@ -153,6 +166,19 @@ VST3_EDIT_PINNED = {"edit-inactive": ("LOST", None), "edit-inactive-process0": (
 VST3_EDIT = re.compile(r"^vst3_save_bench: edit (\d+) set (\S+) shows (\S+) reopen (\S+)$", re.M)
 VST3_PROCESS = re.compile(r"^vst3_save_bench: process\(0 samples, \d+ changes\) -> (\w+)$", re.M)
 CLAP_VALUES = re.compile(r"^clap_state_bench: params (\d+) digest ([0-9a-f]{16}) rescans (\d+)$", re.M)
+# Round 13 (ADR-418 r2 and r3): the window's and the page's own edits (vst3_save_bench's window legs), and horde's own
+# must-fail builds in the control tree's copy of preview-impl (smoke.cpp's preview-plant-edit-beats-restore and
+# preview-plant-save-no-drain, the same defines), so a plant reads red in the CLAP, the AU and the VST3 alike. The define
+# goes into that target's flags.make (its CXX_DEFINES line), never into a CMakeLists: the product build gets no seam. A
+# configure re-run rewrites flags.make without it, and the plant's leg then reads green, so the check fails closed;
+# configure_control strips any plant left by an interrupted run before a control is built.
+IMPL_FLAGS = "CMakeFiles/preview-impl.dir/flags.make"
+IMPL_OBJECT = "CMakeFiles/preview-impl.dir/preview_plugin.cpp.o"
+PLANT_DEFINE = re.compile(r" -DHORDE_PREVIEW_PLANT_\w+")
+EDIT_BEATS_RESTORE = "HORDE_PREVIEW_PLANT_EDIT_BEATS_RESTORE"
+SAVE_NO_DRAIN = "HORDE_PREVIEW_PLANT_SAVE_NO_DRAIN"
+VST3_WINDOW = re.compile(r"^vst3_save_bench: (window|page) (\d+) set (\S+) reopen (UNREAD )?(\S+)$", re.M)
+VST3_QUEUED = re.compile(r"^vst3_save_bench: (?:window edit|page receive)\(.*\) -> (.+)$", re.M)
 
 
 def cache_args(tree):
@@ -387,8 +413,61 @@ def build_tools(tree, targets, log):
     return True
 
 
+def plant_impl(defines):
+    """The control tree's preview-impl flags with exactly `defines` among horde's plants (none: unplanted). On a change
+    the target's objects are aged, as build_replaced ages the wrapper's, so the next build of anything linking it
+    recompiles them. -> the flags.make problem, or ''."""
+    flags = CONTROL / IMPL_FLAGS
+    if not flags.is_file():
+        return f"no {flags} (the control tree is not configured)"
+    text = flags.read_text(encoding="utf-8")
+    m = re.search(r"^CXX_DEFINES = (.*)$", text, re.M)
+    if not m:
+        return f"no CXX_DEFINES line in {flags}: update plant_impl"
+    planted = text[:m.start(1)] + PLANT_DEFINE.sub("", m.group(1)) + "".join(f" -D{d}" for d in defines) + text[m.end(1):]
+    if planted != text:
+        flags.write_text(planted, encoding="utf-8")
+        t = flags.stat().st_mtime - 2
+        for o in flags.parent.rglob("*.o"):
+            os.utime(o, (t, t))
+    return ""
+
+
+def build_horde_planted(defines, content, what, errs, copy=COPY, rule=cwp.RULE, target="horde-engine-preview_vst3"):
+    """The control tree with preview-impl compiled with horde's plant `defines` and its wrapper copy `content` (the
+    patched one, or a wrapper plant), `target` rebuilt; then held to be that build: the flags still name the defines (a
+    configure since would have dropped them) and the plug-in's object is newer than the flags."""
+    why = plant_impl(defines)
+    if why:
+        errs.append(f"{what}: {why}")
+        return False
+    if not build_replaced(content, what, errs, copy=copy, rule=rule, target=target):
+        return False
+    flags, obj = CONTROL / IMPL_FLAGS, CONTROL / IMPL_OBJECT
+    held = all(f" -D{d}" in flags.read_text(encoding="utf-8") for d in defines)
+    if not held or not obj.is_file() or obj.stat().st_mtime < flags.stat().st_mtime:
+        errs.append(f"the control tree's preview-impl is not built with {defines} ({what}): the flags "
+                    f"{'name them' if held else 'lost them (a configure ran)'}, its object "
+                    f"{'is older than the flags' if obj.is_file() else 'is missing'}, so its run would not be the plant it claims")
+        return False
+    print(f"  ok    the control tree's preview-impl rebuilt with {' '.join(defines) or 'no plant'} ({what})")
+    return True
+
+
+def window_verdicts(text, fresh_plain, restored_plain=None):
+    """A window leg's reopened plain values -> [(kind, id, verdict)]: KEPT (the value the step set), LOST (a fresh
+    instance's), RESTORED (the restored chunk's) or OTHER, compared as doubles (the CLAP instance's own values)."""
+    out = []
+    for kind, i, set_, unread, got in VST3_WINDOW.findall(text):
+        g = float(got)
+        out.append((kind, i, "UNREAD" if unread else "KEPT" if g == float(set_) else "LOST" if i in fresh_plain and g == float(fresh_plain[i])
+                    else "RESTORED" if restored_plain and i in restored_plain and g == float(restored_plain[i]) else f"OTHER ({got})"))
+    return out
+
+
 def configure_control(tree, errs):
-    """The control tree (CONTROL), configured from the patched tree's own cache. True if it configured."""
+    """The control tree (CONTROL), configured from the patched tree's own cache. True if it configured. Any horde
+    plant an interrupted run left in its preview-impl is stripped first (plant_impl)."""
     args, libs = cache_args(tree)
     CONTROL.mkdir(parents=True, exist_ok=True)
     bank = tree / "generated/bank_embedded.inc"
@@ -401,6 +480,10 @@ def configure_control(tree, errs):
     log = rack_check.BUILD / "vst3-control.configure.log"
     if rack_check.run(cfg, log) != 0:
         errs.append(f"the control did not configure ({log})")
+        return False
+    why = plant_impl(())
+    if why:
+        errs.append(f"the control's preview-impl: {why}")
         return False
     return True
 
@@ -661,6 +744,75 @@ def main():
         errs.append(f"control read red: EDIT {VST3_EDIT_CONTROL.upper()} did not read KEPT at every edit, so the drive "
                     "cannot tell a kept edit from a lost one")
 
+    # THE WINDOW LEGS (round 13; ADR-418 r3 and r2, the lead's direction: every fix gated on the AU, the VST3 and the
+    # CLAP smoke). W: a preset neither a fresh instance nor the chunk names; the page's set: the continuous edit's key.
+    fresh_plain, restored_plain = dict(dump(work / "clap.fresh.values")), dict(dump(work / "clap.restored.values"))
+    info_rows = param_info(info)
+    preset_id = next((i for i, _, _, _, name in info_rows if name == "Preset"), None)
+    # The page sends v and a continuous host row's host form is its v (preview_plugin.cpp v_to_host), so the page's
+    # value is the continuous pick's on a 0..1 row.
+    page = next(((i, name, v) for i, kind, v, lo, hi in picks if kind == "continuous" and (lo, hi) == (0.0, 1.0)
+                 for j, _, _, _, name in info_rows if j == i), None)
+    taken = {float(x) for x in (fresh_plain.get(preset_id), restored_plain.get(preset_id)) if x is not None}
+    W = next((w for w in range(0, 99) if float(w) not in taken), None)
+    if preset_id is None or page is None or W is None:
+        errs.append(f"WINDOW: no Preset parameter ({preset_id}), continuous page edit ({page}) or preset apart from the "
+                    f"fresh and restored ones ({taken})")
+        return report(errs)
+    window_args = ["--window", f"{preset_id}={W}", "--page", f"{page[0]}={page[1]}={page[2]!r}"]
+    print(f"  ok    WINDOW: the window's Preset {W} (id {preset_id}) and the page's {page[1]} (id {page[0]}) to {page[2]!r}")
+
+    def window_leg(bundle, leg, tag):
+        out = work / f"{tag}.{leg}.chunk"
+        out.unlink(missing_ok=True)
+        try:
+            r = subprocess.run([str(exe), "--leg", leg] + window_args + [str(bundle), str(chunk) if leg == "window-then-setstate" else "-",
+                                                                         str(out)],
+                               capture_output=True, text=True, timeout=TIMEOUT, env=quiet_env())
+            rc, text = r.returncode, r.stdout + r.stderr
+        except subprocess.TimeoutExpired:
+            rc, text = None, f"timed out after {TIMEOUT} s"
+        queued = VST3_QUEUED.findall(text)
+        calls = [] if rc == 0 and queued == ["queued", "queued"] else [f"exit {rc}, the steps {queued or 'not printed'}"]
+        return calls, text, (out.read_bytes() if out.is_file() else None), window_verdicts(text, fresh_plain, restored_plain)
+
+    def then_setstate(bundle, tag):
+        """WINDOW-THEN-SETSTATE: the window's pick and the page's set, no idle, setState with the chunk, getState."""
+        calls, text, back, _ = window_leg(bundle, "window-then-setstate", tag)
+        said = f"setState({len(data)} bytes) -> kResultOk" in text
+        bad = calls + ([] if said else ["setState not kResultOk"]) + \
+            ([] if back == data else [f"getState {'missing' if back is None else f'{len(back)} bytes, not the chunk'}"])
+        return bad, text
+
+    def inactive_edits(bundle, tag):
+        """INACTIVE-WINDOW-EDIT: setActive(true) then (false), the window's pick and the page's set, getState, reopen."""
+        calls, text, _, v = window_leg(bundle, "window-inactive", tag)
+        return calls, v, text
+    bad, text = then_setstate(tree / BUNDLE, "patched")
+    if bad:
+        errs.append(f"WINDOW-THEN-SETSTATE: {'; '.join(bad)} (ADR-418 r3: the restore replaces the window and page edits "
+                    f"that arrived before it):\n{text}")
+    else:
+        print(f"  ok    WINDOW-THEN-SETSTATE: the window's Preset {W} and the page's set queued with the component inactive, "
+              f"then setState -> kResultOk with no idle between: getState returns the chunk byte for byte (ADR-418 r3)")
+    calls, v, text = inactive_edits(tree / BUNDLE, "patched")
+    if calls or len(v) != 2 or any(x != "KEPT" for _, _, x in v):
+        errs.append(f"INACTIVE-WINDOW-EDIT: {'; '.join(calls) or 'the calls ran'}, the reopened save reads {v}, each must "
+                    f"read KEPT (ADR-418 r2: the save holds what the plug-in was sent):\n{text}")
+    else:
+        print(f"  ok    INACTIVE-WINDOW-EDIT: setActive(false), the window's Preset {W} and the page's set, getState, a "
+              f"reopened instance reads {v} (ADR-418 r2)")
+    # PINNED (ADR-418 r10, the lead's direction: window and page edits queued while active but rendering nothing belong
+    # to the pinned window, measured, not fixed): setProcessing(true), the steps, getState with no process call.
+    calls, text, _, v = window_leg(tree / BUNDLE, "window-active-unprocessed", "patched")
+    if calls or len(v) != 2 or any(x != "LOST" for _, _, x in v):
+        errs.append(f"PINNED WINDOW-ACTIVE-UNPROCESSED CHANGED: {'; '.join(calls) or 'the calls ran'}, the reopened save "
+                    f"reads {v}, not every step LOST as measured. The window's behaviour moved: look at it; the pin moves "
+                    f"only with the human's ruling (ADR-418 r10):\n{text}")
+    else:
+        print(f"  PINNED WINDOW-ACTIVE-UNPROCESSED: the window's and the page's edits made while processing with no "
+              f"process call read {v} in the reopened save, as measured; pinned pending the human's ruling (ADR-418 r10)")
+
     # CONTROL (must fail): the bare wrapper dies in setState.
     if not build_replaced(pristine.read_bytes(), "the unpatched wrapper", errs):
         return report(errs)
@@ -737,6 +889,47 @@ def main():
                 errs.append(f"control read green: {row} {order} (exit {rc}, setState kResultOk "
                             f"{'printed' if said else 'NOT printed'}, values {lv}) did not read apart from the "
                             f"handler-first restore by the digest{where}:\n{text}")
+
+    # HORDE'S PLANTS (round 13, must fail, each in its own leg alone): the patched wrapper, preview-impl planted.
+    # EDIT-BEATS-RESTORE (the drain applies an edit whatever restore it arrived before): WINDOW-THEN-SETSTATE's save is
+    # not the chunk; INACTIVE-WINDOW-EDIT green. SAVE-NO-DRAIN (an inactive save leaves the queue): INACTIVE-WINDOW-EDIT
+    # reads both edits LOST; WINDOW-THEN-SETSTATE green (the stale edits are never applied at all).
+    try:
+        for row, define in (("EDIT-BEATS-RESTORE", EDIT_BEATS_RESTORE), ("SAVE-NO-DRAIN", SAVE_NO_DRAIN)):
+            what = f"horde's {row.lower()} plant"
+            if not build_horde_planted((define,), patched_text.encode("utf-8"), what, errs):
+                return report(errs)
+            bad, text = then_setstate(CONTROL / BUNDLE, row.lower())
+            calls, v, text_i = inactive_edits(CONTROL / BUNDLE, row.lower())
+            lost = not calls and len(v) == 2 and all(x == "LOST" for _, _, x in v)
+            kept = not calls and len(v) == 2 and all(x == "KEPT" for _, _, x in v)
+            red_then = bool(bad) and "setState not kResultOk" not in bad and not any(b.startswith("exit") for b in bad)
+            if row == "EDIT-BEATS-RESTORE":
+                if red_then:
+                    print(f"  PASS  control {row} WINDOW-THEN-SETSTATE: {what} reads red by its outcome: {'; '.join(bad)}")
+                else:
+                    errs.append(f"control read green: {row} WINDOW-THEN-SETSTATE: {what} did not lose the restore to the "
+                                f"earlier window and page edits ({'; '.join(bad) or 'it reads green'}):\n{text}")
+                if kept:
+                    print(f"  ok    {row} INACTIVE-WINDOW-EDIT: {what} reads green here, as it must")
+                else:
+                    errs.append(f"{row} INACTIVE-WINDOW-EDIT: {what} must read green here, so the leg it reads red is red "
+                                f"for its order alone: {'; '.join(calls) or v}:\n{text_i}")
+            else:
+                if lost:
+                    print(f"  PASS  control {row} INACTIVE-WINDOW-EDIT: {what} reads both edits LOST in the reopened save, "
+                          "red by its outcome")
+                else:
+                    errs.append(f"control read green: {row} INACTIVE-WINDOW-EDIT: {what} did not lose both edits "
+                                f"({'; '.join(calls) or v}):\n{text_i}")
+                if not bad:
+                    print(f"  ok    {row} WINDOW-THEN-SETSTATE: {what} reads green here, as it must")
+                else:
+                    errs.append(f"{row} WINDOW-THEN-SETSTATE: {what} must read green here: {'; '.join(bad)}:\n{text}")
+    finally:
+        why = plant_impl(())   # the control tree unplanted for the next check that builds it (au_restore_order_check)
+        if why:
+            errs.append(f"the control's preview-impl could not be unplanted: {why}")
     return report(errs)
 
 
@@ -751,8 +944,10 @@ def report(errs):
           "rename-only one, each handler-first read the CLAP plug-in's own values normalised as the wrapper does; the "
           "unpatched control dies in setState in both; the early-exit and tail-skip plants read apart by the digest in "
           "both, the chunk moving every real value; a value handed over in a process while processing is kept and a "
-          "setState after edits replaces them; F1 REPORTED above, not gated. NOT A PASS: the no-process edit legs are "
-          "PINNED above at their measured LOST, pending the human's ruling on the Live check, ADR-418 r10)")
+          "setState after edits replaces them; a window pick and a page set before a setState lose to it and made while "
+          "inactive are in the save, and horde's edit-beats-restore and save-no-drain plants read each red; F1 REPORTED "
+          "above, not gated. NOT A PASS: the no-process edit legs and WINDOW-ACTIVE-UNPROCESSED are PINNED above at their "
+          "measured LOST, pending the human's ruling on the Live check, ADR-418 r10)")
     return 0
 
 if __name__ == "__main__":
