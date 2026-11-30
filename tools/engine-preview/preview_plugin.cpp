@@ -1510,7 +1510,7 @@ bool drain_edit(Plugin& s, const Edit& edit, double& value) {
 // NOT covered: a host's own engine value set between a change and its build (a host event, not the queue) is still
 // replaced by the build, as before this round (ADR-418 H4's family: the engine values of a change due).
 bool load_on_its_way(const Plugin& s) {
-#ifdef HORDE_PREVIEW_PLANT_EDITS_PASS_LOAD   // smoke.cpp's must-fail build: the drain applies later edits to the engine the swap replaces
+#ifdef HORDE_PREVIEW_PLANT_EDITS_BEFORE_SWAP   // smoke.cpp's must-fail build: the drain applies later edits to the engine the swap replaces
   (void)s;
   return false;
 #else

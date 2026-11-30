@@ -3511,7 +3511,7 @@ void order_edits(Loaded& a, const preview_bridge_ext* bridge, long long& seq, in
 // it read green while the blocks' drain lost the page's value set and its corner edit to the pick's build): `after`
 // now also requires the save to hold the set and the corner edit and a fresh instance given it to read the set (each
 // KEPT), and `save` hands the save back so the caller holds the three drains' after-saves byte for byte against each
-// other. The edits-pass-load plant (the drain applies the set and the corner to the engine the pick's swap replaces,
+// other. The edits-before-swap plant (the drain applies the set and the corner to the engine the pick's swap replaces,
 // as before this round) must read 0 in the blocks' control.
 enum class Drain { Active, Flushed, Saved };
 int edit_restore_order_run(const char* path, int preset, int other, Drain how, bool after, std::string* save = nullptr) {
@@ -4068,7 +4068,7 @@ struct S2Plants { const char* keeps; const char* stale; const char* shadow_wins;
                   // ADR-418 stage A review round 13
                   const char* edit_beats_restore; const char* save_no_drain;
                   // ADR-418 stage A review round 14
-                  const char* edits_pass_load; const char* restore_no_resync; };
+                  const char* edits_before_swap; const char* restore_no_resync; };
 void preset_load_checks(const char* clap, const char* norack, const S2Plants& plants) {
   const char* keeps = plants.keeps;
   const char* stale = plants.stale;
@@ -4499,8 +4499,8 @@ void preset_load_checks(const char* clap, const char* norack, const S2Plants& pl
   check(!after_save[0].empty() && after_save[0] == after_save[1] && after_save[1] == after_save[2],
         "S2: the window's Preset, the page's value set and its corner edit arriving after a restore save the same chunk byte for byte drained by blocks, by an inactive flush or by the save alone (" +
             std::to_string(lines_apart(after_save[0], after_save[1])) + " and " + std::to_string(lines_apart(after_save[1], after_save[2])) + " lines apart)");
-  if (plants.edits_pass_load)
-    check(edit_restore_order_run(plants.edits_pass_load, preset, other, Drain::Active, true) == 0,
+  if (plants.edits_before_swap)
+    check(edit_restore_order_run(plants.edits_before_swap, preset, other, Drain::Active, true) == 0,
           "control: the build whose drain applies edits queued after a preset change to the engine its swap replaces loses the page's value set and its corner edit (active: blocks drain them)");
   else
     check(false, "the build whose drain passes a preset load on its way was not given, so its control did not run");

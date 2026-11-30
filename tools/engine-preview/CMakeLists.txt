@@ -352,7 +352,7 @@ endforeach()
 #   preview-plant-save-no-drain  an inactive save leaves the window's and the page's queued edits unapplied (before this
 #                        round), alone
 # ADR-418 stage A review round 14 (r3: an edit after a preset change lands on that preset; the page sees what a restore kept):
-#   preview-plant-edits-pass-load  an active drain applies the edits queued after a preset change to the engine the
+#   preview-plant-edits-before-swap  an active drain applies the edits queued after a preset change to the engine the
 #                        change's swap replaces, so its build loses them (before this round), alone
 #   preview-plant-restore-no-resync  a restore that drops a page edit sends the page nothing again, so it keeps showing
 #                        the dropped edit (before this round), alone
@@ -369,7 +369,7 @@ foreach(plant preview-plant preview-plant-map preview-plant-morph preview-plant-
               preview-plant-page-load-tells-host preview-plant-first-flush-reloads
               preview-plant-first-flush-empty-loads preview-plant-reactivation-resets preview-plant-inactive-load-no-morph
               preview-plant-reactivation-resets-texts preview-plant-restore-no-rescan preview-plant-edit-beats-restore
-              preview-plant-save-no-drain preview-plant-edits-pass-load preview-plant-restore-no-resync)
+              preview-plant-save-no-drain preview-plant-edits-before-swap preview-plant-restore-no-resync)
   add_library(${plant} MODULE preview_plugin.cpp bridge_core.cpp morph_core.cpp preview_gui.mm preview_entry.cpp)
   add_dependencies(${plant} bank_embedded)
   target_compile_definitions(${plant} PRIVATE "HORDE_PREVIEW_BUILD_LABEL=\"${HORDE_PREVIEW_BUILD_LABEL}\"")
@@ -435,7 +435,7 @@ target_compile_definitions(preview-plant-reactivation-resets-texts PRIVATE HORDE
 target_compile_definitions(preview-plant-restore-no-rescan PRIVATE HORDE_PREVIEW_PLANT_RESTORE_NO_RESCAN)
 target_compile_definitions(preview-plant-edit-beats-restore PRIVATE HORDE_PREVIEW_PLANT_EDIT_BEATS_RESTORE)
 target_compile_definitions(preview-plant-save-no-drain PRIVATE HORDE_PREVIEW_PLANT_SAVE_NO_DRAIN)
-target_compile_definitions(preview-plant-edits-pass-load PRIVATE HORDE_PREVIEW_PLANT_EDITS_PASS_LOAD)
+target_compile_definitions(preview-plant-edits-before-swap PRIVATE HORDE_PREVIEW_PLANT_EDITS_BEFORE_SWAP)
 target_compile_definitions(preview-plant-restore-no-resync PRIVATE HORDE_PREVIEW_PLANT_RESTORE_NO_RESYNC)
 # B714, acceptance (1): the TEST CONFIGURATION. The same preview_plugin.cpp and bridge_core.cpp, with the registry of
 # every modules.json entry (its test-only ones too: a module added by data alone) and the test module's own ledger block
