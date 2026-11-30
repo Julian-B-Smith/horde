@@ -84,9 +84,9 @@ are inputs the meter must catch; "M" plants are builds with one mechanism disabl
 | **WT-P6** | memory | the manifest statement at the build's ρ, N and strategy | (M) one table slot allocated twice | the statement against its own arithmetic (CONTRACT §1.5) | 24 MiB per oscillator, 72 MiB for three, PROPOSED (WT-8) | S4, every later stage |
 
 **CPU at every stage.** The instruction count of the stage's cells sits beside the test count at once, and the
-stage's own night's timed run must be within its share before the stage closes (CONTRACT §5.4, §6.1; WT-P1 to
-WT-P3). This is a **stage-close condition, not a suite gate**: PF-3 keeps CPU out of the suite's pass or fail, and
-the contract adds the stage-close rule on top. Its plant is a build that runs the read loop twice (about twice the
+checkpoint's night's timed run must be within each of its stages' shares before the checkpoint passes (ADR-421;
+CONTRACT §5.4, §6.1; WT-P1 to WT-P3). This is a **checkpoint condition, not a suite gate**: PF-3 keeps CPU out of the
+suite's pass or fail, and the contract adds the checkpoint rule on top. Its plant is a build that runs the read loop twice (about twice the
 count); its control is a render with no notes (the idle floor). The shares are CONTRACT §5.4's, PROPOSED: S1 35 %,
 S2 55 %, S3 65 %, S4 85 %, S5a 100 % of 5 %, S5b 100 % of 15 % (WT-BUDGET ruled by ADR-390), S6 within 2 % of S5b, S7 and S8 the cells in the
 engine at K = 2.
@@ -428,7 +428,7 @@ WT-P2 cell, both rates, blocks 1, 7, 128 and 4,096): a control run on a subset u
 | **`./verify fast`** (horde; seconds; CI-blocking) | TP-23; the piece scripts parse, their times fit their lengths, their keys are in range; `tools/wt-fidelity/`'s meters on their synthetic controls; the importer's gate on a T-H table once the importer exists in horde's tools | engine-free only; no model; no plug-in |
 | **every builder commit** (the build repo) | every Layer-0 gate of the stages built so far | the builder's run informs; it closes nothing |
 | **stage close** (the build repo, the lead) | on the clean export: every gate of this and every earlier stage, every mutation plant firing and every control reading zero in the same run, the sanitizers, the instruction counts beside the test count, the stage's comparisons from 4.9 (local, reported), the listening batch | one heavy job at a time, at most 4 threads, `nice`, load checked first (CONTRACT §6.5) |
-| **the stage's night**, 2 to 6 am | the judged CPU cells timed (PF-3's method, best of 5), which re-fixes the instruction-to-time factor; from S8 the test plug-in's au-bench cells; the Serum CPU reference, re-measured only when Serum's version changes | Live and OneDrive closed; the load guard never bypassed (ADR-380 A1 #3) |
+| **the checkpoint's night** (ADR-421), 2 to 6 am | the judged CPU cells timed (PF-3's method, best of 5), which re-fixes the instruction-to-time factor; from S8 the test plug-in's au-bench cells; the Serum CPU reference, re-measured only when Serum's version changes | Live and OneDrive closed; the load guard never bypassed (ADR-380 A1 #3) |
 | **`./verify full`** (horde, Layer-E, macOS) | from S8: auval and the host load for the test plug-in; E2E-13 | human-paced |
 | **at 1.0 integration** | sections 5 and 6 at every integration PR (headless), the Live checklist at each integration milestone | — |
 
