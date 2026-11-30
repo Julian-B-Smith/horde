@@ -35,10 +35,10 @@
 > Amended 2026-11-30 on ADR-421 (the human, by poll, the wavetable refocus): three lanes (the builder on S2 to S5b;
 > a second builder on the table generators, S6b, now, then the library, S6, once S2 closes; the lead preparing each
 > next stage) and four checkpoint sessions with the human (1: S2, S3; 2: S4, S5a; 3: S5b, S6, S6b; 4: S7, S8, the
-> wavetable in the plug-in in Live), which take the timed runs and the listening batches; instruction counts still
-> run at every stage. S7 wires into today's engine once S5b closes; the modulation destinations follow when the
-> engine's modulation exists. Amends ADR-385's one builder and per-stage CPU check and listening batch (§5.1, §5.4,
-> §5.5, §5.6's S8 row, §6.1, §7).
+> wavetable in the plug-in in Live), which take the timed runs and the listening batches (S6c, in none, keeps its own
+> batch, §6.1); instruction counts still run at every stage. S7 wires into today's engine without waiting for its
+> modulation stage; the modulation destinations follow when the engine's modulation exists. Amends ADR-385's one
+> builder and per-stage CPU check and listening batch (§5.1, §5.4, §5.5, §5.6's S8 row, §6.1, §7).
 
 **Status.** DRAFT for the lead and the human. The seam was read from the clean-room engine at commit `e72a092`
 (spec round 64, 2026-11-07) in `~/Documents/Claude/cleanroom-engine/engine2/`. Line numbers below are at that
@@ -742,6 +742,9 @@ plug-in in Live). A checkpoint passes on these, recorded in STAGES.md:
    re-fixed from it;
 2. **each of its stages' listening batches heard and every note answered** (§5.5).
 
+S6c, the lead's offline bake, is in no checkpoint ADR-421 names: until the human places it in one, it closes only
+after its listening batch is heard and every note answered (§5.5), as before ADR-421.
+
 ### 6.2 What happens on red
 
 - **A red gate changes the engine**, never the gate.
@@ -803,8 +806,8 @@ answered it.
 - **ADR-421 (2026-11-30):** three lanes (the builder on S2 to S5b; a second builder on S6b now, then S6 once S2
   closes; the lead preparing each next stage) and four checkpoint sessions (§6.1), which take the timed runs and the
   listening batches; instruction counts still at every stage; between checkpoints only a spec rule, a CPU share or a
-  sound beyond tolerance waits for the human; S7 into today's engine once S5b closes, the modulation destinations
-  when the engine's modulation exists. Amends ADR-385's one builder and per-stage CPU check and listening batch.
+  sound beyond tolerance waits for the human; S7 into today's engine without its modulation stage, the modulation
+  destinations when the engine's modulation exists. Amends ADR-385's one builder and per-stage CPU check and listening batch.
 
 **The decisions, in one table.** Each row: its id (never renumbered), the question, the drafter's recommendation
 (or the ADR that answered it), and the stage before which it is needed. Duplicates are merged under one id: F3 is
