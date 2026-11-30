@@ -27,6 +27,11 @@
 > is archived as `blade-engine-final`; §1.2, §1.7, §1.9, §2.4, §3.1 to §3.3, §5.4, §5.6's S6c, S7 and S8 rows, §5.8,
 > §7 C3k, I21, I22, J6, J8, J9, §8).
 
+> Amended 2026-11-30 on ADR-415 A1 (the human, by poll, on the build's P-11): the rebuild crossfade is built at
+> scheme (ii), judged against WT-BUDGET's 5 % at S2's timed run, in place of ADR-390's (iii) (§5.4, §5.6's S2 row,
+> §7's ADR-390 line, C2, C7); a corner's table, the law, a Quantum flip and a step between exact
+> corners crossfade over 2R, 5.3 ms at 44.1 kHz (§4.2).
+
 **Status.** DRAFT for the lead and the human. The seam was read from the clean-room engine at commit `e72a092`
 (spec round 64, 2026-11-07) in `~/Documents/Claude/cleanroom-engine/engine2/`. Line numbers below are at that
 commit. That engine still has rounds 62 to 64 queued, so S7 re-reads the seam at its own pinned commit.
@@ -460,7 +465,7 @@ other Structural key keeps following its quantum picks under ADR-377.
 | Blend, Stepped | MO-4's unglided weights (the stepped position's under Stepped), identical tables pooled, Count Two by MO-9, glided by MO-5 (b), restricted to on corners (MO-26 (2)) |
 | Quantum | one-hot at the pick and latch (MO-7, MO-8) |
 | an exact corner | one-hot publishes that corner's own level sets under both laws, with no blend arithmetic (MO-27; §7 I11) |
-| a change of pick, a law or table change | WT-15's rebuild crossfade (R) |
+| a change of pick, a law or table change, a step between exact corners | WT-15's stretched crossfade (2R, 5.3 ms at 44.1 kHz; ADR-415 A1) |
 | Exempt | corner A |
 | morph off | `morph.audible`, one-hot |
 | Save current sound (MO-25) | a capture recipe of the heard blend where the corners differ (WT-55) |
@@ -532,8 +537,10 @@ The clean-room build measured CPU only at the end and read 7 to 10 times its tar
 - **WT-BUDGET: 5 % of one core per oscillator** (ADR-390) on WT-P2's judged cells, under the 2026-11-09 timed run's
   conditions (one oscillator, PF-3's chord, H = 1,024, 9 members, the morph moving, 48 kHz, thread CPU time, best
   of 5, the 2 to 6 am window; `traces/2026-11-09-b648-timed-run.md`), **15 % for three** with the PM matrix, judged
-  on cells 4 and 5. The rebuild crossfade is scheme (iii) (WT-15, §7 C7), which the run read at 4.80 %. The
-  provisional 4 % and 12 % (ADR-385, A1) are retired. The shares below are fractions of it.
+  on cells 4 and 5. The rebuild crossfade is scheme (ii) (WT-15, §7 C7; ADR-415 A1), which the run read at 5.19 %
+  on B648's earlier build; S2's timed run judges it against the 5 %, and if it does not fit, it goes back to the
+  human. ADR-390's (iii), read at 4.80 %, fails WT-F4's sweeps. The provisional 4 % and 12 % (ADR-385, A1) are
+  retired. The shares below are fractions of it.
 - **Every stage reports two numbers beside its test count:** the instruction count of its cells, at once, and its
   share of WT-BUDGET.
 - **Every stage's own night.** The judged cells built so far run timed (PF-3's method, load guard, best of 5) in
@@ -566,8 +573,8 @@ The clean-room build measured CPU only at the end and read 7 to 10 times its tar
   at S4's count and reported beside S4's figures; S1 does not reopen.
 - **When a timed run exceeds its share** (likely: B648 measured a cheaper design at 3.9 %, its follow-up counts
   this design at about 10 to 13 % uncalibrated, spec WT-P7): (1) the stage does not close; (2) the builder applies cheaper
-  schemes that keep every render within −120 dBFS of the previous build (ADR-380 A1's tier 1): WT-15 (ii) or
-  (iii), the other Linear strategy, the read's loop order, SIMD; (3) a trade that changes the sound more than that
+  schemes that keep every render within −120 dBFS of the previous build (ADR-380 A1's tier 1): the other
+  Linear strategy, the read's loop order, SIMD; (3) a trade that changes the sound more than that
   (a coarser spacing, a shorter read, fewer frames, a cheaper law) goes to the human with a listening A/B;
   (4) **WT-BUDGET moves only by the human's ruling**, with the timed evidence.
 - **Instruction counts miss memory stalls** (B648), so a count that passes can still fail its night.
@@ -595,7 +602,7 @@ is in BRIEF.md. **A stage closes only by §6.1.**
 |---|---|---|---|---|
 | **S0** (lead) | repo, harness skeleton, alias meter, click detector, instruction counter; WT-BUDGET's first timed confirmation; the conversion factor; **the engine-free items** (below; done, B665) | **`s0-1-unison-at-rest`**: no wavetable build needed: four bank presets in the old engine at U = 1 at rest (what the bake will give) against the original at U = 9 | every S1 gate's detector plants and controls proven engine-free | conversion fixed |
 | **S1** | the data model, the factory generators, levels, the read; one member, a static table | factory tables | WT-F1, WT-F5, WT-F8 (static), WT-F9, WT-F13 (rtsan); WT-41, WT-43, WT-47 | ≤ 35 % |
-| **S2** | the four-corner blend, both laws and WT-3's frame rule, rebuild and crossfade (scheme (iii), ADR-390; WT-F4's moving-phase probe judges it), WT-16's loudness | morph sweeps | WT-F4 (the moving-phase probe, differing corners, law switch, Quantum flip), WT-F6, WT-F7, WT-F10, WT-F5 at every block split | ≤ 55 % |
+| **S2** | the four-corner blend, both laws and WT-3's frame rule, rebuild and crossfade (scheme (ii), ADR-415 A1; WT-F4's moving-phase probe judges it), WT-16's loudness | morph sweeps | WT-F4 (the moving-phase probe, differing corners, law switch, Quantum flip), WT-F6, WT-F7, WT-F10, WT-F5 at every block split | ≤ 55 % |
 | **S3** | levels across pitch, the pitch crossfade, WT-36's level choice; ρ a constant | glides at three spacings | WT-F1 at C1 to C8 at 44.1, 48, 96 kHz; WT-F2 (the design figure); WT-F4 over glides | ≤ 65 % |
 | **S4** | U members of the stand-in, per-voice frame under Linear (the declared strategy; the other measured and one fixed: C9), frame spread, Spectral log's newest-voice frame, 8 voices | unison and scanned plucks | WT-F4, WT-F5, WT-F7 at U = 9; WT-P4; memory against WT-8 | ≤ 85 % |
 | **S5a** | the internal modulator (if the lab has ruled, else it moves to the first unstarted stage after the ruling), always-on sync with its softness taper and the plain restart correction (WT-24, WT-32, WT-33), asym and bend, the loop on table members, DC removal, High; one oscillator | sync leads, soft formants, jitter | WT-F3, WT-F8 with every transformation, WT-F12, WT-F4 with each amount swept, WT-F26, WT-F38 to WT-F41; sync's edges by QS-1's method at r = 2.5, **reported** (QS-3's rule), not judged against QS-1's floors (ADR-390, P3: S0 read 51 to 71 dB on bright tables under either correction, E included); the loop's stability map (WT-31) | ≤ 100 % of 5 % |
@@ -761,7 +768,8 @@ answered it.
 - **ADR-389 (2026-11-09):** sync always on (× pitch or Hz; ratio 1 is no sync); a restart corrected only when it has
   a step; no filter on a member at 1×; the softness taper with depth fading in by ×1.25; `wt.syncSoft` a row.
 - **ADR-390 (2026-11-09):** WT-BUDGET 5 % of one core per oscillator, 15 % for three, under the timed run's
-  conditions, with the rebuild crossfade at scheme (iii) (C2, C7); this table's recommendations adopted row by row,
+  conditions, with the rebuild crossfade at scheme (iii) (C2, C7; (ii) since ADR-415 A1); this table's
+  recommendations adopted row by row,
   except where S0's proposals P1 to P7 replace them (J2, C3i, H6; WT-F42, WT-25, WT-37, WT-6); J9 as recommended.
   Not ruled by it: C2a, D2a, and C1, C9 and I6 as their rows say.
 - **ADR-404 (2026-11-23):** S1's CPU share is judged at the reads per member-sample of the Linear strategy the builder
@@ -781,7 +789,7 @@ I23, H4 is I10, H8 is I8. The PROPOSED numbers are listed by gate (C3a to C3k), 
 | A2 | One wave menu on the page? | **Answered** (ADR-390): The base waves as one factory table, "Basic shapes" (sine, triangle, saw, square as frames), beside the eight (G1). The base/table switch itself is answered: test-only, gone in 1.0 (ADR-388 #4c). | S6b |
 | B2 | Spectral log's shared frame under MS-47's Refuse | **Answered** (ADR-390): Moot if I6 adopts the per-voice frame; otherwise mute per-note routes to `wt.frame` while the law is Spectral log, named on the page (ADR-379 A1 #3). | S4 |
 | C1 | Level spacing, and ADR-384 #8 against QS-2 at C6 (WT-F2) | Judge WT-F2 as the design's own figure (within 0.5 dB, as built); hear S3's three glides; then rule the spacing. Half-octave fits the cap with strategy (b); an eighth would meet QS-2 at about 155 MiB for three oscillators. | S3 |
-| C2 | WT-BUDGET | **Answered** (ADR-390): **5 % of one core per oscillator, 15 % for three**, at scheme (iii) (C7), under the timed run's conditions (§5.4); the provisional 4 % retired. To be ruled after the 2026-11-09 timed run (ADR-388 #2). | S1 |
+| C2 | WT-BUDGET | **Answered** (ADR-390): **5 % of one core per oscillator, 15 % for three**, at scheme (iii) (C7), under the timed run's conditions (§5.4); the provisional 4 % retired. To be ruled after the 2026-11-09 timed run (ADR-388 #2). Amended by ADR-415 A1: at scheme (ii) (C7), judged against the 5 % at S2's timed run; if it does not fit, it goes back to the human. | S1 |
 | C2a | PF-1's re-anchored figure (cells 2 and 5, whole oscillator) | **Answered in part** (ADR-392): the baseline is about 18.5 % of an M3 core per whole oscillator at 48 kHz, 8 voices, 9 members (WT-BUDGET's 5 % plus the 13.5 % remainder, B668), about 4x Serum 2's measured 4.6 % per oscillator on the same Mac and conditions. **The target is set after the swarm speed-up probe (B670)**, in Serum-ratio terms; PF-2 is still judged at two oscillators, reported at three, ruled again after S5b (ADR-388 #2). S1 opens. | S1; S5b; B670 |
 | C3a | QS-1's floors for a table alone: 110, 104, 98, 93 dB at C2, C4, C6, C8 (WT-F1) | **Answered** (ADR-390): Approve: the drafter's engine-free 6-point read reaches the 140 dB cap at C1, C2, C4 (S0 item 5 re-derives it). | S1 |
 | C3b | Arithmetic tolerances: 10⁻⁶ of peak (WT-F14 (c), WT-F15, WT-F39), 10⁻⁵ (WT-F10's equivalence and sweeps, WT-F41), 10⁻⁴ (WT-F11), 10⁻³ (WT-F10's corner identity, and its sweep under WT-15 (iii)) | **Answered** (ADR-390): Approve: float32 tables against double-precision references. | S1 to S6 |
@@ -797,7 +805,7 @@ I23, H4 is I10, H8 is I8. The PROPOSED numbers are listed by gate (C3a to C3k), 
 | C4 | The memory cap: 24 MiB per oscillator, 72 MiB for three (WT-8) | **Answered** (ADR-390): Approve: it allows strategy (a) at one level per octave (59.7 MiB) and strategy (b) at half-octave (44.3 MiB). | S4 |
 | C5 | The rebuild interval: 4 control intervals (WT-14) | **Answered** (ADR-390): Approve. | S2 |
 | C6 | Spectral log's frame interpolation (WT-3) | **Answered** (ADR-390): The log domain, the test written to match. | S2 |
-| C7 | The rebuild crossfade's scheme (WT-15) | **Answered** (ADR-390): **scheme (iii)**, one interpolated set per interval, still subject to WT-F4's moving-phase probe. The fused read; the once-per-interval set if it passes WT-F4's moving-phase probe. | S2 |
+| C7 | The rebuild crossfade's scheme (WT-15) | **Answered** (ADR-390): **scheme (iii)**, one interpolated set per interval, still subject to WT-F4's moving-phase probe. The fused read; the once-per-interval set if it passes WT-F4's moving-phase probe. Amended by ADR-415 A1: **scheme (ii)**, the fused read: (iii)'s staircase fires WT-F4's moving-phase probe on the 10 ms sweeps, and (ii) passes every one. | S2 |
 | C8 | The level size cap (WT-6) | **Answered** (ADR-390): 8,192 samples with the 6-point read; 8-point at 4,096 if the timed runs show cache misses. | S1 |
 | C9 | Linear's strategy (WT-23) | **Amended** (ADR-404): the builder declares a strategy in S1's brief and report, and S1's CPU share is judged at its reads (§5.4; the human's ruling). The lead's reading, open to overrule: S2 builds the blend under the declared one; S4 measures the other against WT-BUDGET and WT-8 and fixes one. The earlier recommendation, (a) read-time at one level per octave, is the lead's reading for the builder to weigh, not a ruling. | S1 (declared), S4 (fixed) |
 | C10 | Loudness (WT-16): K-weighted at C3, level-matched to the base saw, peak limit 2.6, gain cap +24 dB | **Answered** (ADR-390): Approve. | S2 |
