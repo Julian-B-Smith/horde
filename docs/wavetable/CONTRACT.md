@@ -36,12 +36,9 @@
 > a second builder on the table generators, S6b, now, then the library, S6, once S2 closes; the lead preparing each
 > next stage) and four checkpoint sessions with the human (1: S2, S3; 2: S4, S5a; 3: S5b, S6, S6b; 4: S7, S8, the
 > wavetable in the plug-in in Live), which take the timed runs and the listening batches (S6c, in none, keeps its own
-> batch, §6.1); instruction counts still run at every stage. On S7 the ruling reads: "Wire the wavetable into today's
-> engine as soon as S5b closes, and add the modulation destinations when modulation exists"; the lead's reading, open
-> to overrule: the only wait removed is stage 9; S7 also needs INTEGRATION §11's step 8 (lane 2) and step 9 (the
-> SPEC-ENGINE round, prepared in lane 3), which run ahead in parallel so that S7 can open when S5b closes. Amends
-> ADR-385's one builder and per-stage CPU check and listening batch (§5.1, §5.3, §5.4, §5.5, §5.6's S6b and S8 rows,
-> §6.1, §7).
+> batch, §6.1); instruction counts still run at every stage. The ruling on S7 and the lead's reading of it are in §7's
+> ADR-421 line. Amends ADR-385's one builder and per-stage CPU check and listening batch (§5.1, §5.3, §5.4, §5.5,
+> §5.6's S8 row, §6.1, §7).
 
 **Status.** DRAFT for the lead and the human. The seam was read from the clean-room engine at commit `e72a092`
 (spec round 64, 2026-11-07) in `~/Documents/Claude/cleanroom-engine/engine2/`. Line numbers below are at that
@@ -577,7 +574,7 @@ The clean-room build measured CPU only at the end and read 7 to 10 times its tar
 | S5a | cell 3 (one oscillator) | ≤ 100 % of 5 % |
 | S5b | cells 4 and 5 (K = 3, the matrix; segment and interleaved) | ≤ 100 % of 15 % |
 | S6 | cells 1 to 5: no audio-path change | within 2 % of S5b |
-| S6b | the generators run at load, off the audio thread: cells 1 to 5 unchanged (S6c, the bake, runs once, offline, the lead's, and costs nothing at load; ADR-406) | within 2 % of S5b, judged at checkpoint 3, where S5b is too, so S6b's §6.1 condition 2 is met there (ADR-421) |
+| S6b | the generators run at load, off the audio thread: cells 1 to 5 unchanged (S6c, the bake, runs once, offline, the lead's, and costs nothing at load; ADR-406) | within 2 % of S5b |
 | S7, S8 | the cells in the clean-room engine at K = 3 (ADR-388 #4a); the swarm's own cost reported apart (PF-1, re-anchored to cells 2 and 5, holds the whole oscillator; PF-2 judged at two oscillators, reported at three, ruled again after S5b) | ≤ 100 % |
 
 - **S1's scaling** (ADR-404). *The human's ruling, 2026-11-23:* S1's CPU check scales by the reads per
@@ -628,10 +625,10 @@ is in BRIEF.md. **A stage closes only by §6.1.**
 | **S5a** | the internal modulator (if the lab has ruled, else it moves to the first unstarted stage after the ruling), always-on sync with its softness taper and the plain restart correction (WT-24, WT-32, WT-33), asym and bend, the loop on table members, DC removal, High; one oscillator | sync leads, soft formants, jitter | WT-F3, WT-F8 with every transformation, WT-F12, WT-F4 with each amount swept, WT-F26, WT-F38 to WT-F41; sync's edges by QS-1's method at r = 2.5, **reported** (QS-3's rule), not judged against QS-1's floors (ADR-390, P3: S0 read 51 to 71 dB on bright tables under either correction, E included); the loop's stability map (WT-31) | ≤ 100 % of 5 % |
 | **S5b** | K = 3; the PM matrix, every modulator's taps and fades (WT-62), the two render modes (WT-64), the back-edge clamp (WT-65), the PM buffers | operator stacks: EP, bell, growl, feedback | WT-F14; WT-F4 with depths swept and a modulator switched off; WT-F12 with every entry fuzzed; WT-F3 for the matrix; the back-edge stability map (WT-65) | ≤ 100 % of 15 % |
 | **S6** | recipes, the dictionary and its bounds, capture, the library, the slot handoff (§1.6), state, the random slot | captures against live blends | WT-F11, WT-F5's load and mid-render cases, WT-F13 (TSan plant), WT-F22, WT-F30; recipe round trip byte-identical; bounds refused at assignment; fallbacks reported | within 2 % |
-| **S6b** | the C++ generators (INTEGRATION §11 step 8): the eight factory tables, "Basic shapes", TABLECASTER's ten engines (§7 I18), each frozen by goldens | factory and rolled tables | WT-F15, WT-F29, WT-41, WT-43, WT-47 for every generator | within 2 % of S5b, at checkpoint 3 (ADR-421) |
+| **S6b** | the C++ generators (INTEGRATION §11 step 8): the eight factory tables, "Basic shapes", TABLECASTER's ten engines (§7 I18), each frozen by goldens | factory and rolled tables | WT-F15, WT-F29, WT-41, WT-43, WT-47 for every generator | within 2 % |
 | **S6c** (lead; ADR-406) | the blade bake (BLADE-BAKE.md), run once, offline, by the lead on the frozen clean-room engine, in the build repo's tools beside `s0-1` to `s0-3`; no port, nothing in the build: the tap (BB-12), the render, the frame axis, the mappings, the report | the bank and demos baked into tables (a bake A/B, the exemption below) | the bake's own gates, on its outputs: BB-F13 first, then BB-F1, F2, F3 (a), F5, F6, F7, F8 (BB-F9 and BB-F12 deleted, ADR-406) | — (offline; nothing at load) |
 | **S7** | the seam in `seam/` (§5.8) **at K = 3** (ADR-388 #4a): the table member in `Swarm::render`, the table sets in `HordeEngine`, osc 3 (its block, `mix.osc3`, the five-source arrays), the voice's render order, both render modes and PM buffers, the loop amendment, the retired class | the table member in the real swarm, three oscillators | WT-P4 (every `member` at `base`: all 83 bank presets bit-identical to the pinned commit); the clean-room suite green, by-index tests reseeded by key (WT-F36); WT-F1, WT-F4, WT-F5, WT-F14 (a), WT-F35 in the engine; BB-F11 by ear, reported: the real swarm plays the baked tables at the preset's U (ADR-406) | cells in the engine |
-| **S8** | the spectral-blend class in the resolver, `set_corner_tables`, five sources in the shared switch pick, the modulation destinations (wired when the engine's modulation exists, ADR-421), the engine's `wt` state and IF-4 version 2 (its migration from 1 as §1.9 says, no bake), the GUI observations (GN-57 to GN-60), the test plug-in under a new plug-in id (ADR-406; the blade preview keeps `com.mindlathe.horde-engine-preview`, so the archived build installs beside it) | morphing tables, the baked bank and demos loading (written as version-2 states by the lead's bake, ADR-406), the human playing it | the morph rows the class touches (WT-F31); MS-29 refusals (with the destinations, after stage 9); RC-9 round trips; IF-4 version 2's migration (§1.9, no bake); BB-F3 (b), BB-F4 (re-aimed per frame) and BB-F10 on the baked presets, now states with their routes (the routes with the destinations, after stage 9; ADR-406; BB-F9 deleted, BB-F11 at S7); rtsan and TSan on the plug-in render | cells, timed |
+| **S8** | the spectral-blend class in the resolver, `set_corner_tables`, five sources in the shared switch pick, the modulation destinations (wired when the engine's modulation exists, ADR-421), the engine's `wt` state and IF-4 version 2 (its migration from 1 as §1.9 says, no bake), the GUI observations (GN-57 to GN-60), the test plug-in under a new plug-in id (ADR-406; the blade preview keeps `com.mindlathe.horde-engine-preview`, so the archived build installs beside it) | morphing tables, the baked bank and demos loading (written as version-2 states by the lead's bake, ADR-406), the human playing it | the morph rows the class touches (WT-F31); RC-9 round trips; IF-4 version 2's migration (§1.9, no bake); BB-F3 (b) and BB-F4 (re-aimed per frame) on the baked presets, now states with their routes (ADR-406; BB-F9 deleted, BB-F11 at S7); rtsan and TSan on the plug-in render. **MS-29's refusals and BB-F10's routes are INTEGRATION §11 step 11b's gates, not S8's** (ADR-421: they need the destinations) | cells, timed |
 
 **The listening batches** (≤ 6 clips each):
 
@@ -733,7 +730,8 @@ A finished stage reopens only by the human's ruling, and then as a row in the ne
 ### 6.1 What closes a stage
 
 All of these, recorded in STAGES.md with the commit:
-1. **every gate of this stage and of every earlier stage green, on the clean export (§6.3)**, run by the lead,
+1. **every gate of this stage and of every stage already closed green, on the clean export (§6.3)** (ADR-421; every
+   earlier stage until then), run by the lead,
    each gate's mutation plants firing and its control reading zero in the same run;
 2. **the instruction count within the stage's share** (§5.4), beside the test count;
 3. **REPORT.md** naming the commit, the gate output verbatim, the counts and anything left open.
@@ -818,9 +816,10 @@ answered it.
   listening batches; instruction counts still at every stage; between checkpoints only a spec rule, a CPU share or a
   sound beyond tolerance waits for the human; on S7: "Wire the wavetable into today's engine as soon as S5b closes,
   and add the modulation destinations when modulation exists"; the lead's reading, open to overrule: the only wait
-  removed is stage 9; S7 also needs INTEGRATION §11's step 8 (lane 2) and step 9 (the SPEC-ENGINE round, prepared in
-  lane 3), which run ahead in parallel so that S7 can open when S5b closes. Amends ADR-385's one builder and
-  per-stage CPU check and listening batch.
+  removed is stage 9. As INTEGRATION §11 stands, S7 also waits on step 8 (S6 and S6b, each within 2 % of S5b) and
+  step 9 (the SPEC-ENGINE round, which takes S5b's engine-free numbers), so it opens when those close after S5b, not
+  at S5b's close; that gap is open with the lead. Amends ADR-385's one builder and per-stage CPU check and listening
+  batch.
 
 **The decisions, in one table.** Each row: its id (never renumbered), the question, the drafter's recommendation
 (or the ADR that answered it), and the stage before which it is needed. Duplicates are merged under one id: F3 is

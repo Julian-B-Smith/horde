@@ -440,11 +440,9 @@ in 1.0.
   clean-room `ANSWERS.md`). The spec is at round 64 (`e72a092`). Round 62 (Appendix E, the modulation system) is BD-8's
   stage 9 and waits on the test author's items 36 to 39; rounds 63 (unison 9) and 64 (the shared switch pick) are
   queued with it. PF-3's timed run waits on the quiet window.
-- The seam CONTRACT §1 read is at `e72a092`, so S7 re-reads it at its own pinned commit, today's engine. ADR-421:
-  "Wire the wavetable into today's engine as soon as S5b closes, and add the modulation destinations when modulation
-  exists"; the lead's reading, open to overrule: the only wait removed is stage 9; S7 also needs step 8 (lane 2) and
-  step 9 (the SPEC-ENGINE round, prepared in lane 3), which run ahead in parallel so that S7 can open when S5b closes
-  (section 11). The modulation destinations follow when stage 9 lands (step 11b; CONTRACT §9 item 10).
+- The seam CONTRACT §1 read is at `e72a092`, so S7 re-reads it at its own pinned commit, today's engine, without
+  waiting for stage 9 (ADR-421; the ruling and the lead's reading: CONTRACT §7's ADR-421 line). The modulation
+  destinations follow when stage 9 lands (step 11b; CONTRACT §9 item 10).
 
 ### 8.2 How the wavetable lands there (CONTRACT §5.8)
 
@@ -519,9 +517,9 @@ CONTRACT's stages S0 to S8 are the spine. The clean room's queue runs beside it 
 | 5 | **S1 to S4** (one stage at a time in the first builder's lane, each closed by CONTRACT §6.1; the human signs off at its checkpoints, ADR-421) | wavetable builder; lead | step 2 | 3, 4, 6 | after S1: G1 (the factory set, with "Basic shapes"); after S2: C6, C7, both laws; after S3: C1 (spacing); after S4: C9, C4 and **decision 6** |
 | 6 | TABLECASTER's generators specified for C++ (ADR-386's five points), its JS outputs frozen as goldens per engine | lead | decision 18 | 5 | decision 18 |
 | 7 | **S5a, S5b** | wavetable builder; lead | S4; decision 8 before S5a | 3, 4 | D1, D2, E3, H1, H2, H6; decisions 9, 10; PF-2 (decision 7, again) |
-| 8 | **S6**, and **S6b** (the C++ generators: eight factory, "Basic shapes", TABLECASTER's ten) | the second wavetable builder (lane 2, ADR-421) | S6b: step 6 (decision 18, TABLECASTER, still unruled: it gates S6b's TABLECASTER engines); S6: S2 (ADR-421) | 4, 9 | decisions 13, 16, 20 |
+| 8 | **S6**, and **S6b** (the C++ generators: eight factory, "Basic shapes", TABLECASTER's ten) | the second wavetable builder (lane 2, ADR-421) | S6b: step 6; S6: S2 (ADR-421) | 4, 9 | decisions 13, 16, 20 |
 | 9 | The SPEC-ENGINE round(s): sections 2 to 6 of this file; critic; ratified; both clean-room repos the same turn; the harness header change request | lead; test author; human | step 1; S5b (engine-free numbers only) | 8 | ratification; decisions 11, 12, 15, 17, 19 |
-| 10 | **S7**: the seam at today's clean-room commit as soon as S5b closes (ADR-421; the lead's reading, open to overrule: the only wait removed is stage 9; 8 and 9 run ahead in parallel so that S7 can open then), **K = 3**, both render modes, the loop amendment; WT-P4 (the 83 bit-identical with `member` at `base`) | wavetable builder; lead | S5b; 8, 9 | 4; the bridge's preparation (11a) | — |
+| 10 | **S7**: the seam at today's clean-room commit, not after stage 9 (ADR-421; the lead's reading: CONTRACT §7's ADR-421 line), **K = 3**, both render modes, the loop amendment; WT-P4 (the 83 bit-identical with `member` at `base`) | wavetable builder; lead | S5b; 8, 9 | 4; the bridge's preparation (11a) | — |
 | 11a | The bridge prepared against S7's seam: three oscillators, the messages, version 5, the oracles | lead | 10 | 10, 4 | — |
 | 11 | **S8**: the spectral-blend class, `set_corner_tables`, the destinations, the `wt` state and migration, osc 3's sources; the test plug-in built from `seam/`; the "Demo (wavetable)" section | wavetable builder (engine); lead (bridge, demos); GUI session (pages) | 10, 11a, 4 | — | **the wavetable in the test plug-in: the human plays it** (`s8-4-human-take`); decision 21 |
 | 11b | The modulation destinations, after stage 9 (ADR-421): S8's destinations wired, with MS-29's refusals and BB-F10's routes (CONTRACT §5.6's S8 row) | wavetable builder; lead | 3, 11 | — | — |
