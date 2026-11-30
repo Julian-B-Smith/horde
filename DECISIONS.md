@@ -14368,3 +14368,46 @@ The blockers were gate weakening. The checks that the filter filters, and that S
 **The clean room.** Spec round 68 (SPEC-ENGINE: the glossary's save, host load and restore; OU-3; IF-4; IF-14; item 41; BD-8's stage 11; X126, X128, X129; MO-31) carries rulings 1-6 to both clean-room repos the same turn; what only the shell holds (rulings 2, 3, 4, 6, the preset's name, the older chunks) is judged with the shell's acceptance.
 
 **FX-device line (ADR-254).** The FX device's state follows the same rules when it is built: a duplicate copies its current state, edits sent before a host load are dropped, a reactivation keeps every edit, an instance holds its default preset from creation, and it tells its host after every load.
+
+## ADR-415 — RULED by the human: wavetable S1's listening notes answered — the frame count ruled after S2 is heard, audio import after 1.0, REPORT.md committed by the lead word for word (horde-wavetable S1; B665; 2026-11-27)
+
+**Context.** Wavetable stage S1 (the data model, factory generators, levels and the read; one member, static table) is built and green on a clean export of `15658fb` (79 registered, 73 passed, 6 skipped, 0 failed; 25.2 % of WT-BUDGET counted, 24.9 % timed on its night, share 35 %). Two close conditions were owed (CONTRACT §6.1): the listening batch heard with every note answered, and REPORT.md. The human typed five notes on the listening page (`listening/S1/NOTES.md`; read back 2026-11-27). Three of them asked for things the spec does not give: more than 16 frames ("Serum can do up to 256 … much smoother interpolation"), a large factory library and real sounds turned into tables, and more vocal-formant tables. The agent tooling refuses the builder's REPORT.md write, so how it is written was the human's call. The human was polled with three questions.
+
+**Rulings** (the human, 2026-11-27, each by the recommended option):
+1. **"Hear S2 first."** The frame count stays 16 (WT-1) until the human hears S2's blended sweep, then is ruled. The S1 clip stepped its frames on purpose: S1's member is static, and frame interpolation (WT-3) is S2's. More frames buy detail, not smoothness, and memory grows with them. By the lead's arithmetic from CONTRACT §1.5's table, under the declared strategy (b), three oscillators take about 26 MiB at 16 frames, about 100 MiB at 64 and about 400 MiB at 256 per instance; 256 would need a different storage design. S2 keeps the count one named constant, and S2's batch carries a blended sine → saw sweep for the ruling.
+2. **"After 1.0."** Turning real sounds into wavetables (audio import) is after 1.0. 1.0's factory set stays formulas only (WT-40). The large library comes from more formula tables, among them further vocal-formant tables (the human's s1-3 note), proposed by the lead for the human at S6b, and from the baked blade tables (B709, ADR-406 A1). `docs/PARKED.md` entry 24.
+3. **"Lead commits it."** The builder returns its stage report as text; the lead commits it to REPORT.md word for word, marked as the builder's numbers, separate from the lead's in STAGES.md. CONTRACT §6.1's five close conditions are unchanged.
+
+**Rejected:** "64 frames now"; "Up to 256 per table"; "In 1.0"; "Decide later"; "Drop it as a close rule".
+
+**The lead's readings** (open to overrule):
+- The s1-4 note ("the build is crisper in both cases") is the expected difference, the build reaching 512 harmonics at C1 and 256 at C2 where the bench stops at 64; nothing changes.
+- The s1-5 note ("hard to say without clear standards"): the measured standard is WT-F1 (QS-1's alias floors, at least 110 dB at C2), which every factory frame passes (WT-47). From S2's batch on, a clip judged by ear is paired with the same render read naively, the must-fail, so the ear has a standard beside it.
+- The five answers are rows in horde-wavetable's STAGES.md ("The human's notes"), as CONTRACT §5.5 requires.
+
+**FX-device consequence (ADR-254).** None: wavetable tables, frames and import belong to the oscillators, which the FX device does not host.
+
+### ADR-415 A1 — RULED by the human: wavetable S2's preparation — WT-9 in S2, measured first; the frame count one named constant, S1's code too; the builder fits the rebuild's CPU first; scheme (ii) at 5 %; a Quantum flip and a corner's table change fade over 5.3 ms; S2's seam fixed as drafted (horde-wavetable S2; B705; 2026-11-29 and 2026-11-30)
+
+**Context.** S1 closed on 2026-11-29 at horde-wavetable `1c889d5` (`./verify close S1` on a clean export: 81 registered, 75 passed, 6 skipped later-stage NOT-YET, 0 failed; 26.4 % of WT-BUDGET counted against S1's 35 %, 24.9 % on its night). The lead then prepared S2: every S2 gate wired NOT-YET and proven on a throwaway proof member, the brief drafted and not issued (STAGES.md "S2's preparation", review rounds 1 to 3). The reviews raised six questions for the human, put by poll in two sets.
+
+**Rulings, first set** (the human, 2026-11-29, by poll, each the recommended option):
+1. **P-35, "In S2, measured first."** WT-9 (every level of a published set built at each rebuild) and its gate WT-F18 are S2's: the NOT-YET hook `s2.wtf18.member` with the plant `wt_s2_member_plant_levels_in_use`, and one all-levels rebuild counted before the brief is issued, against S2's 55 % share.
+2. **P-36, "Fix S1's too."** The frame count is one named constant, `kFrames`, in S1's code as well: S2's builder replaces S1's bare frame-count literals in `core/`, S1's goldens and gates staying byte-identical; a check refuses a bare frame number in `core/` (the NOT-YET hook `s2.frames.core`, red at S2's close).
+
+**Rulings, second set** (the human, 2026-11-30, by poll, each the recommended option):
+3. **P-39, "Builder fits it first."** The count asked for in ruling 1 does not fit as built plainly: the level ladder 3.484 × 10⁶ instructions per rebuild and the corner blend 2.509 × 10⁶, about 5.5 times the brief's per-rebuild allowance (0.74 to 1.08 × 10⁶) at cell 1's 375 rebuilds per second. That build used no real-input transform, float32, bin pruning or SIMD, so it is not a floor; building only the levels in use cannot fit on its own (the blend alone is 2.3 times over). The brief issues with the CPU fit as the builder's first milestone: a fast ladder and blend counted on cell 1 against the 55 % share before any other S2 work. If it cannot get under the share, the builder stops and it comes back to the human. The share, the allowance and WT-9 are unchanged.
+4. **P-11 (a), "Smooth (ii), budget stays 5 %."** Scheme (iii) fires WT-F4's moving-phase probe on 10 ms sweeps; scheme (ii), the fused per-sample raised cosine, passes every sweep. The builder builds (ii). WT-BUDGET stays 5 % per oscillator, judged at S2's timed run (B648 read (ii) at 5.19 % on an earlier build); if (ii) cannot fit, it comes back to the human. This amends ADR-390's "at scheme (iii)" (CONTRACT §7 C2, C7).
+5. **P-11 (b), "Stretch to 5.3 ms."** Under (ii), a Quantum flip and a corner's table change still fire the probe at one member (scores 17.8 and 15.3); over 8 control intervals, two rebuild intervals, 5.3 ms at 44.1 kHz, both pass. Those two transitions crossfade over 5.3 ms; R stays the rebuild cadence. WT-15 and WT-38 are amended in this PR.
+6. **P-10, "Fix it as drafted."** The brief fixes S2's member seam (`tests/s2/member_seam.h`) as drafted; a change to it goes to the human, as P-9 did for S1's.
+
+**Rejected:** "Assign both to S3" (1); "Narrow the rule to S2's new files" (2); "Measure a fast build first" (3); "Smooth (ii), budget 5.5 %" and "Keep (iii)" (4); "Report, don't judge" and "Keep judging them" (5); "Show me first" (6).
+
+**The lead's readings** (open to overrule):
+- Ruling 5 was asked of the Quantum flip and the corner's table change only. A change of the law keeps WT-15's crossfade of R; the spec says so as a reading.
+- Ruling 2 makes a frame-count ruling one edit in code, not one without change in sound: S1's generators are written at t = f/15, so a new count gives every table new frames, which means new generator versions and new goldens under WT-43.
+- P-37 (WT-F18's scene) and P-38 (what the frame-count scan refuses and excuses) are the lead's proposals in STAGES.md, open for the human; the gates are written to them, and they are not conditions on issuing the brief.
+
+**What changed here.** `specs/SPEC-WAVETABLE.md` (WT-15, WT-38 and the lines naming the scheme) and `docs/wavetable/CONTRACT.md` (§7 C2 and C7, the S2 row and the lines naming the scheme); the wavetable repo's copies are re-taken from this PR's branch. The gates and the brief are the wavetable repo's (STAGES.md, BRIEF.md). The brief stays unissued until the human gives the word.
+
+**FX-device consequence (ADR-254).** None: the table set's rebuild, its crossfade and the frame count belong to the oscillators, which the FX device does not host.
