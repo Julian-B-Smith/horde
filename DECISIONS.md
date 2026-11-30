@@ -14405,9 +14405,10 @@ The blockers were gate weakening. The checks that the filter filters, and that S
 
 **The lead's readings** (open to overrule):
 - Ruling 5 was asked of the Quantum flip and the corner's table change only. A change of the law keeps WT-15's crossfade of R; the spec says so as a reading.
+- Under motion a new set arrives at almost every boundary, so a 2R crossfade usually has a pending set replaced behind it. A crossfade's length follows what differs between the set it fades from and the set it fades to (2R for a corner's table or the Quantum pick, R otherwise), never the set it replaced; otherwise a weight-only set queued behind a table change would fade that change over R and bring back the click ruling 5 removed. WT-F4 gains the two cases during the 10 ms sweep. Found by the spec round's critics.
 - Ruling 2 makes a frame-count ruling one edit in code, not one without change in sound: S1's generators are written at t = f/15, so a new count gives every table new frames, which means new generator versions and new goldens under WT-43.
 - P-37 (WT-F18's scene) and P-38 (what the frame-count scan refuses and excuses) are the lead's proposals in STAGES.md, open for the human; the gates are written to them, and they are not conditions on issuing the brief.
 
-**What changed here.** `specs/SPEC-WAVETABLE.md` (WT-15, WT-38 and the lines naming the scheme) and `docs/wavetable/CONTRACT.md` (§7 C2 and C7, the S2 row and the lines naming the scheme); the wavetable repo's copies are re-taken from this PR's branch. The gates and the brief are the wavetable repo's (STAGES.md, BRIEF.md). The brief stays unissued until the human gives the word.
+**What changed here.** `specs/SPEC-WAVETABLE.md` (WT-15, WT-38 and the lines naming the scheme) and `docs/wavetable/CONTRACT.md` (§7 C2 and C7, the S2 row, the lines naming the scheme, §4.2's transition table, and §5.4's tier-1 list, which no longer offers (ii) or (iii) as a builder's own fallback); the wavetable repo's copies are re-taken from this PR's branch. The gates and the brief are the wavetable repo's (STAGES.md, BRIEF.md). The brief stays unissued until the human gives the word.
 
 **FX-device consequence (ADR-254).** None: the table set's rebuild, its crossfade and the frame count belong to the oscillators, which the FX device does not host.
