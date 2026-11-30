@@ -21,7 +21,7 @@
 // threshold invented here would be a tolerance nobody ruled (docs/armor/tolerances.json). Where
 // the contract asks for a reading it does not judge (ADR-218's click readings), it is printed.
 //
-//   admission_harness --module scape|kiln-eq|kiln-drive --tree DIR [--budget BYTES] [--counts patch-text|state]
+//   admission_harness --module scape|kiln-eq|kiln-drive|mangle --tree DIR [--budget BYTES] [--counts patch-text|state]
 //                     [--rows A1,A2,...] [--plant ID] [--no-readings]
 //                     [--manifest-json] [--timing] [--rtsan control|session]
 //                     [--list-plants]
@@ -48,7 +48,7 @@
 #include "plants.h"
 
 // One definition per adapter, each compiled in only when the build links that module's core
-// (CMakeLists.txt defines ADMISSION_SCAPE / ADMISSION_KILN): a harness built for one tree does
+// (CMakeLists.txt defines ADMISSION_SCAPE / ADMISSION_KILN / ADMISSION_MANGLE): a harness built for one tree does
 // not need the other's sources. Kiln's two modules share one adapter file and one build.
 namespace admission {
 #ifdef ADMISSION_SCAPE
@@ -57,6 +57,9 @@ ModuleInfo scapeModule(const std::string& tree);
 #ifdef ADMISSION_KILN
 ModuleInfo kilnEqModule(const std::string& tree);
 ModuleInfo kilnDriveModule(const std::string& tree);
+#endif
+#ifdef ADMISSION_MANGLE
+ModuleInfo mangleModule(const std::string& tree);
 #endif
 }
 
@@ -1652,6 +1655,9 @@ int main(int argc, char** argv) {
 #ifdef ADMISSION_KILN
   else if (module == "kiln-eq") info = kilnEqModule(tree);
   else if (module == "kiln-drive") info = kilnDriveModule(tree);
+#endif
+#ifdef ADMISSION_MANGLE
+  else if (module == "mangle") info = mangleModule(tree);
 #endif
   else known = false;
   if (!known) { std::fprintf(stderr, "admission_harness: module '%s' is not built in this binary\n", module.c_str()); return 2; }

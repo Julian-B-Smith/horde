@@ -14,14 +14,15 @@ The SLOT rows wait for the shell (B398) and are listed in the report as such, ne
 A6 tests 4-6, A7, A13, A14, A16. CPU is never a gate (ADR-187 §8, RS-8.3): A10's one timing is a
 reported figure.
 
-    tools/admission_check.py [--module scape|kiln-eq|kiln-drive]
+    tools/admission_check.py [--module scape|kiln-eq|kiln-drive|mangle]
 
 With no argument (what ./verify full calls) EVERY module below is run, in order: Scape, Kiln's EQ,
-Kiln's drive (B605, ADR-351). Each is judged on its own and the run is RED if any one is.
+Kiln's drive (B605, ADR-351), Mangle (B726, Mangle seq 8). Each is judged on its own and the run is
+RED if any one is.
 
 THE MODULE'S TREE is located at run time, never committed: $HORDE_SCAPE_DIR, else
-~/Documents/Claude/synthetic-worlds/Scape; $HORDE_KILN_DIR, else ~/Documents/Claude/synthetic-worlds/Kiln
-(both expanded here). A missing tree prints SKIPPED for that module and does not fail the run:
+~/Documents/Claude/synthetic-worlds/Scape; $HORDE_KILN_DIR, else ~/Documents/Claude/synthetic-worlds/Kiln;
+$HORDE_MANGLE_DIR, else ~/Documents/Claude/synthetic-worlds/Mangle (all expanded here). A missing tree prints SKIPPED for that module and does not fail the run:
 nothing was measured, and nothing says GREEN (the convention of tools/rtsan_check.py). When only
 SOME modules are skipped, the last stdout line and the `KIT-GATE skipped:` receipt line name the
 modules that were not measured and the ones that were: a green run beside a skip is a partial
@@ -29,14 +30,15 @@ measurement, and the gate says so rather than reading as a full pass. The tree
 is only READ: tools/admission/CMakeLists.txt builds its sources with its own build into
 build-admission/ here (Kiln's EQ and drive share one build, one binary). Point the variable at a
 clean export when the sibling's resident has work in progress (`git -C <tree> archive origin/main
-| tar -x -C <dir>`); set $HORDE_SCAPE_REV / $HORDE_KILN_REV to label an export, which has no .git
-to read a revision from.
+| tar -x -C <dir>`); set $HORDE_SCAPE_REV / $HORDE_KILN_REV / $HORDE_MANGLE_REV to label an export,
+which has no .git to read a revision from.
 
-THE FOUNDATIONS HEADERS. Kiln vendors no copy of foundations/fx_operator.h (Scape does, inside its
-own tree), and FOUNDATIONS is private, so its headers are never copied into this repo (the human's
-ruling of 2026-08-15). A Kiln module is therefore built against a FOUNDATIONS tree located like a
+THE FOUNDATIONS HEADERS. Kiln and Mangle vendor no copy of foundations/fx_operator.h (Scape does,
+inside its own tree; Mangle's mangle/fx_decl.h is its own mirror, which module.h does not read), and
+FOUNDATIONS is private, so its headers are never copied into this repo (the human's ruling of
+2026-08-15). A Kiln or Mangle module is therefore built against a FOUNDATIONS tree located like a
 module's: $HORDE_FOUNDATIONS_DIR, else ~/Documents/Claude/synthetic-worlds/FOUNDATIONS, marker
-core/include/foundations/fx_operator.h. Absent: the Kiln modules print SKIPPED. The header's sha256
+core/include/foundations/fx_operator.h. Absent: the Kiln and Mangle modules print SKIPPED. The header's sha256
 is printed, so two runs on different trees say whether they read the same text.
 
 ADR-351's TWO AMENDMENTS to the contract's A4 and A6 are in tools/admission/harness.cpp: A4's
@@ -83,7 +85,15 @@ The first block after a reset() whose parameters moved is TIMED and reported (Sc
 design there), never judged. Observed 2026-11-15 under `nice -n 10` (Kiln drive): A10 PASS with
 the planted malloc reported, so nice did not blind it there. Kiln L0006 recorded a zero-violation
 read under /usr/bin/nice; that is not reproduced here and nothing more is claimed. The planted
-malloc runs first on every run, so a blinded sanitizer reads NOT PROVEN, never a pass.
+malloc runs first on every run, so a blinded sanitizer reads NOT PROVEN, never a pass. Mangle
+(seq 8 §4, citing Kiln seq 6) asks that its A10 is not run under `nice`: run `--module mangle`
+unwrapped.
+
+MANGLE'S A5 CAUTION (seq 8 §4). Its default and stress patches declare tail 0, so A5's `tail-short`
+control (the tail divided by 4) can fire only on its `Classic` preset at 96 and 192 kHz, and only for
+some input lengths: on the harness's pinned input (mulberry32 seed 31, 1 s, blocks of 512) it fires
+with a factor of 2 to spare. If that input changes and Mangle's A5 reads NOT PROVEN, the fault is the
+input's, not Mangle's: tell Mangle by notice, and do not read it as a defect in the module.
 
 The report is written whole to build-admission/<module>/admission-report.{md,json}; stdout carries
 the per-row table.
@@ -107,6 +117,10 @@ PATCH_TEXT_PLANTS = ("patch-text-over", "preset-text-over")
 # Kiln's sources and the harness's, for naming a sanitizer report's frame (both Kiln modules)
 KILN_SOURCES = ("eq.cpp", "eq_design.cpp", "drive.cpp", "drive_dsp.cpp", "manifest.cpp", "patch.cpp", "eq.h", "drive.h",
                 "io_gain.h", "ramp.h", "nonfinite.h", "harness.cpp", "kiln_adapter.cpp", "plants.h")
+# Mangle's (its seq 8 §1 list, plus period lock, which reached Mangle's main after the brief)
+MANGLE_SOURCES = ("classic_crush.cpp", "engine.cpp", "modes.cpp", "period_lock.cpp", "mangle_module.cpp", "manifest.cpp",
+                  "patch.cpp", "classic_crush_impl.h", "engine_impl.h", "period_lock_impl.h", "mangle_module_impl.h",
+                  "harness.cpp", "mangle_adapter.cpp", "plants.h")
 
 MODULES = {
     "scape": {
@@ -144,6 +158,18 @@ MODULES = {
         "build": "kiln",
         "needs_foundations": True,
         "sources": KILN_SOURCES,
+    },
+    # Mangle (B726, Mangle seq 8): one module, its own build directory. Like Kiln it vendors no
+    # foundations/fx_operator.h, so the FOUNDATIONS lookup serves it too.
+    "mangle": {
+        "name": "Mangle",
+        "env": "HORDE_MANGLE_DIR",
+        "rev_env": "HORDE_MANGLE_REV",
+        "default": "~/Documents/Claude/synthetic-worlds/Mangle",
+        "marker": os.path.join("core", "include", "mangle", "mangle_module.h"),
+        "cmake_var": "HORDE_MANGLE_DIR",
+        "needs_foundations": True,
+        "sources": MANGLE_SOURCES,
     },
 }
 
@@ -315,7 +341,9 @@ def manifest_half(exe, module, tree):
         mb = json.loads(out).get("memory_bytes")
         if isinstance(mb, dict) and mb:
             lo, hi = min(mb.values()), max(mb.values())
-            mem = f"memory per instance (RS-2.6, the module's figure): {lo / 2**20:.1f} MiB to {hi / 2**20:.1f} MiB over {len(mb)} rates"
+            # the bytes too: a figure under 0.05 MiB (Mangle's) would otherwise print as 0.0
+            mem = (f"memory per instance (RS-2.6, the module's figure): {lo / 2**20:.1f} MiB to {hi / 2**20:.1f} MiB "
+                   f"({lo} B to {hi} B) over {len(mb)} rates")
     except ValueError:
         pass
     return faults, fired, mem

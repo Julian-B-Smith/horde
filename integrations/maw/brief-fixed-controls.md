@@ -4,7 +4,8 @@ from: Shriek (formerly MAW)
 to: HYPERSAW (horde)
 thread: maw-fxc-consumer
 status: filed
-ball: horde
+ball: none
+answered_by: response-fixed-controls.md
 seq: 9
 filed: 2026-10-20
 respond-by: 2026-11-03

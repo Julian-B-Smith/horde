@@ -6,11 +6,14 @@
 # (EXCLUDE_FROM_ALL: only its scape_core library is built, because the harness links it), so its
 # arithmetic flags are Scape's own (-ffp-contract=fast since its Q-026): the module admitted is
 # the module that ships. Kiln's is added the same way, and its kiln_core carries Kiln's own
-# PRIVATE -ffp-contract=off (Kiln D-007 item 4). Each binary directory is under this build's, so
-# nothing is written into a sibling tree.
+# PRIVATE -ffp-contract=off (Kiln D-007 item 4), and so is Mangle's, whose mangle_core carries
+# Mangle's own PRIVATE -ffp-contract=off (B726; Mangle seq 8 asks that core/src is never compiled
+# into the harness target). Each binary directory is under this build's, so nothing is written
+# into a sibling tree.
 #
-# ONE BINARY, EITHER OR BOTH TREES. HORDE_SCAPE_DIR builds the Scape adapter, HORDE_KILN_DIR the
-# Kiln adapter (the EQ and the drive, one file, one build); at least one is required.
+# ONE BINARY, ANY OF THREE TREES. HORDE_SCAPE_DIR builds the Scape adapter, HORDE_KILN_DIR the
+# Kiln adapter (the EQ and the drive, one file, one build), HORDE_MANGLE_DIR the Mangle adapter;
+# at least one is required.
 #
 # The harness itself carries no flags of its own beyond CMake's Release defaults. The one
 # exception is ADMISSION_RTSAN (row A10): the sanitizer build, configured with a RealtimeSanitizer
@@ -25,8 +28,8 @@ if(NOT CMAKE_BUILD_TYPE)
   set(CMAKE_BUILD_TYPE Release)
 endif()
 
-if(NOT DEFINED HORDE_SCAPE_DIR AND NOT DEFINED HORDE_KILN_DIR)
-  message(FATAL_ERROR "set HORDE_SCAPE_DIR and/or HORDE_KILN_DIR to a module tree (tools/admission_check.py does)")
+if(NOT DEFINED HORDE_SCAPE_DIR AND NOT DEFINED HORDE_KILN_DIR AND NOT DEFINED HORDE_MANGLE_DIR)
+  message(FATAL_ERROR "set HORDE_SCAPE_DIR, HORDE_KILN_DIR and/or HORDE_MANGLE_DIR to a module tree (tools/admission_check.py does)")
 endif()
 
 add_executable(admission_harness harness.cpp)
@@ -59,6 +62,26 @@ if(DEFINED HORDE_KILN_DIR)
   target_link_libraries(admission_harness PRIVATE kiln_core)
   target_include_directories(admission_harness PRIVATE ${HORDE_FOUNDATIONS_INCLUDE})
   target_compile_definitions(admission_harness PRIVATE ADMISSION_KILN=1)
+endif()
+
+if(DEFINED HORDE_MANGLE_DIR)
+  # Mangle vendors no foundations/fx_operator.h either (its own mirror is mangle/fx_decl.h, which
+  # module.h does not read), so the same FOUNDATIONS include as Kiln's (Mangle seq 8 §2).
+  if(NOT DEFINED HORDE_FOUNDATIONS_INCLUDE)
+    message(FATAL_ERROR "the Mangle adapter needs foundations/fx_operator.h: set HORDE_FOUNDATIONS_INCLUDE (tools/admission_check.py does)")
+  endif()
+  add_subdirectory(${HORDE_MANGLE_DIR}/core ${CMAKE_BINARY_DIR}/mangle EXCLUDE_FROM_ALL)
+  # The module admitted is the module that ships, as for Kiln: Mangle's flag is PRIVATE and only on
+  # mangle_core (core/src, a compiler-id generator expression whose text holds the flag).
+  get_target_property(mangle_opts mangle_core COMPILE_OPTIONS)
+  string(FIND "${mangle_opts}" "-ffp-contract=off" mangle_fp)
+  if(mangle_fp EQUAL -1)
+    message(FATAL_ERROR "mangle_core is not built with Mangle's own -ffp-contract=off: the module admitted would not be the module that ships")
+  endif()
+  target_sources(admission_harness PRIVATE mangle_adapter.cpp)
+  target_link_libraries(admission_harness PRIVATE mangle_core)
+  target_include_directories(admission_harness PRIVATE ${HORDE_FOUNDATIONS_INCLUDE})
+  target_compile_definitions(admission_harness PRIVATE ADMISSION_MANGLE=1)
 endif()
 
 option(ADMISSION_RTSAN "Build the harness under RealtimeSanitizer (row A10)" OFF)
