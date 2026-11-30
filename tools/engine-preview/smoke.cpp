@@ -4784,6 +4784,59 @@ void refusal_checks(const char* clap, const char* quiet) {
   }
 }
 
+// (7) ADR-418 r10 (stage A review round 11): the host session lines the human's Live check reads to say which window an
+// edit fell in. An instance never activated saves (its line says inactive, written at the save), takes a host value in
+// an inactive flush, is activated, plays one block carrying two host values and one carrying none, saves, and is
+// deactivated. The must-read-zero controls: before the activation the log holds no activate line, before the
+// deactivation no deactivate line, and the block with no host value is not counted (one block, not two).
+void host_session_log_checks(const char* clap) {
+  const std::string before = std::getenv("HOME") ? std::getenv("HOME") : "";
+  const std::string home = scratch_home();
+  setenv("HOME", home.c_str(), 1);
+  Loaded p;
+  std::string chunk;
+  const bool open = p.open(clap, false);
+  const bool saved_inactive = open && save_to(p, chunk);
+  const std::string at_first_save = logs_under(home);
+  std::string at_second_save, at_close;
+  bool saved_active = false;
+  if (open) {
+    std::size_t first = 0;   // the first host-visible engine row (a reserved one is no host parameter)
+    while (first + 1 < horde::manifest_size() && horde::manifest_param(first).reserved) ++first;
+    const horde::ParamInfo& row = horde::manifest_param(first);
+    double v = 0;
+    p.params->get_value(p.plugin, row.id, &v);
+    Events one;
+    one.param(row.id, v);
+    one.seal();
+    clap_input_events_t in{&one, events_size, events_get};
+    clap_output_events_t sink{nullptr, out_push};
+    p.params->flush(p.plugin, &in, &sink);
+    if (p.plugin->activate(p.plugin, 44100, 1, 512) && p.plugin->start_processing(p.plugin)) {
+      float l[512], r[512];
+      Events two;
+      two.param(row.id, v);
+      two.param(row.id, v);
+      process(p.plugin, two, l, r, 512);
+      blocks_of(p.plugin, 1);
+      saved_active = save_to(p, chunk);
+      at_second_save = logs_under(home);
+    }
+    close_instance(p);
+    at_close = logs_under(home);
+  }
+  setenv("HOME", before.c_str(), 1);
+  check(saved_inactive && has(at_first_save, "state save: inactive") && !has(at_first_save, "activate at"),
+        "the session log says a save made before any activation was inactive, written at the save (control: no activate line yet)");
+  check(saved_active && has(at_second_save, "params flush: 1 host value(s) while inactive") && has(at_second_save, "activate at 44100 Hz") &&
+            has(at_second_save, "process: 1 block(s) carried 2 host value(s) while active") && has(at_second_save, "state save: active") &&
+            !has(at_second_save, " deactivate\n"),
+        "the session log says an inactive flush carried one host value, the activation, the one block that carried two (the empty block "
+        "not counted) and an active save, written at the save (control: no deactivate line yet)");
+  // " deactivate\n": the line itself, never the section header, which names the kinds it lists.
+  check(has(at_close, " deactivate\n"), "the session log says the deactivation");
+}
+
 #ifdef HORDE_PREVIEW_SMOKE_RTSAN
 // ---- B718: the preview shell under RealtimeSanitizer (tools/rack_check.py part D) -------------------------------------
 // preview-rtsan-smoke, this file built by the sanitizer compiler with -fsanitize=realtime, drives a shell built the same
@@ -5977,6 +6030,7 @@ int main(int argc, char** argv) {
   const char* norack = argc > 5 ? argv[5] : nullptr;
   rack_checks(argv[1], norack, argc > 6 ? argv[6] : nullptr, argc > 3 ? argv[3] : nullptr, argc > 8 ? argv[8] : nullptr, "default", engine_rows);
   refusal_checks(argv[1], argc > 7 ? argv[7] : nullptr);
+  host_session_log_checks(argv[1]);
   module_behaviour_checks(argv[1], norack, argc > 6 ? argv[6] : nullptr, argc > 12 ? argv[12] : nullptr);
   corner_checks(argv[1], argc > 11 ? argv[11] : nullptr);
   {

@@ -422,6 +422,18 @@ struct Plugin {
   preview::bridge::LoadReport load_report;
   bool load_due = false;
   std::vector<std::string> load_log;
+  // ADR-418 r10 (stage A review round 11): the host session, so the human's Live check can say which window an edit
+  // fell in (horde active or not) and whether it arrived (a main-thread flush, or a block that carried it). Main thread
+  // only: activate, deactivate, each inactive params flush that carried host values, each state_save, and the audio
+  // thread's counts below turned into a line. The newest kHostLines are kept; the header counts the earlier ones.
+  std::deque<std::string> host_log;
+  std::uint64_t host_log_dropped = 0, host_log_seq = 0;
+  // Audio thread (process, and a flush while active, which CLAP gives the audio thread): blocks and flushes that
+  // carried host parameter values, and how many values. Atomics only: no allocation, lock, wait or logging there.
+  std::atomic<std::uint64_t> process_param_blocks{0}, process_param_values{0};
+  std::atomic<std::uint64_t> active_flush_calls{0}, active_flush_values{0};
+  std::uint64_t logged_process_blocks = 0, logged_process_values = 0;   // main thread: what the last line said
+  std::uint64_t logged_flush_calls = 0, logged_flush_values = 0;
   int max_block = kEngineMaxBlock;
   bool active = false;      // main thread
   int built_preset = -1;    // main thread
@@ -643,6 +655,47 @@ void note_load(Plugin& s, const std::string& line) {
   else if (s.load_log.size() == kLoadLines) s.load_log.push_back("(later lines not kept: the session keeps " + std::to_string(kLoadLines) + ")");
 }
 
+// The host session's lines (ADR-418 r10, the Live check's attribution), main thread. Before each new line, and at each
+// log write, what the audio thread counted since the last line becomes a line of its own, so the lines stay in order.
+constexpr std::size_t kHostLines = 512;
+void push_host_line(Plugin& s, const std::string& line) {
+  s.host_log.push_back("#" + std::to_string(++s.host_log_seq) + " " + line);
+  if (s.host_log.size() > kHostLines) {
+    s.host_log.pop_front();
+    ++s.host_log_dropped;
+  }
+}
+void note_host_counts(Plugin& s) {
+  const std::uint64_t blocks = s.process_param_blocks.load(std::memory_order_relaxed);
+  const std::uint64_t values = s.process_param_values.load(std::memory_order_relaxed);
+  if (blocks != s.logged_process_blocks)
+    push_host_line(s, "process: " + std::to_string(blocks - s.logged_process_blocks) + " block(s) carried " +
+                          std::to_string(values - s.logged_process_values) + " host value(s) while active");
+  s.logged_process_blocks = blocks;
+  s.logged_process_values = values;
+  const std::uint64_t calls = s.active_flush_calls.load(std::memory_order_relaxed);
+  const std::uint64_t carried = s.active_flush_values.load(std::memory_order_relaxed);
+  if (calls != s.logged_flush_calls)
+    push_host_line(s, "params flush: " + std::to_string(calls - s.logged_flush_calls) + " flush(es) carried " +
+                          std::to_string(carried - s.logged_flush_values) + " host value(s) while active");
+  s.logged_flush_calls = calls;
+  s.logged_flush_values = carried;
+}
+void note_host(Plugin& s, const std::string& line) {
+  note_host_counts(s);
+  push_host_line(s, line);
+}
+// Audio thread: how many host parameter values a process or an active flush carried. Reads the host's list only.
+std::uint32_t host_values_in(const clap_input_events_t* in) {
+  std::uint32_t k = 0;
+  const std::uint32_t n = in ? in->size(in) : 0;
+  for (std::uint32_t i = 0; i < n; ++i) {
+    const clap_event_header_t* h = in->get(in, i);
+    k += h && h->space_id == CLAP_CORE_EVENT_SPACE_ID && h->type == CLAP_EVENT_PARAM_VALUE;
+  }
+  return k;
+}
+
 // Main thread: moves the audio thread's overrun records into the log's list (B642).
 void drain_overruns(Plugin& s) {
   OverrunRing& r = s.overrun_ring;
@@ -657,6 +710,7 @@ void drain_overruns(Plugin& s) {
 
 void write_stats(Plugin& s) {
   drain_overruns(s);
+  note_host_counts(s);
   if (s.log_path.empty()) {
     const char* home = std::getenv("HOME");
     if (!home) return;
@@ -696,6 +750,10 @@ void write_stats(Plugin& s) {
   // comment line each, after the overruns, so the per-overrun lines read as they did.
   std::fprintf(f, "# state loads and the rack: %zu lines\n", s.load_log.size());
   for (const std::string& line : s.load_log) std::fprintf(f, "# %s\n", line.c_str());
+  // ADR-418 r10: the host session, after the state loads, one comment line each, oldest first.
+  std::fprintf(f, "# host session (activate, deactivate, host values by flush or process, saves): %zu lines, %llu earlier not kept (the newest %zu are)\n",
+               s.host_log.size(), (unsigned long long)s.host_log_dropped, kHostLines);
+  for (const std::string& line : s.host_log) std::fprintf(f, "# %s\n", line.c_str());
   std::fclose(f);
   std::rename(temp.c_str(), s.log_path.c_str());
 }
@@ -2064,6 +2122,11 @@ clap_process_status plugin_process(const clap_plugin_t* p, const clap_process_t*
     want_callback = true;
   }
   if (proc->audio_outputs_count == 0 || proc->frames_count == 0) return CLAP_PROCESS_CONTINUE;
+  // ADR-418 r10: a block that carries host values is counted for the session log (atomics; the main thread writes it).
+  if (const std::uint32_t k = s.live ? host_values_in(proc->in_events) : 0) {
+    s.process_param_blocks.fetch_add(1, std::memory_order_relaxed);
+    s.process_param_values.fetch_add(k, std::memory_order_relaxed);
+  }
   // OU-4: a silent engine outputs exact zero and only its clock moves, so the shell may stop calling it. Measured on
   // 1ad270a, a silent process() still cost 7 to 13 % of a core per instance (the human heard it as an ambient load);
   // skip() costs about 0.1 to 0.4 %. Any event or window edit wakes the engine the same block.
@@ -2253,6 +2316,7 @@ bool plugin_activate(const clap_plugin_t* p, double sample_rate, std::uint32_t, 
   s.restored_preset = -1;
   s.active = true;
   s.rescan_pending.store(true);
+  note_host(s, "activate at " + std::to_string(int(std::lround(sample_rate))) + " Hz" + (keep ? ", the patch it holds kept" : ", a preset load"));
   s.host->request_callback(s.host);
   return true;
 }
@@ -2260,6 +2324,7 @@ bool plugin_activate(const clap_plugin_t* p, double sample_rate, std::uint32_t, 
 void plugin_deactivate(const clap_plugin_t* p) {
   Plugin& s = *self(p);
   s.active = false;
+  note_host(s, "deactivate");
   write_stats(s);
   s.newest = nullptr;
   s.live_tag.store(0, std::memory_order_release);
@@ -2495,6 +2560,16 @@ void params_flush(const clap_plugin_t* p, const clap_input_events_t* in, const c
 #elif defined(HORDE_PREVIEW_PLANT_FIRST_FLUSH_EMPTY_LOADS)   // smoke.cpp's must-fail build: the retired guard without its n term
   if (!s.live && s.built_preset < 0 && !s.apply_shadow) inactive_load(s, wanted_preset(s));
 #endif
+  // ADR-418 r10: a flush that carries host values, for the session log. Active, CLAP gives the flush the audio thread,
+  // so it is counted (atomics); inactive it is the main thread's, and its line is written now.
+  if (const std::uint32_t k = host_values_in(in)) {
+    if (s.live) {
+      s.active_flush_calls.fetch_add(1, std::memory_order_relaxed);
+      s.active_flush_values.fetch_add(k, std::memory_order_relaxed);
+    } else {
+      note_host(s, "params flush: " + std::to_string(k) + " host value(s) while inactive");
+    }
+  }
   drain_edits(s, out);
   if (s.live) s.pitch.span_clock = s.live->engine->sample_clock();
   for (std::uint32_t i = 0; i < n; ++i) {
@@ -2721,13 +2796,23 @@ bool state_save(const clap_plugin_t* p, const clap_ostream_t* stream) {
     if (saved.fx.slots[i].module == HORDE_PREVIEW_PLANT_MODULE_BRANCH) saved.fx.slots.erase(saved.fx.slots.begin() + std::ptrdiff_t(i--));
 #endif
   const std::string text = preview::bridge::write_state(saved);
+  // ADR-418 r10: each save, with whether horde was active, in the session log, written now: the Live check reads it
+  // after a save even if the host never deactivates horde.
+  const std::string said = std::string("state save: ") + (s.active ? "active" : "inactive") + ", preset " + kBank[saved.preset].name + ", " +
+                           std::to_string(text.size()) + " bytes";
   for (std::size_t done = 0; done < text.size();) {
     const std::int64_t wrote = stream->write(stream, text.data() + done, text.size() - done);
-    if (wrote <= 0) return false;
+    if (wrote <= 0) {
+      note_host(s, said + ": the host's stream refused it");
+      write_stats(s);
+      return false;
+    }
     done += std::size_t(wrote);
   }
   s.session.state = text;   // the page hears of a save once, never per frame (section 3)
   s.session.state_due = true;
+  note_host(s, said);
+  write_stats(s);
   return true;
 }
 
