@@ -32,6 +32,14 @@
 > §7's ADR-390 line, C2, C7); a corner's table, the law, a Quantum flip and a step between exact
 > corners crossfade over 2R, 5.3 ms at 44.1 kHz (§4.2).
 
+> Amended 2026-11-30 on ADR-421 (the human, by poll, the wavetable refocus): three lanes (the builder on S2 to S5b;
+> a second builder on the table generators, S6b, now, then the library, S6, once S2 closes; the lead preparing each
+> next stage) and four checkpoint sessions with the human (1: S2, S3; 2: S4, S5a; 3: S5b, S6, S6b; 4: S7, S8, the
+> wavetable in the plug-in in Live), which take the timed runs and the listening batches; instruction counts still
+> run at every stage. S7 wires into today's engine once S5b closes; the modulation destinations follow when the
+> engine's modulation exists. Amends ADR-385's one builder and per-stage CPU check and listening batch (§5.1, §5.4,
+> §5.5, §5.6's S8 row, §6.1, §7).
+
 **Status.** DRAFT for the lead and the human. The seam was read from the clean-room engine at commit `e72a092`
 (spec round 64, 2026-11-07) in `~/Documents/Claude/cleanroom-engine/engine2/`. Line numbers below are at that
 commit. That engine still has rounds 62 to 64 queued, so S7 re-reads the seam at its own pinned commit.
@@ -490,7 +498,9 @@ as source 4 so the existing numbers keep their meaning (INTEGRATION §2.4).
 ### 5.1 The repo and the roles
 
 - **Repo:** `~/Documents/Claude/horde-wavetable`, a new local git repository, **never pushed** (ADR-385).
-- **One builder session**, under every clean-room builder rule except blindness.
+- **Two builder sessions** (ADR-421; one until then, ADR-385), each under every clean-room builder rule except
+  blindness: the first on S2 to S5b; the second on the table generators (S6b) now, then the library (S6) once S2
+  closes. The lead prepares each next stage while the current one builds.
 - **The horde lead owns** the gates (written and proven, plants and controls, before each stage opens), the CPU
   and fidelity measurements, the listening pages, every ruling put to the human, and the conversion factor.
 - **The human** listens at each stage's end and rules §7.
@@ -543,10 +553,11 @@ The clean-room build measured CPU only at the end and read 7 to 10 times its tar
   retired. The shares below are fractions of it.
 - **Every stage reports two numbers beside its test count:** the instruction count of its cells, at once, and its
   share of WT-BUDGET.
-- **Every stage's own night.** The judged cells built so far run timed (PF-3's method, load guard, best of 5) in
-  the 2 to 6 am window of the night after the stage's gates go green (ADR-380 A1). **A stage closes only after that
-  run is within its share.** That night's run also **re-fixes the conversion factor** from instructions to time, for
-  the next stage's counts.
+- **Each checkpoint's night** (ADR-421; each stage's own night until then). The judged cells built so far run timed
+  (PF-3's method, load guard, best of 5), each stage's cells against its share, in the 2 to 6 am window before the
+  checkpoint (§6.1; ADR-380 A1). **A checkpoint passes only after that run is within its stages' shares.** That
+  night's run also **re-fixes the conversion factor** from instructions to time, for the counts after it. The
+  instruction counts still run at every stage.
 - **The shares** (cumulative; S1's ruled by ADR-404, the rest PROPOSED; the lead fixes them):
 
 | stage | judged cells, as built so far | share of WT-BUDGET |
@@ -586,9 +597,11 @@ The clean-room build measured CPU only at the end and read 7 to 10 times its tar
 ### 5.5 The listening discipline
 
 - At each stage's end the lead renders **at most 6 clips** from a clean export of the stage's commit (§6.3) on one
-  page with a notes field per clip and the questions below.
-- The human's notes become **rows in STAGES.md before the next stage starts**: built into the next stage, ruled
-  out with a reason the human accepts, or deferred to a named stage. A stage does not close with a note unanswered.
+  page with a notes field per clip and the questions below; the human hears it at the stage's checkpoint (§6.1,
+  ADR-421).
+- The human's notes become **rows in STAGES.md at the checkpoint**: built into the first stage not yet started
+  (§5.7), ruled out with a reason the human accepts, or deferred to a named stage. A checkpoint does not pass with a
+  note unanswered.
 - Clips are `sN-k-<what>.wav`, 44.1 kHz, 24-bit, peak-normalised to −1 dBFS with the gain on the page. S0's `s0-1`
   counts as one clip in eight files: four A/B pairs, each file normalised on its own, each gain on the page (ADR-405,
   P-8).
@@ -611,7 +624,7 @@ is in BRIEF.md. **A stage closes only by §6.1.**
 | **S6b** | the C++ generators (INTEGRATION §11 step 8): the eight factory tables, "Basic shapes", TABLECASTER's ten engines (§7 I18), each frozen by goldens | factory and rolled tables | WT-F15, WT-F29, WT-41, WT-43, WT-47 for every generator | within 2 % |
 | **S6c** (lead; ADR-406) | the blade bake (BLADE-BAKE.md), run once, offline, by the lead on the frozen clean-room engine, in the build repo's tools beside `s0-1` to `s0-3`; no port, nothing in the build: the tap (BB-12), the render, the frame axis, the mappings, the report | the bank and demos baked into tables (a bake A/B, the exemption below) | the bake's own gates, on its outputs: BB-F13 first, then BB-F1, F2, F3 (a), F5, F6, F7, F8 (BB-F9 and BB-F12 deleted, ADR-406) | — (offline; nothing at load) |
 | **S7** | the seam in `seam/` (§5.8) **at K = 3** (ADR-388 #4a): the table member in `Swarm::render`, the table sets in `HordeEngine`, osc 3 (its block, `mix.osc3`, the five-source arrays), the voice's render order, both render modes and PM buffers, the loop amendment, the retired class | the table member in the real swarm, three oscillators | WT-P4 (every `member` at `base`: all 83 bank presets bit-identical to the pinned commit); the clean-room suite green, by-index tests reseeded by key (WT-F36); WT-F1, WT-F4, WT-F5, WT-F14 (a), WT-F35 in the engine; BB-F11 by ear, reported: the real swarm plays the baked tables at the preset's U (ADR-406) | cells in the engine |
-| **S8** | the spectral-blend class in the resolver, `set_corner_tables`, five sources in the shared switch pick, the modulation destinations, the engine's `wt` state and IF-4 version 2 (its migration from 1 as §1.9 says, no bake), the GUI observations (GN-57 to GN-60), the test plug-in under a new plug-in id (ADR-406; the blade preview keeps `com.mindlathe.horde-engine-preview`, so the archived build installs beside it) | morphing tables, the baked bank and demos loading (written as version-2 states by the lead's bake, ADR-406), the human playing it | the morph rows the class touches (WT-F31); MS-29 refusals; RC-9 round trips; IF-4 version 2's migration (§1.9, no bake); BB-F3 (b), BB-F4 (re-aimed per frame) and BB-F10 on the baked presets, now states with their routes (ADR-406; BB-F9 deleted, BB-F11 at S7); rtsan and TSan on the plug-in render | cells, timed |
+| **S8** | the spectral-blend class in the resolver, `set_corner_tables`, five sources in the shared switch pick, the modulation destinations (wired when the engine's modulation exists, ADR-421), the engine's `wt` state and IF-4 version 2 (its migration from 1 as §1.9 says, no bake), the GUI observations (GN-57 to GN-60), the test plug-in under a new plug-in id (ADR-406; the blade preview keeps `com.mindlathe.horde-engine-preview`, so the archived build installs beside it) | morphing tables, the baked bank and demos loading (written as version-2 states by the lead's bake, ADR-406), the human playing it | the morph rows the class touches (WT-F31); MS-29 refusals; RC-9 round trips; IF-4 version 2's migration (§1.9, no bake); BB-F3 (b), BB-F4 (re-aimed per frame) and BB-F10 on the baked presets, now states with their routes (ADR-406; BB-F9 deleted, BB-F11 at S7); rtsan and TSan on the plug-in render | cells, timed |
 
 **The listening batches** (≤ 6 clips each):
 
@@ -716,9 +729,18 @@ All of these, recorded in STAGES.md with the commit:
 1. **every gate of this stage and of every earlier stage green, on the clean export (§6.3)**, run by the lead,
    each gate's mutation plants firing and its control reading zero in the same run;
 2. **the instruction count within the stage's share** (§5.4), beside the test count;
-3. **the stage's own night's timed run within its share**, and the conversion factor re-fixed from it;
-4. **the listening batch heard and every note answered** (§5.5);
-5. **REPORT.md** naming the commit, the gate output verbatim, the counts and anything left open.
+3. **REPORT.md** naming the commit, the gate output verbatim, the counts and anything left open.
+
+Between checkpoints nothing else waits for the human (ADR-421): only a spec rule, a CPU share or a sound beyond
+tolerance goes to the human before the checkpoint. Until ADR-421 a stage also needed its own night's timed run and
+its listening batch; those are now the checkpoint's.
+
+**The checkpoints** (ADR-421): four sessions with the human, 1 for S2 and S3 (blend and pitch), 2 for S4 and S5a
+(voices and sync), 3 for S5b, S6 and S6b (three oscillators and the library), 4 for S7 and S8 (the wavetable in the
+plug-in in Live). A checkpoint passes on these, recorded in STAGES.md:
+1. **the checkpoint's night's timed run within each of its stages' shares** (§5.4), and the conversion factor
+   re-fixed from it;
+2. **each of its stages' listening batches heard and every note answered** (§5.5).
 
 ### 6.2 What happens on red
 
@@ -778,6 +800,11 @@ answered it.
   runs once, offline, and nothing blade-era loads; the baked bank is raw material for the factory patch session;
   the wavetable test plug-in takes a new plug-in id; the blade engine is archived as `blade-engine-final`. Amends
   ADR-388 #1 and #3 and ADR-390's J8, J9 and I22.
+- **ADR-421 (2026-11-30):** three lanes (the builder on S2 to S5b; a second builder on S6b now, then S6 once S2
+  closes; the lead preparing each next stage) and four checkpoint sessions (§6.1), which take the timed runs and the
+  listening batches; instruction counts still at every stage; between checkpoints only a spec rule, a CPU share or a
+  sound beyond tolerance waits for the human; S7 into today's engine once S5b closes, the modulation destinations
+  when the engine's modulation exists. Amends ADR-385's one builder and per-stage CPU check and listening batch.
 
 **The decisions, in one table.** Each row: its id (never renumbered), the question, the drafter's recommendation
 (or the ADR that answered it), and the stage before which it is needed. Duplicates are merged under one id: F3 is

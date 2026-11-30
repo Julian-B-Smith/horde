@@ -26,7 +26,8 @@ its generator; `reference/scalpel/data/presets.json`.
 
 **Owners named below.** *Lead*: the horde lead session (specs, ROADMAP, the bridge and the test plug-in, gates,
 measurements). *GUI session*: chartered by `docs/design/CLAUDE.md` (owns `docs/design/**`, GUI-n rulings, GN rows).
-*Wavetable builder*: the one builder of `~/Documents/Claude/horde-wavetable` (ADR-385). *Clean-room builder* and
+*Wavetable builder*: the builders of `~/Documents/Claude/horde-wavetable`, one (ADR-385) until ADR-421 made it two:
+the first on S2 to S5b, the second on S6b (the table generators) now, then S6 once S2 closes. *Clean-room builder* and
 *clean-room test author*: the two sessions of `~/Documents/Claude/cleanroom-engine` and `~/Documents/Claude/cleanroom-tests`.
 *The human* rules.
 
@@ -439,8 +440,9 @@ in 1.0.
   clean-room `ANSWERS.md`). The spec is at round 64 (`e72a092`). Round 62 (Appendix E, the modulation system) is BD-8's
   stage 9 and waits on the test author's items 36 to 39; rounds 63 (unison 9) and 64 (the shared switch pick) are
   queued with it. PF-3's timed run waits on the quiet window.
-- The seam CONTRACT §1 read is at `e72a092`, so S7 re-reads it at its own pinned commit, which should be after stage 9
-  lands (CONTRACT §9 item 10).
+- The seam CONTRACT §1 read is at `e72a092`, so S7 re-reads it at its own pinned commit, today's engine once S5b
+  closes, without waiting for stage 9; the modulation destinations follow when stage 9 lands (ADR-421; CONTRACT §9
+  item 10).
 
 ### 8.2 How the wavetable lands there (CONTRACT §5.8)
 
@@ -510,14 +512,14 @@ CONTRACT's stages S0 to S8 are the spine. The clean room's queue runs beside it 
 | 0 | The human rules the "now" decisions of section 12 (1 to 5, 7, 14) in one poll batch | human; lead | this file | — | decisions 1–5, 7, 14 |
 | 1 | Rework SPEC-WAVETABLE and CONTRACT for ADR-387: replace (A1 answered); K = 3 at the seam; osc 3's real block; `member`'s sunset; the lab-derived rows once ruled; MO-27's one-hot rule; WT-P7 restated from the B648 follow-up; critic review | lead (Opus critic) | step 0 | 2, 3, 4 | — |
 | 2 | **S0**: the repo, harness, alias meter, click detector, instruction counter, plants and controls; **the B648 follow-up cells timed** in the 2–6 am window; the conversion factor | lead | CONTRACT §5 (not step 1) | 1, 3, 4 | WT-BUDGET (decision 7) with the timed figure |
-| 3 | Clean room: stage 9 (round 62), rounds 63 and 64, PF-3's timed run | clean-room builder and test author | items 36 to 39 | everything up to step 10 | — |
+| 3 | Clean room: stage 9 (round 62), rounds 63 and 64, PF-3's timed run | clean-room builder and test author | items 36 to 39 | everything (S7 no longer waits for it, ADR-421) | — |
 | 4 | GUI session: design labs for section 7's pages; GN-56 onward | GUI session | step 0 for osc 3 and the table pickers | 1 to 11 | GUI rulings |
-| 5 | **S1 to S4** (one stage at a time, each closed by CONTRACT §6.1) | wavetable builder; lead | step 2 | 3, 4, 6 | after S1: G1 (the factory set, with "Basic shapes"); after S2: C6, C7, both laws; after S3: C1 (spacing); after S4: C9, C4 and **decision 6** |
+| 5 | **S1 to S4** (one stage at a time in the first builder's lane, each closed by CONTRACT §6.1; the human signs off at its checkpoints, ADR-421) | wavetable builder; lead | step 2 | 3, 4, 6 | after S1: G1 (the factory set, with "Basic shapes"); after S2: C6, C7, both laws; after S3: C1 (spacing); after S4: C9, C4 and **decision 6** |
 | 6 | TABLECASTER's generators specified for C++ (ADR-386's five points), its JS outputs frozen as goldens per engine | lead | decision 18 | 5 | decision 18 |
 | 7 | **S5a, S5b** | wavetable builder; lead | S4; decision 8 before S5a | 3, 4 | D1, D2, E3, H1, H2, H6; decisions 9, 10; PF-2 (decision 7, again) |
 | 8 | **S6**, and **S6b** (the C++ generators: eight factory, "Basic shapes", TABLECASTER's ten) | wavetable builder | S5b; step 6 | 4, 9 | decisions 13, 16, 20 |
 | 9 | The SPEC-ENGINE round(s): sections 2 to 6 of this file; critic; ratified; both clean-room repos the same turn; the harness header change request | lead; test author; human | step 1; S5b (engine-free numbers only) | 8 | ratification; decisions 11, 12, 15, 17, 19 |
-| 10 | **S7**: the seam at the clean-room commit after stage 9, **K = 3**, both render modes, the loop amendment; WT-P4 (the 83 bit-identical with `member` at `base`) | wavetable builder; lead | 3, 8, 9 | 4; the bridge's preparation (11a) | — |
+| 10 | **S7**: the seam at today's clean-room commit once S5b closes, not waiting for stage 9 (ADR-421), **K = 3**, both render modes, the loop amendment; WT-P4 (the 83 bit-identical with `member` at `base`) | wavetable builder; lead | 8, 9 | 4; the bridge's preparation (11a) | — |
 | 11a | The bridge prepared against S7's seam: three oscillators, the messages, version 5, the oracles | lead | 10 | 10, 4 | — |
 | 11 | **S8**: the spectral-blend class, `set_corner_tables`, the destinations, the `wt` state and migration, osc 3's sources; the test plug-in built from `seam/`; the "Demo (wavetable)" section | wavetable builder (engine); lead (bridge, demos); GUI session (pages) | 10, 11a, 4 | — | **the wavetable in the test plug-in: the human plays it** (`s8-4-human-take`); decision 21 |
 | 12 | After: the patch series lands in the clean-room engine (F3); the test author's tests from the round | clean-room builder and test author | 11 | — | decision 23 |
