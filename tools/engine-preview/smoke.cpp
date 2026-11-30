@@ -3507,8 +3507,14 @@ void order_edits(Loaded& a, const preview_bridge_ext* bridge, long long& seq, in
 // the same edits arriving AFTER the restore win (the plug-in names `other`) and the save reads apart from the chunk, so
 // the comparison sees them. 1: so; 0: not; -1: no run. The edit-beats-restore plant (the drain's check removed) must
 // read 0 in the rule.
+// Stage A review round 14 (reviewer finding: the control checked only the window's Preset and that the save moved, so
+// it read green while the blocks' drain lost the page's value set and its corner edit to the pick's build): `after`
+// now also requires the save to hold the set and the corner edit and a fresh instance given it to read the set (each
+// KEPT), and `save` hands the save back so the caller holds the three drains' after-saves byte for byte against each
+// other. The edits-pass-load plant (the drain applies the set and the corner to the engine the pick's swap replaces,
+// as before this round) must read 0 in the blocks' control.
 enum class Drain { Active, Flushed, Saved };
-int edit_restore_order_run(const char* path, int preset, int other, Drain how, bool after) {
+int edit_restore_order_run(const char* path, int preset, int other, Drain how, bool after, std::string* save = nullptr) {
   Loaded a;
   const preview_bridge_ext* bridge = a.open(path) ? bridge_of(a) : nullptr;
   if (!bridge || preset == other) {
@@ -3557,7 +3563,18 @@ int edit_restore_order_run(const char* path, int preset, int other, Drain how, b
               after ? "after" : "before", drain, path, saved && got == chunk, saved ? lines_apart(got, chunk) : -1, head_of(got).c_str(), head_of(chunk).c_str(),
               kBank[preset_of(a)].name);
   const bool ran = restored && saved;
-  const bool ok = after ? got != chunk && preset_of(a) == other : got == chunk && preset_of(a) == preset;
+  const clap_id key = horde::find_param(kOrderKey)->id;
+  const bool corner_kept = has(got, "\nmorph corner 2 " + std::to_string(key) + " " + num17(kOrderCorner) + "\n");
+  double reopened = NAN;
+  if (after && saved) {
+    Loaded c;
+    if (c.open(path) && load_from(c, got)) (void)c.params->get_value(c.plugin, key, &reopened);
+    close_instance(c);
+    std::printf("       after the restore, the edits in that save: the window's Preset %s, the page's %s %.17g reopened (set %.17g), its corner edit %s\n",
+                kBank[preset_of(a)].name, kOrderKey, reopened, kOrderSet, corner_kept ? "KEPT" : "LOST");
+  }
+  const bool ok = after ? got != chunk && preset_of(a) == other && reopened == kOrderSet && corner_kept : got == chunk && preset_of(a) == preset;
+  if (save) *save = got;
   if (how == Drain::Active) close_instance(a);
   else close_inactive(a);
   if (!ran) return -1;
@@ -3614,6 +3631,103 @@ int inactive_save_edits_run(const char* path, int preset, int other) {
   close_instance(c);
   if (!saves || !reopened) return -1;
   return unflushed == flushed && asked > 0 && kept ? 1 : 0;
+}
+
+// THE PAGE SEES WHAT A RESTORE KEPT (stage A review round 14, reviewer finding: a page edit a restore arrived after is
+// dropped at its drain, ADR-418 r3, but the page kept showing it: the frame between the restore and the drain carried
+// the restored value under an ack below the edit's seq, which the page skips as stale, and no later frame said it
+// again). After the chunk is saved, a first value set and corner edit are drained and heard; then the page's value set
+// and its corner edit are posted, a host state restore of the chunk follows (`restore` false: none, the control), a
+// frame runs before the drain (with the restore it must carry the restored value under the stale ack), then the drain
+// (blocks, or an inactive flush), then frames. The page is emulated as device.js reads frames: it takes a row's value, and a
+// corner's, only from a frame whose ack reaches its own send of it (sentSeq, cornerSeq). What it shows at the end must
+// be what the plug-in holds: the chunk's value and corner with the restore, its own edits without. The
+// restore-no-resync plant (no resend after the restore) must read 0. 1: so; 0: not; -1: no run.
+// A row's v in a snapshot's `params` member alone (param_in reads on into `morph`), or NaN.
+double param_only(const std::string& frame, const char* key) {
+  const std::size_t at = frame.find("\"params\":{");
+  if (at == std::string::npos) return NAN;
+  const std::size_t end = frame.find('}', at), k = frame.find(std::string("\"") + key + "\":", at);
+  return k == std::string::npos || k > end ? NAN : std::strtod(frame.c_str() + k + std::strlen(key) + 3, nullptr);
+}
+int restore_resync_run(const char* path, int preset, Drain how, bool restore) {
+  Loaded a;
+  const preview_bridge_ext* bridge = a.open(path) ? bridge_of(a) : nullptr;
+  if (!bridge) {
+    close_instance(a);
+    return -1;
+  }
+  long long seq = 0;
+  fresh(a, preset);
+  post(a.plugin, bridge, seq, "\"type\":\"want\",\"osc\":[],\"members\":false,\"morph\":true");
+  blocks_of(a.plugin, 2, 256);
+  const std::string first = bridge->frame(a.plugin);   // the page's session settled: every row and corner sent once
+  const clap_id key = horde::find_param(kOrderKey)->id;
+  const double chunk_corner = number_after(corner_in(morph_of(first), 2), kOrderKey);
+  double chunk_v = NAN;
+  std::string chunk;
+  if (!save_to(a, chunk) || !a.params->get_value(a.plugin, key, &chunk_v) || std::isnan(chunk_corner)) {
+    close_instance(a);
+    return -1;
+  }
+  // A first set and corner edit, drained and heard by the page, so the shadow it was last sent differs from the chunk's
+  // and the frame between the restore and the drain carries the restored value under an ack below the next edits' (the
+  // reviewer's sequence; `stale_seen` says that frame did).
+  constexpr double kOrderEarlier = 0.25;
+  post(a.plugin, bridge, seq, set_body(kOrderKey, kOrderEarlier));
+  post(a.plugin, bridge, seq, std::string("\"type\":\"corner\",\"index\":2,\"values\":{\"") + kOrderKey + "\":" + num17(kOrderEarlier) + "}");
+  blocks_of(a.plugin, 2, 256);
+  (void)bridge->frame(a.plugin);
+  if (how != Drain::Active) {
+    a.plugin->stop_processing(a.plugin);
+    a.plugin->deactivate(a.plugin);
+    main_if_asked(a);
+  }
+  double page_v = kOrderSet, page_c = kOrderCorner;
+  bool stale_seen = false;
+  post(a.plugin, bridge, seq, set_body(kOrderKey, kOrderSet));
+  const long long set_seq = seq;
+  post(a.plugin, bridge, seq, std::string("\"type\":\"corner\",\"index\":2,\"values\":{\"") + kOrderKey + "\":" + num17(kOrderCorner) + "}");
+  const long long corner_seq = seq;
+  const auto read = [&]() {   // device.js's onSnapshot and adoptMorph, for these two
+    const std::string f = bridge->frame(a.plugin);
+    const long long ack = ack_of(f);
+    const double v = param_only(f, kOrderKey), c = number_after(corner_in(morph_of(f), 2), kOrderKey);
+    if (!std::isnan(v) && ack >= set_seq) page_v = v;
+    if (!std::isnan(c) && ack >= corner_seq) page_c = c;
+    return !std::isnan(v) && ack < set_seq;
+  };
+  const bool restored = !restore || state_only(a, chunk);
+  stale_seen = read();   // a frame between the restore and the drain
+  if (how == Drain::Active) {
+    for (int i = 0; i < 3; ++i) {
+      blocks_of(a.plugin, 1, 64);
+      main_if_asked(a);
+      blocks_of(a.plugin, 2, 256);
+      read();
+      main_if_asked(a);
+    }
+  } else {
+    Events none;
+    inactive_flush(a, none);
+    main_if_asked(a);
+  }
+  for (int i = 0; i < 2; ++i) read();
+  double held = NAN;
+  std::string now;
+  const bool saved = a.params->get_value(a.plugin, key, &held) && save_to(a, now);
+  // Corner C as the save holds it: its line, or, with none, the preset's own, which the chunk's frame showed.
+  const std::string line = "\nmorph corner 2 " + std::to_string(key) + " ";
+  const std::size_t at = saved ? now.find(line) : std::string::npos;
+  const double held_c = !saved ? NAN : at == std::string::npos ? chunk_corner : std::strtod(now.c_str() + at + line.size(), nullptr);
+  const double want_v = restore ? chunk_v : kOrderSet, want_c = restore ? chunk_corner : kOrderCorner;
+  std::printf("     the page's value set and corner edit, %s, drained by %s, on %s: the frame before the drain carried the restored value under a stale ack %d; the page shows %s %.17g and corner C %.17g; the plug-in holds %.17g and %.17g (want %.17g and %.17g)\n",
+              restore ? "then a host state restore" : "no restore (the control)", how == Drain::Active ? "blocks" : "an inactive flush", path, stale_seen, kOrderKey,
+              page_v, page_c, held, held_c, want_v, want_c);
+  if (how == Drain::Active) close_instance(a);
+  else close_inactive(a);
+  if (!restored || !saved || (restore && !stale_seen)) return -1;   // not the sequence this run is for
+  return page_v == held && page_c == held_c && held == want_v && held_c == want_c ? 1 : 0;
 }
 
 // A save racing an audio-thread Preset change (S2 round 9, reviewer finding: the save read the wanted preset once for
@@ -3952,7 +4066,9 @@ struct S2Plants { const char* keeps; const char* stale; const char* shadow_wins;
                   // ADR-418 stage A review round 4
                   const char* restore_no_rescan;
                   // ADR-418 stage A review round 13
-                  const char* edit_beats_restore; const char* save_no_drain; };
+                  const char* edit_beats_restore; const char* save_no_drain;
+                  // ADR-418 stage A review round 14
+                  const char* edits_pass_load; const char* restore_no_resync; };
 void preset_load_checks(const char* clap, const char* norack, const S2Plants& plants) {
   const char* keeps = plants.keeps;
   const char* stale = plants.stale;
@@ -4366,17 +4482,40 @@ void preset_load_checks(const char* clap, const char* norack, const S2Plants& pl
   }
   // ADR-418 r3 for every window and page edit (stage A review round 13): the window's Preset, the page's value set and
   // its corner edit against a restore, drained by blocks, an inactive flush, or the save alone.
+  std::string after_save[3];
   for (const Drain how : {Drain::Active, Drain::Flushed, Drain::Saved}) {
     const std::string where = how == Drain::Active ? " (active: blocks drain them)" : how == Drain::Flushed ? " (inactive: a flush drains them)" : " (inactive: the save alone drains them)";
     check(edit_restore_order_run(clap, preset, other, how, false) == 1,
           "S2: the window's Preset menu, the page's value set and its corner edit that arrived BEFORE a host state restore lose to it although they drain after it: the save is the restored chunk byte for byte" + where);
-    check(edit_restore_order_run(clap, preset, other, how, true) == 1,
-          "control: the same edits arriving AFTER the restore win: the plug-in names the window's preset and the save reads apart from the chunk" + where);
+    check(edit_restore_order_run(clap, preset, other, how, true, &after_save[int(how)]) == 1,
+          "control: the same edits arriving AFTER the restore win, each of them: the plug-in names the window's preset, the save holds the page's value set and its corner edit on it, and a fresh instance given that save reads the set" + where);
     if (plants.edit_beats_restore)
       check(edit_restore_order_run(plants.edit_beats_restore, preset, other, how, false) == 0,
             "control: the build whose drain drops no edit by its arrival lets the earlier window and page edits over the restore" + where);
     else
       check(false, "the build whose drain drops no edit by its arrival was not given, so its control did not run");
+  }
+  // Stage A review round 14: one order of edits, one save, whatever drains it.
+  check(!after_save[0].empty() && after_save[0] == after_save[1] && after_save[1] == after_save[2],
+        "S2: the window's Preset, the page's value set and its corner edit arriving after a restore save the same chunk byte for byte drained by blocks, by an inactive flush or by the save alone (" +
+            std::to_string(lines_apart(after_save[0], after_save[1])) + " and " + std::to_string(lines_apart(after_save[1], after_save[2])) + " lines apart)");
+  if (plants.edits_pass_load)
+    check(edit_restore_order_run(plants.edits_pass_load, preset, other, Drain::Active, true) == 0,
+          "control: the build whose drain applies edits queued after a preset change to the engine its swap replaces loses the page's value set and its corner edit (active: blocks drain them)");
+  else
+    check(false, "the build whose drain passes a preset load on its way was not given, so its control did not run");
+  // Stage A review round 14: the page shows what a restore kept of its edits.
+  for (const Drain how : {Drain::Active, Drain::Flushed}) {
+    const std::string where = how == Drain::Active ? " (active: blocks drain them)" : " (inactive: a flush drains them)";
+    check(restore_resync_run(clap, preset, how, true) == 1,
+          "S2: the page's value set and corner edit a host state restore arrived after are dropped, and the page then shows the restored value and corner, the ones the plug-in holds" + where);
+    check(restore_resync_run(clap, preset, how, false) == 1,
+          "control: with no restore the same edits apply, and the page shows them, the ones the plug-in holds" + where);
+    if (plants.restore_no_resync)
+      check(restore_resync_run(plants.restore_no_resync, preset, how, true) == 0,
+            "control: the build that resends nothing after the restore leaves the page showing the dropped edits" + where);
+    else
+      check(false, "the build that resends nothing after a restore was not given, so its control did not run");
   }
   // ADR-418 r2 (stage A review round 13): an inactive save holds the window's and the page's edits still queued.
   check(inactive_save_edits_run(clap, preset, other) == 1,
@@ -6197,7 +6336,7 @@ int main(int argc, char** argv) {
     const auto at = [&](int i) { return argc > i ? argv[i] : nullptr; };
     preset_load_checks(argv[1], norack, S2Plants{at(13), at(14), at(15), at(16), at(17), at(18), at(19), at(20), at(21), at(22), at(23), at(24), at(25), at(26), at(27), at(28), at(29),
                                                 at(30), at(31), at(32), at(33), at(34), at(35), at(36), at(37), at(38), at(39), at(40), at(41), at(42), at(43),
-                                                at(44), at(45), at(46), at(47), at(48), at(49)});
+                                                at(44), at(45), at(46), at(47), at(48), at(49), at(50), at(51)});
   }
   migration_checks(argv[1], nullptr, std::getenv("HORDE_PREVIEW_ENGINE") ? std::getenv("HORDE_PREVIEW_ENGINE") : "?");
   std::vector<std::string> clean_failed;
