@@ -1,0 +1,27 @@
+# wavetable-rulings-415 — the human's wavetable S1 and S2 rulings recorded (ADR-415, A1); SPEC-WAVETABLE and CONTRACT amended
+
+- **Queue item:** B705 (the wavetable build), S1's notes and S2's preparation. Branch `wt-rulings-415`, off origin/main `d4e971d3`.
+- **What changed:**
+  - DECISIONS ADR-415 (S1's notes: "Hear S2 first", "After 1.0", "Lead commits it"), which had waited in the lead's drafts. ADR-415 A1 records the human's eight S2 rulings from three polls (2026-11-29 and 2026-11-30): P-35, P-36, P-39, P-11 (a) and (b), P-10, the corner jump, and the law switch.
+  - `specs/SPEC-WAVETABLE.md`:
+    - WT-15: scheme (ii); 2R for a corner's table, the law, and any jump between exact corners; the lead's reading on which length a crossfade takes.
+    - WT-38.
+    - The header amendment.
+    - The ADR-390 summary line.
+  - `docs/wavetable/CONTRACT.md`:
+    - The header.
+    - §4.2's transition table.
+    - §5.4: the scheme bullet, and the tier-1 list no longer offering (ii) or (iii) as the builder's own fallback.
+    - §5.6's S2 row.
+    - The ADR-390 line, C2 and C7.
+  - `docs/wavetable/TEST-PLAN.md`: WT-9 moves to S2.
+  - Also: docs/PARKED.md 24 (audio import after 1.0), B705's note, a design-ledger row, and the S2-prep trace (moved in from the lead's drafts).
+- **Why:** each change is required by a ruling, by a marked reading, or by a cross-reference that would otherwise be false. The wavetable repo re-takes its spec copies from this branch.
+- **Evidence consulted:** horde-wavetable STAGES.md (P-10, P-11, P-35 to P-40) and `tests/s2/blend_ref.h`'s `stretched()`, the polls' quoted answers, SPEC-WAVETABLE WT-9, WT-14, WT-15, WT-38, WT-F4, WT-P1, CONTRACT §4.2, §5.4, §5.6, §7.
+- **Review:**
+  - The spec round: a drafter and two critics (faithfulness, minimality), three rounds. The drafter correctly refused out-of-scope fixes; the lead widened the scope to §4.2 and §5.4's tier-1 list.
+  - A re-review by two more critics found three majors in the lead's own readings: "the Quantum pick" against the gate's one-hot rule; two WT-F4 cases that could not discriminate; the law at R with a blind probe. Two of them went to the human, who ruled 7 and 8; the WT-F4 cases were removed.
+  - Smaller fixes from the re-review: B705, the 5.5x qualifier, the poll-wording note, the library sentence.
+- **Alternatives rejected:** keeping the law at R as the lead's reading (the probe cannot see it; put to the human instead). A Quantum flag in the seam (it would have reopened P-10; the human ruled that any corner jump fades over 2R). Two during-sweep WT-F4 cases (they cannot tell the rules apart).
+- **Verify:** `nice -n 10 ./verify fast`, exit 0 at this commit's parent; the push gate re-checks HEAD.
+- **Owed elsewhere:** horde-wavetable's `stretched()` adds the law change, P-40 is recorded answered, the WT-F4 and WT-F10 proofs are re-run, and specs are re-taken from this branch. The brief stays unissued until the human's word.
