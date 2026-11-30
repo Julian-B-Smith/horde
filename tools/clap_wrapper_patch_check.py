@@ -102,7 +102,11 @@ wrapasauv2.cpp fails AU APPLY (C15), as does the patched one with SaveState's re
 alone restored (C16, au_restore_order_check's SAVE-REFUSAL plant as text) and with
 RestoreState's alone (C17); an AU patch adding any other line fails SHAPE (C18); a list
 missing the AU patch fails LIST (C19); a fixture tree compiling the bare wrapasauv2.cpp
-fails BUILT (C20). If any control reads green the check is red.
+fails BUILT (C20). The carry patch: a gitlink other than its Base fails PIN (C21); the wrapper
+without it fails CARRY APPLY (C22), as does RestoreState sending the marks (C23) and, since
+round 11, a carry in id order with its sort by stamp deleted (C26); a list missing it fails
+LIST (C24); a carry patch writing another file fails SHAPE (C25). If any control reads green
+the check is red.
 
 WHAT THIS DOES NOT SHOW. That the built bundle restoring a chunk before a handler is set
 now loads it and its controller reads every restored value: tools/vst3_restore_order_check.py
@@ -155,6 +159,10 @@ CARRY_TARGETS = ["clap-wrapper/src/detail/auv2/auv2_base_classes.h", "clap-wrapp
                  AU_TARGET]
 CARRY_REWRITTEN = ["_plugin->_ext._state->load(_plugin->_plugin, chunk);"]
 CARRY_DROP = "      if (_plugin->_ext._state->load(_plugin->_plugin, chunk)) dropPendingParameters();"
+# Round 11: the carry orders the marked values by arrival stamp before its flush (au_restore_order_check's ID-ORDER plant
+# deletes exactly these two lines).
+CARRY_SORT = ("  std::sort(_carryOrder.begin(), _carryOrder.end(),\n"
+              "            [](const auto &a, const auto &b) { return a.first < b.first; });\n")
 
 
 # ---------------------------------------------------------------- pure rules
@@ -271,14 +279,20 @@ def rule_shape_carry(patch_text):
 
 def rule_carry(text, param_h):
     """CARRY APPLY, a BACKUP to tools/au_restore_order_check.py's UNINIT-EDIT legs (the gate, by outcome): the parameter
-    carries its mark, SetParameter with no ProcessAdapter marks it, Initialize carries before activateCLAP, SaveState
-    carries, and RestoreState clears the marks after a load the plug-in took and sends none."""
+    carries its mark (an arrival stamp since round 11), SetParameter with no ProcessAdapter stamps it from the wrapper's
+    one clock, the carry sends the marked values in stamp order (CARRY_SORT; the PRESET-FIRST leg is its gate),
+    Initialize carries before activateCLAP, SaveState carries, and RestoreState clears the marks after a load the
+    plug-in took and sends none."""
     errs = []
-    if "std::atomic<bool> pendingCarry" not in param_h:
-        errs.append("Clap::AUv2::Parameter has no std::atomic<bool> pendingCarry")
+    if "std::atomic<uint64_t> pendingCarry" not in param_h:
+        errs.append("Clap::AUv2::Parameter has no std::atomic<uint64_t> pendingCarry (the arrival stamp)")
     sp = func_body(text, "OSStatus WrapAsAUV2::SetParameter(") or ""
-    if "pendingCarry.store(true" not in sp:
-        errs.append("WrapAsAUV2::SetParameter marks no parameter while the CLAP is inactive")
+    if "pendingCarry.store(_carryClock.fetch_add(" not in sp:
+        errs.append("WrapAsAUV2::SetParameter stamps no parameter from the carry clock while the CLAP is inactive")
+    carry = func_body(text, "void WrapAsAUV2::carryPendingParameters()") or ""
+    if CARRY_SORT not in carry:
+        errs.append("WrapAsAUV2::carryPendingParameters does not order the marked values by their stamps: an edit "
+                    "would go in id order, and a Preset set before it would land after it")
     init = func_body(text, "OSStatus WrapAsAUV2::Initialize()") or ""
     at, act = init.find("carryPendingParameters();"), init.find("activateCLAP();")
     if at < 0 or act < 0 or at > act:
@@ -576,6 +590,12 @@ def main():
                 bad = rule_carry(sends, param_h)
                 control("C23 RestoreState sending the marks fails CARRY APPLY",
                         sends != carried and bad and all("RestoreState" in e for e in bad) and not rule_carry(carried, param_h))
+                # C26 (round 11): the carry without its sort, the id order (au_restore_order_check's ID-ORDER plant, as
+                # text), must fail for the order alone.
+                id_order = carried.replace(CARRY_SORT, "", 1)
+                bad = rule_carry(id_order, param_h)
+                control("C26 a carry in id order (no sort by stamp) fails CARRY APPLY",
+                        id_order != carried and bad and all("order the marked values" in e for e in bad))
             text = pristine.read_text(encoding="utf-8")
             if not rule_guarded(text):
                 errs.append("UPSTREAM: the pinned clap-wrapper already guards every componentHandler call in "
