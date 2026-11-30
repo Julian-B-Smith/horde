@@ -46,8 +46,17 @@
  *   uninit-edit-reinit        the edits, then AudioUnitInitialize, then the save.
  *   uninit-edit-then-restore  the edits (no AudioUnitInitialize), SetProperty(ClassInfo) with the chunk (the bench's
  *                             dictionary), then the save: a restore after the edits, which it must replace.
- *   init-edit-unrendered      AudioUnitInitialize, the edits, the save, no render between (REPORTED: the wrapper queues
- *                             an edit for the next render while the unit is initialised; round 10's question 3).
+ *   init-edit-unrendered      AudioUnitInitialize, the edits, the save, no render between (the wrapper queues an edit
+ *                             for the next render while the unit is initialised; round 10's question 3; PINNED at its
+ *                             measured verdict pending the human's ruling, ADR-418 r10).
+ *   init-edit-cleanup         AudioUnitInitialize, the edits, AudioUnitUninitialize before any render, the save (stage A
+ *                             review round 11: Cleanup resets the ProcessAdapter and its queue; PINNED the same way).
+ *   init-edit-rendered        AudioUnitInitialize, the edits, ONE AudioUnitRender of 512 frames, the save: the two pins'
+ *                             control (round 11), the same window with the render the queue waits for, so a LOST there
+ *                             is the missing render's, not a drive that cannot see a kept edit.
+ * The edits are set in the order given, so a leg with Preset among them drives the carry's ORDER (round 11: the
+ * au_restore_order_check legs UNINIT-EDIT-PRESET-FIRST and -LAST give uninit-edit-cleanup and -never Preset first or
+ * last).
  *   never-init-save           no edit and no AudioUnitInitialize: the save alone (round 10's minor: a host saving a
  *                             unit it never started).
  * Each edit prints `edit <id> set <v> shows <first instance's AudioUnitGetParameter after the leg> reopen <second
@@ -75,6 +84,7 @@
 #include <algorithm>
 #include <cstdint>
 #include <cstdio>
+#include <cstddef>
 #include <cstring>
 #include <fstream>
 #include <sstream>
@@ -202,16 +212,18 @@ int main(int argc, char** argv) {
     }
     else { std::printf("au_restore_bench: unknown flag %s\n", argv[1]); return 2; }
   }
-  const bool edit_leg = leg.rfind("uninit-edit-", 0) == 0 || leg == "init-edit-unrendered";
+  const bool edit_leg = leg.rfind("uninit-edit-", 0) == 0 || leg.rfind("init-edit-", 0) == 0;
   const bool known = leg.empty() || leg == "uninit-save" || leg == "pre-init-restore" || leg == "after-cleanup-restore" ||
                      leg == "uninit-edit-cleanup" || leg == "uninit-edit-never" || leg == "uninit-edit-reinit" ||
-                     leg == "uninit-edit-then-restore" || leg == "never-init-save" || leg == "init-edit-unrendered";
+                     leg == "uninit-edit-then-restore" || leg == "never-init-save" || leg == "init-edit-unrendered" ||
+                     leg == "init-edit-cleanup" || leg == "init-edit-rendered";
   const bool wants_chunk = !leg.empty() && !edit_leg && leg != "never-init-save";
   const bool chunk_given = argc >= 3 && std::strcmp(argv[2], "-") != 0;
   if (argc < 3 || !known || (wants_chunk && !chunk_given) || ((leg == "uninit-edit-then-restore") != (edit_leg && chunk_given)) ||
       (edit_leg != !edits.empty())) {
     std::printf("usage: au_restore_bench [--save-in-listener] [--leg uninit-save|pre-init-restore|after-cleanup-restore|"
-                "uninit-edit-cleanup|uninit-edit-never|uninit-edit-reinit|uninit-edit-then-restore|init-edit-unrendered|never-init-save] "
+                "uninit-edit-cleanup|uninit-edit-never|uninit-edit-reinit|uninit-edit-then-restore|init-edit-unrendered|"
+                "init-edit-cleanup|init-edit-rendered|never-init-save] "
                 "[--edit id=value ...] <x.component> <state-chunk-file|-> [values-out] [save-out] (the three restore "
                 "legs and uninit-edit-then-restore need a chunk, the other edit legs `-`; --edit with an edit leg only)\n");
     return 2;
@@ -257,6 +269,33 @@ int main(int argc, char** argv) {
     else if (leg == "uninit-edit-never") set_edits();
     else if (leg == "uninit-edit-reinit") { set_edits(); initialize(); }
     else if (leg == "init-edit-unrendered") { initialize(); set_edits(); }
+    else if (leg == "init-edit-cleanup") { initialize(); set_edits(); uninitialize(); }
+    else if (leg == "init-edit-rendered") {
+      initialize();
+      set_edits();
+      // One render of the unit's own output format: an instrument pulls no input, so no render callback is set.
+      AudioStreamBasicDescription fmt{};
+      UInt32 fs = sizeof fmt;
+      AudioUnitGetProperty(unit, kAudioUnitProperty_StreamFormat, kAudioUnitScope_Output, 0, &fmt, &fs);
+      const UInt32 frames = 512, channels = std::max<UInt32>(1, fmt.mChannelsPerFrame);
+      const bool planar = (fmt.mFormatFlags & kAudioFormatFlagIsNonInterleaved) != 0;
+      const UInt32 buffers = planar ? channels : 1;
+      std::vector<float> samples(std::size_t(frames) * channels);
+      std::vector<unsigned char> list(offsetof(AudioBufferList, mBuffers) + sizeof(AudioBuffer) * buffers);
+      auto* abl = reinterpret_cast<AudioBufferList*>(list.data());
+      abl->mNumberBuffers = buffers;
+      for (UInt32 b = 0; b < buffers; ++b) {
+        abl->mBuffers[b].mNumberChannels = planar ? 1 : channels;
+        abl->mBuffers[b].mDataByteSize = UInt32(sizeof(float)) * frames * (planar ? 1 : channels);
+        abl->mBuffers[b].mData = samples.data() + std::size_t(b) * frames;
+      }
+      AudioTimeStamp ts{};
+      ts.mSampleTime = 0;
+      ts.mFlags = kAudioTimeStampSampleTimeValid;
+      AudioUnitRenderActionFlags flags = 0;
+      std::printf("au_restore_bench: AudioUnitRender(%u frames, %u channels%s) -> %d\n", unsigned(frames), unsigned(channels),
+                  planar ? ", planar" : "", int(AudioUnitRender(unit, &flags, &ts, 0, frames, abl)));
+    }
     else if (leg == "uninit-edit-then-restore") {
       set_edits();
       const std::string chunk = read_file(argv[2]);

@@ -80,8 +80,15 @@ ROWS, each order (active: setActive before setState; inactive: setState right af
             processing with no process after it; a 0-sample process carrying IParameterChanges while inactive or
             active-but-not-processing (the wrapper answers kNotInitialized); setState after the edits. Its control,
             gated: a 0-sample process while processing must read every edit KEPT, or the drive cannot see a kept edit.
-            No leg is gated otherwise: the SDK gives setParamNormalized to the display only and process to the value
-            (libs/patches/README.md's carry row and tools/engine-preview/README.md say why no VST3 carry was made).
+            The SDK gives setParamNormalized to the display only and process to the value (libs/patches/README.md's
+            carry row and tools/engine-preview/README.md say why no VST3 carry was made).
+            PINNED since round 11 (the human ruled round 10's open window "Find out first", ADR-418 r10: Live is
+            measured before anything is patched): every other leg's verdicts, as measured, are gated EXPECTED values,
+            so a change either way turns red and is looked at; their lines say "pinned pending the human's ruling",
+            never PASS: setParamNormalized while inactive, inactive then setActive, and processing with no process
+            call: every edit LOST; a 0-sample process while inactive or active-but-not-processing: process ->
+            kNotInitialized and every edit LOST; setState after the edits: every edit RESTORED (ADR-418 r3, gated as
+            the restore's order, not a pin).
   CALIBRATION (round 9's minor) CONTROL's BUILT calibration matches only a VST3-file problem; a fixture tree whose AU file
             alone is bare must not satisfy it, and one whose VST3 file alone is bare must.
 The control replaces the one file in its own tree rather than giving the preview CMakeLists a no-patch switch: the
@@ -138,6 +145,11 @@ EDIT_AT = (0.37, 0.63, 0.21, 0.83)   # a continuous edit's place in its range, t
 VST3_EDIT_LEGS = ("edit-inactive", "edit-inactive-process0", "edit-active-process0", "edit-inactive-then-active",
                   "edit-inactive-then-setstate", "edit-processing-unprocessed", "edit-processing-process0")
 VST3_EDIT_CONTROL = "edit-processing-process0"
+# Round 11 (ADR-418 r10, "Find out first"): every other edit leg's verdict and process result as measured on round 10,
+# pinned pending the human's ruling on the Live check; edit-inactive-then-setstate is ADR-418 r3's order, gated.
+VST3_EDIT_PINNED = {"edit-inactive": ("LOST", None), "edit-inactive-process0": ("LOST", "kNotInitialized"),
+                    "edit-active-process0": ("LOST", "kNotInitialized"), "edit-inactive-then-active": ("LOST", None),
+                    "edit-processing-unprocessed": ("LOST", None), "edit-inactive-then-setstate": ("RESTORED", None)}
 VST3_EDIT = re.compile(r"^vst3_save_bench: edit (\d+) set (\S+) shows (\S+) reopen (\S+)$", re.M)
 VST3_PROCESS = re.compile(r"^vst3_save_bench: process\(0 samples, \d+ changes\) -> (\w+)$", re.M)
 CLAP_VALUES = re.compile(r"^clap_state_bench: params (\d+) digest ([0-9a-f]{16}) rescans (\d+)$", re.M)
@@ -628,6 +640,20 @@ def main():
             errs.append(f"EDIT {leg.upper()}: the leg did not run (exit {rc}, {len(rows)} of {len(picks)} edit lines):\n{text}")
         if leg == VST3_EDIT_CONTROL:
             control_kept = rc == 0 and len(rows) == len(picks) and all(v == "KEPT" for v in verdicts)
+        elif leg in VST3_EDIT_PINNED:
+            pin_want, pin_proc = VST3_EDIT_PINNED[leg]
+            got_proc = proc.group(1) if proc else None
+            pinned = leg != "edit-inactive-then-setstate"
+            if rc == 0 and len(rows) == len(picks) and all(v == pin_want for v in verdicts) and got_proc == pin_proc:
+                print(f"  {'PINNED' if pinned else 'ok   '} EDIT {leg.upper()}: every edit {pin_want}"
+                      f"{f', process -> {pin_proc}' if pin_proc else ''}"
+                      + (", as measured; pinned pending the human's ruling (ADR-418 r10)" if pinned else
+                         ": the restore replaces the edits before it (ADR-418 r3)"))
+            else:
+                errs.append(f"{'PINNED ' if pinned else ''}EDIT {leg.upper()} CHANGED: the edits read {verdicts}, process "
+                            f"-> {got_proc}, not every edit {pin_want}{f' with process -> {pin_proc}' if pin_proc else ''}"
+                            + (" as measured. The window's behaviour moved: look at it; the pin moves only with the "
+                               "human's ruling (ADR-418 r10)" if pinned else " (ADR-418 r3)") + f":\n{text}")
     if control_kept:
         print(f"  PASS  control EDIT {VST3_EDIT_CONTROL.upper()}: a value handed over in a 0-sample process while "
               "processing reads KEPT at every edit, so the drive sees a kept edit and the LOST rows above are real")
@@ -724,7 +750,9 @@ def report(errs):
           "and its controller then reads every value as a handler-first restore, on the every-value chunk and on round 7's "
           "rename-only one, each handler-first read the CLAP plug-in's own values normalised as the wrapper does; the "
           "unpatched control dies in setState in both; the early-exit and tail-skip plants read apart by the digest in "
-          "both, the chunk moving every real value; F1 REPORTED above, not gated)")
+          "both, the chunk moving every real value; a value handed over in a process while processing is kept and a "
+          "setState after edits replaces them; F1 REPORTED above, not gated. NOT A PASS: the no-process edit legs are "
+          "PINNED above at their measured LOST, pending the human's ruling on the Live check, ADR-418 r10)")
     return 0
 
 if __name__ == "__main__":

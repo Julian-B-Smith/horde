@@ -79,14 +79,35 @@ ROWS:
   UNINIT-EDIT-THEN-RESTORE the edits, then SetProperty(ClassInfo) with the chunk, then the save: every edit RESTORED (the
                           chunk's value) and the whole reopened document the chunk's (ADR-418 r3: a restore replaces the
                           edits before it).
-  REPORTED: the restore leg with a chunk horde refuses (the marks stay, so the edits are carried), and
-  INIT-EDIT-UNRENDERED (edits with the unit initialised, saved before any render: the ProcessAdapter holds them).
+  REFUSED-RESTORE (round 11, gated: the lead's reading of round 10's departure, open to the human's overrule) the restore
+                          leg with a chunk horde refuses: every edit KEPT (the marks stay, so the edits are carried).
+  UNINIT-EDIT-PRESET-FIRST and UNINIT-EDIT-PRESET-LAST (round 11, the carry's ORDER; ADR-417 r3 and ADR-418 r3: the
+                          later event wins), each on uninit-edit-cleanup and on uninit-edit-never, with one edit of each
+                          kind picked apart from preset P's values too (P the preset make_chunk names): Preset set to P
+                          FIRST, then the three edits: every edit KEPT, Preset P, and every other value of the reopened
+                          document P's own (the CLAP read of a fresh save naming P); the edits FIRST, then Preset: P's
+                          values everywhere, the edits included (each reads PRESET).
+  THE WINDOW PINNED (round 11; the human ruled round 10's open window "Find out first", ADR-418 r10: Live is measured
+  before anything is patched): the AU's initialised-but-not-rendering window, at its measured verdicts as EXPECTED
+  values, so a change either way turns red and is looked at; each line says "pinned pending the human's ruling", never
+  PASS or GREEN:
+  INIT-EDIT-UNRENDERED    AudioUnitInitialize, the edits, the save with no render: every edit LOST (the wrapper queues
+                          them in its ProcessAdapter for the next render), the reopened document a fresh one.
+  INIT-EDIT-CLEANUP       AudioUnitInitialize, the edits, AudioUnitUninitialize before any render, the save: the same
+                          (Cleanup resets the ProcessAdapter, its queue with it, and no mark is set while initialised).
+  INIT-EDIT-RENDERED      (their control, gated) the same with ONE AudioUnitRender before the save: AudioUnitRender ->
+                          0 and every edit KEPT, so the drive sees a kept edit in that window and a LOST above is the
+                          missing render's.
   CARRY-ABSENT (must fail, each keep leg) the wrapper without the carry patch (the bare wrapasauv2.cpp with the round-9
             patch's two lines): every edit LOST with the save noErr; green in the restore leg.
   RESTORE-CARRIES (REPORTED) the marks sent where RestoreState clears them: green in every leg, since horde's rescan
             inside its load has written the restored values into the AU's store before any carry reads it.
   HELD      (must fail, in UNINIT-EDIT-THEN-RESTORE alone) the marked values read before the load and handed over after
-            it: every edit KEPT over the restore; green in the keep legs.
+            it: every edit KEPT over the restore; green in the keep legs. The restore leg's must-fail in place of
+            RESTORE-CARRIES (the lead's reading of round 10, open to the human's overrule).
+  ID-ORDER  (must fail, in the two UNINIT-EDIT-PRESET-FIRST legs alone; round 11) the carry with its sort by stamp
+            deleted, so it sends in the parameter tree's id order and Preset (the highest id) goes last: every edit
+            reads PRESET (lost to the preset) with the save noErr; green in the keep, restore and PRESET-LAST legs.
   Every control build is calibrated first: its fresh read must be the patched AU's (the digest), so a difference is the
   plant's alone.
 The plants replace the control tree's copy of wrapasauv2.cpp (as vst3_restore_order_check replaces wrapasvst3.cpp
@@ -98,7 +119,9 @@ missing preview tree or bundle otherwise is RED.
 WHAT THIS DOES NOT SHOW. What Live does with a ClassInfo change sent while it is restoring, whether it restores on the
 main thread, and whether it saves or restores with the unit uninitialised at all, and whether it sets a value while the unit is
 uninitialised: the human's Live check
-(tools/engine-preview/README.md), which includes saving a Set with Live's audio engine off and reopening it. A refused
+(tools/engine-preview/README.md), which includes saving a Set with Live's audio engine off and reopening it; since
+round 11 horde's session log (its `# host session` lines) says whether horde was active at each save and whether
+each edit arrived by a flush or a process, so the check can say which window it ran. A refused
 chunk: the wrapper's RestoreState returns noErr whatever state_load returns (upstream, unchanged by the r8 patch), so an
 AU host is never told; the plug-in's refusal is loud in its session log and frame; not driven here. The legs drive no
 render and no run loop: the wrapper's onIdle second rescan (after the load's build, through on_main_thread) is not run.
@@ -133,6 +156,18 @@ RESTORE_LEG = "uninit-edit-then-restore"
 EDIT_LINE = re.compile(r"^au_restore_bench: edit (\d+) set (\S+) shows (\S+) reopen (UNREAD )?(\S+)$", re.M)
 SET_PARAM = re.compile(r"^au_restore_bench: AudioUnitSetParameter\((\d+), \S+\) -> (-?\d+)$", re.M)
 REOPEN = re.compile(r"^au_restore_bench: reopen: (AudioUnitInitialize|SetProperty\(ClassInfo, \d+ bytes\)) -> (-?\d+)$", re.M)
+# Round 11: the carry's order (Preset first or last among the edits), on two uninitialised bases.
+PRESET_BASES = ("uninit-edit-cleanup", "uninit-edit-never")
+PRESET_ORDERS = ("first", "last")
+# Round 11: the AU's initialised-but-not-rendering window, pinned at its measured verdict pending the human's ruling
+# (ADR-418 r10), and the control that renders once.
+PINNED = (("init-edit-unrendered", "LOST", "the edits with the unit initialised, saved before any render"),
+          ("init-edit-cleanup", "LOST", "the edits with the unit initialised, then AudioUnitUninitialize before any "
+                                        "render, then the save"))
+RENDERED = "init-edit-rendered"
+RENDER_RESULT = re.compile(r"^au_restore_bench: AudioUnitRender\((\d+) frames, .*\) -> (-?\d+)$", re.M)
+# The ID-ORDER plant's anchor: the carry's sort by stamp (clap_wrapper_patch_check.CARRY_SORT, the same two lines).
+SORT_AT = cwp.CARRY_SORT
 # The carry patch's one RestoreState line, the anchor of the two restore plants.
 DROP_AT = "      if (_plugin->_ext._state->load(_plugin->_plugin, chunk)) dropPendingParameters();\n"
 # RESTORE-CARRIES (REPORTED): the lead's plant, the marks sent where they are cleared.
@@ -268,6 +303,53 @@ def edit_problems(leg, rc, text, vals, picks, fresh, restored):
         off = apart(vals, restored)
         if off:
             errs.append(f"the reopened document reads {len(off)} values apart from the restored chunk ({off[:12]})")
+    return errs, v
+
+
+def edit_calls(text, n):
+    """The calls every edit leg makes -> the named failures: each AudioUnitSetParameter, the save and the reopen
+    (AudioUnitInitialize, SetProperty) noErr."""
+    errs = []
+    after = AFTER_RESULT.search(text)
+    sets = [int(r) for _, r in SET_PARAM.findall(text)]
+    reopen = [int(r) for _, r in REOPEN.findall(text)]
+    if len(sets) != n or any(sets):
+        errs.append(f"AudioUnitSetParameter -> {sets or 'not printed'}")
+    if after is None or after.group(1) != "0":
+        errs.append(f"the save -> {after.group(1) if after else 'not printed'}")
+    if reopen != [0, 0]:
+        errs.append(f"the reopen (AudioUnitInitialize, SetProperty) -> {reopen or 'not printed'}")
+    return errs
+
+
+def preset_verdicts(text, preset_v, fresh):
+    """Round 11's order legs: each edit -> KEPT (the reopened document reads the value set), PRESET (preset P's value:
+    lost to the preset), LOST (a fresh instance's) or OTHER, as Float32."""
+    pv, a = dict(vro.dump(preset_v)), dict(vro.dump(fresh))
+    out = {}
+    for i, set_, _, unread, reopen in EDIT_LINE.findall(text):
+        got = f32(reopen)
+        out[i] = ("UNREAD" if unread else "KEPT" if got == f32(set_) else "PRESET" if i in pv and got == f32(pv[i]) else
+                  "LOST" if i in a and got == f32(a[i]) else f"OTHER ({reopen})")
+    return out
+
+
+def preset_problems(order, rc, text, vals, edits, preset_id, preset_v, fresh):
+    """An order leg's outcome -> ([] or the named failures, the verdicts). Preset must read KEPT (P) in both. FIRST:
+    every edit KEPT and the reopened document P's but exactly at the edits; LAST: every edit PRESET and the whole
+    reopened document P's (the later event wins, ADR-417 r3 and ADR-418 r3)."""
+    errs = ([f"exit {rc}"] if rc != 0 else []) + edit_calls(text, len(edits))
+    v = preset_verdicts(text, preset_v, fresh)
+    want = "KEPT" if order == "first" else "PRESET"
+    bad = {i: w for i, w in v.items() if w != ("KEPT" if i == preset_id else want)}
+    if len(v) != len(edits) or bad:
+        errs.append(f"the edits read {v} (Preset must read KEPT, each edit {want})")
+    off = sorted(apart(vals, preset_v), key=int)
+    edited = sorted((i for i, *_ in edits if i != preset_id), key=int)
+    if order == "first" and off != edited:
+        errs.append(f"the reopened document reads {off[:12]} apart from preset P's, not exactly the edits {edited}")
+    if order == "last" and off:
+        errs.append(f"the reopened document reads {len(off)} values apart from preset P's ({off[:12]})")
     return errs, v
 
 
@@ -425,16 +507,86 @@ def main():
             print(f"  ok    {leg.upper()}: exit 0, every call noErr, the edits read {v} in the reopened save"
                   + ("; the whole reopened document is the restored chunk's" if leg == RESTORE_LEG else
                      "; the first instance shows them, and no other value moved"))
-    # REPORTED (not gated): a chunk the plug-in refuses after the edits (the marks stay, so the edits are carried), and
-    # an edit made with the unit initialised and saved before any render (round 10's question 3: the wrapper queues it
-    # in its ProcessAdapter for the next render).
+    # REFUSED-RESTORE (round 11, gated; the lead's reading of round 10's departure, open to the human's overrule): a
+    # chunk the plug-in refuses after the edits replaced nothing, so the marks stay and every edit is carried: KEPT.
     junk = work / "refused.chunk"
     junk.write_bytes(b"not a horde chunk\n")
-    for leg, inp, what in ((RESTORE_LEG, junk, "a refused chunk after the edits"),
-                           ("init-edit-unrendered", None, "edits with the unit initialised, saved before any render")):
-        rc, text, vals = run_edit_leg(exe, tree / AU_BUNDLE, leg, picks, inp, work, "reported")
-        print(f"  REPORTED {leg.upper()} ({what}): exit {rc}, the edits read "
-              f"{edit_verdicts(text, picks, fresh_au, clap_v)} in the reopened save")
+    rc, text, vals = run_edit_leg(exe, tree / AU_BUNDLE, RESTORE_LEG, picks, junk, work, "refused")
+    v = edit_verdicts(text, picks, fresh_au, clap_v)
+    bad = ([f"exit {rc}"] if rc != 0 else []) + edit_calls(text, len(picks))
+    if bad or len(v) != len(picks) or any(w != "KEPT" for w in v.values()):
+        errs.append(f"REFUSED-RESTORE: a refused chunk after the edits: the edits read {v}, each must read KEPT (the "
+                    f"marks stay); {'; '.join(bad) or 'the calls were noErr'}:\n{text}")
+    else:
+        print(f"  ok    REFUSED-RESTORE: a chunk horde refuses after the edits replaced nothing: the edits read {v} "
+              "(the lead's reading: the marks stay; open to the human's overrule)")
+
+    # THE ORDER LEGS (round 11): Preset set first or last among the edits while uninitialised. P is the preset
+    # make_chunk's named save names; its values are the CLAP read of that save (a fresh save naming P: P's own values).
+    named = work / "clap.named.chunk"
+    pm = re.search(rb"^preset (\d+)$", named.read_bytes(), re.M) if named.is_file() else None
+    preset_v = work / "clap.preset.values"
+    rc_p, text_p = vro.clap_bench(tree / "clap_state_bench", tree / vro.CLAP_BUNDLE, named, work / "scratch.chunk",
+                                  preset_v) if pm else (None, "no named chunk")
+    preset_id = next((i for i, _, _, _, name in vro.param_info(info) if name == "Preset"), None)
+    picks_p = vro.pick_edits(vro.param_info(info), [fresh_au, clap_v, preset_v])
+    if pm is None or rc_p != 0 or preset_id is None or len(picks_p) != len(vro.KINDS):
+        errs.append(f"ORDER: no preset P, its values, a Preset parameter or edits of every kind apart from P's (named "
+                    f"save {'found' if pm else 'missing'}, clap_state_bench exit {rc_p}, Preset id {preset_id}, picked "
+                    f"{picks_p}):\n{text_p}")
+        return report(errs)
+    P = int(pm.group(1))
+    preset_edit = (preset_id, "preset", float(P), None, None)
+    order_edits = {"first": [preset_edit] + picks_p, "last": picks_p + [preset_edit]}
+    print(f"  ok    ORDER: preset P {P} (Preset id {preset_id}); the edits, apart from P's values too: "
+          + ", ".join(f"{k} {i} to {v!r}" for i, k, v, _, _ in picks_p))
+
+    def order_legs(bundle, tag):
+        """-> {(order, base): (problems, verdicts, text)} for the four order legs on `bundle`."""
+        out = {}
+        for order in PRESET_ORDERS:
+            for base in PRESET_BASES:
+                rc, text, vals = run_edit_leg(exe, bundle, base, order_edits[order], None, work, f"{tag}.preset-{order}")
+                bad, v = preset_problems(order, rc, text, vals, order_edits[order], preset_id, preset_v, fresh_au)
+                out[(order, base)] = (bad, v, text)
+        return out
+    for (order, base), (bad, v, text) in order_legs(tree / AU_BUNDLE, "patched").items():
+        row = f"UNINIT-EDIT-PRESET-{order.upper()} ({base})"
+        if bad:
+            errs.append(f"{row}: {'; '.join(bad)}:\n{text}")
+        else:
+            print(f"  ok    {row}: Preset {'before' if order == 'first' else 'after'} the edits, the reopened save "
+                  f"reads {v}, " + ("the rest preset P's: each edit lands on the preset picked before it" if order == "first"
+                                    else "everything preset P's: the preset picked after the edits replaces them"))
+
+    # THE WINDOW PINNED (round 11; ADR-418 r10, the human: "Find out first"): the AU's initialised-but-not-rendering
+    # window at its measured verdicts, pending the human's ruling on the Live check; and the control that renders.
+    for leg, want, what in PINNED:
+        rc, text, vals = run_edit_leg(exe, tree / AU_BUNDLE, leg, picks, None, work, "pinned")
+        v = edit_verdicts(text, picks, fresh_au, clap_v)
+        bad = ([f"exit {rc}"] if rc != 0 else []) + edit_calls(text, len(picks))
+        moved = apart(vals, fresh_au)
+        if bad or len(v) != len(picks) or any(w != want for w in v.values()) or moved:
+            errs.append(f"PINNED {leg.upper()} CHANGED ({what}): the edits read {v} with {len(moved)} value(s) of the "
+                        f"reopened document apart from a fresh one ({moved[:12]}), not every edit {want} on a fresh "
+                        f"document as measured; {'; '.join(bad) or 'the calls were noErr'}. The window's behaviour moved: "
+                        f"look at it, and the pin moves only with the human's ruling (ADR-418 r10):\n{text}")
+        else:
+            print(f"  PINNED {leg.upper()} ({what}): every edit {want}, the reopened document a fresh one, as measured; "
+                  "pinned pending the human's ruling (ADR-418 r10)")
+    rc, text, vals = run_edit_leg(exe, tree / AU_BUNDLE, RENDERED, picks, None, work, "pinned")
+    rr = RENDER_RESULT.search(text)
+    bad, v = edit_problems(RENDERED, rc, text, vals, picks, fresh_au, clap_v)
+    if rr is None or rr.group(2) != "0":
+        bad.append(f"AudioUnitRender -> {rr.group(2) if rr else 'not printed'}")
+    if bad:
+        errs.append(f"control read red: {RENDERED.upper()} (the pins' control: one render before the save) did not "
+                    f"read every edit KEPT, so the drive cannot tell the window's LOST from a blind one: "
+                    f"{'; '.join(bad)}:\n{text}")
+    else:
+        print(f"  PASS  control {RENDERED.upper()}: one AudioUnitRender ({rr.group(1)} frames) -> 0 before the save, "
+              f"and the edits read {v}: the drive sees a kept edit in that window, so the pinned LOST rows are the "
+              "missing render's")
 
     # NORESCAN and TAIL (must fail): the control tree's AU, its wrapasauv2.cpp planted.
     if not vro.configure_control(tree, errs):
@@ -520,9 +672,15 @@ def main():
         errs.append("the restore plants have no single DROP_AT anchor in the patched copy: update DROP_AT")
         return report(errs, listener_saves)
     state_only = pristine.read_text(encoding="utf-8").replace("  " + cwp.AU_REFUSAL, "  " + cwp.AU_GUARD)
+    if patched.count(SORT_AT) != 1:
+        errs.append("the ID-ORDER plant has no single SORT_AT anchor (the carry's sort) in the patched copy: update "
+                    "clap_wrapper_patch_check.CARRY_SORT")
+        return report(errs, listener_saves)
     for row, what, content in (("CARRY-ABSENT", "the wrapper without the carry patch", state_only),
                                ("RESTORE-CARRIES", "the restore-carries AU plant", patched.replace(DROP_AT, DROP_SENDS, 1)),
-                               ("HELD", "the held-across-restore AU plant", patched.replace(DROP_AT, DROP_HELD, 1))):
+                               ("HELD", "the held-across-restore AU plant", patched.replace(DROP_AT, DROP_HELD, 1)),
+                               ("ID-ORDER", "the id-order carry plant (its sort by stamp deleted)",
+                                patched.replace(SORT_AT, "", 1))):
         if not vro.build_replaced(content.encode("utf-8"), what, errs, copy=AU_COPY, rule=AU_RULE, target=AU_TARGET):
             return report(errs, listener_saves)
         rc, text = au_bench(exe, vro.CONTROL / AU_BUNDLE, "-")
@@ -553,6 +711,25 @@ def main():
                             f"own reason alone: {'; '.join(bad)}:\n{text}")
             else:
                 print(f"  ok    {row} {leg.upper()}: {what} reads green here, as it must")
+        if row != "ID-ORDER":
+            continue
+        # ID-ORDER (must fail in the two PRESET-FIRST legs alone): Preset goes last whatever the host's order, so every
+        # edit set after it reads PRESET (lost to it); PRESET-LAST, where Preset is last anyway, reads green.
+        for (order, base), (bad, v, text) in order_legs(vro.CONTROL / AU_BUNDLE, "id-order").items():
+            leg = f"UNINIT-EDIT-PRESET-{order.upper()} ({base})"
+            saved_ok = (AFTER_RESULT.search(text) or [None, None])[1] == "0"
+            if order == "first":
+                if bad and saved_ok and v and all(w == ("KEPT" if i == preset_id else "PRESET") for i, w in v.items()):
+                    print(f"  PASS  control {row} {leg}: {what} reads every edit PRESET (lost to the preset set before "
+                          "it) with the save noErr, red by its outcome")
+                else:
+                    errs.append(f"control read green: {row} {leg}: {what} did not read every edit PRESET with the save "
+                                f"noErr (edits {v}; {'; '.join(bad) or 'it reads green'}):\n{text}")
+            elif bad:
+                errs.append(f"{row} {leg}: {what} must read green here (Preset is last in the host's order too), so the "
+                            f"leg it reads red is red for its order alone: {'; '.join(bad)}:\n{text}")
+            else:
+                print(f"  ok    {row} {leg}: {what} reads green here, as it must")
     return report(errs, listener_saves)
 
 
@@ -571,7 +748,11 @@ def report(errs, listener_saves=None):
           f"and a restore after it replaces it; the no-rescan and tail-store plants read apart; the bare wrapper is "
           f"refused in all three legs and NEVER-INIT-SAVE and the SaveState-refusal plant in UNINIT-SAVE and "
           f"NEVER-INIT-SAVE alone; without the carry patch every edit reads LOST and the held-across-restore plant "
-          f"reads every edit KEPT over the restore; notifications and RESTORE-CARRIES REPORTED above, not gated)")
+          f"reads every edit KEPT over the restore; a refused restore keeps the edits; the carry keeps the host's "
+          f"order, Preset before the edits or after them, and the id-order plant reads the edits lost to the preset; "
+          f"notifications and RESTORE-CARRIES REPORTED above, not gated. NOT A PASS: the initialised-but-not-"
+          f"rendering window, INIT-EDIT-UNRENDERED and INIT-EDIT-CLEANUP, is PINNED above at its measured LOST, "
+          f"pending the human's ruling on the Live check, ADR-418 r10)")
     return 0
 
 
