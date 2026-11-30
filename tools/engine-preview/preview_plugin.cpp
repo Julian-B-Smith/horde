@@ -288,7 +288,10 @@ struct Edit {
   // The page's preset load (bridge_receive, Kind::Preset): a load even of the preset already wanted (a reload), so an
   // inactive drain loads it (drain_edits, flushed_preset), and the frame that completes it loads nothing more (S2 round 8).
   bool load = false;
-  std::uint64_t restores = 0;   // a page load's: Plugin::state_restores when it arrived (ADR-417 r3, page_load)
+  // Plugin::state_restores when the edit arrived: every window and page edit carries it (ADR-418 r3, stage A review
+  // round 13), stamped at its arrival (edit(), bridge_receive), and is dropped at its drain when a restore has been
+  // counted since (drain_edits; a page load: page_load). Ack, Begin and End pass whatever their stamp.
+  std::uint64_t restores = 0;
   clap_id id = 0;
   double value = 0;
   std::int64_t seq = 0;
@@ -455,15 +458,17 @@ struct Plugin {
   // the main thread may race), every read through read_wanted(), so one read is one consistent pair. What the count counts:
   // the late sets' comment below.
   std::atomic<std::uint64_t> preset_word{0};
-  // ORDER OF ARRIVAL (ADR-417 r3, the human 2026-11-28): a page preset load that arrived before a host state restore
-  // loses to it, even when its edit drains after it; one that arrived after it wins. state_restores counts the restores
-  // (state_load counts first, before it writes anything); a page load carries the count it arrived at (Edit::restores)
-  // and is dropped at its drain when the count has moved (page_load). The drain marks page_load_draining around its own
-  // check and write, and state_load, after counting, waits while it is set: both sequentially consistent (Dekker's
-  // order, as rack.h's adopt and begin_restore), so either the drain sees the new count and drops the load, or the
-  // restore waits for the drain's write and writes over it. The audio thread never waits. In the second case the drain
-  // reads the count again after its write and, seeing it moved, reports the load dropped too, so the host is never
-  // told the page's preset that the restore then replaces (S2 round 10, reviewer finding).
+  // ORDER OF ARRIVAL (ADR-417 r3, the human 2026-11-28; ADR-418 r3 for every window and page edit, stage A review
+  // round 13): a page preset load, or any window or page edit (a value set, a corner, a waypoint, a lock, a mode, a
+  // morph setting, the window's Preset menu, Prev and Next), that arrived before a host state restore loses to it, even
+  // when its edit drains after it; one that arrived after it wins. state_restores counts the restores (state_load counts
+  // first, before it writes anything); every edit carries the count it arrived at (Edit::restores) and is dropped at
+  // its drain when the count has moved (page_load, drain_edits). The drain marks page_load_draining around its own
+  // check and write (each edit's, a page load's included), and state_load, after counting, waits while it is set: both
+  // sequentially consistent (Dekker's order, as rack.h's adopt and begin_restore), so either the drain sees the new
+  // count and drops the edit, or the restore waits for the drain's write and writes over it. The audio thread never
+  // waits. In the second case the drain reads the count again after its write and, seeing it moved, reports the edit
+  // dropped too, so the host is never told a value the restore then replaces (S2 round 10, reviewer finding).
   std::atomic<std::uint64_t> state_restores{0};
   std::atomic<bool> page_load_draining{false};
   // Tests only (S2 round 10): state_load calls inside that wait (preview_bridge_ext::page_load_waits), and the seam the
@@ -1443,6 +1448,40 @@ bool page_load(Plugin& s, const Edit& edit) {
   return true;
 }
 
+// One window or page edit other than a page load, applied: false when it changes no parameter the host hears of (a
+// morph edit applied in place, or a set refused). `value` becomes the host's form of what was set.
+bool apply_edit(Plugin& s, const Edit& edit, double& value) {
+  if (edit.kind != Edit::Value) {
+    if (!apply_morph_edit(s, edit)) return false;
+    const int m = manifest_index(edit.id);   // a corner edit of the sound: in the host's form, as a set's
+    const int host = rows().host_of[std::size_t(m)];
+    if (host >= 0) value = v_to_host(*rows().row[host], value);
+  }
+  return set_param(s, edit.id, value);
+}
+
+// ORDER OF ARRIVAL for every window and page edit but a page load (ADR-418 r3, stage A review round 13: a window
+// Preset pick queued before a host state restore and drained after it replaced the whole restored document, FX
+// included). Plugin::state_restores has the protocol, the one page_load follows: an edit that arrived before a restore
+// is dropped, one that arrived after it applies; a restore that begins during this check-and-write waits for it and
+// writes over it, and the host is then not told. False when dropped or when the host hears nothing of it. No
+// allocation, no wait.
+bool drain_edit(Plugin& s, const Edit& edit, double& value) {
+  s.page_load_draining.store(true, std::memory_order_seq_cst);
+#ifndef HORDE_PREVIEW_PLANT_EDIT_BEATS_RESTORE   // must-fail build (smoke.cpp, the AU and VST3 order checks): the drain's order wins
+  if (s.state_restores.load(std::memory_order_seq_cst) != edit.restores) {
+    s.page_load_draining.store(false, std::memory_order_release);
+    return false;
+  }
+#endif
+  const bool heard = apply_edit(s, edit, value);
+  s.page_load_draining.store(false, std::memory_order_seq_cst);
+#ifndef HORDE_PREVIEW_PLANT_EDIT_BEATS_RESTORE
+  if (s.state_restores.load(std::memory_order_seq_cst) != edit.restores) return false;   // a restore writes over it
+#endif
+  return heard;
+}
+
 // The window's and the page's edits become parameter changes here, and the host hears of those that are its
 // parameters, so its automation and panel keep up.
 void drain_edits(Plugin& s, const clap_output_events_t* out) {
@@ -1460,15 +1499,9 @@ void drain_edits(Plugin& s, const clap_output_events_t* out) {
       continue;
     }
     double value = edit.value;
-    if (edit.kind != Edit::Value) {
-      if (!apply_morph_edit(s, edit)) continue;
-      const int m = manifest_index(edit.id);   // a corner edit of the sound: in the host's form, as a set's
-      const int host = rows().host_of[std::size_t(m)];
-      if (host >= 0) value = v_to_host(*rows().row[host], value);
-    }
     const int before = wanted_preset(s);
-    // Refused (or a page load a later restore drops): neither the engine nor the host hears of it.
-    if (edit.load ? !page_load(s, edit) : !set_param(s, edit.id, value)) continue;
+    // Refused, or arrived before a later restore (ADR-418 r3): neither the engine nor the host hears of it.
+    if (edit.load ? !page_load(s, edit) : !drain_edit(s, edit, value)) continue;
     if (edit.id == kPresetId) flushed_preset(s, edit.load ? -1 : before);   // the window's or the page's change, drained while inactive
     if (out && host_parameter(edit.id)) push_value(out, edit.id, value, edit.bracket);
   }
@@ -2404,7 +2437,15 @@ bool plugin_init(const clap_plugin_t* p) {
   return true;
 }
 
+// Tests only (ADR-418 stage A review round 13): the instance created last in this process, so a host drive that holds
+// only a wrapper's instance (tools/vst3_save_bench.cpp: the VST3 wrapper hands its host no way to its CLAP instance)
+// reaches the bridge extension's window edit call on it, as tools/au_restore_bench.cpp reaches it through the AU's own
+// UI connection property. Main thread (create and destroy are). No host calls preview_test_newest_plugin.
+std::atomic<const clap_plugin_t*> g_newest_plugin{nullptr};
+
 void plugin_destroy(const clap_plugin_t* p) {
+  const clap_plugin_t* mine = p;
+  g_newest_plugin.compare_exchange_strong(mine, nullptr);
   Plugin* s = self(p);
   delete s;
 }
@@ -2764,8 +2805,27 @@ rack::FxState saved_fx(Plugin& s, Wanted now) {
   return rack::capture(s.rack);
 }
 
+void pump(Plugin& s);
+
 bool state_save(const clap_plugin_t* p, const clap_ostream_t* stream) {
   Plugin& s = *self(p);
+  // THE SAVE HOLDS WHAT THE PLUG-IN HAS BEEN SENT (ADR-418 r2, stage A review round 13). While inactive, the window's
+  // and the page's edits wait in the queue for a flush or a block, and a host may save with neither coming: the VST3
+  // wrapper runs no idle while inactive, so a window Preset pick there was never in the save. Inactive, the save makes
+  // that flush itself first, on the main thread, where CLAP lets the plug-in change its own state while inactive
+  // (activation is the main thread's too, so nothing races it), the flush an inactive host's would be (params_flush,
+  // with no host events: each edit in its order, an earlier restore's drop included), then asks the host to read the
+  // values again, since no output events reach it from here. Active, the next block drains the queue as always, and a
+  // save before it is the window ADR-418 r10 pins.
+  if (!s.active) {
+    pump(s);
+    if (s.edit_tail.load(std::memory_order_relaxed) != s.edit_head.load(std::memory_order_acquire)) {
+#ifndef HORDE_PREVIEW_PLANT_SAVE_NO_DRAIN   // must-fail build (smoke.cpp, the AU and VST3 order checks): the save leaves the queue
+      params_flush(p, nullptr, nullptr);
+      if (s.host_params && s.host_params->rescan) s.host_params->rescan(s.host, CLAP_PARAM_RESCAN_VALUES);
+#endif
+    }
+  }
   const Rows& t = rows();
   preview::bridge::SavedState saved;
   // ONE read of the wanted preset and its count: the index the chunk names and the FX saved_fx writes describe the same
@@ -3240,7 +3300,7 @@ void bridge_receive(Plugin& s, std::string_view json) {
         // own, counted when its edit drains (page_load), so a rack value set before it is replaced and one set after it
         // survives. Nothing is marked here at its arrival (S2 round 9, reviewer finding: a reload marked here and left
         // undrained at a deactivation was loaded by the deactivation and again by its drain): its arrival only stamps
-        // the restores it came after (ADR-417 r3).
+        // the restores it came after (ADR-417 r3), as every edit of the message is stamped below.
 #ifdef HORDE_PREVIEW_PLANT_RELOAD_AT_ARRIVAL   // smoke.cpp's must-fail build: the reload marks itself at its arrival (round 8's)
         if (index == wanted_preset(s)) s.force_build = true;
 #endif
@@ -3249,7 +3309,6 @@ void bridge_receive(Plugin& s, std::string_view json) {
         e.id = kPresetId;
         e.value = index;
         e.load = true;
-        e.restores = s.state_restores.load(std::memory_order_acquire);
         batch.push_back(e);
       }
       break;
@@ -3272,6 +3331,10 @@ void bridge_receive(Plugin& s, std::string_view json) {
   ack.kind = Edit::Ack;
   ack.seq = m.seq;
   batch.push_back(ack);
+  // ORDER OF ARRIVAL (ADR-417 r3, ADR-418 r3): every edit of this message carries the restores it arrived after, so
+  // one a later restore follows is dropped at its drain however long it waits here or in the queue (drain_edits).
+  const std::uint64_t restores = s.state_restores.load(std::memory_order_acquire);
+  for (Edit& e : batch) e.restores = restores;
   ss.waiting.push_back(std::move(batch));
   pump(s);
 }
@@ -3569,6 +3632,7 @@ const clap_plugin_t* factory_create(const clap_plugin_factory_t*, const clap_hos
   s->plugin.process = plugin_process;
   s->plugin.get_extension = plugin_get_extension;
   s->plugin.on_main_thread = plugin_on_main_thread;
+  g_newest_plugin.store(&s->plugin);
   return &s->plugin;
 }
 const clap_plugin_factory_t kFactory = {factory_count, factory_descriptor, factory_create};
@@ -3603,6 +3667,7 @@ void edit(void* plugin, clap_id id, double host_value) {
   Edit e;
   e.id = id;
   e.value = host_value;
+  e.restores = s.state_restores.load(std::memory_order_acquire);   // ADR-418 r3: the restores it arrived after
   s.edits[head % kEditQueue] = e;
   s.edit_head.store(head + 1, std::memory_order_release);
   // Live stops calling process on a silent track in some setups, and a flush still delivers the edit.
@@ -3639,4 +3704,6 @@ extern "C" {
 bool preview_entry_init(const char*) { return true; }
 void preview_entry_deinit(void) {}
 const void* preview_entry_get_factory(const char* factory_id) { return std::strcmp(factory_id, CLAP_PLUGIN_FACTORY_ID) ? nullptr : &kFactory; }
+// Tests only: g_newest_plugin above.
+CLAP_EXPORT const clap_plugin_t* preview_test_newest_plugin(void) { return g_newest_plugin.load(); }
 }
