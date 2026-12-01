@@ -32,6 +32,16 @@
 > §7's ADR-390 line, C2, C7); a corner's table, the law, a Quantum flip and a step between exact
 > corners crossfade over 2R, 5.3 ms at 44.1 kHz (§4.2).
 
+> Amended 2026-11-30 on ADR-421 (the human, by poll, the wavetable refocus): three lanes (the builder on S2 to S5b;
+> a second builder on the table generators, S6b, now, then the library, S6, once S2 closes; the lead preparing each
+> next stage) and four checkpoint sessions with the human (1: S2, S3; 2: S4, S5a; 3: S5b, S6, S6b, and S6c's
+> listening batch; 4: S7, S8, the wavetable in the plug-in in Live), which take the timed runs and the listening
+> batches; instruction counts still run at every stage; S7 wires the wavetable into today's engine once S5b, S6, S6b
+> and the SPEC-ENGINE round are done, the modulation destinations after; TABLECASTER not in 1.0; the oscillator preset
+> tier is one table. The rulings and the lead's readings are in §7's ADR-421 line and §6.1. Amends ADR-385's one
+> builder and per-stage CPU check and listening batch, and ADR-390's I18 and I20 (§5.1, §5.4, §5.5, §5.6's S6b and S8
+> rows and `s8-3`, §6.1, §7 C3k, I18, I19, I20).
+
 **Status.** DRAFT for the lead and the human. The seam was read from the clean-room engine at commit `e72a092`
 (spec round 64, 2026-11-07) in `~/Documents/Claude/cleanroom-engine/engine2/`. Line numbers below are at that
 commit. That engine still has rounds 62 to 64 queued, so S7 re-reads the seam at its own pinned commit.
@@ -399,9 +409,9 @@ capture:   {"v":1, "kind":"cap", "src":["<id A>","<id B>","<id C>","<id D>"], "x
 ```
 
 - Factory ids: `factory/sine-saw`, `factory/pulse`, `factory/vowel`, `factory/sync`, `factory/fm`, `factory/fold`,
-  `factory/comb`, `factory/organ`; the random generator's is `random` (TABLECASTER's engines, ADR-386, §7 I18); the
-  blade bake's is `blade-bake` (BLADE-BAKE.md BB-40). No `blade-bake` generator ships (ADR-406): a `blade-bake`
-  recipe keys its baked table's library file (WT-45) and plays from the library copy (§3.3).
+  `factory/comb`, `factory/organ`; the random generator's is `random` (TABLECASTER's engines, ADR-386, §7 I18, which
+  are not in 1.0: ADR-421); the blade bake's is `blade-bake` (BLADE-BAKE.md BB-40). No `blade-bake` generator ships
+  (ADR-406): a `blade-bake` recipe keys its baked table's library file (WT-45) and plays from the library copy (§3.3).
 - `lawV` pins the blend law's version (WT-42, WT-43); every law version stays buildable.
 - A capture's sources are ids resolved in the patch's dictionary, so captures form a graph and a shared source is
   stored once. No wall-clock value is in a recipe or its id (DT-5).
@@ -490,10 +500,12 @@ as source 4 so the existing numbers keep their meaning (INTEGRATION §2.4).
 ### 5.1 The repo and the roles
 
 - **Repo:** `~/Documents/Claude/horde-wavetable`, a new local git repository, **never pushed** (ADR-385).
-- **One builder session**, under every clean-room builder rule except blindness.
+- **Two builder sessions** (ADR-421; one until then, ADR-385), each under every clean-room builder rule except
+  blindness: lane 1 on S2 to S5b; lane 2 on the table generators (S6b) now, then the library (S6) once S2 closes.
+  Lane 3 is the lead, preparing each next stage while the current one builds.
 - **The horde lead owns** the gates (written and proven, plants and controls, before each stage opens), the CPU
   and fidelity measurements, the listening pages, every ruling put to the human, and the conversion factor.
-- **The human** listens at each stage's end and rules §7.
+- **The human** listens at the checkpoints (§6.1, ADR-421) and rules §7.
 
 ### 5.2 What the builder reads
 
@@ -538,15 +550,16 @@ The clean-room build measured CPU only at the end and read 7 to 10 times its tar
   conditions (one oscillator, PF-3's chord, H = 1,024, 9 members, the morph moving, 48 kHz, thread CPU time, best
   of 5, the 2 to 6 am window; `traces/2026-11-09-b648-timed-run.md`), **15 % for three** with the PM matrix, judged
   on cells 4 and 5. The rebuild crossfade is scheme (ii) (WT-15, §7 C7; ADR-415 A1), which the run read at 5.19 %
-  on B648's earlier build; S2's timed run judges it against the 5 %, and if it does not fit, it goes back to the
-  human. ADR-390's (iii), read at 4.80 %, fails WT-F4's sweeps. The provisional 4 % and 12 % (ADR-385, A1) are
+  on B648's earlier build; S2's timed run, now checkpoint 1's night (ADR-421), after S3 is built on it, judges it
+  against the 5 %, and if it does not fit, it goes back to the human. ADR-390's (iii), read at 4.80 %, fails WT-F4's sweeps. The provisional 4 % and 12 % (ADR-385, A1) are
   retired. The shares below are fractions of it.
 - **Every stage reports two numbers beside its test count:** the instruction count of its cells, at once, and its
   share of WT-BUDGET.
-- **Every stage's own night.** The judged cells built so far run timed (PF-3's method, load guard, best of 5) in
-  the 2 to 6 am window of the night after the stage's gates go green (ADR-380 A1). **A stage closes only after that
-  run is within its share.** That night's run also **re-fixes the conversion factor** from instructions to time, for
-  the next stage's counts.
+- **Each checkpoint's night** (ADR-421; each stage's own night until then). The judged cells built so far run timed
+  (PF-3's method, load guard, best of 5), each stage's cells against its share, in the 2 to 6 am window before the
+  checkpoint (§6.1; ADR-380 A1). **A checkpoint passes only after that run is within its stages' shares.** That
+  night's run also **re-fixes the conversion factor** from instructions to time, for the counts after it. The
+  instruction counts still run at every stage.
 - **The shares** (cumulative; S1's ruled by ADR-404, the rest PROPOSED; the lead fixes them):
 
 | stage | judged cells, as built so far | share of WT-BUDGET |
@@ -572,12 +585,12 @@ The clean-room build measured CPU only at the end and read 7 to 10 times its tar
   escapes S3 and S4. If S4 fixes a strategy that reads more per member-sample than S1 declared, S1's check is re-run
   at S4's count and reported beside S4's figures; S1 does not reopen.
 - **When a timed run exceeds its share** (likely: B648 measured a cheaper design at 3.9 %, its follow-up counts
-  this design at about 10 to 13 % uncalibrated, spec WT-P7): (1) the stage does not close; (2) the builder applies cheaper
-  schemes that keep every render within −120 dBFS of the previous build (ADR-380 A1's tier 1): the other
-  Linear strategy, the read's loop order, SIMD; (3) a trade that changes the sound more than that
+  this design at about 10 to 13 % uncalibrated, spec WT-P7): (1) the checkpoint does not pass; the rework is a
+  row in the first stage not yet started (§5.7); (2) the builder applies cheaper schemes that keep every render
+  within −120 dBFS of the previous build (ADR-380 A1's tier 1): the other Linear strategy, the read's loop order, SIMD; (3) a trade that changes the sound more than that
   (a coarser spacing, a shorter read, fewer frames, a cheaper law) goes to the human with a listening A/B;
   (4) **WT-BUDGET moves only by the human's ruling**, with the timed evidence.
-- **Instruction counts miss memory stalls** (B648), so a count that passes can still fail its night.
+- **Instruction counts miss memory stalls** (B648), so a count that passes can still fail its checkpoint's night.
 - **Every CPU check has a plant and a control:** a build running the read loop twice reads about twice the read's
   count; a render with no notes reads the idle floor. **A timed plant is one-sided** (ADR-407 A1): the read twice
   times at least 1.7 times the read once, with no upper bound, and an engine-free read proves it in the same run; time
@@ -586,9 +599,11 @@ The clean-room build measured CPU only at the end and read 7 to 10 times its tar
 ### 5.5 The listening discipline
 
 - At each stage's end the lead renders **at most 6 clips** from a clean export of the stage's commit (§6.3) on one
-  page with a notes field per clip and the questions below.
-- The human's notes become **rows in STAGES.md before the next stage starts**: built into the next stage, ruled
-  out with a reason the human accepts, or deferred to a named stage. A stage does not close with a note unanswered.
+  page with a notes field per clip and the questions below; the human hears it at the stage's checkpoint (§6.1,
+  ADR-421).
+- The human's notes become **rows in STAGES.md at the checkpoint**: built into the first stage not yet started
+  (§5.7), ruled out with a reason the human accepts, or deferred to a named stage. A checkpoint does not pass with a
+  note unanswered.
 - Clips are `sN-k-<what>.wav`, 44.1 kHz, 24-bit, peak-normalised to −1 dBFS with the gain on the page. S0's `s0-1`
   counts as one clip in eight files: four A/B pairs, each file normalised on its own, each gain on the page (ADR-405,
   P-8).
@@ -607,11 +622,11 @@ is in BRIEF.md. **A stage closes only by §6.1.**
 | **S4** | U members of the stand-in, per-voice frame under Linear (the declared strategy; the other measured and one fixed: C9), frame spread, Spectral log's newest-voice frame, 8 voices | unison and scanned plucks | WT-F4, WT-F5, WT-F7 at U = 9; WT-P4; memory against WT-8 | ≤ 85 % |
 | **S5a** | the internal modulator (if the lab has ruled, else it moves to the first unstarted stage after the ruling), always-on sync with its softness taper and the plain restart correction (WT-24, WT-32, WT-33), asym and bend, the loop on table members, DC removal, High; one oscillator | sync leads, soft formants, jitter | WT-F3, WT-F8 with every transformation, WT-F12, WT-F4 with each amount swept, WT-F26, WT-F38 to WT-F41; sync's edges by QS-1's method at r = 2.5, **reported** (QS-3's rule), not judged against QS-1's floors (ADR-390, P3: S0 read 51 to 71 dB on bright tables under either correction, E included); the loop's stability map (WT-31) | ≤ 100 % of 5 % |
 | **S5b** | K = 3; the PM matrix, every modulator's taps and fades (WT-62), the two render modes (WT-64), the back-edge clamp (WT-65), the PM buffers | operator stacks: EP, bell, growl, feedback | WT-F14; WT-F4 with depths swept and a modulator switched off; WT-F12 with every entry fuzzed; WT-F3 for the matrix; the back-edge stability map (WT-65) | ≤ 100 % of 15 % |
-| **S6** | recipes, the dictionary and its bounds, capture, the library, the slot handoff (§1.6), state, the random slot | captures against live blends | WT-F11, WT-F5's load and mid-render cases, WT-F13 (TSan plant), WT-F22, WT-F30; recipe round trip byte-identical; bounds refused at assignment; fallbacks reported | within 2 % |
-| **S6b** | the C++ generators (INTEGRATION §11 step 8): the eight factory tables, "Basic shapes", TABLECASTER's ten engines (§7 I18), each frozen by goldens | factory and rolled tables | WT-F15, WT-F29, WT-41, WT-43, WT-47 for every generator | within 2 % |
+| **S6** | recipes, the dictionary and its bounds, capture, the library, the slot handoff (§1.6), state, the random slot (its generator, TABLECASTER, is not in 1.0: ADR-421, §7 I18) | captures against live blends | WT-F11, WT-F5's load and mid-render cases, WT-F13 (TSan plant), WT-F22, WT-F30; recipe round trip byte-identical; bounds refused at assignment; fallbacks reported | within 2 % |
+| **S6b** | the C++ generators (INTEGRATION §11 step 8): the eight factory tables and "Basic shapes" only, each frozen by goldens (TABLECASTER is not in 1.0, ADR-421, §7 I18) | factory tables | WT-F15, WT-F29, WT-41, WT-43, WT-47 for every generator | within 2 % |
 | **S6c** (lead; ADR-406) | the blade bake (BLADE-BAKE.md), run once, offline, by the lead on the frozen clean-room engine, in the build repo's tools beside `s0-1` to `s0-3`; no port, nothing in the build: the tap (BB-12), the render, the frame axis, the mappings, the report | the bank and demos baked into tables (a bake A/B, the exemption below) | the bake's own gates, on its outputs: BB-F13 first, then BB-F1, F2, F3 (a), F5, F6, F7, F8 (BB-F9 and BB-F12 deleted, ADR-406) | — (offline; nothing at load) |
 | **S7** | the seam in `seam/` (§5.8) **at K = 3** (ADR-388 #4a): the table member in `Swarm::render`, the table sets in `HordeEngine`, osc 3 (its block, `mix.osc3`, the five-source arrays), the voice's render order, both render modes and PM buffers, the loop amendment, the retired class | the table member in the real swarm, three oscillators | WT-P4 (every `member` at `base`: all 83 bank presets bit-identical to the pinned commit); the clean-room suite green, by-index tests reseeded by key (WT-F36); WT-F1, WT-F4, WT-F5, WT-F14 (a), WT-F35 in the engine; BB-F11 by ear, reported: the real swarm plays the baked tables at the preset's U (ADR-406) | cells in the engine |
-| **S8** | the spectral-blend class in the resolver, `set_corner_tables`, five sources in the shared switch pick, the modulation destinations, the engine's `wt` state and IF-4 version 2 (its migration from 1 as §1.9 says, no bake), the GUI observations (GN-57 to GN-60), the test plug-in under a new plug-in id (ADR-406; the blade preview keeps `com.mindlathe.horde-engine-preview`, so the archived build installs beside it) | morphing tables, the baked bank and demos loading (written as version-2 states by the lead's bake, ADR-406), the human playing it | the morph rows the class touches (WT-F31); MS-29 refusals; RC-9 round trips; IF-4 version 2's migration (§1.9, no bake); BB-F3 (b), BB-F4 (re-aimed per frame) and BB-F10 on the baked presets, now states with their routes (ADR-406; BB-F9 deleted, BB-F11 at S7); rtsan and TSan on the plug-in render | cells, timed |
+| **S8** | the spectral-blend class in the resolver, `set_corner_tables`, five sources in the shared switch pick (the modulation destinations are their own row after S8, §6.1), the engine's `wt` state and IF-4 version 2 (its migration from 1 as §1.9 says, no bake), the GUI observations (GN-57 to GN-60), the test plug-in under a new plug-in id (ADR-406; the blade preview keeps `com.mindlathe.horde-engine-preview`, so the archived build installs beside it) | morphing tables, the baked bank and demos loading (written as version-2 states by the lead's bake, ADR-406), the human playing it | the morph rows the class touches (WT-F31); RC-9 round trips; IF-4 version 2's migration (§1.9, no bake); BB-F3 (b) and BB-F4 (re-aimed per frame) on the baked presets, now states with their routes (ADR-406; whether they load without them before step 11b is not ruled, §6.1; BB-F9 deleted, BB-F11 at S7); rtsan and TSan on the plug-in render. **MS-29's refusals and BB-F10's routes are the destinations' row's gates, not S8's** (§6.1, the lead's reading) | cells, timed |
 
 **The listening batches** (≤ 6 clips each):
 
@@ -667,7 +682,7 @@ is in BRIEF.md. **A stage closes only by §6.1.**
 | | `s7-4-in-engine-sweep` | an S2 sweep in the engine | Same as S2's? |
 | S8 | `s8-1-blend-four-tables` | a morph across four different tables, Blend | Fluid? |
 | | `s8-2-quantum-tables` | the same corners, Quantum: tables flip at their boundaries | Do the flips feel like transitions? |
-| | `s8-3-lfo-x-env-frame` | a global LFO on X, an envelope on the frame | Does modulation feel fluid? |
+| | `s8-3-lfo-x-env-frame` | a global LFO on X, an envelope on the frame (heard with the destinations' row, not at checkpoint 4: §6.1, the lead's reading) | Does modulation feel fluid? |
 | | `s8-4-human-take` | the human playing the test plug-in | The human's notes |
 
 Every clip is one oscillator's member, never two engines (GUI-1). **The one exemption is a migration A/B** (`s0-1`
@@ -716,9 +731,31 @@ All of these, recorded in STAGES.md with the commit:
 1. **every gate of this stage and of every earlier stage green, on the clean export (§6.3)**, run by the lead,
    each gate's mutation plants firing and its control reading zero in the same run;
 2. **the instruction count within the stage's share** (§5.4), beside the test count;
-3. **the stage's own night's timed run within its share**, and the conversion factor re-fixed from it;
-4. **the listening batch heard and every note answered** (§5.5);
-5. **REPORT.md** naming the commit, the gate output verbatim, the counts and anything left open.
+3. **REPORT.md** naming the commit, the gate output verbatim, the counts and anything left open.
+
+Between checkpoints nothing else waits for the human (ADR-421): only a spec rule, a CPU share or a sound beyond
+tolerance goes to the human before the checkpoint. Until ADR-421 a stage also needed its own night's timed run and
+its listening batch; those are now the checkpoint's.
+
+**The checkpoints** (ADR-421): four sessions with the human, 1 for S2 and S3 (blend and pitch), 2 for S4 and S5a
+(voices and sync), 3 for S5b, S6 and S6b (three oscillators and the library) and S6c's listening batch, 4 for S7 and
+S8 (the wavetable in the plug-in in Live). A checkpoint passes on these, recorded in STAGES.md:
+1. **the checkpoint's night's timed run within each of its stages' shares** (§5.4), and the conversion factor
+   re-fixed from it;
+2. **each of its listening batches heard and every note answered** (§5.5).
+
+**S7 opens** when S5b, INTEGRATION §11's step 8 (S6 and S6b) and step 9 (the SPEC-ENGINE round) are all done
+(ADR-421); lanes 2 and 3 work ahead so that is as soon as possible.
+
+*The lead's readings of ADR-421, open to overrule:* (a) S6 and S6b's share is judged against S5b's count (§5.4), so
+lane 2's stages build ahead and close at checkpoint 3, with S5b. (b) Checkpoint 4 passes with the wavetable playing
+in Live without the modulation destinations, which land later as their own §5.7 row closed by §6.1 (INTEGRATION §11
+step 11b, after steps 3 and 11), so MS-29's refusals and BB-F10's routes are that row's gates. Round 62 also brings
+the global LFOs and the routes other checkpoint-4 items use: WT-P2's judged cells move X and Y by a 5 Hz global LFO, and
+cells 2 to 5 scan the frame by an envelope, a route to `wt.frame`, one of step 11b's destinations (S7's and S8's cells, checkpoint 4's night, TEST-PLAN's E2E-8), the baked presets are states with their routes (S8's
+BB-F3 (b) and BB-F4, E2E-5), and E2E-3 moves X and Y by a global LFO. Whether S7, S8 and checkpoint 4 drive X and Y
+by host automation, run cells 2 to 5 without the frame envelope and load the baked states without their routes, or
+wait for step 11b, is not ruled.
 
 ### 6.2 What happens on red
 
@@ -778,6 +815,14 @@ answered it.
   runs once, offline, and nothing blade-era loads; the baked bank is raw material for the factory patch session;
   the wavetable test plug-in takes a new plug-in id; the blade engine is archived as `blade-engine-final`. Amends
   ADR-388 #1 and #3 and ADR-390's J8, J9 and I22.
+- **ADR-421 (2026-11-30):** three lanes (the builder on S2 to S5b; a second builder on S6b now, then S6 once S2
+  closes; the lead preparing each next stage) and four checkpoint sessions (§6.1), which take the timed runs and the
+  listening batches, S6c's at checkpoint 3; instruction counts still at every stage; between checkpoints only a spec
+  rule, a CPU share or a sound beyond tolerance waits for the human; "Wire the wavetable into today's engine as soon
+  as S5b closes, and add the modulation destinations when modulation exists", S7 opening when S5b, INTEGRATION §11's
+  steps 8 and 9 are all done (§6.1); TABLECASTER not in 1.0 (I18, INTEGRATION decision 18); the oscillator preset
+  tier is one table (I20, INTEGRATION decision 20). The lead's readings, open to overrule, are §6.1's (a) and (b).
+  Amends ADR-385's one builder and per-stage CPU check and listening batch, and ADR-390's I18 and I20.
 
 **The decisions, in one table.** Each row: its id (never renumbered), the question, the drafter's recommendation
 (or the ADR that answered it), and the stage before which it is needed. Duplicates are merged under one id: F3 is
@@ -789,7 +834,7 @@ I23, H4 is I10, H8 is I8. The PROPOSED numbers are listed by gate (C3a to C3k), 
 | A2 | One wave menu on the page? | **Answered** (ADR-390): The base waves as one factory table, "Basic shapes" (sine, triangle, saw, square as frames), beside the eight (G1). The base/table switch itself is answered: test-only, gone in 1.0 (ADR-388 #4c). | S6b |
 | B2 | Spectral log's shared frame under MS-47's Refuse | **Answered** (ADR-390): Moot if I6 adopts the per-voice frame; otherwise mute per-note routes to `wt.frame` while the law is Spectral log, named on the page (ADR-379 A1 #3). | S4 |
 | C1 | Level spacing, and ADR-384 #8 against QS-2 at C6 (WT-F2) | Judge WT-F2 as the design's own figure (within 0.5 dB, as built); hear S3's three glides; then rule the spacing. Half-octave fits the cap with strategy (b); an eighth would meet QS-2 at about 155 MiB for three oscillators. | S3 |
-| C2 | WT-BUDGET | **Answered** (ADR-390): **5 % of one core per oscillator, 15 % for three**, at scheme (iii) (C7), under the timed run's conditions (§5.4); the provisional 4 % retired. To be ruled after the 2026-11-09 timed run (ADR-388 #2). Amended by ADR-415 A1: at scheme (ii) (C7), judged against the 5 % at S2's timed run; if it does not fit, it goes back to the human. | S1 |
+| C2 | WT-BUDGET | **Answered** (ADR-390): **5 % of one core per oscillator, 15 % for three**, at scheme (iii) (C7), under the timed run's conditions (§5.4); the provisional 4 % retired. To be ruled after the 2026-11-09 timed run (ADR-388 #2). Amended by ADR-415 A1: at scheme (ii) (C7), judged against the 5 % at S2's timed run (checkpoint 1's night since ADR-421, after S3 is built on it); if it does not fit, it goes back to the human. | S1 |
 | C2a | PF-1's re-anchored figure (cells 2 and 5, whole oscillator) | **Answered in part** (ADR-392): the baseline is about 18.5 % of an M3 core per whole oscillator at 48 kHz, 8 voices, 9 members (WT-BUDGET's 5 % plus the 13.5 % remainder, B668), about 4x Serum 2's measured 4.6 % per oscillator on the same Mac and conditions. **The target is set after the swarm speed-up probe (B670)**, in Serum-ratio terms; PF-2 is still judged at two oscillators, reported at three, ruled again after S5b (ADR-388 #2). S1 opens. | S1; S5b; B670 |
 | C3a | QS-1's floors for a table alone: 110, 104, 98, 93 dB at C2, C4, C6, C8 (WT-F1) | **Answered** (ADR-390): Approve: the drafter's engine-free 6-point read reaches the 140 dB cap at C1, C2, C4 (S0 item 5 re-derives it). | S1 |
 | C3b | Arithmetic tolerances: 10⁻⁶ of peak (WT-F14 (c), WT-F15, WT-F39), 10⁻⁵ (WT-F10's equivalence and sweeps, WT-F41), 10⁻⁴ (WT-F11), 10⁻³ (WT-F10's corner identity, and its sweep under WT-15 (iii)) | **Answered** (ADR-390): Approve: float32 tables against double-precision references. | S1 to S6 |
@@ -801,7 +846,7 @@ I23, H4 is I10, H8 is I8. The PROPOSED numbers are listed by gate (C3a to C3k), 
 | C3h | The table gate's band rule: energy under 20 kHz at C3 within 12 dB of full (WT-47) | **Answered** (ADR-390): Approve. | S1 |
 | C3i | State bounds: capture depth 8, 64 recipes, 512 bytes each, 3 KiB for a bake recipe, 32 KiB in all (WT-44, BB-41) | **Answered** (ADR-390, P6): approved with **2.5 KiB** for a bake recipe, not 3 KiB (S0 item 4: the worst case 2,081 bytes; BB-F8's plant fires only under 2.5); the `ratios` limit and the number form are open for the next round (§3.2). Approve; S0 item 4 checks the bake's worst case. | S6 |
 | C3j | WT-F3's plant: sync's level chosen for fᵢ worsens the alias report by at least 20 dB at r = 4, C5 | **Answered** (ADR-390): Approve. | S5a |
-| C3k | The bake's tolerances: BB-F2 10⁻⁵, BB-F3 10⁻⁵ and DT-3's 0.5 dB, BB-F10 1 dB per harmonic, BB-F12 10⁻⁶ | **Answered** (ADR-390): Approve. Amended by ADR-406: BB-F12 deleted (no port); BB-F4 re-aimed, not narrowed: for every static corner, each frame played alone (one member, U = 1, at that frame's position, frame spread 0, the morph off) against the frozen engine's member at that frame's position (BB-F13's tap), DT-3's 0.5 dB, judged; U = 1 corners as before. **Added, PROPOSED, not yet answered:** BB-F13 (the tap isolates one member, BB-12): every member of every bank and demo corner at U above 1 within 10⁻⁶ of peak per harmonic of the engine's own render of that member; plant, member i's cycle taken from member i + 1; control, a U = 1 corner. The bake's own gates close at S6c, BB-F11 at S7, BB-F3 (b), F4 and F10 at S8 (§5.6). | S6c, S8 |
+| C3k | The bake's tolerances: BB-F2 10⁻⁵, BB-F3 10⁻⁵ and DT-3's 0.5 dB, BB-F10 1 dB per harmonic, BB-F12 10⁻⁶ | **Answered** (ADR-390): Approve. Amended by ADR-406: BB-F12 deleted (no port); BB-F4 re-aimed, not narrowed: for every static corner, each frame played alone (one member, U = 1, at that frame's position, frame spread 0, the morph off) against the frozen engine's member at that frame's position (BB-F13's tap), DT-3's 0.5 dB, judged; U = 1 corners as before. **Added, PROPOSED, not yet answered:** BB-F13 (the tap isolates one member, BB-12): every member of every bank and demo corner at U above 1 within 10⁻⁶ of peak per harmonic of the engine's own render of that member; plant, member i's cycle taken from member i + 1; control, a U = 1 corner. The bake's own gates close at S6c, BB-F11 at S7, BB-F3 (b) and F4 at S8 (§5.6), F10 with the modulation destinations' row (§6.1, the lead's reading of ADR-421). | S6c, S8 |
 | C4 | The memory cap: 24 MiB per oscillator, 72 MiB for three (WT-8) | **Answered** (ADR-390): Approve: it allows strategy (a) at one level per octave (59.7 MiB) and strategy (b) at half-octave (44.3 MiB). | S4 |
 | C5 | The rebuild interval: 4 control intervals (WT-14) | **Answered** (ADR-390): Approve. | S2 |
 | C6 | Spectral log's frame interpolation (WT-3) | **Answered** (ADR-390): The log domain, the test written to match. | S2 |
@@ -819,7 +864,7 @@ I23, H4 is I10, H8 is I8. The PROPOSED numbers are listed by gate (C3a to C3k), 
 | F1 | The repo name `horde-wavetable`, local only | **Answered** (ADR-390): Approve. | S0 |
 | F2 | The clips (§5.6) | **Answered** (ADR-390): The human may swap any before its stage closes. | each stage |
 | G1 | The factory set: the bench's eight at 1,024 harmonics, Sine → saw negated, plus "Basic shapes" (A2) | **Answered** (ADR-390): Approve. | S1 |
-| G2 | The random generator's slot | **Superseded** by TABLECASTER (ADR-386): I18. | — |
+| G2 | The random generator's slot | **Superseded** by TABLECASTER (ADR-386): I18. TABLECASTER is not in 1.0 (ADR-421, I18). | — |
 | G3 | Import of wavetable files made elsewhere | **Answered** (ADR-390): After 1.0, as a user table with its own recipe kind. | after 1.0 |
 | H1 | Named algorithms (stacks, loops) | **Answered** (ADR-390): As page presets that fill the matrix, never an engine mode. | S5b |
 | H2 | The back-edge law (WT-63) | **Answered** (ADR-390): Averaged over two samples, C.14's law. | S5b |
@@ -829,7 +874,7 @@ I23, H4 is I10, H8 is I8. The PROPOSED numbers are listed by gate (C3a to C3k), 
 | H7 | Segment mode by default, interleaving only while a back-edge is live | **Answered** (ADR-390): Approve. | S5b |
 | H9 | The real engine's third oscillator | **Answered: in 1.0** (ADR-387); the seam at three from S7 (ADR-388 #4a). | — |
 | I1–I5, I7, I14 | INTEGRATION §12.2's seam at K = 3, osc 3's ids, the retired class, old patches, the switch, the budget, five sources | **Answered** by ADR-388 (#4a, #4b, #3, #1 (baked, not flagged), #4c, #2, #4d). | — |
-| I6 | Spectral log's frame per voice (the lab's model) | Adopt on S4's timed evidence; WT-22's shared frame otherwise. | S4 |
+| I6 | Spectral log's frame per voice (the lab's model) | Adopt on S4's timed evidence; WT-22's shared frame otherwise. S4's timed run is now checkpoint 2's night (ADR-421), after S4 closes; whether I6 holds S5a until then or is adopted on S4's instruction count is not ruled. | S4 |
 | I8 (= H8) | The internal modulator's rows: WT-70's set, `wt.modMix` at 0x043, the lab's ranges (×1/16..×32, 0.1..20,000 Hz), decorrelation continuous with an A/B against the lab's switch | **Answered** (ADR-390): Approve. | S5a (and S6c, J4) |
 | I9 | The internal modulator is not a modulation source | **Answered** (ADR-390): Approve. | S5a |
 | I10 (= H4) | Self-PM is C.14's `feedback`, the matrix's diagonal | **Answered** (ADR-390): Reuse; make `feedback` audio-rate if `s5b-4` shows it too narrow. | S5b |
@@ -839,9 +884,9 @@ I23, H4 is I10, H8 is I8. The PROPOSED numbers are listed by gate (C3a to C3k), 
 | I15 | Aftertouch's default route on all three oscillators | **Answered** (ADR-390): Approve. | the round |
 | I16 | The host chunk's ceiling, the tables counted in it | Rule one figure. | S6 |
 | I17 | Osc 3 in Random | **Answered** (ADR-390): Never alone; off at low chaos; untouched while off; ADR-374 A2 includes it. | the round |
-| I18 | TABLECASTER as recipe generators | **Answered** (ADR-390): ADR-386's five points; engines with goldens; a refused roll re-drawn up to 8 times, then refused and named. | S6b |
-| I19 | Random's wavetable roles | **Answered** (ADR-390): The chaos ladder as INTEGRATION §5 proposes; "sync off at low chaos" now reads "ratio 1". | the round |
-| I20 | The oscillator preset tier | **Answered** (ADR-390): One oscillator's rows and one table, slot-agnostic. | S6 |
+| I18 | TABLECASTER as recipe generators | **Answered** (ADR-390): ADR-386's five points; engines with goldens; a refused roll re-drawn up to 8 times, then refused and named. Amended by ADR-421 (INTEGRATION decision 18, "Not in 1.0"): its ten engines, their goldens and every Random roll role leave 1.0; S6b builds the eight factory tables and "Basic shapes" only; ADR-386 stays a candidate for after 1.0. | after 1.0 |
+| I19 | Random's wavetable roles | **Answered** (ADR-390): The chaos ladder as INTEGRATION §5 proposes; "sync off at low chaos" now reads "ratio 1". Amended by ADR-421: the ladder's TABLECASTER rolls leave 1.0 (I18). | the round |
+| I20 | The oscillator preset tier | **Answered** (ADR-390): One oscillator's rows and one table, slot-agnostic. Amended by ADR-421 (INTEGRATION decision 20; the human: "Just the table, not the settings. This way we can write a contract for ingest of custom wavetable files."): a table preset, one table and no oscillator settings, slot-agnostic. A contract for ingesting custom wavetable files is to be written (the lead's); its place in or after 1.0 is the human's to rule. | S6 |
 | I21 | The banks | **Answered** (ADR-390): A "Demo (wavetable)" section at S8; the blade demos kept until the retirement round; the factory bank re-voiced; the bank and demos also load baked. Amended by ADR-406: the bank and demos are baked once, offline, as raw material for the factory patch session; their tables live as library files (WT-45) on the human's machine; only what that session keeps ships in 1.0, in a storage form ruled then. | S8 |
 | I22 | When the blade code leaves the engine | **Answered** (ADR-390): One retirement round after the factory patch session; the bake's port stays (BB-60). Amended by ADR-406: there is no port; the blade code stays through S8 as WT-19's oracle and leaves at that round, as ruled; the blade engine is archived as `blade-engine-final` (tags and a release) before then. | after S8 |
 | I23 (= F3) | How the patch series lands (§5.8) | **Answered** (ADR-390): Merged, the clean-room builder reviewing it, with the round. | S8 |
