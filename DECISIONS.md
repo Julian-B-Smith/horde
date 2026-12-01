@@ -14369,6 +14369,22 @@ The blockers were gate weakening. The checks that the filter filters, and that S
 
 **FX-device line (ADR-254).** The FX device's state follows the same rules when it is built: a duplicate copies its current state, edits sent before a host load are dropped, a reactivation keeps every edit, an instance holds its default preset from creation, and it tells its host after every load.
 
+### ADR-418 A1 — RULED by the human: the wrappers carry saves, loads and edits while an AU is uninitialised; the Live check covers the AU and the VST3; the initialised-but-silent window is measured first (rulings 8 to 10; B714 S2 stage A; 2026-11-29 and 2026-11-30)
+
+**Context.** B714 S2's stage A (fifteen review rounds, each an implementer, two independent critics and a verifier) built ADR-418's rulings 1, 3, 4, 6 and 7 and measured the wrapped formats host-free. Its critics found three holes in clap-wrapper's AU and one window on both formats, each put to the human.
+
+**Rulings.**
+8. (2026-11-29, "Patch the wrapper (Recommended)") clap-wrapper's AUv2 refused SaveState and RestoreState while uninitialised (`wrapasauv2.cpp:1202`, `:1270`), so a host saving with its audio engine off, or restoring before Initialize, kept nothing. A second `libs/patches` patch, `clap-wrapper-auv2-state-uninitialized.patch`, guards on the CLAP instance only. Gate by outcome in `au_restore_order_check` (UNINIT-SAVE, PRE-INIT-RESTORE, AFTER-CLEANUP-RESTORE), the unpatched AU its must-fail; the text rule a backup. An AU host is never told a chunk was refused (F3): a named limit, upstream.
+9. (2026-11-29, "Carry them over (Recommended)"; then "Let's make sure to remember to test the VST as well") A host edit made while the AU is uninitialised reached horde only through the process adapter, so it was shown, saved without it, and lost on reopen. A third patch, `clap-wrapper-auv2-uninit-param-carry.patch`, marks such edits (preallocated, any thread), carries them in the order they arrived through `params->flush` on the main thread before SaveState and before Initialize's activate, and drops them on a restore (ruling 3). The VST3 twin was measured: its losses fall on calls the VST3 SDK reserves for the display (`setParamNormalized`) or for processing, so no fourth patch was made.
+10. (2026-11-30, "Find out first (Recommended)") The window where a unit is initialised but renders nothing (AU edits queued and never rendered, or followed by Uninitialize; VST3 `setParamNormalized` with no process call; window and page edits queued while active but silent) is not patched. Its current verdicts are pinned as expected values, named open holes on the armor dashboard and README limits, and horde's session log gains a host session section (activate, deactivate, flushes and blocks that carried host values, each save with whether horde was active) so the human's Live check can say which window Live uses; the human rules on what it shows.
+- (2026-11-29, "Yes, check the AU in Live too") Before B714 S2's later stages close, the human's Live check (a save, a fresh reopen of the saved Set, a sample-rate change, a control moved with the audio engine off, the session log read) runs on the AU and the VST3. It is B719's human gate.
+
+**The lead's readings** (open to overrule). A refused restore keeps the carry's marks (it replaced nothing). HELD (the marks read before a load and handed over after it) is the restore leg's must-fail in place of RESTORE-CARRIES, which horde's rescan inside its load makes unable to read red. Under rulings 2 and 3, horde's own window and page edits carry the count of host restores they arrived after and are dropped by a later one, and an inactive save first applies horde's queued window and page edits (format-neutral, so the AU, the VST3 and CLAP all keep them).
+
+**Rejected:** "Check Live first", "Record it only" (8); "Record it as a limit" (9); "Carry them anyway, both", "Leave it as a limit" (10).
+
+**FX device (ADR-254).** The same patched wrappers build the FX device's AU and VST3; its saves, loads and edits follow the same rules. SPEC-ENGINE: no change (the wrappers are the shell's).
+
 ## ADR-415 — RULED by the human: wavetable S1's listening notes answered — the frame count ruled after S2 is heard, audio import after 1.0, REPORT.md committed by the lead word for word (horde-wavetable S1; B705; 2026-11-27)
 
 **Context.** Wavetable stage S1 (the data model, factory generators, levels and the read; one member, static table) is built and green on a clean export of `15658fb` (79 registered, 73 passed, 6 skipped, 0 failed; 25.2 % of WT-BUDGET counted, 24.9 % timed on its night, share 35 %). Two close conditions were owed (CONTRACT §6.1): the listening batch heard with every note answered, and REPORT.md. The human typed five notes on the listening page (`listening/S1/NOTES.md`; read back 2026-11-27). Three of them asked for things the spec does not give: more than 16 frames ("Serum can do up to 256 … much smoother interpolation"), a large factory library and real sounds turned into tables, and more vocal-formant tables. The agent tooling refuses the builder's REPORT.md write, so how it is written was the human's call. The human was polled with three questions.
@@ -14438,3 +14454,49 @@ The blockers were gate weakening. The checks that the filter filters, and that S
 **What changed here.** `docs/wavetable/CONTRACT.md` (the header, §5.1, §5.3, §5.4, §5.5, §5.6's S6, S6b, S6c, S7 and S8 rows, §6.1, §7), `docs/wavetable/INTEGRATION.md` (§1, §5, §6.3, §7.2, §8.1, §8.3, the owners and step tables, decisions 18, 19 and 20), `docs/wavetable/TEST-PLAN.md` (the nights and listening lines, E2E-7) and `specs/SPEC-WAVETABLE.md` (WT-P3 and its header line). The wavetable repo re-takes its copies from this PR's branch.
 
 **FX-device consequence (ADR-254).** The FX device's own build waits with the paused FX work; nothing in it changes. TABLECASTER and the table preset tier belong to the oscillators, which the FX device does not host.
+## ADR-414 — RULED by the human: GUI-76's engine side — per-source feeds and level sends measured first, then ruled; the two filters in either order, never a loop (GUI-76; ADR-411 Q15; B714 S3; 2026-11-26)
+
+**Context.** GUI-76 (2026-11-26, GB43) rules the routing views: every source sends at its own level, per corner, to filter 1, filter 2, any FX slot or Out, and the filters may feed each other ("f1 ↔ f2"). Its last paragraph leaves the engine side to the lead to put to the human. Today the FX take one summed engine input, and per-source feeds were deferred until their CPU is measured (ADR-411 Q15, X110). Routing sources through the filters by level is a SPEC-ENGINE change (X13, RC-1) and so a clean-room round. The human was polled with two questions.
+
+**Rulings** (the human, 2026-11-26, each by the recommended option):
+1. **"Measure first, then rule."** Per-source taps and level sends are built in the test plug-in and their CPU is reported against today's at the next build. Whether they are in 1.0 or after is ruled with that number in hand. The SPEC-ENGINE round waits on the ruling. ROADMAP B716 is the measurement.
+2. **"Either order, no loop."** Inside a voice, f1 may feed f2 or f2 may feed f1, or the two run in parallel, but never both directions at once. A corner whose wires would make that loop is refused at write and at load, the way the voice boundary is.
+
+**Rejected:** "In 1.0, start the spec round now"; "After 1.0"; "f1→f2 only"; "Allow the loop".
+
+**The lead's readings** (open to overrule):
+- B714 S3's node list carries the sources (osc1, osc2, sub, noise) and the filters (f1, f2), as GUI-76 draws them. Until ruling 1 is made, only in (summed) → slots → Out is live; the source and filter edges are stored and drawn but not played.
+- The wire record's "late" flag goes only on summed-side returns, agreeing with the GUI's `FxWires.late` (the GUI session's note, 2026-11-26). f2 → f1 inside a voice is serial, not late.
+- "What is measured" in B716 is stated plainly: the taps' and sends' instructions and timed CPU on the test plug-in, beside today's; anything estimated is labelled so.
+
+**FX-device consequence (ADR-254).** None yet: the FX device hosts slots, not sources or voice filters. If ruling 1 later puts per-source feeds in 1.0, the FX device's input stays one summed signal (it has no sources), so the slot library's input contract is unchanged.
+
+## ADR-416 — RULED by the human: B714's corner-preset FX load (Q18 (a), its corner half) moves to stage 5 (B714 S2; ADR-411 Q18; 2026-11-27)
+
+**Context.** B714's plan put ADR-411's Q18 (a), "a corner-preset load replaces that corner's FX", in stage 2 (patches carry FX), with the test "a corner-preset load replaces that corner's FX only". Stage 2's implementer and both review rounds found it cannot be built there:
+- The test plug-in has no corner-preset load of FX. The page's corner presets arrive as `corner` edits, which carry no FX.
+- The rack holds one value per key across the four corners until stage 5 builds the FX morph.
+
+Stage 2 named it NOT RUN every run, so its verdict read PARTIAL. The human was polled.
+
+**Ruling** (the human, 2026-11-27, by the recommended option): **"Move it to stage 5."** Stage 5 builds per-corner FX and the corner-preset FX load together, with this test. Stage 2 closes green without it, and its NOT RUN line comes out. Q18 (a)'s ruling itself is unchanged: a corner-preset load replaces that corner's FX.
+
+**Rejected:** "Keep it visible until S5"; "Build it in stage 2".
+
+**The lead's readings** (open to overrule, added 2026-11-27 after fix round 2). S2's fix rounds also made two non-FX paths load the new preset's own engine values: (a) a preset chosen after a host state restore, before the restored engine is built, when it differs from the restored preset; (b) the host's Preset change while inactive (`params_flush`), which used to build the new preset from the old shadow. Both are the shell's existing rule ("a load ... its own values replace any edits", `Kind::Preset`) applied to two paths that broke it: a bug fix in the test plug-in, not a default change; no saved state changes meaning, so no migration.
+
+**FX-device consequence (ADR-254).** None beyond Q18 (a)'s: the FX device's corner presets carry their FX once stage 5 builds the per-corner rack.
+
+## ADR-417 — RULED by the human: while the test plug-in plays, an FX value set after a preset change and before its swap survives the load ("later event wins"); B718 goes ahead; a host restore beats an earlier page load; the first activation loads the default FX (B714 S2; 2026-11-27, r3-r4 2026-11-28)
+
+**Context.** S2's third review found that while active, a rack value the host sets after a Preset change (later in the same block, or in a flush while not processing) lands on the old rack and is overwritten at the swap, while the inactive path keeps it. Separately, the lead proposed B718 (RTSan of the shell's swap, which part B's probe does not reach).
+
+**Rulings** (the human, 2026-11-27):
+1. **"Later event wins (Recommended)."** Active and inactive behave alike: the value lands on the new patch. Built as a fixed-size, preallocated record of rack sets since the pending change, re-applied right after adopt on the audio thread; overflow is latched and reported, never silent.
+2. **"Go ahead with B718."** The preview shell and the pinned clean-room engine built by the sanitizer compiler (tools/rtsan_check.py's rule), plugin_process driven through swaps, adopts, the replay, a racing restore and deactivate/activate under RTSan scope; a planted allocation in the swap path must fire first; rack_check part D; NOT RUN visibly when no compiler. Engine-side violations, if any, are reported, not fixed (ADR-247).
+3. **"The saved state (Recommended)"** (2026-11-28). A preview-page preset load that arrived BEFORE a host state restore, but is applied after it, loses to the restore: order of arrival, not of application. The page's load is dropped and the restored state stands. Asked after the human said the first wording was unclear; re-asked in plain terms (click a preset while Ableton reloads, undoes or recalls the device).
+4. **"Preset FX, then value (Recommended)"** (2026-11-28). Before the first activation, a host rack set followed by activation loads the default preset's FX patch and keeps the host's earlier value on top (the inactive rule). Tested on a test build whose default entry carries FX, since every bank entry is dry today.
+
+**Rejected:** "The patch replaces it" (r1); "Page load wins" (r3, today's application order); "Leave as is, name the hole" (r4).
+
+**FX-device consequence (ADR-254).** The FX device's preset load follows the same rules when it is built: a value set after a load and before it lands survives; a host restore beats a GUI load that arrived before it; the first activation loads the default preset's FX under earlier host sets.

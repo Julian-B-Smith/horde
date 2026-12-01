@@ -49,7 +49,18 @@ cmake "${args[@]}"
 # At most 4 threads, niced: the clean-room sessions share this machine (see the CPU throttle rule).
 nice -n 10 cmake --build "$build_dir" -j4 --target horde-engine-preview_all preview-plant preview-plant-map preview-plant-morph preview-plant-norack \
   preview-plant-rack-idle preview-plant-silent-refusal preview-plant-droptest preview-testmods preview-plant-module-branch preview-plant-rack-noftz \
-  preview-plant-rack-novalues preview-smoke preview-gui-shot preview-bridge-test preview-frames-dump
+  preview-plant-rack-novalues preview-plant-preset-keeps-fx preview-plant-stale-fx preview-plant-shadow-wins preview-plant-inactive-no-rescan \
+  preview-plant-load-drops-device preview-testfx preview-plant-bank-fx-dropped preview-plant-deactivate-drops-fx \
+  preview-plant-inactive-flush-keeps preview-plant-save-reads-rack preview-plant-late-set-dropped preview-plant-late-set-any \
+  preview-plant-replay-outside preview-plant-resend-counts preview-plant-reload-no-count preview-plant-save-ignores-due \
+  preview-plant-deactivate-leaves-due preview-plant-page-loads-twice preview-plant-first-activation-loads preview-plant-forget-own-count \
+  preview-plant-page-load-beats-restore preview-testfx-default preview-plant-first-flush-unloaded preview-plant-late-unindexed \
+  preview-plant-save-reads-twice preview-plant-reload-at-arrival preview-plant-reload-keeps-restore \
+  preview-plant-page-load-no-wait preview-plant-page-load-tells-host preview-plant-first-flush-reloads preview-plant-first-flush-empty-loads \
+  preview-plant-reactivation-resets preview-plant-inactive-load-no-morph preview-plant-reactivation-resets-texts preview-plant-restore-no-rescan \
+  preview-plant-edit-beats-restore preview-plant-save-no-drain preview-plant-edits-before-swap preview-plant-restore-no-resync \
+  preview-plant-reload-passes-drain \
+  preview-smoke preview-gui-shot preview-bridge-test preview-frames-dump
 
 # Every configure rewrites the AU bundle's Info.plist from CMake's template, and only a relink copies the wrapper's real
 # one back. So a second run with nothing to relink leaves an AU with no identity, and auval "didn't find the component".
@@ -70,12 +81,61 @@ testmods="$(find "$build_dir" -name 'preview-testmods.clap' -maxdepth 3 | head -
 plant_module_branch="$(find "$build_dir" -name 'preview-plant-module-branch.clap' -maxdepth 3 | head -1)"
 plant_rack_noftz="$(find "$build_dir" -name 'preview-plant-rack-noftz.clap' -maxdepth 3 | head -1)"
 plant_rack_novalues="$(find "$build_dir" -name 'preview-plant-rack-novalues.clap' -maxdepth 3 | head -1)"
+plant_preset_keeps_fx="$(find "$build_dir" -name 'preview-plant-preset-keeps-fx.clap' -maxdepth 3 | head -1)"
+plant_stale_fx="$(find "$build_dir" -name 'preview-plant-stale-fx.clap' -maxdepth 3 | head -1)"
+plant_shadow_wins="$(find "$build_dir" -name 'preview-plant-shadow-wins.clap' -maxdepth 3 | head -1)"
+plant_inactive_no_rescan="$(find "$build_dir" -name 'preview-plant-inactive-no-rescan.clap' -maxdepth 3 | head -1)"
+plant_load_drops_device="$(find "$build_dir" -name 'preview-plant-load-drops-device.clap' -maxdepth 3 | head -1)"
+testfx="$(find "$build_dir" -name 'preview-testfx.clap' -maxdepth 3 | head -1)"
+plant_bank_fx_dropped="$(find "$build_dir" -name 'preview-plant-bank-fx-dropped.clap' -maxdepth 3 | head -1)"
+plant_deactivate_drops_fx="$(find "$build_dir" -name 'preview-plant-deactivate-drops-fx.clap' -maxdepth 3 | head -1)"
+plant_inactive_flush_keeps="$(find "$build_dir" -name 'preview-plant-inactive-flush-keeps.clap' -maxdepth 3 | head -1)"
+plant_save_reads_rack="$(find "$build_dir" -name 'preview-plant-save-reads-rack.clap' -maxdepth 3 | head -1)"
+plant_late_set_dropped="$(find "$build_dir" -name 'preview-plant-late-set-dropped.clap' -maxdepth 3 | head -1)"
+plant_late_set_any="$(find "$build_dir" -name 'preview-plant-late-set-any.clap' -maxdepth 3 | head -1)"
+plant_replay_outside="$(find "$build_dir" -name 'preview-plant-replay-outside.clap' -maxdepth 3 | head -1)"
+plant_resend_counts="$(find "$build_dir" -name 'preview-plant-resend-counts.clap' -maxdepth 3 | head -1)"
+plant_reload_no_count="$(find "$build_dir" -name 'preview-plant-reload-no-count.clap' -maxdepth 3 | head -1)"
+plant_save_ignores_due="$(find "$build_dir" -name 'preview-plant-save-ignores-due.clap' -maxdepth 3 | head -1)"
+plant_deactivate_leaves_due="$(find "$build_dir" -name 'preview-plant-deactivate-leaves-due.clap' -maxdepth 3 | head -1)"
+plant_page_loads_twice="$(find "$build_dir" -name 'preview-plant-page-loads-twice.clap' -maxdepth 3 | head -1)"
+plant_first_activation_loads="$(find "$build_dir" -name 'preview-plant-first-activation-loads.clap' -maxdepth 3 | head -1)"
+plant_forget_own_count="$(find "$build_dir" -name 'preview-plant-forget-own-count.clap' -maxdepth 3 | head -1)"
+plant_page_load_beats_restore="$(find "$build_dir" -name 'preview-plant-page-load-beats-restore.clap' -maxdepth 3 | head -1)"
+testfx_default="$(find "$build_dir" -name 'preview-testfx-default.clap' -maxdepth 3 | head -1)"
+plant_first_flush_unloaded="$(find "$build_dir" -name 'preview-plant-first-flush-unloaded.clap' -maxdepth 3 | head -1)"
+plant_late_unindexed="$(find "$build_dir" -name 'preview-plant-late-unindexed.clap' -maxdepth 3 | head -1)"
+plant_save_reads_twice="$(find "$build_dir" -name 'preview-plant-save-reads-twice.clap' -maxdepth 3 | head -1)"
+plant_reload_at_arrival="$(find "$build_dir" -name 'preview-plant-reload-at-arrival.clap' -maxdepth 3 | head -1)"
+plant_reload_keeps_restore="$(find "$build_dir" -name 'preview-plant-reload-keeps-restore.clap' -maxdepth 3 | head -1)"
+plant_page_load_no_wait="$(find "$build_dir" -name 'preview-plant-page-load-no-wait.clap' -maxdepth 3 | head -1)"
+plant_page_load_tells_host="$(find "$build_dir" -name 'preview-plant-page-load-tells-host.clap' -maxdepth 3 | head -1)"
+plant_first_flush_reloads="$(find "$build_dir" -name 'preview-plant-first-flush-reloads.clap' -maxdepth 3 | head -1)"
+plant_first_flush_empty_loads="$(find "$build_dir" -name 'preview-plant-first-flush-empty-loads.clap' -maxdepth 3 | head -1)"
+plant_reactivation_resets="$(find "$build_dir" -name 'preview-plant-reactivation-resets.clap' -maxdepth 3 | head -1)"
+plant_inactive_load_no_morph="$(find "$build_dir" -name 'preview-plant-inactive-load-no-morph.clap' -maxdepth 3 | head -1)"
+plant_reactivation_resets_texts="$(find "$build_dir" -name 'preview-plant-reactivation-resets-texts.clap' -maxdepth 3 | head -1)"
+plant_restore_no_rescan="$(find "$build_dir" -name 'preview-plant-restore-no-rescan.clap' -maxdepth 3 | head -1)"
+plant_edit_beats_restore="$(find "$build_dir" -name 'preview-plant-edit-beats-restore.clap' -maxdepth 3 | head -1)"
+plant_save_no_drain="$(find "$build_dir" -name 'preview-plant-save-no-drain.clap' -maxdepth 3 | head -1)"
+plant_edits_before_swap="$(find "$build_dir" -name 'preview-plant-edits-before-swap.clap' -maxdepth 3 | head -1)"
+plant_restore_no_resync="$(find "$build_dir" -name 'preview-plant-restore-no-resync.clap' -maxdepth 3 | head -1)"
+plant_reload_passes_drain="$(find "$build_dir" -name 'preview-plant-reload-passes-drain.clap' -maxdepth 3 | head -1)"
 smoke="$(find "$build_dir" -name 'preview-smoke' -type f -maxdepth 3 | head -1)"
 "$(dirname "$smoke")/preview-bridge-test"
 # B714: the migration goldens (fixtures/migration-goldens.json) are held only where they were made on this engine commit.
 HORDE_PREVIEW_ENGINE="$full" HORDE_PREVIEW_GOLDENS="$here/fixtures/migration-goldens.json" \
   "$smoke" "$clap" "$plant" "$plant_map" "$plant_morph" "$plant_norack" "$plant_rack_idle" "$plant_silent_refusal" "$plant_droptest" "$testmods" "$plant_module_branch" \
-  "$plant_rack_noftz" "$plant_rack_novalues"
+  "$plant_rack_noftz" "$plant_rack_novalues" "$plant_preset_keeps_fx" "$plant_stale_fx" "$plant_shadow_wins" "$plant_inactive_no_rescan" \
+  "$plant_load_drops_device" "$testfx" "$plant_bank_fx_dropped" "$plant_deactivate_drops_fx" \
+  "$plant_inactive_flush_keeps" "$plant_save_reads_rack" "$plant_late_set_dropped" "$plant_late_set_any" \
+  "$plant_replay_outside" "$plant_resend_counts" "$plant_reload_no_count" "$plant_save_ignores_due" "$plant_deactivate_leaves_due" \
+  "$plant_page_loads_twice" "$plant_first_activation_loads" "$plant_forget_own_count" \
+  "$plant_page_load_beats_restore" "$testfx_default" "$plant_first_flush_unloaded" "$plant_late_unindexed" \
+  "$plant_save_reads_twice" "$plant_reload_at_arrival" "$plant_reload_keeps_restore" \
+  "$plant_page_load_no_wait" "$plant_page_load_tells_host" "$plant_first_flush_reloads" "$plant_first_flush_empty_loads" \
+  "$plant_reactivation_resets" "$plant_inactive_load_no_morph" "$plant_reactivation_resets_texts" "$plant_restore_no_rescan" \
+  "$plant_edit_beats_restore" "$plant_save_no_drain" "$plant_edits_before_swap" "$plant_restore_no_resync" "$plant_reload_passes_drain"
 # B714: what the idle path costs, and for how long, on this machine under its load now: printed (and kept in $out) after
 # every smoke, reported, never gating (ADR-347), so a change to a slot's tail shows up in the next build's output.
 "$smoke" --idle-cost "$clap" | tee "$out/idle-cost.txt"

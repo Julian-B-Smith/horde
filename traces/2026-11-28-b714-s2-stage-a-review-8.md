@@ -1,0 +1,68 @@
+# b714-s2-stage-a-review-8 — the restore-order chunk moves every real value (COVERAGE, a TAIL plant), and the AU twin of the drive, wired into `./verify full`
+
+- **Queue item:** B714 S2 stage A (ADR-418; B719 folded in by the human's ruling). Fix round 8, the last round of stage A, under the lead's direction of 2026-11-29 and the human's ruling "Yes, check the AU in Live too".
+- **Why:** Two major findings, both accepted.
+  - (1) The outcome gate only saw a skipped refresh where the chunk moved a value. The round-7 chunk was a fresh save naming another preset. It moved 34 values, all in the first 298 of the 358 real loop positions, so a handler-conditional skip after position 297 read the BASELINE digest and went green.
+  - (2) The rescan state_load makes before it returns (round 4) also runs inside every AU restore, and nothing drove that path. In clap-wrapper's AU, `param_rescan` ignores its flags, rebuilds the parameter list and sends three property changes.
+- **What changed:**
+  - `8fc0cbd4`, the chunk and the VST3 gate:
+    - `tools/clap_state_bench.cpp` (new, an on-demand target in the preview tree): a host-free CLAP drive. It loads a chunk. With `--set-all` it edits every parameter but Preset in one params flush. Each value is the farthest of the range's ends, quarters and middle that is apart from the avoided value, the current value and the info default. Where no candidate is apart from all three, it is apart from the avoided value. The avoided value is chosen with `--away-from-default` or `--away-from <values>`. The drive prints and dumps `params_get_value`.
+    - `vst3_restore_order_check.make_chunk` builds the chunk in four steps: a fresh save naming another preset, loaded; every value edited on it; saved; then loaded and saved again (a fixed point).
+    - The order is load, then edit. A save writes only the rows that differ from its preset. When the first try edited before the rename, a row whose edit kept its value went unwritten and took the other preset's value (id 4367).
+    - BASELINE gains COVERAGE. A fresh controller must read every real (CLAP-id) parameter apart from the handler-first restore: the count must equal the real count, and the highest moved loop position must be the last real one. Otherwise it is red with the unmoved ids named.
+    - A new TAIL plant replaces the refresh's setNormalized with `if (componentHandler || p->param_index_for_clap_get_info + 1 != count) p->setNormalized(newval);`. That is a handler-conditional skip of the last real parameter. It is calibrated by its handler-first read, and it must read apart by the digest at exactly that id.
+    - The docstring now says "the outcome over every real parameter cannot" be dodged, where it said "an outcome cannot".
+  - `3031fb42`, the AU twin:
+    - `tools/au_restore_bench.cpp` loads the `.component` through CFBundle and the Info.plist's `factoryFunction`, then calls `AudioComponentRegister`, which registers the component for this process only. Nothing is installed and the system registrar is not touched. It then makes an instance and calls `AudioUnitInitialize`.
+    - It adds listeners on ParameterList, ParameterInfo and ClassInfo, counting each and how many fire while SetProperty is on the stack. It sets the chunk with SetProperty(ClassInfo), using the host's fresh dictionary with its `data` replaced. Then it calls `AudioUnitGetParameter` for every id. `--save-in-listener` makes the ClassInfo listener call GetProperty(ClassInfo).
+    - `tools/au_restore_order_check.py` (WIRED, `./verify full` after the VST3 check) has these rows:
+      - BASELINE: a fresh AU reads the CLAP ids at fresh CLAP values, and every one apart from the restore (COVERAGE).
+      - RESTORE and LISTENER: noErr, every AU value equal to the CLAP value for the same chunk as Float32, and the ClassInfo after equal to the chunk.
+      - Two must-fail plants in the control tree's copy of `wrapasauv2.cpp`: NORESCAN (param_rescan returns at once) and TAIL (on a rescan, the last parameter's store write is skipped).
+      - Notifications and re-entry are REPORTED, not gated. A listener nesting past 8 is red.
+  - `dccb13a1`: `tools/engine-preview/README.md`. The round-4 line "the AU path is unmeasured" now points to round 8, and a round-8 paragraph records the measurements.
+- **Measured (Layer-0 runs, this branch, engine `6cd98b5`):**
+  - VST3:
+    - The chunk is 6618 bytes.
+    - BASELINE: a fresh controller reads 358 apart, every real parameter, the last position included. This holds in both orders.
+    - PATCHED: 2454 of 2454 values equal the handler-first restore (digest `cbb1e2d4341b9d57`).
+    - CONTROL: SIGSEGV in both orders.
+    - PLANT: 357 apart.
+    - TAIL: 1 apart, id 10485813, in both orders.
+  - AU:
+    - The chunk is 6611 bytes, and all 358 CLAP values moved.
+    - RESTORE and LISTENER: SetProperty returns 0, all 358 values equal the CLAP values, and the ClassInfo after is the chunk.
+    - REPORTED: one notification each of ParameterList, ParameterInfo and ClassInfo, all three while SetProperty(ClassInfo) is on the stack (re-entry into the host's listener during its own restore). Nesting reached 1, with no recursion.
+    - The in-listener GetProperty(ClassInfo) returned 0 and the chunk byte for byte (an FNV digest match). That save was made inside `state_load`.
+    - NORESCAN: 358 apart. TAIL: 1 apart, id 10485813.
+- **Findings for the lead (not acted on; the rescan's behaviour is unchanged):**
+  - F1, the VST3 controller does not read a fresh instance's values. clap-wrapper's VST3 starts each parameter at its info default and refreshes only at a rescan. On a fresh instance, 49 parameters read apart from `params_get_value` (ADR-418 r4 has the instance hold the default preset from creation). Three of them are two-step parameters (4352, 4367, 20489), so no single chunk can move every value from both the VST3's start and the AU's start. The two checks therefore make their chunk with a different avoided value (VST3: the info default; AU: the fresh value), and the two chunks differ only there. The lead asked for "the same chunk"; this deviation is forced, and it is measured.
+  - F2: the AU restore re-enters the host. All three notifications fire inside SetProperty(ClassInfo). A host that saves on ClassInfo change saves inside `state_load`; here that save came back whole. What Live does with this is not measured (Layer-E, the human's Live check).
+  - F3: the AU wrapper's `RestoreState` returns noErr whatever `state_load` returns (`wrapasauv2.cpp`, RestoreState). A refused chunk is loud in the session log and the frame, but an AU host is not told. This is upstream behaviour and is not driven here.
+  - F4: the wrapper refuses a ClassInfo set before `AudioUnitInitialize` (`kAudioUnitErr_Uninitialized`), so the AU has no "inactive" restore order. That case is not driven.
+- **Evidence consulted:**
+  - The patched `wrapasauv2.cpp:346-438` (setupParameters, `Globals()->SetParameter` per parameter), `:454-465` (param_rescan), `:1197-1331` (SaveState, RestoreState) and `:182-195` (Initialize activates the CLAP).
+  - AudioUnitSDK `AUBase.cpp:505, 762-766, 977-985` (ClassInfo get and set; PropertyChanged calls listeners synchronously) and `ComponentBase.cpp:76-87` (GetComponentDescription goes through the instance).
+  - The patched `wrapasvst3.cpp:1198-1243`.
+  - `tools/engine-preview/preview_plugin.cpp` state_save, state_load, params_get_info and params_flush.
+  - `bridge_core.cpp` write_state and read_state, and `morph_core.cpp`.
+  - The bench dumps in `build-rack/vst3-restore-order/` and `build-rack/au-restore-order/`.
+  - The round-7 trace and the reviewer's index range (0-297 moved).
+- **Alternatives rejected:**
+  - Calling the factory's Open with a made-up instance (the reviewer's first sketch). `SaveState` reads the description back through `AudioComponentInstanceGetComponent`, so the listener variant would crash in the drive rather than in the plug-in. In-process `AudioComponentRegister` registers nothing outside the process.
+  - Making the re-entry or the notification count red: the lead's direction says to report it.
+  - Forging the chunk text in Python: its lines are the plug-in's to write. The CLAP drive makes the plug-in write them.
+  - The `n < 0.5` threshold in the bench's value choice. tolerance_registry_check read it as an unregistered tolerance candidate, and a registration needs a human approval. A farthest-first ordering by distance makes the same kind of choice with no threshold.
+- **Verify:**
+  - `nice -n 10 ./verify fast`: exit 0 at `dccb13a1` (`.harness/last-verify.json`).
+  - `HORDE_WEIR_DIR=… HORDE_SCAPE_DIR=… HORDE_PREVIEW_ENGINE=6cd98b5 nice -n 10 python3 tools/rack_check.py`: `rack_check: GREEN`, exit 0, at `dccb13a1`. A was clean with all 17 plants fired. B and D (RTSan) showed 0 violations on the audio paths, and their plants reported (6/4 and 6/18). C was GREEN.
+  - Then, in `full`'s order on the tree part C had just built:
+    - `clap_wrapper_patch_check.py --built-preview`: OK, exit 0.
+    - `vst3_restore_order_check.py`: GREEN, exit 0, with the numbers above.
+    - `au_restore_order_check.py`: GREEN, exit 0, with the numbers above.
+  - `./verify full` was not run whole (human-paced, per the charter).
+- **Open questions:**
+  - F1 to F4 above.
+  - The AU's onIdle second rescan (after the build, through `on_main_thread`) is not driven: the drive runs no process and no run loop.
+  - The control tree's `wrapasauv2.cpp` copy is left planted between runs, as its `wrapasvst3.cpp` copy already was. Each run rewrites it first.
+  - Live's call order and threads stay the human's Layer-E check.

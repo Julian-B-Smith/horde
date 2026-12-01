@@ -10,6 +10,7 @@
 // exact: bit for bit, or a stated equality of units, but one. The idle cut's residue is held to kIdleResidueBound,
 // ADR-413's -140 dB: a module may declare its tail over below it (Weir does), so what the cut drops is bounded, not 0.
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
@@ -17,6 +18,7 @@
 #include <limits>
 #include <memory>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include "flush_to_zero.h"
@@ -128,6 +130,13 @@ double other_units(const rack::KeyRow& k) {
   if (rack::stepped(k.law)) return rack::units_of_host(k.law, rack::host_of_units(k.law, k.def) == 1 ? 0 : 1);
   const double a = rack::units_of_v(k.law, 0.3);
   return a == k.def ? rack::units_of_v(k.law, 0.7) : a;
+}
+
+// A second value off the default, unlike other_units's where it can be: a stepped key's other option is its only one.
+double alt_units_of(const rack::KeyRow& k) {
+  if (rack::stepped(k.law)) return other_units(k);
+  const double a = rack::units_of_v(k.law, 0.6);
+  return a == k.def ? rack::units_of_v(k.law, 0.4) : a;
 }
 
 // ---- the table's own rules, on synthetic manifests (no module code at all) ----------------------------------------
@@ -637,12 +646,7 @@ int main() {
   // ---- a load while the audio thread runs never passes through a dry state: a slot it keeps on is never restarted,
   // and no key reads its default in between (every key is off its default before the load and in what it loads) ----
   {
-    // A second value off the default, unlike other_units's where it can be: a stepped key's other option is its only one.
-    const auto alt_units = [](const rack::KeyRow& k) {
-      if (rack::stepped(k.law)) return other_units(k);
-      const double a = rack::units_of_v(k.law, 0.6);
-      return a == k.def ? rack::units_of_v(k.law, 0.4) : a;
-    };
+    const auto alt_units = alt_units_of;
     auto src = make_rack(table), r = make_rack(table);
     for (int s = 0; s < r->slots(); ++s) {
       src->set_on(s, true);
@@ -680,6 +684,218 @@ int main() {
     check(kept && landed && blocks > 0, "a load that keeps every slot on, with an audio block after every store (" + std::to_string(blocks) +
                                             "), never switches one off or restarts it, and lands every value");
     check(at_default.empty(), "a load passes no key through its default on the way (" + (at_default.empty() ? std::string("none did") : at_default + " did") + ")");
+  }
+  // ---- S2: a PATCH load, staged off the audio thread and adopted at one block boundary (RS-6.6, RS-6.7, RS-6.15) ----
+  // (a) A patch with no FX loads dry: every switch off and every key at its module's default, but every Device key
+  // where it ran (RS-4.5, until S4's approval screen), and the rack is then no module, bit for bit (true bypass).
+  // (b) A patch with FX replaces every switch and key (Device keys again kept), and every slot on after it starts
+  // cleared at that boundary with its values landed: the rack plays what a fresh rack given the same state plays, bit
+  // for bit, so nothing of before rings on and no supplied gain glides in (X115 (a); no ramp).
+  {
+    int devices = 0;
+    for (const auto& row : table.slots)
+      for (const auto& k : row.keys) devices += k.cls == rack::Cls::Device;
+    check(devices > 0, "patch load: the table has Device keys (" + std::to_string(devices) + "), so the checks that they survive can fail");
+    // Every slot on and every key off its default (the I/O pair a step off unity), and it has played: a state to replace.
+    const auto set_up = [&](rack::Rack& r, double io_db) {
+      for (int s = 0; s < r.slots(); ++s) {
+        r.set_on(s, true);
+        for (std::size_t k = 0; k < table.slots[std::size_t(s)].keys.size(); ++k) {
+          const rack::KeyRow& key = table.slots[std::size_t(s)].keys[k];
+          r.set_units(s, int(k), key.law.law == rack::Law::Io ? io_db : other_units(key));
+        }
+      }
+    };
+    const auto device_units = [&](const rack::Rack& r) {
+      std::vector<double> out;
+      for (int s = 0; s < r.slots(); ++s)
+        for (std::size_t k = 0; k < table.slots[std::size_t(s)].keys.size(); ++k)
+          if (table.slots[std::size_t(s)].keys[k].cls == rack::Cls::Device) out.push_back(r.units(s, int(k)));
+      return out;
+    };
+    {
+      auto r = make_rack(table);
+      set_up(*r, -1.5);
+      render(*r, in);
+      std::vector<std::string> report;
+      const rack::Staged dry = rack::stage(*r, rack::FxState{}, report);
+      // A host's automation of the Device keys between the staging and the boundary: the load must not undo it.
+      for (int s = 0; s < r->slots(); ++s)
+        for (std::size_t k = 0; k < table.slots[std::size_t(s)].keys.size(); ++k)
+          if (table.slots[std::size_t(s)].keys[k].cls == rack::Cls::Device) r->set_units(s, int(k), 3.0);
+      const std::vector<double> devices_before = device_units(*r);
+      r->adopt(dry);
+      bool off = report.empty(), defaults = true;
+      for (int s = 0; s < r->slots(); ++s) {
+        off = off && !r->on(s);
+        for (std::size_t k = 0; k < table.slots[std::size_t(s)].keys.size(); ++k) {
+          const rack::KeyRow& key = table.slots[std::size_t(s)].keys[k];
+          if (key.cls != rack::Cls::Device) defaults = defaults && r->units(s, int(k)) == key.def && r->host(s, int(k)) == rack::host_of_units(key.law, key.def);
+        }
+      }
+      check(off && defaults, "patch load, no FX: every switch off and every key but the Device keys at its module's default (ADR-410 ruling 2)");
+      check(device_units(*r) == devices_before, "patch load, no FX: every Device key keeps the value it holds when the load is adopted, set after the staging too (RS-4.5)");
+      check(render(*r, in) == in, "patch load, no FX: the rack is then no module, bit for bit, its Device gains bypassed with it");
+    }
+    {
+      auto src = make_rack(table);
+      set_up(*src, -1.5);
+      const rack::FxState patch = rack::capture(*src);
+      auto r = make_rack(table);
+      for (int s = 0; s < r->slots(); ++s) {
+        r->set_on(s, true);
+        for (std::size_t k = 0; k < table.slots[std::size_t(s)].keys.size(); ++k) {
+          const rack::KeyRow& key = table.slots[std::size_t(s)].keys[k];
+          r->set_units(s, int(k), key.law.law == rack::Law::Io ? 2.5 : alt_units_of(key));
+        }
+      }
+      render(*r, in);   // every module mid-sound, every supplied gain at +2.5 dB
+      const std::vector<double> devices_before = device_units(*r);
+      std::vector<std::uint64_t> starts;
+      for (int s = 0; s < r->slots(); ++s) starts.push_back(r->meters(s).starts);
+      std::vector<std::string> report;
+      const rack::Staged st = rack::stage(*r, patch, report);
+      r->adopt(st);
+      bool landed = true;
+      for (int s = 0; s < r->slots(); ++s) {
+        landed = landed && r->on(s) == src->on(s);
+        for (std::size_t k = 0; k < table.slots[std::size_t(s)].keys.size(); ++k)
+          if (table.slots[std::size_t(s)].keys[k].cls != rack::Cls::Device) landed = landed && r->units(s, int(k)) == src->units(s, int(k));
+      }
+      check(landed, "patch load with FX: every switch and every key but the Device keys is the patch's (RS-6.15)");
+      check(device_units(*r) == devices_before, "patch load with FX: every Device key keeps the value it ran at, not the patch's (RS-4.5)");
+      // The reference: a fresh rack holding the same state, which has nothing of before.
+      auto ref = make_rack(table);
+      rack::apply(*ref, patch, report);
+      for (int s = 0; s < ref->slots(); ++s)
+        for (std::size_t k = 0; k < table.slots[std::size_t(s)].keys.size(); ++k)
+          if (table.slots[std::size_t(s)].keys[k].cls == rack::Cls::Device) ref->set_units(s, int(k), r->units(s, int(k)), r->host(s, int(k)));
+      const std::vector<float> after = render(*r, in), fresh = render(*ref, in);
+      bool restarted = true;
+      for (int s = 0; s < r->slots(); ++s) restarted = restarted && r->meters(s).starts == starts[std::size_t(s)] + 1;
+      check(restarted, "patch load with FX: every slot on after it starts cleared once, at the load's boundary");
+      check(after == fresh, "patch load with FX: the rack then plays what a fresh rack given the same state plays, bit for bit (nothing of before rings on, no gain glides in)");
+    }
+  }
+  // ---- S2 round 3: a restore and a patch load never interleave (rack.h, the one-writer rule) --------------------------
+  // (a) A load staged before a restore is stale: adopted after it, it stores nothing, and the rack holds the restore.
+  // (b) A restore that begins while the audio thread is inside an adoption waits for it, then writes: the rack holds
+  // the restore whole. The adoption is held open by its test seam after its first slot's values, before that slot's
+  // switch, while a second thread runs the restore; the seam lets the adoption go on once the restore returns or a
+  // deadline passes. A restore that does not wait has returned by then, and the rest of the adoption lands over it.
+  {
+    // The restore: every slot on and every key off its default. The rack it lands on: every slot on, other values.
+    auto src = make_rack(table);
+    for (int s = 0; s < src->slots(); ++s) {
+      src->set_on(s, true);
+      for (std::size_t k = 0; k < table.slots[std::size_t(s)].keys.size(); ++k) src->set_units(s, int(k), other_units(table.slots[std::size_t(s)].keys[k]));
+    }
+    const rack::FxState chunk = rack::capture(*src);
+    const auto holds_chunk = [&](const rack::Rack& r) {
+      bool same = true;
+      for (int s = 0; s < r.slots(); ++s) {
+        same = same && r.on(s) == src->on(s);
+        for (std::size_t k = 0; k < table.slots[std::size_t(s)].keys.size(); ++k) same = same && r.units(s, int(k)) == src->units(s, int(k));
+      }
+      return same;
+    };
+    const auto set_other = [&](rack::Rack& r) {
+      for (int s = 0; s < r.slots(); ++s) {
+        r.set_on(s, true);
+        for (std::size_t k = 0; k < table.slots[std::size_t(s)].keys.size(); ++k) r.set_units(s, int(k), alt_units_of(table.slots[std::size_t(s)].keys[k]));
+      }
+    };
+    {
+      auto r = make_rack(table);
+      set_other(*r);
+      std::vector<std::string> report;
+      const rack::Staged dry = rack::stage(*r, rack::FxState{}, report);
+      rack::apply(*r, chunk, report);
+      const bool adopted = r->adopt(dry);
+      check(!adopted && holds_chunk(*r), "patch load staged before a state restore: adopted after it, it stores nothing and the rack holds the restore");
+      // Its control: a load staged after the restore lands.
+      const rack::Staged later = rack::stage(*r, rack::FxState{}, report);
+      bool dry_now = r->adopt(later);
+      for (int s = 0; s < r->slots(); ++s) dry_now = dry_now && !r->on(s);
+      check(dry_now, "control: a patch load staged after the restore is adopted (every switch off)");
+    }
+    {
+      auto r = make_rack(table);
+      set_other(*r);
+      std::vector<std::string> report;
+      const rack::Staged dry = rack::stage(*r, rack::FxState{}, report);
+      struct Race {
+        rack::Rack* rack;
+        const rack::FxState* chunk;
+        std::atomic<bool> inside{false}, restored{false};
+        bool restore_returned_inside = false;
+        std::thread main;
+      } race{r.get(), &chunk};
+      const auto seam = [](void* ctx) {
+        auto* x = static_cast<Race*>(ctx);
+        x->inside.store(true);
+        x->main = std::thread([x] {
+          std::vector<std::string> said;
+          rack::apply(*x->rack, *x->chunk, said);
+          x->restored.store(true);
+        });
+        // Holds the adoption open until one of two events, with no deadline (S2 round 6: a wall-clock bound let a slow
+        // machine read the plant as a pass): the restore returns (it wrote while this adoption was under way: the
+        // fault) or the rack says the restore is waiting for this adoption inside begin_restore (the rule). A restore
+        // that neither waits nor returns hangs the test, which is a failure the run cannot mistake for a pass.
+        while (!x->restored.load() && x->rack->test_restores_waiting() == 0) std::this_thread::yield();
+        x->restore_returned_inside = x->restored.load();
+      };
+      const bool adopted = r->adopt(dry, seam, &race);
+      if (race.main.joinable()) race.main.join();
+      check(adopted && race.inside.load(), "a restore racing an adoption: the adoption had passed its check and was under way when the restore began");
+      check(!race.restore_returned_inside && race.restored.load() && holds_chunk(*r),
+            "a restore racing an adoption waits for it, then writes: the rack holds the restore whole, nothing of the adoption over it");
+    }
+    // (c) S2 round 7 (reviewer finding): the caller's part of a load (adopt's `after`: the test plug-in's late sets, set
+    // again) is inside the adoption too. A restore that begins while it runs waits for it, then writes, so nothing the
+    // caller sets there (values from before the restore) lands over the restore. The seam is the `after` hook itself:
+    // it starts the restore, holds until the restore returns (the fault) or waits (the rule), events not deadlines, then
+    // sets every key to values the chunk does not hold, as a replay would.
+    {
+      auto r = make_rack(table);
+      set_other(*r);
+      std::vector<std::string> report;
+      const rack::Staged dry = rack::stage(*r, rack::FxState{}, report);
+      struct Race {
+        rack::Rack* rack;
+        const rack::FxState* chunk;
+        const rack::SlotTable* table;
+        int called = 0;
+        std::atomic<bool> restored{false};
+        bool restore_returned_inside = false;
+        std::thread main;
+      } race{r.get(), &chunk, &table};
+      const auto after = [](void* ctx) {
+        auto* x = static_cast<Race*>(ctx);
+        ++x->called;
+        x->main = std::thread([x] {
+          std::vector<std::string> said;
+          rack::apply(*x->rack, *x->chunk, said);
+          x->restored.store(true);
+        });
+        while (!x->restored.load() && x->rack->test_restores_waiting() == 0) std::this_thread::yield();
+        x->restore_returned_inside = x->restored.load();
+        for (int s = 0; s < x->rack->slots(); ++s)
+          for (std::size_t k = 0; k < x->table->slots[std::size_t(s)].keys.size(); ++k) x->rack->set_units(s, int(k), alt_units_of(x->table->slots[std::size_t(s)].keys[k]));
+      };
+      const bool adopted = r->adopt(dry, nullptr, nullptr, after, &race);
+      if (race.main.joinable()) race.main.join();
+      check(adopted && race.called == 1, "the caller's part of a load (adopt's after) runs once, inside an adopted load");
+      check(!race.restore_returned_inside && race.restored.load() && holds_chunk(*r),
+            "a restore racing the caller's part of a load waits for it too, then writes: the rack holds the restore whole, nothing the caller set over it");
+      // Its control: a load the rack refuses (staged before a restore) runs no caller's part.
+      int stale_calls = 0;
+      const rack::Staged stale = rack::stage(*r, rack::FxState{}, report);
+      rack::apply(*r, chunk, report);
+      const bool refused = !r->adopt(stale, nullptr, nullptr, [](void* c) { ++*static_cast<int*>(c); }, &stale_calls);
+      check(refused && stale_calls == 0, "control: a refused (stale) load runs no caller's part");
+    }
   }
   // ---- (6) the frozen legacy lines migrate (a), and a reader that drops them is caught (d) ----
   {

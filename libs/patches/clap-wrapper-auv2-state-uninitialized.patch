@@ -1,0 +1,60 @@
+clap-wrapper-auv2-state-uninitialized.patch: the AU wrapper saves and restores
+the plug-in's state whether or not the host has initialised the audio unit
+(B714 S2, ADR-418 r8).
+
+Base:     clap-wrapper 35f524b771ec09f54c164720bb90f271273b37d3 (the libs/clap-wrapper pin, v0.15.1)
+Applied:  at configure time, to a build-tree copy of libs/clap-wrapper, by
+          libs/patches/apply_patch.cmake, in every build that compiles the
+          wrapper (the root CMakeLists.txt and tools/engine-preview/CMakeLists.txt),
+          after clap-wrapper-vst3-rescan-null-handler.patch (it touches another
+          file, so either applies alone). The submodule is never edited.
+Checked:  tools/au_restore_order_check.py (./verify full) is the gate, by outcome;
+          tools/clap_wrapper_patch_check.py (./verify fast) is a text backup.
+
+PURPOSE. WrapAsAUV2::SaveState and WrapAsAUV2::RestoreState each began with
+`if (!IsInitialized()) return kAudioUnitErr_Uninitialized;`. IsInitialized is
+the AU's own render state (AudioUnitInitialize to AudioUnitUninitialize); it is
+false before a host's first AudioUnitInitialize and again after
+AudioUnitUninitialize (Cleanup, which deactivates the CLAP). A host that saves
+its document then (its audio engine off, mid sample-rate change) got an error
+in place of the work, and a host that restores before it initialises had the
+chunk refused. The human ruled (ADR-418 r8, "Patch the wrapper"): AU saves and
+loads always reach horde. The CLAP instance is created and initialised in the
+wrapper's constructor, CLAP's state extension is a main-thread call that is
+valid while the plug-in is inactive, and the only thing the two functions need
+from the wrapper is that instance (AlwaysMainThread dereferences _plugin). So
+each guard now tests the instance alone: `if (!_plugin) return
+kAudioUnitErr_Uninitialized;`, the same error code where there is no instance.
+
+DEFAULT UNCHANGED. With the unit initialised both functions run exactly as
+upstream. Nothing else in the wrapper changes.
+
+UPSTREAM STATUS. Not yet proposed. Suggesting it upstream is the lead's
+outward act (ADR-418 r8), not part of this change.
+
+REMOVAL CONDITION. Delete this patch and its wiring (libs/patches/README.md
+lists every piece) when the pinned clap-wrapper saves and restores state while
+uninitialised itself. Any bump of libs/clap-wrapper turns
+tools/clap_wrapper_patch_check.py red until the Base line above is updated, so
+the question is asked at every bump.
+
+--- a/clap-wrapper/src/wrapasauv2.cpp
++++ b/clap-wrapper/src/wrapasauv2.cpp
+@@ -1199,7 +1199,7 @@
+ {
+   if (!ptPList) return kAudioUnitErr_InvalidParameter;
+ 
+-  if (!IsInitialized()) return kAudioUnitErr_Uninitialized;
++  if (!_plugin) return kAudioUnitErr_Uninitialized;
+ 
+   auto guarantee_mainthread = _plugin->AlwaysMainThread();
+ 
+@@ -1267,7 +1267,7 @@
+ {
+   if (!plist) return kAudioUnitErr_InvalidParameter;
+ 
+-  if (!IsInitialized()) return kAudioUnitErr_Uninitialized;
++  if (!_plugin) return kAudioUnitErr_Uninitialized;
+ 
+   CFDictionaryRef tDict = CFDictionaryRef(plist);
+ 

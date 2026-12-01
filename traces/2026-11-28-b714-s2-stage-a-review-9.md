@@ -1,0 +1,66 @@
+# b714-s2-stage-a-review-9 — AU saves and loads always reach horde: the wrapper patched (ADR-418 r8), gated by outcome in three legs; round 8's minors closed
+
+- **Queue item:** B714 S2 stage A (ADR-418; B719 folded in by the human's ruling). Fix round 9, the last round of stage A, under the lead's direction of 2026-11-29 and the human's ruling ADR-418 r8 (by poll, "Patch the wrapper (Recommended)": AU saves and loads always reach horde).
+- **Why:** One major finding, accepted. clap-wrapper's AU `WrapAsAUV2::SaveState` (`libs/clap-wrapper/src/wrapasauv2.cpp:1202`) refused a SAVE while the unit was uninitialised, not only a restore (`:1270`): `if (!IsInitialized()) return kAudioUnitErr_Uninitialized;`. `Cleanup` (`:594-613`) deactivates the CLAP, so a host saving its document after `AudioUnitUninitialize` (audio engine off, mid sample-rate change) or before its first `AudioUnitInitialize` got an error in place of the work. Round 8 had recorded only the restore side (F4).
+- **What changed:**
+  - `3aff20e0`, the patch and its text backup:
+    - `libs/patches/clap-wrapper-auv2-state-uninitialized.patch` (new): each of the two lines becomes `if (!_plugin) return kAudioUnitErr_Uninitialized;`. Nothing else in the wrapper changes. The CLAP instance is made and initialised in the constructor (`:138-142`), CLAP's state extension is main-thread and valid while inactive, and `AlwaysMainThread` dereferences `_plugin`.
+    - Applied exactly as the VST3 patch is: both `HS_CLAP_WRAPPER_PATCHES` (root `CMakeLists.txt`) and `PREVIEW_CLAP_WRAPPER_PATCHES` list it after the VST3 patch, so `tools/gen_sbom.py` puts it in the SBOM's `pedigree.patches` (`release_path_check` GREEN). It writes another file, so either patch applies alone (measured with `apply_patch.cmake`). `libs/patches/README.md` has its row: purpose, gate, F3 unchanged, upstream status, removal condition.
+    - `tools/clap_wrapper_patch_check.py`: LIST and PIN for both patches; SHAPE for the AU one (only `wrapasauv2.cpp`, exactly the two refusals out and the two guards in); AU APPLY (no `IsInitialized` in SaveState/RestoreState, the one `kAudioUnitErr_Uninitialized` return is the instance guard); UPSTREAM (AU); BUILT reads `wrapasauv2.cpp` rules too (`--built` is red on a tree with no AU rule or object). New must-fail controls: C3 (AU), C15 to C20. C13 and C14 are held to exactly one problem with their own message now, which is stricter than "any problem". Their fixture trees hold both files, with a both-clean calibration. The README and docstring say the text rule is a backup; the outcome is the gate.
+  - `00faed42`, the gate:
+    - `tools/au_restore_bench.cpp --leg`: `uninit-save` (Initialize, restore, Uninitialize, save), `pre-init-restore` (restore before any Initialize, then Initialize) and `after-cleanup-restore` (Initialize, Uninitialize, restore, Initialize). Each uses a dictionary in the wrapper's own save format, because two of the legs have no fresh save to copy. The bench also prints each Initialize/Uninitialize result and the fresh and after ClassInfo digests.
+    - `tools/au_restore_order_check.py` requires, for the same chunk: UNINIT-SAVE gives noErr and the chunk; PRE-INIT-RESTORE and AFTER-CLEANUP-RESTORE give SetProperty 0, every GetParameter equal to the CLAP value (as Float32), and ClassInfo equal to the chunk. Must-fail rows on the control tree: UNPATCHED (the bare `wrapasauv2.cpp`) must answer -10867 on each leg's refused call and read red by outcome; SAVE-REFUSAL (SaveState's refusal alone restored) must be red in UNINIT-SAVE alone and green in the two restore legs. Every control build is calibrated by its fresh digest.
+    - Round 8 minors: BASELINE requires the fresh ClassInfo to differ from the chunk by digest. LISTENER is red when an in-listener save returns non-zero or not the chunk, and the GREEN line counts the in-listener saves. The rescan is not changed. The notifications stay REPORTED.
+  - `4f88b851`, the VST3 minors:
+    - `tools/clap_state_bench.cpp --vst3-out` writes the CLAP values through `Vst3Parameter::asVst3Value`'s own expression (stepped/enum: `floor(v - min) / float(stepCount)`, stepCount the range as an int32), clamped as the SDK's `setNormalized` clamps. That uses `std::clamp`: a literal float comparison tripped `tolerance_registry_check` on the first `verify fast`, and registering it is a human gate, so the code was rewritten instead.
+    - `vst3_restore_order_check.py` adds NORMALISED: each handler-first restore must read all 358 real values exactly as the CLAP plug-in's values for the same chunk loaded in the same order, normalised. Its control is a fresh controller, which must read apart.
+    - Round 7's rename-only chunk (the VST3's own fresh save naming another preset) is a second PATCHED input.
+    - F1 REPORTED: a fresh controller with no run loop, and with `vst3_save_bench --pump 10` (CFRunLoop 10 x 20 ms after setActive).
+    - `make_chunk`'s docstring notes that r5's self-contained save changes the format it describes.
+  - `b9d7ca2b`, `tools/engine-preview/README.md`:
+    - The round-9 paragraph, with the measured numbers.
+    - Round 8's stale "Not driven: a restore before AudioUnitInitialize" sentence is marked as round 8's and points to round 9.
+    - F1 bounded.
+    - The named limits that stay: F3, onIdle's second rescan, render, and Live's order and threads.
+    - The human's Live check as a six-step list, run on the AU and then the VST3. It includes saving a Set with Live's audio engine off and reopening it, and opening a Set with the engine off. The menu path for the audio-engine switch is marked as not verified here.
+- **Measured** (engine `6cd98b5`, preview tree `build-rack/preview/build-6cd98b5`):
+  - AU, a 6611-byte chunk moving 358 of 358 values: all three legs green.
+    - PRE-INIT-RESTORE and AFTER-CLEANUP-RESTORE notifications (verbatim): `notified ParameterList 1 (1 during SetProperty)`, `notified ParameterInfo 1 (1 during SetProperty)`, `notified ClassInfo 1 (1 during SetProperty)`, `listener nesting deepest 1`.
+    - UNPATCHED: UNINIT-SAVE's save -10867 with 0 bytes. In PRE-INIT-RESTORE and AFTER-CLEANUP-RESTORE, SetProperty -10867, then 358 values at a fresh instance's and the fresh 32-byte save.
+    - SAVE-REFUSAL: -10867 in UNINIT-SAVE, both restore legs green.
+    - BASELINE: the fresh ClassInfo is 32 bytes, digest `77854f64c7920a9f`, against the chunk's `70523dcb8b921d22`.
+    - LISTENER: 1 in-listener save, noErr and the chunk.
+  - VST3:
+    - NORMALISED: 358 of 358 in both orders on both inputs. Its control (a fresh controller) reads 358 apart (every-value) and 34 apart (rename-only).
+    - Rename-only PATCHED: all 2454 values as its handler-first restore, digest `56fe4dc51a92579b`, both orders.
+    - F1: 26 of 358 apart with no run loop, 0 after the pump.
+- **Evidence consulted:**
+  - `libs/clap-wrapper/src/wrapasauv2.cpp` (constructor :120-153, setupParameters :346-427, param_rescan :454, Cleanup :594-613, activate/deactivateCLAP :984-1013, SaveState :1198, RestoreState :1266).
+  - AudioUnitSDK `AUBase.cpp` (ClassInfo get :505, set :762).
+  - `src/detail/vst3/parameter.h` :56-74 and `parameter.cpp` :123-132 (asVst3Value, stepCount).
+  - `wrapasvst3.cpp` (param_rescan :1213-1244, onIdle :1429-1480).
+  - `src/detail/os/macos.mm` (the 10 ms CFRunLoopTimer).
+  - Round 7 and round 8 traces, and the round 7 `vst3_restore_order_check.py` (`306e781d`) for the rename-only chunk.
+  - `libs/patches/apply_patch.cmake`, `tools/gen_sbom.py` and `tools/release_path_check.py` for the SBOM path.
+- **Alternatives rejected:**
+  - A guard on `_initialized` or a wrapper-wide uninitialised mode: the ruling names the exact line and "change nothing else".
+  - Python reimplementing asVst3Value: the C++ expression in the bench is the wrapper's own, with the same types (`float(stepCount)`).
+  - Registering the clamp's comparison as a tolerance: that is a human gate, and `std::clamp` has the same semantics.
+  - Gating LISTENER on a notification firing at all: round 8 kept notifications REPORTED, and the lead did not change that.
+  - The legs reusing the host's fresh ClassInfo dictionary: two legs have no initialised unit to ask for one; the bench's dictionary is the wrapper's own format, and RestoreState reads only `data` and the name.
+- **Verify:**
+  - `nice -n 10 ./verify fast`: exit 0 at `b9d7ca2b` (`.harness/last-verify.json`: target fast, exit 0, git b9d7ca2b). The first run, before the clamp rewrite, was exit 1: `tolerance_registry_check` flagged the literal comparison. Fixed in scope; nothing was registered or relaxed.
+  - `HORDE_WEIR_DIR=… HORDE_SCAPE_DIR=… HORDE_PREVIEW_ENGINE=6cd98b5 nice -n 10 python3 tools/rack_check.py`: `rack_check: GREEN`, exit 0, at `b9d7ca2b`. A was clean with 17 plants FIRED. B and D (RTSan) showed 0 violations, and their plants reported (6/4 and 6/18). C was GREEN.
+  - Then, in `full`'s order on the tree part C had just built:
+    - `clap_wrapper_patch_check.py --built-preview`: OK, exit 0 (2 rules read, wrapasvst3.cpp and wrapasauv2.cpp).
+    - `vst3_restore_order_check.py`: GREEN, exit 0.
+    - `au_restore_order_check.py`: GREEN, exit 0.
+    - The numbers are under **Measured** above.
+  - `./verify full` was not run whole (human-paced, per the charter).
+- **Open questions:**
+  - F3 stays: an AU host is never told a chunk was refused (upstream `RestoreState` returns noErr; unchanged by r8).
+  - Which hosts save or restore with the unit uninitialised, and whether Live does: the human's Live check steps 4 and 5.
+  - The legs drive no render and no run loop, so the AU's onIdle second rescan is still not driven.
+  - Suggesting either patch upstream is the lead's outward act (ADR-418 r7, r8).
+  - The fresh horde save is 32 bytes (a row only where it differs from the named preset): r5's self-contained save will change it and the chunk `make_chunk` builds.
+  - The control tree's `wrapasauv2.cpp` copy is left as the SAVE-REFUSAL plant between runs; each run writes it again first, and a configure rewrites it patched.

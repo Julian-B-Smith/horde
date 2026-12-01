@@ -5,6 +5,10 @@
 #   HORDE_LIBS_DIR      libs/ with clap, clap-wrapper and choc (default: this repo's)
 #   HORDE_PREVIEW_WEBVIEW, HORDE_PREVIEW_PAGE   the window (below)
 #   each hosted module's tree, read only, and HORDE_FOUNDATIONS_DIR: the variables tools/rack/modules.json names (below)
+#   HORDE_PREVIEW_RTSAN   ON: B718's RealtimeSanitizer build alone (below; tools/rack_check.py part D configures it with
+#                         the sanitizer compiler): no wrapper, no plug-in formats, no SDK download
+#   HORDE_PREVIEW_BANK_INC  an already levelled bank_embedded.inc from this same engine commit, copied instead of levelled
+#                         again (minutes); part D passes part C's
 cmake_minimum_required(VERSION 3.20)
 # 13.3, not 11.0 as before B710: a hosted module's core (B710's) writes numbers with std::to_chars for double (no locale,
 # no allocation, any thread), which libc++ offers from macOS 13.3. Lowering only that module's target would leave a
@@ -24,8 +28,11 @@ endif()
 set(HORDE_REPO_ROOT ${CMAKE_CURRENT_SOURCE_DIR}/../..)
 set(HORDE_LIBS_DIR ${HORDE_REPO_ROOT}/libs CACHE PATH "libs/ with clap and clap-wrapper")
 
+option(HORDE_PREVIEW_RTSAN "B718: the RealtimeSanitizer build of the shell alone" OFF)
 # The same pinned SDK commits as the main build's CMakeLists.txt, and for the same reason: clap-wrapper's own download
-# names them by git tag, which its owner can move. Bumping one means bumping it there too.
+# names them by git tag, which its owner can move. Bumping one means bumping it there too. The RealtimeSanitizer build
+# needs neither SDK nor the wrapper: it builds bare CLAPs.
+if(NOT HORDE_PREVIEW_RTSAN)
 include(FetchContent)
 FetchContent_Declare(horde_vst3sdk
   GIT_REPOSITORY https://github.com/steinbergmedia/vst3sdk.git
@@ -41,8 +48,28 @@ FetchContent_Declare(horde_audiounitsdk
 FetchContent_MakeAvailable(horde_audiounitsdk)
 set(AUDIOUNIT_SDK_ROOT ${horde_audiounitsdk_SOURCE_DIR})
 set(CLAP_WRAPPER_DOWNLOAD_DEPENDENCIES OFF CACHE BOOL "" FORCE)
+endif()
 add_subdirectory(${HORDE_LIBS_DIR}/clap ${CMAKE_BINARY_DIR}/libs/clap EXCLUDE_FROM_ALL)
-add_subdirectory(${HORDE_LIBS_DIR}/clap-wrapper ${CMAKE_BINARY_DIR}/libs/clap-wrapper EXCLUDE_FROM_ALL)
+if(NOT HORDE_PREVIEW_RTSAN)
+  # clap-wrapper as the main build compiles it: the vendored copy with libs/patches applied, never the bare submodule
+  # (the root CMakeLists.txt's HS_CLAP_WRAPPER_PATCHES, in the same order; tools/clap_wrapper_patch_check.py guards
+  # this list and the built trees). Its source-location cache variable is FORCEd to the copy, because the wrapper sets
+  # it CACHE without FORCE and a tree configured before the patch would keep compiling the unpatched sources.
+  set(PREVIEW_CLAP_WRAPPER_DIR ${CMAKE_BINARY_DIR}/clap-wrapper-patched)
+  set(PREVIEW_CLAP_WRAPPER_PATCHES
+      ${HORDE_REPO_ROOT}/libs/patches/clap-wrapper-vst3-rescan-null-handler.patch
+      ${HORDE_REPO_ROOT}/libs/patches/clap-wrapper-auv2-state-uninitialized.patch
+      ${HORDE_REPO_ROOT}/libs/patches/clap-wrapper-auv2-uninit-param-carry.patch)
+  execute_process(COMMAND ${CMAKE_COMMAND} -DSRC=${HORDE_LIBS_DIR}/clap-wrapper -DOUT=${PREVIEW_CLAP_WRAPPER_DIR}
+                          "-DPATCH=${PREVIEW_CLAP_WRAPPER_PATCHES}" -P ${HORDE_REPO_ROOT}/libs/patches/apply_patch.cmake
+                  RESULT_VARIABLE PREVIEW_CLAP_WRAPPER_RC)
+  if(NOT PREVIEW_CLAP_WRAPPER_RC EQUAL 0)
+    message(FATAL_ERROR "clap-wrapper patch not applied (see the error above)")
+  endif()
+  set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${PREVIEW_CLAP_WRAPPER_PATCHES})
+  set(CLAP_WRAPPER_CMAKE_CURRENT_SOURCE_DIR ${PREVIEW_CLAP_WRAPPER_DIR}/clap-wrapper CACHE STRING "Clap Wrapper Source Location" FORCE)
+  add_subdirectory(${PREVIEW_CLAP_WRAPPER_DIR}/clap-wrapper ${CMAKE_BINARY_DIR}/libs/clap-wrapper EXCLUDE_FROM_ALL)
+endif()
 
 # GUI 3's page in a web view (B628) is the window; OFF builds the plain AppKit one instead, the fallback until the page
 # has been tried in Live. HORDE_PREVIEW_PAGE names the one self-contained HTML file to embed: the stand-in by default,
@@ -81,6 +108,10 @@ horde_rack_registry(preview_rack_none RACK preview_rack MODULES LEDGERS ${PREVIE
 # deaf control of smoke.cpp's "the values reach the module" checks through the plug-in.
 horde_rack_library(preview_rack_novalues DEFINES HORDE_RACK_PLANT_NO_VALUES)
 horde_rack_registry(preview_rack_modules_novalues RACK preview_rack_novalues MODULES ${HORDE_RACK_DEFAULT_MODULES} LEDGERS ${PREVIEW_LEDGERS})
+# The rack whose patch load sets the Device keys too (tools/rack/chunk.cpp's load-drops-device plant): the control,
+# through the plug-in, of smoke.cpp's checks that a preset change keeps them and a save after it carries them (B714 S2).
+horde_rack_library(preview_rack_dropsdevice DEFINES HORDE_RACK_PLANT_LOAD_DROPS_DEVICE)
+horde_rack_registry(preview_rack_modules_dropsdevice RACK preview_rack_dropsdevice MODULES ${HORDE_RACK_DEFAULT_MODULES} LEDGERS ${PREVIEW_LEDGERS})
 
 # The page as a byte array, through the same tool the main build embeds its GUI with: it also gives the page a policy
 # that runs only the page's own inline scripts and loads nothing from anywhere, and refuses a page that would break it.
@@ -102,11 +133,19 @@ add_executable(gen_bank gen_bank.cpp demo_bank.cpp morph_core.cpp)
 target_include_directories(gen_bank PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${PREVIEW_CHOC_DIR})
 target_link_libraries(gen_bank PRIVATE horde_engine2_bank)
 set(BANK_INC ${CMAKE_BINARY_DIR}/generated/bank_embedded.inc)
+if(HORDE_PREVIEW_BANK_INC)
+  add_custom_command(OUTPUT ${BANK_INC}
+    COMMAND ${CMAKE_COMMAND} -E make_directory ${CMAKE_BINARY_DIR}/generated
+    COMMAND ${CMAKE_COMMAND} -E copy ${HORDE_PREVIEW_BANK_INC} ${BANK_INC}
+    DEPENDS ${HORDE_PREVIEW_BANK_INC}
+    COMMENT "Copying the bank already levelled on this engine commit")
+else()
 add_custom_command(OUTPUT ${BANK_INC}
   COMMAND ${CMAKE_COMMAND} -E make_directory ${CMAKE_BINARY_DIR}/generated
   COMMAND nice -n 10 $<TARGET_FILE:gen_bank> ${HORDE_ENGINE2_DIR}/data/bank/presets.json ${CMAKE_CURRENT_SOURCE_DIR}/demo_bank.json ${BANK_INC}
   DEPENDS gen_bank ${HORDE_ENGINE2_DIR}/data/bank/presets.json ${CMAKE_CURRENT_SOURCE_DIR}/demo_bank.json
   COMMENT "Levelling the bank")
+endif()
 add_custom_target(bank_embedded DEPENDS ${BANK_INC})
 
 if(HORDE_PREVIEW_WEBVIEW)
@@ -116,6 +155,62 @@ else()
   set(PREVIEW_WINDOW preview_gui.mm)
   set(PREVIEW_WINDOW_LIBS "-framework AppKit")
 endif()
+# preview-testfx's one entry with FX, written as a chunk's `fx` section (tools/rack/chunk.h) from modules.json, so it
+# names no module in code: every default module's slot on (corner A, as the rack reads a patch until S5), each key at
+# its default. Its version field is "-": the load says so in the session log (keys load by address). The entry is one
+# smoke.cpp names too (bank_fx_checks). `\\n`: the C string's escape, not a newline in the generated line.
+set(PREVIEW_TEST_BANK_FX "fx 1\\n")
+set(preview_slot 0)
+string(JSON preview_n_default LENGTH "${HORDE_RACK_MODULES_JSON}" modules)
+math(EXPR preview_last_default "${preview_n_default} - 1")
+foreach(i RANGE ${preview_last_default})
+  string(JSON only GET "${HORDE_RACK_MODULES_JSON}" modules ${i} test_only)
+  if(NOT only)
+    math(EXPR preview_slot "${preview_slot} + 1")
+    string(JSON module GET "${HORDE_RACK_MODULES_JSON}" modules ${i} module)
+    string(APPEND PREVIEW_TEST_BANK_FX "fx.slot ${preview_slot} ${module} - -\\nfx.on ${preview_slot} 0 1\\n")
+  endif()
+endforeach()
+string(APPEND PREVIEW_TEST_BANK_FX "fx.end\\n")
+file(WRITE ${CMAKE_BINARY_DIR}/generated/test_bank_fx.inc
+     "// Generated by tools/engine-preview/CMakeLists.txt for preview-testfx (B714 S2 round 3). Do not edit.\n"
+     "constexpr const char* kTestBankFxPreset = \"Glass horde pad\";\n"
+     "constexpr const char* kTestBankFx = \"${PREVIEW_TEST_BANK_FX}\";\n")
+
+# B718: the RealtimeSanitizer build (tools/rack_check.py part D configures it with the sanitizer compiler, so the engine
+# above, the rack and every hosted module are compiled by it too). Bare CLAPs, never installed:
+#   preview-rtsan                 the shell, with the test configuration's wet bank entry (preview-testfx's, the block
+#                                 above), so a preset change adopts FX both dry and wet
+#   preview-rtsan-plant-swap-alloc  the same with one allocation in the swap (HORDE_PREVIEW_PLANT_SWAP_ALLOC, where
+#                                 adopt and retire happen): part D's must-fire, which must be reported before a clean
+#                                 run counts
+#   preview-rtsan-smoke           smoke.cpp's --rtsan modes (HORDE_PREVIEW_SMOKE_RTSAN): the realtime scope and the
+#                                 schedule that drives a build under it
+if(HORDE_PREVIEW_RTSAN)
+  foreach(t preview-rtsan preview-rtsan-plant-swap-alloc)
+    add_library(${t} MODULE preview_plugin.cpp bridge_core.cpp morph_core.cpp preview_gui.mm preview_entry.cpp)
+    add_dependencies(${t} bank_embedded)
+    target_compile_definitions(${t} PRIVATE "HORDE_PREVIEW_BUILD_LABEL=\"${HORDE_PREVIEW_BUILD_LABEL}, RealtimeSanitizer\"" HORDE_PREVIEW_TEST_BANK_FX)
+    target_include_directories(${t} PRIVATE ${CMAKE_BINARY_DIR}/generated ${CMAKE_CURRENT_SOURCE_DIR} ${HORDE_REPO_ROOT}/h2 ${PREVIEW_CHOC_DIR})
+    target_link_libraries(${t} PRIVATE clap horde_engine2 preview_rack_modules "-framework AppKit")
+    target_compile_options(${t} PRIVATE -fsanitize=realtime -g -fno-omit-frame-pointer)
+    # Homebrew LLVM emits Objective-C selector stubs (objc_msgSendClass$...) the Command Line Tools' linker cannot
+    # resolve; the window is never opened here, so the plain objc_msgSend calls it compiles to instead change nothing.
+    target_compile_options(${t} PRIVATE $<$<COMPILE_LANGUAGE:OBJCXX>:-fno-objc-msgsend-selector-stubs -fno-objc-msgsend-class-selector-stubs>)
+    target_link_options(${t} PRIVATE -fsanitize=realtime)
+    set_target_properties(${t} PROPERTIES PREFIX "" SUFFIX ".clap")
+  endforeach()
+  target_compile_definitions(preview-rtsan-plant-swap-alloc PRIVATE HORDE_PREVIEW_PLANT_SWAP_ALLOC)
+  add_executable(preview-rtsan-smoke smoke.cpp morph_core.cpp)
+  add_dependencies(preview-rtsan-smoke bank_embedded)
+  target_include_directories(preview-rtsan-smoke PRIVATE ${CMAKE_BINARY_DIR}/generated ${CMAKE_CURRENT_SOURCE_DIR} ${HORDE_REPO_ROOT}/h2 ${PREVIEW_CHOC_DIR})
+  target_link_libraries(preview-rtsan-smoke PRIVATE clap horde_engine2_bank)
+  target_compile_definitions(preview-rtsan-smoke PRIVATE HORDE_PREVIEW_SMOKE_RTSAN)
+  target_compile_options(preview-rtsan-smoke PRIVATE -fsanitize=realtime -g -fno-omit-frame-pointer)
+  target_link_options(preview-rtsan-smoke PRIVATE -fsanitize=realtime)
+  return()
+endif()
+
 add_library(preview-impl STATIC preview_plugin.cpp bridge_core.cpp morph_core.cpp ${PREVIEW_WINDOW})
 # build.sh passes which engine commit and which build this is; the window, the log and the description show it.
 set(HORDE_PREVIEW_BUILD_LABEL "engine unknown, build 0" CACHE STRING "")
@@ -168,8 +263,117 @@ endforeach()
 #                        meters' unflushed count (B714)
 #   preview-plant-rack-novalues  the rack that never sends a value, alone: the deaf control of the Scape checks (B714;
 #                        B710's deaf build, generic)
+#   preview-plant-preset-keeps-fx  a preset change keeps the FX (S1's behaviour), alone: the control of the S2 checks that
+#                        a patch load replaces them (B714 S2, RS-6.15)
+#   preview-plant-stale-fx  a preset's engine waiting for the audio thread at a state restore adopts its own (older,
+#                        dry) FX at its swap, over the chunk's (S2 round 2), alone: the control of the restore-while-waiting check
+#   preview-plant-shadow-wins  a preset chosen after a state restore (before its build) keeps the restore's shadow and
+#                        loads none of its own FX (S2 round 3), alone (since round 6 it plants that one fault only)
+#   preview-plant-inactive-flush-keeps  while inactive, a preset change a flush makes (the host's Preset event, or the
+#                        window's edit it drains) is no load: the old FX and the old engine values stay (S2 round 6), alone
+#   preview-plant-save-reads-rack  a save while a built preset's FX wait for their swap writes the rack as it is (the old
+#                        patch's FX under the new preset), alone (S2 round 6)
+#   preview-plant-late-set-dropped  a rack value the host sets after a preset change, before its swap, is lost at the
+#                        swap (no replay), alone: the control of the later-event-wins checks (S2 round 6)
+#   preview-plant-late-set-any  the swap replays rack sets made BEFORE the change too, alone: the control of the
+#                        other order (a set before the change is replaced by the patch)
+#   preview-plant-replay-outside  the late sets replayed after the rack's adoption returns, outside the one-writer rule,
+#                        so a restore that begins then writes first (S2 round 7), alone
+#   preview-plant-resend-counts  a same-value re-send of Preset counts as a change, so a value set after the real change
+#                        looks earlier than it and is replaced (S2 round 7), alone
+#   preview-plant-reload-no-count  the page's reload of the preset playing counts as no change, so a value set before
+#                        it survives it (S2 round 7), alone
+#   preview-plant-save-ignores-due  a save writes the waiting slot's patch, not a later change's still due (S2 round 7),
+#                        alone
+#   preview-plant-deactivate-leaves-due  a deactivation leaves a change still due to the activation, which loads it with
+#                        no late sets (S2 round 7), alone
+#   preview-plant-page-loads-twice  the frame that completes the page's preset load while inactive loads it again, over
+#                        every rack value set since its edit drained (S2 round 8), alone
+#   preview-plant-first-activation-loads  the first activation loads its preset's FX even when the build keeps the
+#                        shadow an inactive flush marked, over the rack values that flush set (S2 round 8), alone
+#   preview-plant-forget-own-count  a swap forgets the late sets made at its own slot's count too, so a second change
+#                        between the build's two reads loses the values set after it, unreported (S2 round 8), alone
+#   preview-plant-inactive-no-rescan  a preset load while inactive never asks the host to rescan (S2 round 3), alone
+#   preview-plant-load-drops-device  a patch load sets the Device keys too (the rack's load-drops-device plant), alone
+#   preview-plant-deactivate-drops-fx  a deactivation throws away a preset's slot still waiting for the audio thread,
+#                        its FX with it, so the next activation plays the old patch's FX (S2 round 4), alone
+#   preview-testfx       NOT a plant: the plug-in with one bank entry carrying FX (test_bank_fx.inc below), so the bank's
+#                        fx text, staged and adopted, is exercised; every product entry is dry today (S2 round 3)
+#   preview-plant-bank-fx-dropped  preview-testfx with the entry's fx text never read, alone: its control
+# S2 round 9 (ADR-417 r3 and r4, and the round's review findings):
+#   preview-plant-page-load-beats-restore  a page preset load that arrived before a host state restore and drains after
+#                        it wins over it (the drain's order, round 8's), alone
+#   preview-testfx-default  NOT a plant: preview-testfx whose DEFAULT preset is the entry carrying FX, so the first
+#                        activation's load of the default preset's FX (r4) is visible (every product entry is dry)
+#   preview-plant-first-flush-unloaded  preview-testfx-default created holding the manifest's defaults (round 8's: the
+#                        shadow at the manifest's defaults, no FX; since ADR-418 r4, no default preset at creation and none
+#                        loaded by a flush), alone
+#   preview-plant-late-unindexed  the late-set record has no entry for the first slot's switch, so a late set of it is
+#                        counted lost (late_lost moves), alone: the control of every "none lost" check
+#   preview-plant-save-reads-twice  preview-testfx whose save reads the wanted preset again for its FX, so a change between
+#                        the reads writes one preset's index with another's FX (round 8's), alone
+#   preview-plant-reload-at-arrival  the page's reload marks itself at its arrival, so a deactivation before its drain
+#                        loads it and the drain loads it again (round 8's), alone
+#   preview-plant-reload-keeps-restore  the page's reload of the preset a state restore named, drained after it, keeps the
+#                        restore's shadow and FX, so nobody loads it (round 8's), alone
+# S2 round 10 (the round's review findings on ADR-417 r3):
+#   preview-plant-page-load-no-wait  a host state restore that begins while a page preset load's drain is past its check
+#                        never waits for it, so the drain's write lands over the restore, alone
+#   preview-plant-page-load-tells-host  a drain whose load a restore begun during it writes over still reports it applied,
+#                        so the host hears the page's preset the restore replaces, alone
+# S2 round 12 (the round's review finding on ADR-417 r4's guard):
+#   preview-plant-first-flush-reloads  preview-testfx-default whose flush before the first activation loads the wanted
+#                        preset even when the shadow already holds a state restore or an earlier flush (the guard without
+#                        !apply_shadow; since ADR-418 r4 retired the guard, this plant's alone), so that load lands over the
+#                        restore's rack and over the earlier flush's values
+# S2 round 13 (the round's review finding: the guard's first no-load case had no plant):
+#   preview-plant-first-flush-empty-loads  preview-testfx-default whose flush before the first activation loads the
+#                        default preset even when the flush carries nothing (the guard without (n > 0 || edits_waiting)),
+#                        so the activation keeps the shadow and builds no corners. Since ADR-418 r4 retired the guard it
+#                        plants the retired mechanism whole: no default at creation, and the pre-ADR-418 inactive load
+#                        (values and FX, no corners), which is the only way an empty flush can still leave a mark
+# ADR-418 stage A (the human 2026-11-28: "whatever was being worked on is what loads"):
+#   preview-plant-reactivation-resets  a deactivation and activation on the preset already built loads it again (the
+#                        activation's build keeps the shadow only after a restore or an inactive load, as before ADR-418
+#                        H1), so every engine and corner edit resets to the bank's, alone
+#   preview-plant-inactive-load-no-morph  a preset load while inactive sets the shadow and the FX alone (S2 round 13's),
+#                        keeping the previous corners, texts and demo morph (ADR-418 H2's hole), alone
+# ADR-418 stage A review round 2 (the reviewer: a reactivation with the morph off reset the sound's ratios texts):
+#   preview-plant-reactivation-resets-texts  a kept build with the morph off gives the audible corner the preset's own
+#                        ratios texts (stage A's first build), so a reactivation plays the preset's texts over a sound whose
+#                        corner held others, alone
+# ADR-418 stage A review round 4 (pluginval: the wrapped VST3's values "not restored on setStateInformation"):
+#   preview-plant-restore-no-rescan  a host state restore asks the host to rescan its values only later, from
+#                        on_main_thread (before this round), so a wrapper's cached values stay the ones the host set, alone
+# ADR-418 stage A review round 13 (r3 for every window and page edit; r2, the save holds what was sent). The AU and VST3
+# order checks plant the same two defines into their control tree's copy of preview-impl, so all three formats fail:
+#   preview-plant-edit-beats-restore  the drain applies a window or page edit whatever restore it arrived before (only a
+#                        page preset load stamped, as before this round), alone
+#   preview-plant-save-no-drain  an inactive save leaves the window's and the page's queued edits unapplied (before this
+#                        round), alone
+# ADR-418 stage A review round 14 (r3: an edit after a preset change lands on that preset; the page sees what a restore kept):
+#   preview-plant-edits-before-swap  an active drain applies the edits queued after a preset change to the engine the
+#                        change's swap replaces, so its build loses them (before this round), alone
+#   preview-plant-restore-no-resync  a restore that drops a page edit sends the page nothing again, so it keeps showing
+#                        the dropped edit (before this round), alone
+# ADR-418 stage A review round 15 (load_on_its_way's reload half had no test that failed without it):
+#   preview-plant-reload-passes-drain  the drain stops only at a preset change on its way, not at a page reload of the
+#                        preset playing, so edits after the reload land on the engine its build replaces, alone
 foreach(plant preview-plant preview-plant-map preview-plant-morph preview-plant-norack preview-plant-rack-idle
-              preview-plant-silent-refusal preview-plant-droptest preview-plant-rack-noftz preview-plant-rack-novalues)
+              preview-plant-silent-refusal preview-plant-droptest preview-plant-rack-noftz preview-plant-rack-novalues
+              preview-plant-preset-keeps-fx preview-plant-stale-fx preview-plant-shadow-wins preview-plant-inactive-no-rescan
+              preview-plant-load-drops-device preview-testfx preview-plant-bank-fx-dropped preview-plant-deactivate-drops-fx
+              preview-plant-inactive-flush-keeps preview-plant-save-reads-rack preview-plant-late-set-dropped preview-plant-late-set-any
+              preview-plant-replay-outside preview-plant-resend-counts preview-plant-reload-no-count preview-plant-save-ignores-due
+              preview-plant-deactivate-leaves-due preview-plant-page-loads-twice preview-plant-first-activation-loads
+              preview-plant-forget-own-count preview-plant-page-load-beats-restore preview-testfx-default
+              preview-plant-first-flush-unloaded preview-plant-late-unindexed preview-plant-save-reads-twice
+              preview-plant-reload-at-arrival preview-plant-reload-keeps-restore preview-plant-page-load-no-wait
+              preview-plant-page-load-tells-host preview-plant-first-flush-reloads
+              preview-plant-first-flush-empty-loads preview-plant-reactivation-resets preview-plant-inactive-load-no-morph
+              preview-plant-reactivation-resets-texts preview-plant-restore-no-rescan preview-plant-edit-beats-restore
+              preview-plant-save-no-drain preview-plant-edits-before-swap preview-plant-restore-no-resync
+              preview-plant-reload-passes-drain)
   add_library(${plant} MODULE preview_plugin.cpp bridge_core.cpp morph_core.cpp preview_gui.mm preview_entry.cpp)
   add_dependencies(${plant} bank_embedded)
   target_compile_definitions(${plant} PRIVATE "HORDE_PREVIEW_BUILD_LABEL=\"${HORDE_PREVIEW_BUILD_LABEL}\"")
@@ -179,6 +383,8 @@ foreach(plant preview-plant preview-plant-map preview-plant-morph preview-plant-
     target_link_libraries(${plant} PRIVATE preview_rack_none)
   elseif(plant STREQUAL "preview-plant-rack-novalues")
     target_link_libraries(${plant} PRIVATE preview_rack_modules_novalues)
+  elseif(plant STREQUAL "preview-plant-load-drops-device")
+    target_link_libraries(${plant} PRIVATE preview_rack_modules_dropsdevice)
   else()
     target_link_libraries(${plant} PRIVATE preview_rack_modules)
   endif()
@@ -194,7 +400,48 @@ target_compile_definitions(preview-plant-rack-idle PRIVATE HORDE_PREVIEW_PLANT_R
 target_compile_definitions(preview-plant-silent-refusal PRIVATE HORDE_PREVIEW_PLANT_SILENT_REFUSAL)
 target_compile_definitions(preview-plant-droptest PRIVATE HORDE_PREVIEW_PLANT_DROP_TEST_SETS)
 target_compile_definitions(preview-plant-rack-noftz PRIVATE HORDE_PREVIEW_PLANT_RACK_NO_FTZ)
-
+target_compile_definitions(preview-plant-preset-keeps-fx PRIVATE HORDE_PREVIEW_PLANT_PRESET_KEEPS_FX)
+target_compile_definitions(preview-plant-stale-fx PRIVATE HORDE_PREVIEW_PLANT_STALE_FX)
+target_compile_definitions(preview-plant-shadow-wins PRIVATE HORDE_PREVIEW_PLANT_SHADOW_WINS)
+target_compile_definitions(preview-plant-inactive-no-rescan PRIVATE HORDE_PREVIEW_PLANT_INACTIVE_NO_RESCAN)
+target_compile_definitions(preview-plant-deactivate-drops-fx PRIVATE HORDE_PREVIEW_PLANT_DEACTIVATE_DROPS_FX)
+target_compile_definitions(preview-plant-inactive-flush-keeps PRIVATE HORDE_PREVIEW_PLANT_INACTIVE_FLUSH_KEEPS)
+target_compile_definitions(preview-plant-save-reads-rack PRIVATE HORDE_PREVIEW_PLANT_SAVE_READS_RACK)
+target_compile_definitions(preview-plant-late-set-dropped PRIVATE HORDE_PREVIEW_PLANT_LATE_SET_DROPPED)
+target_compile_definitions(preview-plant-late-set-any PRIVATE HORDE_PREVIEW_PLANT_LATE_SET_ANY)
+target_compile_definitions(preview-plant-replay-outside PRIVATE HORDE_PREVIEW_PLANT_REPLAY_OUTSIDE)
+target_compile_definitions(preview-plant-resend-counts PRIVATE HORDE_PREVIEW_PLANT_RESEND_COUNTS)
+target_compile_definitions(preview-plant-reload-no-count PRIVATE HORDE_PREVIEW_PLANT_RELOAD_NO_COUNT)
+target_compile_definitions(preview-plant-save-ignores-due PRIVATE HORDE_PREVIEW_PLANT_SAVE_IGNORES_DUE)
+target_compile_definitions(preview-plant-deactivate-leaves-due PRIVATE HORDE_PREVIEW_PLANT_DEACTIVATE_LEAVES_DUE)
+target_compile_definitions(preview-plant-page-loads-twice PRIVATE HORDE_PREVIEW_PLANT_PAGE_LOADS_TWICE)
+target_compile_definitions(preview-plant-first-activation-loads PRIVATE HORDE_PREVIEW_PLANT_FIRST_ACTIVATION_LOADS)
+target_compile_definitions(preview-plant-forget-own-count PRIVATE HORDE_PREVIEW_PLANT_FORGET_OWN_COUNT)
+target_compile_definitions(preview-testfx PRIVATE HORDE_PREVIEW_TEST_BANK_FX)
+target_compile_definitions(preview-plant-bank-fx-dropped PRIVATE HORDE_PREVIEW_TEST_BANK_FX HORDE_PREVIEW_PLANT_BANK_FX_DROPPED)
+target_compile_definitions(preview-plant-page-load-beats-restore PRIVATE HORDE_PREVIEW_PLANT_PAGE_LOAD_BEATS_RESTORE)
+target_compile_definitions(preview-testfx-default PRIVATE HORDE_PREVIEW_TEST_BANK_FX HORDE_PREVIEW_TEST_DEFAULT_FX)
+target_compile_definitions(preview-plant-first-flush-unloaded PRIVATE HORDE_PREVIEW_TEST_BANK_FX HORDE_PREVIEW_TEST_DEFAULT_FX
+                           HORDE_PREVIEW_PLANT_FIRST_FLUSH_UNLOADED)
+target_compile_definitions(preview-plant-late-unindexed PRIVATE HORDE_PREVIEW_PLANT_LATE_UNINDEXED)
+target_compile_definitions(preview-plant-save-reads-twice PRIVATE HORDE_PREVIEW_TEST_BANK_FX HORDE_PREVIEW_PLANT_SAVE_READS_TWICE)
+target_compile_definitions(preview-plant-reload-at-arrival PRIVATE HORDE_PREVIEW_PLANT_RELOAD_AT_ARRIVAL)
+target_compile_definitions(preview-plant-reload-keeps-restore PRIVATE HORDE_PREVIEW_PLANT_RELOAD_KEEPS_RESTORE)
+target_compile_definitions(preview-plant-page-load-no-wait PRIVATE HORDE_PREVIEW_PLANT_PAGE_LOAD_NO_WAIT)
+target_compile_definitions(preview-plant-page-load-tells-host PRIVATE HORDE_PREVIEW_PLANT_PAGE_LOAD_TELLS_HOST)
+target_compile_definitions(preview-plant-first-flush-reloads PRIVATE HORDE_PREVIEW_TEST_BANK_FX HORDE_PREVIEW_TEST_DEFAULT_FX
+                           HORDE_PREVIEW_PLANT_FIRST_FLUSH_RELOADS)
+target_compile_definitions(preview-plant-first-flush-empty-loads PRIVATE HORDE_PREVIEW_TEST_BANK_FX HORDE_PREVIEW_TEST_DEFAULT_FX
+                           HORDE_PREVIEW_PLANT_FIRST_FLUSH_EMPTY_LOADS)
+target_compile_definitions(preview-plant-reactivation-resets PRIVATE HORDE_PREVIEW_PLANT_REACTIVATION_RESETS)
+target_compile_definitions(preview-plant-inactive-load-no-morph PRIVATE HORDE_PREVIEW_PLANT_INACTIVE_LOAD_NO_MORPH)
+target_compile_definitions(preview-plant-reactivation-resets-texts PRIVATE HORDE_PREVIEW_PLANT_REACTIVATION_RESETS_TEXTS)
+target_compile_definitions(preview-plant-restore-no-rescan PRIVATE HORDE_PREVIEW_PLANT_RESTORE_NO_RESCAN)
+target_compile_definitions(preview-plant-edit-beats-restore PRIVATE HORDE_PREVIEW_PLANT_EDIT_BEATS_RESTORE)
+target_compile_definitions(preview-plant-save-no-drain PRIVATE HORDE_PREVIEW_PLANT_SAVE_NO_DRAIN)
+target_compile_definitions(preview-plant-edits-before-swap PRIVATE HORDE_PREVIEW_PLANT_EDITS_BEFORE_SWAP)
+target_compile_definitions(preview-plant-restore-no-resync PRIVATE HORDE_PREVIEW_PLANT_RESTORE_NO_RESYNC)
+target_compile_definitions(preview-plant-reload-passes-drain PRIVATE HORDE_PREVIEW_PLANT_RELOAD_PASSES_DRAIN)
 # B714, acceptance (1): the TEST CONFIGURATION. The same preview_plugin.cpp and bridge_core.cpp, with the registry of
 # every modules.json entry (its test-only ones too: a module added by data alone) and the test module's own ledger block
 # beside the plug-in's. Never installed, never the plug-in. preview-plant-module-branch is the same build with one
@@ -272,3 +519,36 @@ target_link_libraries(preview-morph-hole PRIVATE horde_engine2)
 add_executable(preview-demo-render demo_render.cpp demo_bank.cpp morph_core.cpp)
 target_include_directories(preview-demo-render PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${HORDE_REPO_ROOT}/h2 ${PREVIEW_CHOC_DIR})
 target_link_libraries(preview-demo-render PRIVATE horde_engine2_bank)
+
+# The root build's VST3 host drive (tools/vst3_save_bench.cpp: CFBundle, bundleEntry, the factory, initialize, setState
+# with no component handler or, --handler-first, after one, then every value read through the controller), built here on demand, against this tree's own VST3 SDK, so tools/vst3_restore_order_check.py
+# can run it on this tree's wrapped VST3 and on its unpatched control in a worktree that has no build-release (B714 S2,
+# ADR-418 r7). Not in build.sh's target list: the human's preview build does not pay for it.
+if(APPLE AND TARGET base-sdk-vst3)
+  add_executable(vst3_save_bench ${HORDE_REPO_ROOT}/tools/vst3_save_bench.cpp)
+  target_link_libraries(vst3_save_bench PRIVATE base-sdk-vst3 clap "-framework CoreFoundation")
+  # Stage A review round 13: the window legs reach the preview's bridge extension (bridge_ext.h), headers only; the
+  # root build's copy has neither, and prints NO BRIDGE there.
+  target_include_directories(vst3_save_bench PRIVATE ${HORDE_REPO_ROOT}/tools/engine-preview)
+endif()
+# Its two siblings, on demand the same way (B714 S2, ADR-418 stage A review round 8): tools/clap_state_bench.cpp, the
+# CLAP-level read of a restore and the save that moves every value (the chunk both restore-order checks set), and
+# tools/au_restore_bench.cpp, the host-free AU drive (the built .component's factory, registered for its own process
+# only, then SetProperty(ClassInfo) with property listeners) that tools/au_restore_order_check.py runs.
+if(APPLE)
+  add_executable(clap_state_bench ${HORDE_REPO_ROOT}/tools/clap_state_bench.cpp)
+  target_link_libraries(clap_state_bench PRIVATE clap)
+  add_executable(au_restore_bench ${HORDE_REPO_ROOT}/tools/au_restore_bench.cpp)
+  target_link_libraries(au_restore_bench PRIVATE clap "-framework AudioToolbox" "-framework CoreFoundation")
+  # Stage A review round 12: the window legs reach horde's window edit call through the wrapper's own UI connection
+  # property (the struct its Cocoa view reads, detail/auv2/auv2_shared.h) and the preview's bridge extension
+  # (bridge_ext.h). Headers only; the patches touch none of them, so a tree without the patched copy (an RTSan tree)
+  # reads the submodule's.
+  if(DEFINED PREVIEW_CLAP_WRAPPER_DIR)
+    set(AU_BENCH_WRAPPER ${PREVIEW_CLAP_WRAPPER_DIR}/clap-wrapper)
+  else()
+    set(AU_BENCH_WRAPPER ${HORDE_LIBS_DIR}/clap-wrapper)
+  endif()
+  target_include_directories(au_restore_bench PRIVATE ${AU_BENCH_WRAPPER}/src ${AU_BENCH_WRAPPER}/include
+                                                      ${HORDE_REPO_ROOT}/tools/engine-preview)
+endif()

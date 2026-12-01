@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#include <thread>
 #include <vector>
 
 #include "flush_to_zero.h"
@@ -137,16 +138,17 @@ bool Rack::prepare(double sample_rate) {
 bool Rack::usable(int slot) const { return slot >= 0 && slot < slots() && slot_[std::size_t(slot)].usable; }
 std::size_t Rack::effective_budget(int slot) const { return usable(slot) ? slot_[std::size_t(slot)].budget : 0; }
 
+double host_for(const KeyLaw& law, double units, double host) {
+  return !std::isfinite(host) ? host_of_units(law, units) : stepped(law) ? std::round(std::clamp(host, 0.0, host_max(law))) : std::clamp(host, 0.0, 1.0);
+}
+
 void Rack::set_units(int slot, int key, double u, double host) {
   if (slot < 0 || slot >= slots() || key < 0 || key >= slot_[std::size_t(slot)].n_keys || !std::isfinite(u)) return;
   Slot& s = slot_[std::size_t(slot)];
   const KeyLaw& law = s.law[key];
   const double units = clamp_units(law, u);
   s.value[key].store(units, std::memory_order_relaxed);
-  const double h = !std::isfinite(host) ? host_of_units(law, units)
-                   : stepped(law)        ? std::round(std::clamp(host, 0.0, host_max(law)))
-                                         : std::clamp(host, 0.0, 1.0);
-  s.host[key].store(h, std::memory_order_relaxed);
+  s.host[key].store(host_for(law, units, host), std::memory_order_relaxed);
 }
 double Rack::host(int slot, int key) const {
   if (slot < 0 || slot >= slots() || key < 0 || key >= slot_[std::size_t(slot)].n_keys) return 0;
@@ -170,9 +172,61 @@ void Rack::set_dry() {
   }
 }
 
+bool Rack::adopt(const Staged& load, void (*between)(void*), void* ctx, void (*after)(void*), void* after_ctx) {
+  // The mark first, then the check, each sequentially consistent: the order begin_restore's argument needs (rack.h).
+  adopting_.store(true, std::memory_order_seq_cst);
+#ifndef HORDE_RACK_PLANT_ADOPT_STALE   // must-fail: a load staged before a restore still lands over it
+  if (load.epoch != restores_.load(std::memory_order_seq_cst)) {
+    adopting_.store(false, std::memory_order_release);
+    return false;
+  }
+#endif
+  for (int s = 0; s < slots(); ++s) {
+    Slot& sl = slot_[std::size_t(s)];
+    for (int k = 0; k < sl.n_keys; ++k) {
+      if (load.keep[s][k]) continue;
+      sl.value[k].store(load.units[s][k], std::memory_order_relaxed);
+      sl.host[k].store(load.host[s][k], std::memory_order_relaxed);
+    }
+    if (s == 0 && between) between(ctx);
+    // Release, as set_on's: the thread that next reads the switch on reads the values stored before it.
+    sl.on.store(load.on[s], std::memory_order_release);
+#ifndef HORDE_RACK_PLANT_ADOPT_NO_RESTART   // must-fail: a slot the load keeps on carries on from before it (its tail, a gliding gain)
+    sl.fresh.store(true, std::memory_order_relaxed);
+#endif
+  }
+#ifdef HORDE_RACK_PLANT_AFTER_OUTSIDE   // must-fail: the caller's part of the load runs after the mark is cleared
+  adopting_.store(false, std::memory_order_release);
+  if (after) after(after_ctx);
+#else
+  // Inside the mark, as the stores are: a restore that races the caller's part waits for it too.
+  if (after) after(after_ctx);
+  // Release: a restore that waited for this reads every store above as done before its own.
+  adopting_.store(false, std::memory_order_release);
+#endif
+  return true;
+}
+
+void Rack::begin_restore() {
+  restores_.fetch_add(1, std::memory_order_seq_cst);
+#ifndef HORDE_RACK_PLANT_RESTORE_NO_WAIT   // must-fail: a restore writes while an adoption it raced is still storing
+  // The main thread, never the audio thread: an adoption that passed its check is bounded (a few hundred stores) and
+  // never waits itself, so this ends. yield, not a sleep: it is microseconds.
+  if (adopting_.load(std::memory_order_seq_cst)) {
+    restores_waiting_.fetch_add(1, std::memory_order_seq_cst);
+    while (adopting_.load(std::memory_order_seq_cst)) std::this_thread::yield();
+    restores_waiting_.fetch_sub(1, std::memory_order_seq_cst);
+  }
+#endif
+}
+
 bool Rack::owns(std::uint32_t id) const {
   const IdEntry* e = std::lower_bound(ids_, ids_ + n_ids_, id, [](const IdEntry& a, std::uint32_t i) { return a.id < i; });
   return e != ids_ + n_ids_ && e->id == id;
+}
+int Rack::id_index(std::uint32_t id) const {
+  const IdEntry* e = std::lower_bound(ids_, ids_ + n_ids_, id, [](const IdEntry& a, std::uint32_t i) { return a.id < i; });
+  return e != ids_ + n_ids_ && e->id == id ? int(e - ids_) : -1;
 }
 bool Rack::set_host(std::uint32_t id, double host) {
   const IdEntry* e = std::lower_bound(ids_, ids_ + n_ids_, id, [](const IdEntry& a, std::uint32_t i) { return a.id < i; });

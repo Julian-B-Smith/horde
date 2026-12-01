@@ -8915,6 +8915,18 @@
    "reason": "The human's rulings on B714 stage 1's tolerance registry (three entries retired with their deleted code, eleven thresholds registered) and Weir's -140 dB idle stop, with the lead's readings for the slot library (its place, the host-id ledger, the page's generated preview keys, chunk v7, the double hop, Weir's manifest default and adapter readings): test-plug-in build and state rulings with nothing in the design master. The page's move to hello.slots is the GUI session's GB42."
   },
   {
+   "adr": "ADR-414",
+   "reason": "The human's rulings on GUI-76's engine side: per-source feeds and level sends measured first, then ruled (B716); the two filters in either order, never a loop. An engine and contract ruling; the routing views are GUI-76's own, already in the GUI session's ledger rows."
+  },
+  {
+   "adr": "ADR-416",
+   "reason": "The human's ruling that B714's corner-preset FX load moves to stage 5: a test plug-in build-order ruling with nothing in the design master."
+  },
+  {
+   "adr": "ADR-417",
+   "reason": "The human's rulings on the test plug-in's FX load order (a value set after a preset change survives its swap; a host restore beats an earlier page load; the first activation loads the default FX) and B718 (RTSan of the shell's swap): shell state rulings with nothing in the design master."
+  },
+  {
    "adr": "ADR-415",
    "reason": "The human's rulings on wavetable S1's listening notes (the frame count ruled after S2 is heard, audio import after 1.0, REPORT.md committed by the lead word for word) and, in A1, on S2's preparation (WT-9 in S2 measured first, the frame count one named constant, the builder fits the rebuild's CPU first, crossfade scheme (ii) at 5 %, a corner's table, the law and any jump between exact corners over 5.3 ms, S2's seam fixed): oscillator build and spec rulings (SPEC-WAVETABLE WT-15, WT-38; CONTRACT C2, C7) with nothing in the design master."
   },

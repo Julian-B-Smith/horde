@@ -69,7 +69,7 @@
       "title": "Host integration edge cases",
       "status": "partial",
       "gates": ["validate-windows", "validate-macos"],
-      "gaps": "pluginval runs at strictness 10 in CI (Windows on every PR, macOS on main pushes). auval is a manual step, not a gate. No clap-validator, scripted host matrix, or two-instance shared-state test.",
+      "gaps": "pluginval runs at strictness 10 in CI (Windows on every PR, macOS on main pushes). auval is a manual step, not a gate. No clap-validator, scripted host matrix, or two-instance shared-state test. OPEN HOLES, the human's ruling pending the Live check (ADR-418 r10, B714 S2): (1) on the AU, an edit a host makes while horde is initialised but renders nothing, saved before the next render or with the unit uninitialised before it (INIT-EDIT-UNRENDERED, INIT-EDIT-CLEANUP), is not in horde's save; (2) on the VST3, a value a host sets only through setParamNormalized, or in a process the wrapper refuses outside processing, is not in horde's save. Both are pinned at their measured verdicts in au_restore_order_check and vst3_restore_order_check (./verify full), so a change turns red; neither is fixed.",
       "tracked_by": "B448",
       "tripwire": "Validators: all green, N hosts tested"
     },
