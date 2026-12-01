@@ -409,6 +409,16 @@ fast() {
   # checkout (CI's fast job) the apply rows print a WARNING; every build job
   # applies the patches with a hard stop. Added under ADR-180 §1.
   tgate choc_patch python3 tools/choc_patch_check.py || ok=1
+  # THE VENDORED CLAP-WRAPPER CARRIES ITS PATCH (B714 S2, ADR-418 r6 and r7). state_load
+  # asks the host to rescan inside the wrapper's VST3 setState, and the wrapper's
+  # param_rescan called componentHandler->restartComponent unguarded, so a host that
+  # restores before it sets a handler crashed; libs/patches guards the call. Red if the
+  # list, the pin, the patch's shape, its apply or the guard it adds is wrong, if either
+  # build adds the bare submodule or leaves the wrapper's source-location cache unforced,
+  # or if upstream now guards the call (the removal condition). A local build tree still
+  # compiling the unpatched wrapper is a WARNING here and RED in full, after the build
+  # that made it. Fourteen must-fail controls. Added under ADR-180 §1.
+  tgate clap_wrapper_patch python3 tools/clap_wrapper_patch_check.py || ok=1
   # THE PAGE-ONLY RULE, BY BEHAVIOUR (B446 D-S5, critic round). The Windows GUI's
   # navigation policy is a pure function (src/gui/embedded_page_policy.h); this
   # compiles its check with the host compiler (no build tree, no choc) and drives
@@ -1027,6 +1037,9 @@ full() {
   # fast-math-family token and for every pinned flag. Added under ADR-180 §1.
   python3 tools/param_id_lock_check.py --runtime "$build_dir/param_id_dump" || return 1
   python3 tools/build_flags_check.py --built "$build_dir" || return 1
+  # The tree just built compiled the PATCHED clap-wrapper (libs/patches; B714 S2, ADR-418
+  # r7), its object newer than the patched file. Added under ADR-180 §1.
+  python3 tools/clap_wrapper_patch_check.py --built "$build_dir" || return 1
   # THE BUILT BUNDLES CARRY THE REAL, FROZEN IDENTITY (B456; macOS, where the three
   # bundles have this layout). The static half in `fast` reads the sources; this
   # reads what the build produced: each bundle's Info.plist (bundle identifier, the
@@ -1575,6 +1588,19 @@ full() {
   # FOUNDATIONS that CI does not have, and minutes of builds. A part that cannot run is SKIPPED with its reason and
   # named in the receipt, never GREEN. Added under ADR-180 §1.
   gate rack_check python3 tools/rack_check.py || return 1
+  # The preview tree rack_check's part C just built compiled the PATCHED clap-wrapper
+  # (B714 S2, ADR-418 r7); SKIPPED when part C had no engine to build. Added under ADR-180 §1.
+  python3 tools/clap_wrapper_patch_check.py --built-preview || return 1
+  # The outcome that patch is for: the preview's wrapped VST3, loaded as a host loads it (tools/vst3_save_bench.cpp),
+  # restores a chunk with no component handler set, active and inactive; its must-fail control, the same preview
+  # built with the bare wrapasvst3.cpp, must die in setState. SKIPPED with the line above. Added under ADR-180 §1.
+  gate vst3_restore_order_check python3 tools/vst3_restore_order_check.py || return 1
+  # Its AU twin (stage A review round 8; the human: "Yes, check the AU in Live too"): the preview's .component, its
+  # factory registered for its own process only (tools/au_restore_bench.cpp), takes the same kind of chunk as its
+  # ClassInfo with noErr and then reads every value as the CLAP plug-in does; the notifications the restore sends
+  # while SetProperty is on the stack are reported, not gated; a no-rescan and a tail-store wrapper plant must read
+  # apart. SKIPPED with the lines above. Added under ADR-180 §1.
+  gate au_restore_order_check python3 tools/au_restore_order_check.py || return 1
 
   # THREAD SAFETY, THE MAIN-THREAD/AUDIO-THREAD HANDOFF (B448 B2, ADR-197 risk
   # row 2, ADR-199). The real shell under ThreadSanitizer: the audio thread

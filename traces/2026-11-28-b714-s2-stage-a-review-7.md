@@ -1,0 +1,43 @@
+# b714-s2-stage-a-review-7 — the restore-order gate reads the controller's values (a digest against a handler-first restore, with an early-exit plant red by the digest); APPLY's text rule is a backup reading the whole region to the guard
+
+- **Queue item:** B714 S2 stage A (ADR-418; B719 folded in by the human's ruling). Fix round 7 of the stage A review, under the lead's direction of 2026-11-29 ("stop chasing spellings; make the oracle the outcome") and the rulings ADR-418 r6 and r7.
+- **Why:** Both round-6 reviewers found the same hole. `rule_guarded` scanned only from the signature to the first `setNormalized(`, which sits inside the refresh loop. So `if (componentHandler == nullptr) return;` (or `break;`) placed one line below it refreshed one value, left the rest of the wrapper's cache stale, and passed every in-tree gate. `vst3_restore_order_check` read only exit, the setState line and getState, and getState goes to the plug-in's own save, never the wrapper's cache. The round 6 trace's claim that the `== nullptr` mutation was caught held only above the first setNormalized. Both findings are accepted, not refuted (the probe below reproduces them).
+- **What changed:**
+  - `518dd5ab`, the outcome gate:
+    - `tools/vst3_save_bench.cpp`: after setState (and after activation, or with `--inactive` none) the bench sets a stub `IComponentHandler` that counts `restartComponent`. With `--handler-first` it sets the handler before setState instead. It then reads `IEditController::getParamNormalized` for every parameter (the wrapper's single component, by queryInterface) and prints `values <n> digest <FNV-1a 64 of the id=value lines> restarts <k>`. An optional fourth argument dumps the lines. The timing and getState output are unchanged.
+    - `tools/vst3_restore_order_check.py`, per order (active, inactive):
+      - BASELINE: the patched bundle with the handler first must exit 0, print kResultOk, read every value and see at least one restartComponent. Its control is a fresh instance with no setState, which must read at least 2 values apart.
+      - PATCHED (no handler at setState): the existing rows, plus the count and digest must equal BASELINE's.
+      - CONTROL: unchanged (the bare wrapper must die on SIGSEGV/SIGBUS in setState). It now also requires its object to be newer than the file written.
+      - PLANT (new, must fail by the digest): the same control tree rebuilt with the patched copy plus `if (componentHandler == nullptr) return;` right after the first `p->setNormalized(newval);`. It is calibrated first: its handler-first restore must read BASELINE's digest. Then, with no handler at setState, it must exit 0, print kResultOk and read a digest other than BASELINE's.
+    - The control tree's old object is aged two seconds before each rebuild. The first run read the plant red as "object not built from the plant": the plant was written in the same second as the control's object, make compares whole seconds here, and it did not recompile. The freshness check caught that; the aging fixes it.
+    - The `tools/engine-preview/CMakeLists.txt` comment on the bench target now describes the handler and value read.
+  - `b86ae37d`, the text rule as a backup:
+    - `tools/clap_wrapper_patch_check.py` `rule_guarded` scans from the signature to the first guard (or the first handler call where none is guarded), the refresh loop included. In that region it rejects any `return` except the exact no-flags one, any `break`, `continue`, `goto` or `throw` (`EXIT`), and any line naming `componentHandler`. The guard-after-first-setNormalized rule and the negation rule stay.
+    - C12a, C12b and C12d keep their mutations and now look for the new exit message. C12c keeps its mutation and its two absences, renamed to the new messages.
+    - New controls: C12e (the in-loop `== nullptr) return;` after the first setNormalized) and C12f (the same exit as `break;`).
+    - The docstring and both READMEs say the outcome check is the gate and the text rule a backup. `libs/patches/README.md`'s removal column now names the restore check's CONTROL row.
+- **Evidence consulted:**
+  - `libs/clap-wrapper/src/wrapasvst3.cpp:1198-1246` (param_rescan: `p->setNormalized(newval)` inside the per-parameter loop).
+  - The patched copy `build-rack/preview/build-6cd98b5/clap-wrapper-patched/clap-wrapper/src/wrapasvst3.cpp:1228, 1245`.
+  - The round-5 scratch harness `scratchpad/vst3order/probe.cpp` and `run.sh`, which the bench now does in the tree.
+  - `tools/engine-preview/CMakeLists.txt:500-507` and `clap-wrapper/cmake/base_sdks.cmake:157` (vstinitiids.cpp supplies the IEditController and IComponentHandler IIDs).
+  - The round-6 trace.
+  - Probe (pure Python): HEAD~2's `rule_guarded` against the patched copy with each of `if (componentHandler == nullptr) return;`, `... break;`, `if (nullptr == componentHandler) return;` and `if (this->componentHandler == nullptr) return;` inserted after the first setNormalized returns `[]` for all four. The new rule returns 2 errors for each, and `[]` on the patched copy.
+- **Alternatives rejected:**
+  - A separate plant tree. Reusing the control tree costs one extra one-file recompile per run instead of a second full preview build.
+  - A CMake plant switch. It would give the product build a seam that builds the wrapper planted.
+  - Asserting `restarts 0` on the no-handler restore. That is what the guard does, but it is not what the user sees. The values are the outcome.
+- **Verify:**
+  - `nice -n 10 ./verify fast`: exit 0, on the tree `585459c4` (the tree of `b86ae37d`; `.harness/last-verify.json` records git `b3e60c22`, since it ran before the commits).
+  - `HORDE_WEIR_DIR=… HORDE_SCAPE_DIR=… HORDE_PREVIEW_ENGINE=6cd98b5 nice -n 10 python3 tools/rack_check.py`: `rack_check: GREEN`, exit 0, at `b86ae37d`. A was clean with every plant fired; D: 0 violations.
+  - Then, in `full`'s order: `clap_wrapper_patch_check.py --built-preview` OK, exit 0. `vst3_restore_order_check.py` GREEN, exit 0, with these results:
+    - PATCHED: 2454 of 2454 values, digest `56fe4dc51a92579b`, both orders.
+    - Fresh instance: 34 values apart.
+    - CONTROL: SIGSEGV in both orders.
+    - PLANT: 33 values apart (digest `71cd92aaf5e5b95d`), both orders.
+  - `./verify full` was not run whole (it is human-paced, per the charter).
+- **Open questions:**
+  - The root build's `vst3_save_bench` (CMakeLists.txt:612) was not rebuilt here, because the worktree has no build-release. The same source compiled in the preview tree against base-sdk-vst3.
+  - The PLANT relies on the chunk changing at least 2 values (34 now). If r5's self-contained save makes the chunk a fresh save's twin, BASELINE's control goes red with that reason; it never reads green.
+  - Still open from rounds 5 and 6: the AU's early restore, Live's own call order, the upstream proposal, the unguarded `tail_changed`, and crash reports from the control runs.

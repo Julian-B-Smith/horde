@@ -24,4 +24,28 @@ struct preview_bridge_ext {
   // Tests only (B714): the rack never skips a slot for its tail (rack.h set_never_cut), so a render can be held
   // against the same instance's that does.
   void (*rack_never_cut)(const clap_plugin_t* plugin, bool on);
+  // Tests only (B714 S2 round 6): the AppKit window's own edit call (preview::edit, which its preset menu, Prev and Next
+  // make), so a test drives the window's path itself rather than an imitation of it; and the plug-in's count of rack
+  // sets its late-set record had no entry for (preview_plugin.cpp, Plugin::late), latched: 0 unless the record broke.
+  void (*edit)(const clap_plugin_t* plugin, std::uint32_t id, double host_value);
+  std::uint64_t (*late_lost)(const clap_plugin_t* plugin);
+  // Tests only (B714 S2 round 7): `seam` (null: none) is called with `ctx` first in every replay of the late sets, on the
+  // thread that adopts the patch (the AUDIO thread at a swap), so a test can start a state restore there; and the rack's
+  // count of state restores waiting inside begin_restore for an adoption (rack.h, the one-writer rule).
+  void (*replay_seam)(const clap_plugin_t* plugin, void (*seam)(void*), void* ctx);
+  int (*restores_waiting)(const clap_plugin_t* plugin);
+  // Tests only (B714 S2 round 8): `seam` (null: none) is called with `ctx` in every build of a preset's slot on the main
+  // thread, between its read of the wanted preset and its read of the count of preset changes, so a test can make a
+  // second change there, as an audio block that preempts the main thread can.
+  void (*build_seam)(const clap_plugin_t* plugin, void (*seam)(void*), void* ctx);
+  // Tests only (B714 S2 round 9): `seam` (null: none) is called with `ctx` in every state save, right after its one read
+  // of the wanted preset and the count of changes, so a test can make a Preset change there, as an audio block that
+  // preempts a save on the main thread can.
+  void (*save_seam)(const clap_plugin_t* plugin, void (*seam)(void*), void* ctx);
+  // Tests only (B714 S2 round 10): `seam` (null: none) is called with `ctx` in every drain of the page's preset load,
+  // between its check of the count of state restores and its write of the wanted preset, on the thread that drains (the
+  // AUDIO thread while active), so a test can start a state restore there; and the count of state restores waiting
+  // inside state_load for that drain to finish (preview_plugin.cpp, Plugin::state_restores).
+  void (*page_load_seam)(const clap_plugin_t* plugin, void (*seam)(void*), void* ctx);
+  int (*page_load_waits)(const clap_plugin_t* plugin);
 };

@@ -1,0 +1,45 @@
+clap-wrapper-vst3-rescan-null-handler.patch: the VST3 wrapper's parameter
+rescan tells the host only when the host has given it a component handler
+(B714 S2, ADR-418 r6 and r7).
+
+Base:     clap-wrapper 35f524b771ec09f54c164720bb90f271273b37d3 (the libs/clap-wrapper pin, v0.15.1)
+Applied:  at configure time, to a build-tree copy of libs/clap-wrapper, by
+          libs/patches/apply_patch.cmake, in every build that compiles the
+          wrapper (the root CMakeLists.txt and tools/engine-preview/CMakeLists.txt).
+          The submodule is never edited.
+Checked:  tools/clap_wrapper_patch_check.py (./verify fast).
+
+PURPOSE. ClapAsVst3::param_rescan refreshes the wrapper's cache of the
+plug-in's values and then calls componentHandler->restartComponent with no
+null check. The component handler is set only by setComponentHandler, which a
+VST3 host may call after setState (or never). Since ADR-418 r6 ("horde should
+tell the host after every load") the plug-in's state_load asks the host to
+rescan its values before it returns, inside the wrapper's setState, so a host
+that restores state before it sets a handler would crash at the restore. This
+guards the call the way the same file already guards it in latency_changed and
+in onIdle (`if (this->componentHandler)`). The value cache is still refreshed
+first, so a handler set later reads the restored values.
+
+DEFAULT UNCHANGED. With a handler set, the call is made exactly as upstream.
+Without one, upstream dereferences null; the patched wrapper skips the call.
+
+UPSTREAM STATUS. Not yet proposed. Suggesting it upstream is the lead's
+outward act (ADR-418 r7), not part of this change.
+
+REMOVAL CONDITION. Delete this patch and its wiring (libs/patches/README.md
+lists every piece) when the pinned clap-wrapper guards this call itself. Any
+bump of libs/clap-wrapper turns tools/clap_wrapper_patch_check.py red until
+the Base line above is updated, so the question is asked at every bump.
+
+--- a/clap-wrapper/src/wrapasvst3.cpp
++++ b/clap-wrapper/src/wrapasvst3.cpp
+@@ -1242,7 +1242,8 @@
+     }
+   }
+ 
+-  this->componentHandler->restartComponent(vstflags);
++  if (this->componentHandler)
++    this->componentHandler->restartComponent(vstflags);
+ }
+ 
+ void ClapAsVst3::param_clear(clap_id param, clap_param_clear_flags flags)
