@@ -14547,7 +14547,7 @@ Stage 2 named it NOT RUN every run, so its verdict read PARTIAL. The human was p
 
 **FX-device consequence (ADR-254).** None: the wavetable's gates, its reference code and the builder's lanes belong to the oscillators, which the FX device does not host.
 
-### ADR-421 A3 — RULED by the human: S3 closed and S2's check cleared; checkpoint 1 heard with no click; a residual click check built, gating from S4 on at -70 dB and reporting to -80 dB; s3-5's spec bursts heard as no tick (horde-wavetable S3 and S4; B728, B729; 2026-12-06)
+### ADR-421 A3 — RULED by the human: S3 closed and S2's check cleared; checkpoint 1 heard with no click; a residual click check built, gating from S4 on at -70 dB and reporting to -80 dB; s3-5's spec bursts heard as no tick; Linear's centre dip accepted (horde-wavetable S3 and S4; B728, B729; 2026-12-06)
 
 **Context.** Lane 1's builder landed F-1 to F-4 (ADR-421 A1 and A2); the lead closed S3 on a clean export of the build repo's `3113c6e` (`./verify close S3` GREEN, 313 of 329 passed, 0 failed; CPU 54.0 % and 56.0 % against 65 %), and S2's independent check cleared. At checkpoint 1 the human heard S2's and S3's clips: "These all seem fine; so far I haven't heard any clicks, but I feel like if you observe the waveform you would be able to see them anyhow." QS-4 cannot tell a click from a bright saw's own motion (B729: 312 events on an engine-free smoothly faded saw), so the human asked for a residual check: "yes, build the residual click check." The lead built it (the build repo's branch `lead-residual-click`, STAGES P-74 and P-75): render the build and an exact reference of the spec's design on the same events, subtract, and run QS-4 on what is left. Its proofs (gates) read zero on every control and catch every plant (steps, impulses, a removed crossfade, phase jumps, a misalignment); an adversarial review caught every planted click of 1.25 x the threshold or more, at, beside and away from level switches. On S3's closed member the build adds no click to any clip or glide: the residual's peak is at most -115.6 dB of peak, which bounds any event at -109.6 dB without trusting the detector. The only judged events in the run were two bursts of the spec's own level law in s3-5 (0.429 s and 3.612 s, -79 and -74 dB, WT-36's look-ahead one tick early), which the build reproduces exactly.
 
@@ -14555,6 +14555,7 @@ Stage 2 named it NOT RUN every run, so its verdict read PARTIAL. The human was p
 26. **"Gate from S4 on."** The residual check's Leg 1 (build minus the exact design) becomes a gate the builder clears at every stage from S4, on every scene, the rich full-saw glides included. A hit after a stage has closed is filed against the open stage; the closed stage is not reopened (the lead's reading, open to overrule).
 27. **"Fail at -70, report to -80."** The gate fails at -70 dB of the reference's peak, a level a read error at WT-F1's floor never reaches; everything from -80 dB to -70 dB is printed and judged by hand.
 28. **s3-5's two spec bursts: "No tick."** The spec's level law stays as it is.
+29. **s2-3, Linear's dip at the opposed centre (saw corners A and B, reverse-saw corners C and D, A to D): "Linear dipping in the middle is fine, that's what Linear does."** (The human, 2026-12-06, in their own words.) The cancellation stands (about 26 dB at the centre with WT-16's +24 dB cap engaged); WT-16's cap is unchanged; Spectral log is the blend that holds the level.
 
 **Rejected:** "Keep it a report" (26); "Fail at -80 dB" (27); "Yes, a tick", "Haven't listened" (28).
 
@@ -14562,6 +14563,6 @@ Stage 2 named it NOT RUN every run, so its verdict read PARTIAL. The human was p
 
 **The lead's readings** (open to overrule): a hit after a close is filed against the open stage (26). The check's blind spots are stated with its results: partials above 16.5 kHz, 44.1 kHz only, the stand-in's envelope, and the blend path all three references share with the build.
 
-**Still open for the human:** s2-3 (Linear's dip at the opposed centre); the frame step-versus-ramp listening; Q2 (I6 against S5a), before S5a's brief or at checkpoint 2.
+**Still open for the human:** the frame step-versus-ramp listening; Q2 (I6 against S5a), before S5a's brief or at checkpoint 2.
 
 **FX-device consequence (ADR-254).** None: the click check judges the oscillators' wavetable member, which the FX device does not host.
