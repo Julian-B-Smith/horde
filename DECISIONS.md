@@ -14546,3 +14546,39 @@ Stage 2 named it NOT RUN every run, so its verdict read PARTIAL. The human was p
 **The lead's readings** (open to overrule): the spec-forced exemption of ruling 21 read to cover interface-forced and common-idiom matches; ruling 23 covers core's FFT against all three of the lead's copies; "each H once" in the ladder is read from SPEC-WAVETABLE's definition of a level, not WT-4's own words. The builder's W-2 (2026-12-06), whether F-1 makes Linear a new law version under WT-43: no. The law goldens freeze the blend before WT-16's gain (P-23), which ruling 13 does not touch; `law/linear v1`'s hash moved only because F-1 rewrote frame i + 1's weight as 1 - (1 - f), one bit off f, and a scratch export restoring f read the hash equal (coefficient tier 0). The builder restores WT-3's weights; no golden moves.
 
 **FX-device consequence (ADR-254).** None: the wavetable's gates, its reference code and the builder's lanes belong to the oscillators, which the FX device does not host.
+
+### ADR-421 A3 — RULED by the human: S3 closed and S2's check cleared; checkpoint 1 heard with no click; a residual click check built, gating from S4 on at -70 dB and reporting to -80 dB; s3-5's spec bursts heard as no tick; Linear's centre dip accepted (horde-wavetable S3 and S4; B728, B729; 2026-12-06)
+
+**Context.** Lane 1's builder landed F-1 to F-4 (ADR-421 A1 and A2); the lead closed S3 on a clean export of the build repo's `3113c6e` (`./verify close S3` GREEN, 313 of 329 passed, 0 failed; CPU 54.0 % and 56.0 % against 65 %), and S2's independent check cleared. At checkpoint 1 the human heard S2's and S3's clips: "These all seem fine; so far I haven't heard any clicks, but I feel like if you observe the waveform you would be able to see them anyhow." QS-4 cannot tell a click from a bright saw's own motion (B729: 312 events on an engine-free smoothly faded saw), so the human asked for a residual check: "yes, build the residual click check." The lead built it (the build repo's branch `lead-residual-click`, STAGES P-74 and P-75): render the build and an exact reference of the spec's design on the same events, subtract, and run QS-4 on what is left. Its proofs (gates) read zero on every control and catch every plant (steps, impulses, a removed crossfade, phase jumps, a misalignment); an adversarial review caught every planted click of 1.25 x the threshold or more, at, beside and away from level switches. On S3's closed member the build adds no click to any clip or glide: the residual's peak is at most -115.6 dB of peak, which bounds any event at -109.6 dB without trusting the detector. The only judged events in the run were two bursts of the spec's own level law in s3-5 (0.429 s and 3.612 s, -79 and -74 dB, WT-36's look-ahead one tick early), which the build reproduces exactly.
+
+**Rulings** (the human, 2026-12-06, by poll, each the recommended option):
+26. **"Gate from S4 on."** The residual check's Leg 1 (build minus the exact design) becomes a gate the builder clears at every stage from S4, on every scene, the rich full-saw glides included. A hit after a stage has closed is filed against the open stage; the closed stage is not reopened (the lead's reading, open to overrule).
+27. **"Fail at -70, report to -80."** The gate fails at -70 dB of the reference's peak, a level a read error at WT-F1's floor never reaches; everything from -80 dB to -70 dB is printed and judged by hand.
+28. **s3-5's two spec bursts: "No tick."** The spec's level law stays as it is.
+29. **s2-3, Linear's dip at the opposed centre (saw corners A and B, reverse-saw corners C and D, A to D): "Linear dipping in the middle is fine, that's what Linear does."** (The human, 2026-12-06, in their own words.) The cancellation stands (about 26 dB at the centre with WT-16's +24 dB cap engaged); WT-16's cap is unchanged; Spectral log is the blend that holds the level.
+
+**Rejected:** "Keep it a report" (26); "Fail at -80 dB" (27); "Yes, a tick", "Haven't listened" (28).
+
+**What was built** (horde-wavetable, lead branch `lead-residual-click`, `97e0071` to `5905e65`): `tools/residual_clicks.h` and `tests/residual/` (three exact references sharing S2's ideal blend; seven tests, three gates and four reports; the checkpoint 1 clips as scenes); `./verify` GREEN, 336 registered, 320 passed, 0 failed. The gate's S4 wiring (fail at -70 dB, report to -80 dB, a detector-free bound first, the precondition subtracting only judged steps) is built on S4's preparation.
+
+**The lead's readings** (open to overrule): a hit after a close is filed against the open stage (26). The check's blind spots are stated with its results: partials above 16.5 kHz, 44.1 kHz only, the stand-in's envelope, and the blend path all three references share with the build.
+
+**Still open for the human:** the frame step-versus-ramp listening; Q2 (I6 against S5a), before S5a's brief or at checkpoint 2.
+
+**FX-device consequence (ADR-254).** None: the click check judges the oscillators' wavetable member, which the FX device does not host.
+
+### ADR-406 A2 — RULED by the human: the bake keeps every corner; a deterministic analysis proposes the library's subset, and the human trims it by ear at checkpoint 3's bake listening (B709; 2026-12-06)
+
+**Context.** The human, 2026-12-06: "many scalpel presets sounded pretty similar. Maybe there is some way of mapping them according to some analytical dimensions and using something like vector quantization to make sure that we just pick the subset that represent the broadest range. Or maybe I should just do a manual listening pass farther down the road to trim out the ones that are unnecessary." Only three presets are baked so far (B709's bake-1); the 83 presets and 16 demos are queued.
+
+**Ruling** (the human, 2026-12-06, by poll, the recommended option): **"Bake all; analysis proposes, I trim."** B709 still bakes every corner of the bank and the demos. Then a deterministic analysis of the baked tables proposes the subset that goes into the library, and the human decides by ear at checkpoint 3's bake listening (ADR-421's S6c listening). The analysis proposes; it never cuts.
+
+**Rejected:** "Bake all; I trim by ear only"; "Analyse first, bake the subset" (a table never baked is lost, short of re-running the archived blade engine).
+
+**The lead's readings** (open to overrule):
+- The representatives are real tables (medoids), not vector-quantization centroids, which would be averaged tables nobody made.
+- The analysis delivers three things: groups of near-duplicates, each with a proposed keeper; a farthest-point coverage ranking, so the human chooses how many to keep by ear; and a short list of pairs the measure may have wrong.
+- The measure is a frame-by-frame spectral distance plus a short fingerprint (brightness, slope, odd/even balance, formant peaks, motion across frames). It sees only the tables, not what a preset's envelopes, LFOs or automation did, so it is checked against known-alike and known-different pairs before its groups are trusted.
+- It is deterministic code (no model in the path): same tables, same proposal.
+
+**FX-device consequence (ADR-254).** None: the wavetable library belongs to the oscillators.
