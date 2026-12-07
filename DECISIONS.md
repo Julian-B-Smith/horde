@@ -14583,6 +14583,19 @@ Stage 2 named it NOT RUN every run, so its verdict read PARTIAL. The human was p
 
 **FX-device consequence (ADR-254).** None: the wavetable library belongs to the oscillators.
 
+### ADR-421 A4 — RULED by the human: Spectral log's corner identity tightened to 4 × 10⁻⁵ relative magnitude per harmonic, so no conforming build can fail the residual click gate (horde-wavetable S4; B728; 2026-12-06)
+
+**Context.** Rulings 26 and 27 (A3) made the residual click check a gate from S4 that fails at −70 dB of the reference's peak. Designing its S4 wiring, the lead's design and its adversarial review found a conflict: WT-F10 let each law's set differ from its own WT-3 rule by 10⁻³ relative magnitude per harmonic, and a Spectral log set inside that (every harmonic 5 × 10⁻⁴ high, say) leaves a scaled copy of the tone in the residual, whose saw reset reads as a step near −58 dB, so the gate would refuse a build the spec accepts, which ruling 27 rejected "Fail at -80" to avoid. Linear is not affected (held at 10⁻⁵ by WT-F10's bilinear equivalence). The step-size bound (an event is at most twice the residual's peak) puts the limit for a full 1/n saw at 4 × 10⁻⁵ (Σ1/n to 1,024 is 7.51 against a peak of 1.85; arithmetic). The closed S3 member measures 5.8 × 10⁻⁸ at worst on WT-F10's Spectral log corners (`s2.wtf10.member` on the clean export of the build repo's `3113c6e`), about 690 times inside.
+
+**Ruling** (the human, 2026-12-06, by poll, the recommended option):
+30. **"Tighten Spectral log to 4e-5."** WT-F10's corner identity under Spectral log is 4 × 10⁻⁵ relative magnitude per harmonic, at whole and fractional frames; Linear's stays 10⁻³ with its 10⁻⁵ equivalence. `specs/SPEC-WAVETABLE.md` WT-F10, `docs/wavetable/TEST-PLAN.md` and CONTRACT §7 C3b carry it.
+
+**Rejected:** "Only report on Spectral log" (judges fewer scenes than ruling 26's "every scene"); "Compare against the build's own tables" (the gate would share the member's set and see no error in it).
+
+**What follows** (the build repo, the lead's): the spec copies re-taken; `s2.wtf10.member`'s Spectral log corner identity judged at 4 × 10⁻⁵, a tightening, with a plant at 10⁻⁴ that must read red; S4's G2 render bound (the lead's reading P-76, 10⁻³ of peak) re-derived from the new figure; the residual gate's Spectral log scenes judged as ruling 26 asks.
+
+**FX-device consequence (ADR-254).** None: the oscillators' blend law, which the FX device does not host.
+
 ### ADR-421 A5 — RULED by the human: S6's file import saves a reference, its table in the library; the random slot built empty; the save ceiling decided at S8; S6b's clips with no old-engine side (horde-wavetable S6 and S6b; spec round 69; B728; 2026-12-06)
 
 **Context.** Lane 2 finished S6b (its report committed on the build repo's `lane2-s6b`, no open questions) and waits for S6, the library. The lead's S6 preparation draft, reviewed by three critics, carried A1's ruling 8 (custom wavetable file import, in 1.0, in S6, "with its own checks") as an ingest contract and raised four questions for the human. The spec round that writes them (round 69) then went through three critics (faithfulness, consistency, minimality) and one fix round; its escalations were settled by the lead as readings below.

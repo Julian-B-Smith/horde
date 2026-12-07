@@ -4,7 +4,7 @@
 plan carry A1's ruling 8 (file import in 1.0, in S6) as CONTRACT §3.4's ingest contract and the table preset, and rulings
 31 to 33; SPEC-ENGINE IF-14 (a) gains one exception for imported wavetables (round 69). Files: `docs/wavetable/CONTRACT.md`,
 `specs/SPEC-WAVETABLE.md`, `docs/wavetable/TEST-PLAN.md`, `docs/wavetable/INTEGRATION.md`, `docs/wavetable/BLADE-BAKE.md`,
-`specs/SPEC-ENGINE.md`. ROADMAP B728's note for A5 follows #1551 (A4), which edits the same row.
+`specs/SPEC-ENGINE.md`. `ROADMAP.md` B728 gains A5's note (added after #1551, A4, merged, since both edit the same row).
 
 **Why.** Lane 2 finished S6b and waits for S6; S6's brief needs the spec to say what an import is and what a save holds.
 
