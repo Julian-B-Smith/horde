@@ -14613,3 +14613,71 @@ Stage 2 named it NOT RUN every run, so its verdict read PARTIAL. The human was p
 **The lead's readings** (open to overrule): every IC row of CONTRACT §3.4 but IC-10's save rule (the S6 draft's P-S6-n, renumbered when the build repo lands them); an imported table playing from its library copy is its normal path and is not reported, as a `blade-bake` table's is (ADR-406); a table preset that carries an imported table the library lacks writes it to the library when loaded, so a later recipe-only save still finds it (ruling 31's "table in library"); before S6 the T-S tables keep the harness's test-only importer (TEST-PLAN Q-2).
 
 **FX-device consequence (ADR-254).** None: the wavetable library and its import belong to the oscillators. The user library is device-wide storage (WT-45), which the FX device does not read.
+
+### ADR-421 A6 — RULED by the human: a this-frame capture counts as one declared frame; a patch preset's load writes a missing imported table to the library; library files and table presets keep each recipe's name (horde-wavetable S6; spec round 70; B728; 2026-12-07)
+
+**Context.** The lead's S6 preparation (revision 2, reviewed by three critics) left three questions for the human before it lands, since S6's gates encode them (the lead's S6 preparation draft: its questions O-1, O-3 and O-7, its readings P-S6-20, P-S6-36 and P-S6-42 (b), and the S6 brief's draft). O-1: the ruled text conflicts. WT-F11 requires "a this-frame capture has 16 identical frames"; WT-44 requires every capture to pass WT-47; WT-47 refuses a table whose every frame equals frame 0 and exempts only "a generator, or an import of a one-frame file, that declares one frame" (round 69 wrote P-S6-20 for imports only). O-3: §3.4's Loaded bullet writes a missing imported table to the library for a table preset only; the text is silent on a patch preset, so a patch preset loaded on a second machine and then saved by the host would play the default table at the next session. O-7: §3.4's Form applies "§3.1's rules", whose first is "`name` removed", so read literally a library file's closure recipes carry no `name`.
+
+**Rulings** (the human, 2026-12-07, by poll, each the recommended option):
+35. **"Exempt it (Recommended)."** A this-frame capture (WT-44's "this frame only (repeated)", WT-F11's "a this-frame capture has 16 identical frames") is exempt from WT-47's frames-differ refusal: it counts as declaring one frame. WT-47 gets a one-line amendment.
+36. **"Yes, like table presets (Recommended)."** Loading a patch preset that embeds an imported table the user library lacks writes that table to the user library, exactly as CONTRACT §3.4's Loaded bullet already does for table presets (so a later host save's recipe-only reference, IC-10, still finds it).
+37. **"Keep the names (Recommended)."** Library files and table presets keep each closure recipe's `name`, in key order, as state does. The recipe's id (its canonical text's hash, §3.1, where `name` is removed) is unchanged: the name is kept in the file, never in the id's canonical text.
+
+**Rejected:** the poll's other options.
+
+**Spec round 70** (this PR): `specs/SPEC-WAVETABLE.md` WT-47 (ruling 35); `docs/wavetable/CONTRACT.md` §3.4, the table preset's Form bullet (ruling 37), its Loaded bullet (ruling 36), and its header, which now excepts the sentences rulings 36 and 37 add as the human's. WT-44, WT-F11, CONTRACT §3.1, IC-4, IC-10 and TEST-PLAN agree as they stand and are not edited. SPEC-ENGINE is not touched, so nothing goes to the clean-room repos for this round.
+
+**What follows** (the lead's): S6's preparation and brief close O-1, O-3 and O-7 and settle P-S6-20's capture half, P-S6-36 and P-S6-42 (b). G4's this-frame case is judged at S6, so the NOT-YET hook `s6.wtf11.this_frame` is not registered. G5's "WT-47 exempts no capture" now holds for a 16-frame capture of single-frame sources only. P-S6-36's G2i case is added ("A G2i case if adopted"). `s6.library`'s byte-exact cross-read is written with the names kept. The build repo re-takes its spec copies from this PR's branch before S6 issues. A4's "S4's G2 render bound (the lead's reading P-76, 10⁻³ of peak)" is P-78 in the build repo since S4's preparation landed on the residual click check (its readings moved up by two).
+
+**The lead's readings** (open to overrule):
+- A 16-frame capture whose every source declares one frame is not a this-frame capture. Ruling 35 does not reach it, and WT-47 as written still refuses it, named (G5; the preparation's O-1).
+- The table-preset half of §3.4's Loaded write stays marked as the lead's reading (ADR-421 A5). Ruling 36 builds on it ("exactly as … already does") but does not rule it in words.
+- P-S6-42 (a) stands: base64 is RFC 4648's standard alphabet with `=` padding and no line breaks; "re then im" is per harmonic, interleaved, in `core/table/table.h`'s `Coefficient` order.
+
+**FX-device consequence (ADR-254).** None: capture, the user library and the table preset belong to the oscillators. The user library is device-wide storage (WT-45), which the FX device does not read.
+
+## ADR-422 — RULED by the human: the clean room keeps its plan; its queue drops the blade-only items now and turns to what S7 needs; two questions owed to the human before S7 (B731; 2026-12-07)
+
+**Context.** The human, 2026-12-07: "most of the clean room build was about getting the scalpel engine up and running, and that has now been abandoned. Should we even still be using the cleanroom, or do we need to strip the parts and fit them around the wavetable engine?" The lead answered with a decision memo built from three read-only maps (engine code, test suite, work queue), each checked by a separate adversarial reader, at cleanroom-engine `39f8951`, cleanroom-tests `d176328` and horde `dfc62d82`. Nothing was built or run. Its findings, by reading: about 68 % of the engine's core (about 9,240 of 13,546 lines) is the synth the wavetable plugs into, and about 27 % (about 3,600) is blade-only; most of the queue (rounds 62 to 69, speed-up candidate 1) is not about blades; neither clean-room session has committed since 2026-11-06. The blade-only queue items are B-70, the DC-refresh stagger, 3.b's investigation (B-51, B-62), round 62's PA-4 blade destinations and round 63's clamp of B.1's `N`. Evidence: the lead's decision memo and its three maps, not kept in a tracked file; read at the commits above.
+
+**Ruling** (the human, 2026-12-07, by poll, the recommended option): **"Keep plan, prune now (Recommended)."** The wavetable lands at S7/S8 as planned, and the blades retire in one round after the factory patch session (INTEGRATION decision 22 unchanged). Now, the clean-room queue drops its blade-only items: B-70, the DC-refresh stagger, 3.b's investigation (B-51, B-62), round 62's PA-4 blade destinations (`position`, `width`) and round 63's "clamp B.1's N to 9". The clean-room sessions are pointed at what S7 needs: plan step 9's SPEC-ENGINE wavetable round, the test author's harness header change (`kSources = 5`, `OscView osc[3]`, the retired class), then rounds 63 and 64 and speed-up candidate 1. Two snags go to the human before S7:
+1. **The retired class against WT-P4.** S7 delivers "the retired class" (CONTRACT §5.6's S7 row), and PA-7 "refuses and counts a `Param` addressed to a retired row" (CONTRACT.md:359). But WT-P4 at S7 still needs all 83 blade presets bit-identical to the pinned commit, and the blades stay until the retirement round. CONTRACT does not say whether the retired class waits for that round or applies only once a member is a table.
+2. **"The clean-room suite green" at S7** (CONTRACT §5.6's S7 row) with two known reds, 3.b and 9.b1 (cleanroom-engine `REPORT.md:145`), and no known-failure exception written in CONTRACT or INTEGRATION.
+
+Both are the lead's readings of CONTRACT, not confirmed conflicts (the memo).
+
+**Rejected:** the poll's other options. The memo weighed two alternatives: the plan with no prune (the queue keeps blade-only work), and the retirement pulled forward before S7 (WT-P4 loses its 83 presets, there is no bank, OU-2 or PF-1 anchor until S7/S8, both known reds vanish with their fixtures rather than by a fix, and it needs ADR-390 I22 / ADR-406, INTEGRATION decisions 21 and 22 and ADR-364 ruling 1 amended).
+
+It amends nothing in ADR-387, ADR-406 or INTEGRATION decision 22. It withdraws from the builders' queues ADR-381's "B.1's bank `N`, clamped to 9 and reported" and PA-4's blade `position` and `width`; the spec text stays.
+
+**What follows** (B731): a queue note in each clean-room repo's `ANSWERS.md`, naming the dropped items and the new order, with no builder number or as-built fact to the test author and no test-author internals to the builder (ADR-247, B519), and no number from the wavetable build in either; the two snags put to the human before S7 opens.
+
+**The lead's readings** (open to overrule):
+- Queue items the ruled order does not name keep their place after the named ones: round 62 (stage 9, and the test author's items 36 to 39) minus its blade destinations, PF-3's timed run, round 65's answers, and rounds 66 to 69's spec text. S7 does not wait for stage 9 (ADR-421 ruling 2).
+- Dropping PA-4's blade destinations changes no spec text: PA-4 keeps the rows until a SPEC-ENGINE round removes them. Neither session builds or tests them meanwhile.
+- What the blades still anchor stands, since the blades stay until the retirement round: candidate 1's "83 of 83 bit-identical" bar, PF-3's Glass horde pad anchor, and 9.b1 (B-59) as ADR-364 ruling 1 leaves it.
+
+**FX-device consequence (ADR-254).** None: the prune drops only blade items, which the FX device does not host. This ruling does not touch round 67 (the rack's keys in the morph); whether it pauses with FX is not ruled.
+
+## ADR-423 — RULED by the human: the lead answers the open FX glass questions, each marked fact or a reading open to overrule; one writers-list format for every FX glass; FX hosting stays paused (B721, B722, B724; 2026-12-07)
+
+**Context.** Four FX modules had open questions on their glasses: Weir seq 15 (Q1 to Q5), Kiln seq 3 (Q1 to Q6), Mangle seq 2 (Q2 to Q8; B721 item 14) and Echo seq 2 (Q1 to Q3, its §3, §5 and D-053 A1; B721 item 12). Design answers are the GUI session's (ADR-336), and it is not running. FX work is paused after B714 S2's stage A (ADR-421 ruling 3), except S2's stages B and C at low priority (ADR-421 A1 ruling 9); module mailboxes are still answered.
+
+**Ruling** (the human, 2026-12-07, by poll, the recommended option): **"Lead answers, marked open (Recommended)."** The lead answers every open FX glass question: Weir seq 15 Q1 to Q5 in our seq 16; Kiln seq 3 Q1 to Q6 in seq 4; Mangle seq 2 Q2 to Q8 in seq 4; Echo seq 2 Q1 to Q3, §3, §5 and D-053 A1 in seq 4. Each answer is marked a fact, or "the lead's reading, open to overrule by the GUI session and the human". One writers-list format serves every FX glass. FX hosting stays paused (ADR-421 ruling 3; A1 ruling 9).
+
+**Rejected:** the poll's other options.
+
+A reading is not a ruling. The ruling settles who answers now, how each answer is marked, that one writers-list format serves every glass, and that FX hosting stays paused; the format's content and the other answers are readings.
+
+**What follows:** the four responses filed in the modules' trees (mailbox PRs weir#25, kiln#24, Mangle#22, Echo#51), each worded the same where questions repeat: the writers-list format, the Device-class I/O gains, the curve reader's path, the spectrum from the tap, and what a hidden key keeps. ROADMAP notes on B721, B722 and B724, and B714's stale status corrected (section 2).
+
+**The lead's readings** (open to overrule by the GUI session and the human; each stated in the four files):
+- **The writers-list format:** a list beside the design, one entry per writer, of three kinds: a key writer per manifest key; a gesture for one movement that writes two or more keys (horde opens one host gesture per key that has a host id at the start, closes them all at the end, and history takes the movement as one undo step); and a named action for anything that is not a key, marked **view only** when it changes no sound. Sluice's `writers.json` is one accepted form.
+- **The curve reader's path:** the shell calls the module's reader from the same build that plays, and the bridge carries the arrays. Not ruled; it needs the human, asked with B724's P readings.
+- **The spectrum:** the shell computes it off the audio thread from the tap's host-rate samples, and the frame carries magnitude bins only while the screen asks. B724 names who computes it; the off-thread, host-rate part is §12.12's P reading, with nothing built on it until ruled.
+- **A Device-class gain** (`io.inGain`, `io.outGain`) has no modulation lane.
+- **Live values after modulation** (Weir Q2): once modulation exists, the bridge carries each modulated key's live value beside its target; no shape or rate is named until ruled.
+
+Facts restated, not ruled here: a Device-class gain has no corner mark (RS-4.1, RS-4.5); a hidden key is still saved and morphed (RS-6.10, RS-4.1); today's page holds one gesture key per drag (`docs/design/gui3/device.js:306-311`), a gap that waits while FX hosting is paused.
+
+**FX-device consequence (ADR-254).** The FX device hosts the same modules through the same page and the same tap (B724's FX-device line), so the writers-list format and these readings carry to it unchanged. Nothing is built while FX hosting is paused.

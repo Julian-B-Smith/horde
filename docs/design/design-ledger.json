@@ -8945,6 +8945,14 @@
   {
    "adr": "ADR-420",
    "reason": "The human's rulings on Echo's echo-005: the rack sends the meter beside the tempo, and A11 gains a by-key switch form; rack-slot contract rulings (\u00a712.13) with nothing in the design master."
+  },
+  {
+   "adr": "ADR-422",
+   "reason": "The human's ruling that the clean room keeps its plan and drops its blade-only queue items now (B-70, the DC-refresh stagger, 3.b's investigation, PA-4's blade destinations, B.1's clamp), turning to what S7 needs: clean-room build-process and queue rulings with nothing in the design master."
+  },
+  {
+   "adr": "ADR-423",
+   "reason": "The human's ruling that the lead answers the open FX glass questions (Weir, Kiln, Mangle, Echo), each marked fact or a reading open to overrule, with one writers-list format and FX hosting still paused: who answers and how answers are marked, with nothing in the design master. The readings themselves are the GUI session's to confirm or change, as GUI-n with their own ledger rows (B721)."
   }
  ],
  "engine_impact": {

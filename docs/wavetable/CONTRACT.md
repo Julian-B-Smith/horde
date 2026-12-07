@@ -478,19 +478,25 @@ overrule**, except IC-10's save rule, which is the human's (ADR-421 A5 ruling 31
 | IC-11 | **Never factory** (WT-40, WT-F29): no factory recipe is of kind `imp`. |
 | IC-12 | **Off the audio thread.** An import runs on the main thread, as capture does (WT-44); the same file gives the same table, bit for bit, on one build (DT-1). It returns its import report with the recipe: per stored frame its file frame (IC-4) and its dropped harmonic 0 (IC-5), and the equal adjacent pairs. |
 
-**The table preset** (I20, INTEGRATION §6.3; the lead's readings P-S6-14 and P-S6-15, open to overrule):
+**The table preset** (I20, INTEGRATION §6.3; the lead's readings P-S6-14 and P-S6-15, open to overrule, except the
+sentences ADR-421 A6 rulings 36 and 37 add, which are the human's):
 - **Form.** A table preset is the table's library file exported as it stands: one canonical JSON object (§3.1's
   rules) `{"closure":{"<id>":<recipe>,…},"id":"<id>","spectra":"<base64>","v":1}`. `closure` holds the table's own
   recipe and every capture source's recipe, transitively (INTEGRATION §6.3's "the dictionary closure of that
   recipe"); `spectra` is the table's own, float32 little-endian, frame-major, harmonics 1 to 1,024, re then im. No
-  oscillator, corner or setting. One format serves the library file and the preset.
+  oscillator, corner or setting. One format serves the library file and the preset. **Each closure recipe keeps its
+  `name`, in key order, as state does** (ADR-421 A6 ruling 37). A recipe's id is unchanged: it still hashes §3.1's
+  canonical text, `name` removed; the name is kept in the file, never in that text.
 - **Made from an oscillator:** where its four corners hold one id, that table; otherwise a capture of the heard
   blend at the position the caller gives (x, y, the law, frame "all"; WT-44), written to the library and exported.
 - **Loaded:** its closure joins the patch's dictionary before the table is assigned (WT-44's bounds checked on the
   result, refused and named at that moment); the table plays from its recipe if every recipe in the closure
   rebuilds, else from its embedded spectra (§3.3's order, reported). An imported table (an `imp` recipe in the closure)
   that the user library lacks is written to it from the embedded spectra, so a later host save's recipe-only reference
-  (IC-10) still finds it (**the lead's reading, open to overrule**; ruling 31's "table in library").
+  (IC-10) still finds it (**the lead's reading, open to overrule**; ruling 31's "table in library"). **Loading a
+  patch preset** (an exported preset, §3.2) that embeds an imported table the user library lacks writes that table
+  to the user library, exactly as this bullet does for a table preset, so a later host save's recipe-only reference
+  (IC-10) still finds it (ADR-421 A6 ruling 36).
 
 ---
 
