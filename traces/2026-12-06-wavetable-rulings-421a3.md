@@ -2,7 +2,7 @@
 
 **What changed.** DECISIONS.md gains ADR-421 A3 (rulings 26 to 29). ROADMAP B728's status records S3's close, S2's
 cleared check, checkpoint 1's listening and the rulings; B729's status notes that the wavetable's residual check
-sidesteps QS-4's blind phase. No code in this repo changes.
+sidesteps QS-4's blind phase. DECISIONS.md also gains ADR-406 A2 (the bake's library subset), and B709's status notes it. No code in this repo changes.
 
 **Why.** The human heard checkpoint 1's clips (no click heard) and asked for a check that looks at the waveform the
 build adds; the lead built it in the wavetable repo and put three questions to the human by poll.

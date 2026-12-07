@@ -14566,3 +14566,19 @@ Stage 2 named it NOT RUN every run, so its verdict read PARTIAL. The human was p
 **Still open for the human:** the frame step-versus-ramp listening; Q2 (I6 against S5a), before S5a's brief or at checkpoint 2.
 
 **FX-device consequence (ADR-254).** None: the click check judges the oscillators' wavetable member, which the FX device does not host.
+
+### ADR-406 A2 — RULED by the human: the bake keeps every corner; a deterministic analysis proposes the library's subset, and the human trims it by ear at checkpoint 3's bake listening (B709; 2026-12-06)
+
+**Context.** The human, 2026-12-06: "many scalpel presets sounded pretty similar. Maybe there is some way of mapping them according to some analytical dimensions and using something like vector quantization to make sure that we just pick the subset that represent the broadest range. Or maybe I should just do a manual listening pass farther down the road to trim out the ones that are unnecessary." Only three presets are baked so far (B709's bake-1); the 83 presets and 16 demos are queued.
+
+**Ruling** (the human, 2026-12-06, by poll, the recommended option): **"Bake all; analysis proposes, I trim."** B709 still bakes every corner of the bank and the demos. Then a deterministic analysis of the baked tables proposes the subset that goes into the library, and the human decides by ear at checkpoint 3's bake listening (ADR-421's S6c listening). The analysis proposes; it never cuts.
+
+**Rejected:** "Bake all; I trim by ear only"; "Analyse first, bake the subset" (a table never baked is lost, short of re-running the archived blade engine).
+
+**The lead's readings** (open to overrule):
+- The representatives are real tables (medoids), not vector-quantization centroids, which would be averaged tables nobody made.
+- The analysis delivers three things: groups of near-duplicates, each with a proposed keeper; a farthest-point coverage ranking, so the human chooses how many to keep by ear; and a short list of pairs the measure may have wrong.
+- The measure is a frame-by-frame spectral distance plus a short fingerprint (brightness, slope, odd/even balance, formant peaks, motion across frames). It sees only the tables, not what a preset's envelopes, LFOs or automation did, so it is checked against known-alike and known-different pairs before its groups are trusted.
+- It is deterministic code (no model in the path): same tables, same proposal.
+
+**FX-device consequence (ADR-254).** None: the wavetable library belongs to the oscillators.
