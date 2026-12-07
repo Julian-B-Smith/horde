@@ -112,8 +112,8 @@ lead writes and proves it at S0 if adopted (Q-9).
 | WT-24 | no ED-1 delay unless sync is on | **TP-12**: without sync the output's cross-correlation peak against an engine-free read at the same phase sits at lag 0; toggling `wt.syncIn` gives no WT-F4 event | (M) E always on: lag about 2.4 samples | sync off, no toggle | S5a, S7 |
 | WT-34 | the warp is smooth and monotonic | **TP-13**: engine-free over a grid of (a, b), including \|(a, b)\| > 1: slope in [0.1, 1.9], periodic, monotonic | (M) the pair left unscaled at (1, 1) | (0, 0): the identity | S5a |
 | WT-39 | each transformation costs under 1 % when neutral | **TP-14**: instruction count with each transformation at its neutral value against a build without it, PF-6's method | (M) a neutral warp that still evaluates its sines | one build twice | S5a, S5b |
-| WT-40 | factory tables come from formulas only | **TP-15**: every factory recipe is `kind: gen` with a listed generator id; no factory path opens a file; the test importer's tables (section 4.6) are refused as factory or as saved state | (M) a factory entry of the test-import kind | the factory set | S1, S6 |
-| WT-45 | deleting a library table keeps patches playing | **TP-16**: after the library file is deleted, a patch using it renders bit-identically from its recipe, and the observation marks it "not in the library"; the one exception (WT-45, ADR-406): a deleted `blade-bake` table's corner, with no embedded spectra, falls to its default factory table, named in the load report | (M) a loader reading the spectra from the library instead of the recipe; (M) a deleted `blade-bake` table's corner left silent or unnamed | no delete | S6 |
+| WT-40 | factory tables come from formulas only | **TP-15**: every factory recipe is `kind: gen` with a listed generator id; no factory path opens a file; no factory recipe is of the import kind (section 4.6), and an imported table stands in saved state only as its `imp` recipe, never its data (ADR-421 A5 ruling 31) | (M) a factory entry of the import kind; (M) an imported table's spectra written into the host chunk | the factory set | S1, S6 |
+| WT-45 | deleting a library table keeps patches playing | **TP-16**: after the library file is deleted, a patch using it renders bit-identically from its recipe, and the observation marks it "not in the library"; the two exceptions (WT-45; ADR-406, ADR-421 A5 ruling 31): a deleted `blade-bake` or imported table's corner, with no embedded spectra, falls to its default factory table, named in the load report | (M) a loader reading the spectra from the library instead of the recipe; (M) a deleted `blade-bake` or imported table's corner left silent or unnamed | no delete | S6 |
 | WT-53 | the spectral-blend class's rules | **TP-17**: corners holding one recipe pool into one weight; a corner whose oscillator is off weighs 0; Quantum is one-hot and latches; corner A is Exempt | (M) no pooling: Count Two picks differently | a patch with four different tables | S8 |
 | WT-62 | a modulator's PA-5 crossfade and unison change reach PM smoothly | **TP-18**: PM from osc j through osc j's PA-5 crossfade and through a unison change: no WT-F4 event | (M) m taken from the live swarm only | no change during the render | S5b |
 | WT-65 | the back-edge clamp engages and is counted | **TP-19**: a back-edge depth of 10 meets I_back, counted and observable | (M) the clamp removed: the counter stays 0 while the loop leaves the map | a depth under I_back: 0 | S5b |
@@ -267,25 +267,22 @@ process differs: its header, 2026-10-01). The two must agree in magnitude (every
 if not, the comparison is reported as unstable and not used. Serum's version is read from the component and written
 with every result.
 
-### 4.6 The import path: a test-only importer
+### 4.6 The import path: the S6 importer
 
-horde has no wavetable importer: CONTRACT §7 G3 puts import after 1.0, and WT-40 forbids importing into the factory
-set. The T-S tables need one. **Recommendation: a test-only importer, never in the shipped plug-in** (Q-2).
+Import of wavetable files is in 1.0, built at S6 under CONTRACT §3.4's ingest contract (ADR-421 A1 ruling 8, which
+amends CONTRACT §7 G3); WT-40 still forbids importing into the factory set. Before S6 the T-S tables go through the
+harness's test-only importer (Q-2); from S6 they go through this importer.
 
-- **What it does.** Reads a WAV of whole 2,048-sample frames (a frame-size argument; a file whose length is not a
-  whole number of frames is refused; a frame-size marker chunk, if present, is checked against the argument); takes
-  a real FFT per frame; writes harmonics 1 to 1,024 as WT-1's complex coefficients (harmonic 1,024 is the frame's
-  Nyquist bin, cosine only); removes DC (WT-1); scales each frame to WT-2's peak; picks 16 frames (4.2); and runs
-  WT-47's table gates, reporting any failure by name instead of fixing it.
-- **Where it lives.** The build harness from S1, and a test-only hook in the test plug-in's build from S8 (a
-  compile-time switch, absent from the shipped build). It hands spectra straight to the table set; it makes **no
-  recipe**, so nothing imported can be saved into a patch, a preset or the library (TP-15 refuses it).
-- **Its own gate (judged, Layer-0).** The importer's coefficients equal the WAV's own DFT after the same DC removal
-  and scaling, within 10⁻⁶ of peak, complex (PROPOSED). Plants: (D) the imaginary parts negated (a time-reversed
+- **What it does.** CONTRACT §3.4's IC-1 to IC-12.
+- **Where it lives.** The plug-in, from S6. It makes an `imp` recipe and writes the table's library file (CONTRACT
+  §3.4, IC-10). TP-15 refuses it as factory.
+- **Its own gate (judged, Layer-0).** The importer's coefficients equal the WAV's own DFT after IC-5's DC removal
+  and IC-6's scaling, within 10⁻⁶ of peak, complex (PROPOSED). Plants: (D) the imaginary parts negated (a time-reversed
   table, which a magnitude-only check would miss); (D) a frame offset by one sample. Control: a T-H table exported
-  and re-imported reproduces its recipe's spectra within float32's rounding. The CI copy runs on T-H tables only;
-  the T-S run is local.
-- **After 1.0.** If G3's importer is ruled, this code is its seed, under its own recipe kind, with this gate.
+  and re-imported reproduces its recipe's spectra within float32's rounding, on frames whose harmonic 1,024 is
+  cosine-only (a 2,048-sample export cannot carry its sine part); a frame that has one is compared with it zeroed
+  and WT-2 re-applied, and its size printed (the lead's reading P-S6-35, open to overrule). The CI copy runs on T-H
+  tables only; the T-S run is local.
 
 ### 4.7 What is compared, and how
 

@@ -552,7 +552,7 @@ GUI session's design work for the parts that do not depend on osc 3.
 | F3 how the patch lands | decision 23 |
 | G1 the factory set | unchanged, plus "Basic shapes" (decision 4) |
 | G2 the random generator's slot | superseded by TABLECASTER (decision 18), which is not in 1.0 (ADR-421) |
-| G3 import | unchanged (after 1.0) |
+| G3 import | in 1.0, in S6 (ADR-421 A1 ruling 8; CONTRACT §3.4) |
 | H1 to H8 | unchanged; ruled at S5a and S5b |
 | H9 the real engine's third oscillator | **answered: in 1.0** (ADR-387); decisions 1 and 2 |
 
@@ -617,7 +617,7 @@ Numbered once; **Needed** says by when. Step 0 of section 11 puts the "now" ones
 20. **The oscillator preset tier.** **Answered** (ADR-421), the human: "Just the table, not the settings. This way we
     can write a contract for ingest of custom wavetable files." The tier is a table preset: one table and no
     oscillator settings, slot-agnostic (section 6.3). A contract for ingesting custom wavetable files is to be written
-    (the lead's); its place in or after 1.0 is the human's to rule. *Was needed: before S6.* One oscillator's rows and
+    (the lead's): CONTRACT §3.4, in 1.0 at S6 (ADR-421 A1 ruling 8). *Was needed: before S6.* One oscillator's rows and
     one table (a capture where the corners differ), with its recipe closure; slot-agnostic. *Recommendation: approve.*
 21. **The banks.** *Needed: at S8.* A "Demo (wavetable)" section seeded from the lab's 24 presets at S8; the 16 blade
     demos kept until the retirement round; the factory bank not translated, re-voiced at the factory patch session,

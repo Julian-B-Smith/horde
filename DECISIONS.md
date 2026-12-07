@@ -14595,3 +14595,21 @@ Stage 2 named it NOT RUN every run, so its verdict read PARTIAL. The human was p
 **What follows** (the build repo, the lead's): the spec copies re-taken; `s2.wtf10.member`'s Spectral log corner identity judged at 4 × 10⁻⁵, a tightening, with a plant at 10⁻⁴ that must read red; S4's G2 render bound (the lead's reading P-76, 10⁻³ of peak) re-derived from the new figure; the residual gate's Spectral log scenes judged as ruling 26 asks.
 
 **FX-device consequence (ADR-254).** None: the oscillators' blend law, which the FX device does not host.
+
+### ADR-421 A5 — RULED by the human: S6's file import saves a reference, its table in the library; the random slot built empty; the save ceiling decided at S8; S6b's clips with no old-engine side (horde-wavetable S6 and S6b; spec round 69; B728; 2026-12-06)
+
+**Context.** Lane 2 finished S6b (its report committed on the build repo's `lane2-s6b`, no open questions) and waits for S6, the library. The lead's S6 preparation draft, reviewed by three critics, carried A1's ruling 8 (custom wavetable file import, in 1.0, in S6, "with its own checks") as an ingest contract and raised four questions for the human. The spec round that writes them (round 69) then went through three critics (faithfulness, consistency, minimality) and one fix round; its escalations were settled by the lead as readings below.
+
+**Rulings** (the human, 2026-12-06, by poll, each the recommended option):
+31. **Import save: "Reference only; table in library."** A host save holds an imported table's `imp` recipe and name, never its table data; the table lives in the user library and in any exported table preset; a corner whose library file is missing, with nothing embedded, falls to its default factory table, named in the load report. An exception to SPEC-ENGINE IF-14 (a) for imported tables only (round 69), chosen against a large chunk (the known cause of hosts silently keeping an old save).
+32. **Random slot: "Build it empty."** WT-46's `random` slot is validated when assigned, generates nothing, is reported "not in 1.0", and its corner falls back to the default factory table, reported; TABLECASTER fills it after 1.0 with no format change.
+33. **Save ceiling: "Decide at S8."** CONTRACT §7 I16 moves to S8, where the chunk is built and measured; until then the tables' share is C3i's approved 32 KiB.
+34. **S6b's clips: "No old side here."** Basic shapes are heard with their naive pair only; old against new is heard in S6c's bake A/B. No spec text changes.
+
+**Rejected:** "Embed the table in the save", "Embed the frames as 16-bit" (31); "Leave it out entirely" (32); "Rule a figure now" (33); "Yes, add an old-vs-new clip" (34).
+
+**Spec round 69** (this PR): CONTRACT §3.1 to §3.3, a new §3.4 (the ingest contract IC-1 to IC-12 and the table preset), §5.6's S6 row, §7 G2, G3, I16, I20; SPEC-WAVETABLE's scope lines, glossary, WT-2, WT-42, WT-43, WT-45, WT-46, WT-47, WT-F29, WT-F30; TEST-PLAN §4.6, TP-15, TP-16; INTEGRATION's G3 and item 20; BLADE-BAKE's two citations of the one exception; SPEC-ENGINE IF-14 (a)'s one exception, delivered to both clean-room repos in the same turn.
+
+**The lead's readings** (open to overrule): every IC row of CONTRACT §3.4 but IC-10's save rule (the S6 draft's P-S6-n, renumbered when the build repo lands them); an imported table playing from its library copy is its normal path and is not reported, as a `blade-bake` table's is (ADR-406); a table preset that carries an imported table the library lacks writes it to the library when loaded, so a later recipe-only save still finds it (ruling 31's "table in library"); before S6 the T-S tables keep the harness's test-only importer (TEST-PLAN Q-2).
+
+**FX-device consequence (ADR-254).** None: the wavetable library and its import belong to the oscillators. The user library is device-wide storage (WT-45), which the FX device does not read.

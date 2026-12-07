@@ -406,6 +406,7 @@ minimal escapes; integers in plain decimal; other numbers in the shortest decima
 generator: {"v":1, "kind":"gen", "gen":"<generator id>", "genV":<int>, "set":{…}, "seed":<uint32>, "name":"…"}
 capture:   {"v":1, "kind":"cap", "src":["<id A>","<id B>","<id C>","<id D>"], "x":<0..1>, "y":<0..1>,
             "frame":"all" | <0..1>, "law":"linear" | "spectral-log", "lawV":<int>, "name":"…"}
+import:    {"v":1, "kind":"imp", "impV":<int>, "src":"<16 hex>", "frameSize":<int>, "frames":<int>, "name":"…"}
 ```
 
 - Factory ids: `factory/sine-saw`, `factory/pulse`, `factory/vowel`, `factory/sync`, `factory/fm`, `factory/fold`,
@@ -413,6 +414,8 @@ capture:   {"v":1, "kind":"cap", "src":["<id A>","<id B>","<id C>","<id D>"], "x
   are not in 1.0: ADR-421); the blade bake's is `blade-bake` (BLADE-BAKE.md BB-40). No `blade-bake` generator ships
   (ADR-406): a `blade-bake` recipe keys its baked table's library file (WT-45) and plays from the library copy (§3.3).
 - `lawV` pins the blend law's version (WT-42, WT-43); every law version stays buildable.
+- An import (ADR-421 A1 ruling 8) keys a table made from a wavetable file by the ingest contract (§3.4, IC-9). Its
+  recipe cannot rebuild the table, since the file is not kept: the table plays from its library copy (§3.3).
 - A capture's sources are ids resolved in the patch's dictionary, so captures form a graph and a shared source is
   stored once. No wall-clock value is in a recipe or its id (DT-5).
 
@@ -422,7 +425,8 @@ capture:   {"v":1, "kind":"cap", "src":["<id A>","<id B>","<id C>","<id D>"], "x
 |---|---|---|
 | **the host's state chunk** | a `tables` dictionary {id: recipe} with every table a corner of any oscillator references and every capture's sources, transitively; corners hold ids | **64 recipes, 512 bytes each (2.5 KiB for a `blade-bake` recipe, BB-41; ADR-390, P6), 32 KiB in all**; capture depth 8. **Enforced when a table is assigned or captured** (WT-44), never at save; a baked preset needs at most 8 bake recipes, 20 KiB (ADR-406). The whole chunk's ceiling is §7 I16. |
 | **an exported preset file** | the dictionary plus the rendered spectra of every played table that is not a factory generator, float32 in base64 | about 171 KiB per table, at most 12 corner tables: ≤ 2.1 MiB per file |
-| **the user library** (device-wide, WT-45) | one file per table: recipe and spectra; the baked bank's tables live here on the human's machine until the factory patch session (ADR-406) | — |
+| **the user library** (device-wide, WT-45) | one file per table: its recipe's closure and spectra (§3.4); the baked bank's tables live here on the human's machine until the factory patch session (ADR-406); an imported table lives here from its import (§3.4) | — |
+| **a table preset** (I20, §3.4) | one table: its recipe, that recipe's dictionary closure, and its spectra; no oscillator settings | about 171 KiB |
 
 The host chunk never carries table data (ADR-384 #2; the lesson that a host silently keeps an old chunk when a
 large one fails to save).
@@ -446,9 +450,47 @@ did not have and BB-F8 measures (BB-41). **Open for the next spec round, not res
    default factory table. **Every fallback is reported by name** in the load report (PA-7's rule). A `blade-bake`
    id takes this order too, since no `blade-bake` generator ships: its baked table plays from the library copy,
    and that fallback is not reported (ADR-406). A baked table cannot be rebuilt, so if its library file is deleted
-   the corner falls to its default factory table, named in the load report (WT-45 and WT-F30's one exception,
-   ADR-406).
+   the corner falls to its default factory table, named in the load report (WT-45's and WT-F30's `blade-bake`
+   exception, ADR-406). An `imp` id takes the same order (ADR-421 A5 ruling 31): its table plays from the library copy, and, as for
+   `blade-bake`, that is its normal path, not reported (**the lead's reading, open to overrule**); a corner whose
+   library file is missing, with no embedded spectra, falls to its default factory table, named in the load report.
 3. A capture whose sources cannot all be rebuilt: the same order, reported.
+
+### 3.4 The ingest contract and the table preset
+
+Import of wavetable files is in 1.0, built at S6 (ADR-421 A1 ruling 8: "S6 builds import of wavetable files
+(single-cycle frames) with its own checks (frame size, frame count, normalising, refusal with a reason)"). Every
+row below is **the lead's reading** under that ruling (P-S6-19, and the readings each row names), **open to
+overrule**, except IC-10's save rule, which is the human's (ADR-421 A5 ruling 31).
+
+| id | rule |
+|---|---|
+| IC-1 | **Input.** A RIFF WAVE file, mono, PCM integer at 16, 24 or 32 bits or IEEE float at 32 bits (format tag 1 or 3, or EXTENSIBLE with one of those subformats); anything else is refused, named (the format, the channel count). The sample rate is not used (a single-cycle frame has no pitch). Unknown chunks are skipped. A `clm ` chunk (the frame-size marker other wavetable editors write, and the form the lead's bake writes, `<!>2048 …`) is read: the number after its `<!>` is the file's declared frame size. Chunk sizes are checked against the file's length before any read; a truncated or overlong chunk is refused, named. |
+| IC-2 | **Frame size F** (ruling 8's "frame size"): the caller's argument, else the `clm ` chunk's declared size, else 2,048 (TEST-PLAN §4.2: a frame then carries harmonics 1 to 1,024, WT-1's count). A caller's F that differs from the chunk's declared size is refused, naming both. F is a power of two from 256 to 2,048, so every harmonic a frame carries (1 to F/2) fits WT-1's 1,024; any other F is refused, named. |
+| IC-3 | **Frame count N** (ruling 8's "frame count"): the sample count over F, which must be whole (else refused, naming the remainder); 1 ≤ N ≤ 256 (a bound on what an untrusted file makes the main thread decode); any other N is refused, named. |
+| IC-4 | **Which frames.** N = 16: each to its own frame. N = 1: one frame, stored 16 times and declared single-frame (WT-47's exemption; P-S6-20). Otherwise stored frame f (f = 0 … 15) takes file frame round(f·(N − 1)/15) (TEST-PLAN §4.2, Q-6, PROPOSED), recorded in the import report; for 2 ≤ N < 16 frames repeat, and the equal adjacent pairs are reported (WT-47). |
+| IC-5 | **Analysis** (ruling 8's "normalising", first half). Sample k of a frame sits at φ = k/F (WT-20), so the file plays as written. For 1 ≤ n < F/2: reₙ = (2/F) Σₖ x[k] cos(2πnk/F), imₙ = (2/F) Σₖ x[k] sin(2πnk/F) (WT-1's re·cos + im·sin); n = F/2: re = (1/F) Σₖ x[k](−1)ᵏ, im = 0 (the frame's Nyquist bin carries no sine part); n > F/2: 0. Harmonic 0 is dropped (WT-1) and its size per frame reported in the import report, never silently fixed (WT-47). A non-finite sample is refused, named. |
+| IC-6 | **Normalising** (the second half): each stored frame scaled to WT-2's peak; a frame whose peak is below 10⁻⁶ is refused as near-silent, naming the file frame (WT-2, WT-47). |
+| IC-7 | **Table gates** (WT-47): a failure refuses the import, naming the rule and the frame. WT-47's static-read leg (WT-F1 on every frame) is judged on the gate side, the import running the other four (the lead's reading P-S6-21, open to overrule). |
+| IC-8 | **Refusal with a reason** (ruling 8): every refusal names the file, the check and the value. A refused import stores nothing: no library file, no dictionary entry, no slot. |
+| IC-9 | **The recipe** (§3.1's `imp` form): `src` is the 64-bit FNV-1a hash (§3.1's) over the `fmt ` chunk's body then the `data` chunk's body, as stored in the file, so the id is the same everywhere (a file hash, never a dictionary id: no closure resolves it); `frameSize` is F and `frames` is N; `impV` versions IC-2 to IC-6's output, so a change there is a new `impV` and a new id; no goldens (WT-43). |
+| IC-10 | **Where it lives** (ADR-421 A5 ruling 31, "Reference only; table in library"). The import writes the table's library file (WT-45). A host save holds its `imp` recipe and name, never its table data (§3.2; an exception to SPEC-ENGINE IF-14 (a) for imported tables only); its spectra travel in exported presets and table presets (§3.2). At load it plays by §3.3 item 2. |
+| IC-11 | **Never factory** (WT-40, WT-F29): no factory recipe is of kind `imp`. |
+| IC-12 | **Off the audio thread.** An import runs on the main thread, as capture does (WT-44); the same file gives the same table, bit for bit, on one build (DT-1). It returns its import report with the recipe: per stored frame its file frame (IC-4) and its dropped harmonic 0 (IC-5), and the equal adjacent pairs. |
+
+**The table preset** (I20, INTEGRATION §6.3; the lead's readings P-S6-14 and P-S6-15, open to overrule):
+- **Form.** A table preset is the table's library file exported as it stands: one canonical JSON object (§3.1's
+  rules) `{"closure":{"<id>":<recipe>,…},"id":"<id>","spectra":"<base64>","v":1}`. `closure` holds the table's own
+  recipe and every capture source's recipe, transitively (INTEGRATION §6.3's "the dictionary closure of that
+  recipe"); `spectra` is the table's own, float32 little-endian, frame-major, harmonics 1 to 1,024, re then im. No
+  oscillator, corner or setting. One format serves the library file and the preset.
+- **Made from an oscillator:** where its four corners hold one id, that table; otherwise a capture of the heard
+  blend at the position the caller gives (x, y, the law, frame "all"; WT-44), written to the library and exported.
+- **Loaded:** its closure joins the patch's dictionary before the table is assigned (WT-44's bounds checked on the
+  result, refused and named at that moment); the table plays from its recipe if every recipe in the closure
+  rebuilds, else from its embedded spectra (§3.3's order, reported). An imported table (an `imp` recipe in the closure)
+  that the user library lacks is written to it from the embedded spectra, so a later host save's recipe-only reference
+  (IC-10) still finds it (**the lead's reading, open to overrule**; ruling 31's "table in library").
 
 ---
 
@@ -622,7 +664,7 @@ is in BRIEF.md. **A stage closes only by §6.1.**
 | **S4** | U members of the stand-in, per-voice frame under Linear (the declared strategy; the other measured and one fixed: C9), frame spread, Spectral log's newest-voice frame, 8 voices | unison and scanned plucks | WT-F4, WT-F5, WT-F7 at U = 9; WT-P4; memory against WT-8 | ≤ 85 % |
 | **S5a** | the internal modulator (if the lab has ruled, else it moves to the first unstarted stage after the ruling), always-on sync with its softness taper and the plain restart correction (WT-24, WT-32, WT-33), asym and bend, the loop on table members, DC removal, High; one oscillator | sync leads, soft formants, jitter | WT-F3, WT-F8 with every transformation, WT-F12, WT-F4 with each amount swept, WT-F26, WT-F38 to WT-F41; sync's edges by QS-1's method at r = 2.5, **reported** (QS-3's rule), not judged against QS-1's floors (ADR-390, P3: S0 read 51 to 71 dB on bright tables under either correction, E included); the loop's stability map (WT-31) | ≤ 100 % of 5 % |
 | **S5b** | K = 3; the PM matrix, every modulator's taps and fades (WT-62), the two render modes (WT-64), the back-edge clamp (WT-65), the PM buffers | operator stacks: EP, bell, growl, feedback | WT-F14; WT-F4 with depths swept and a modulator switched off; WT-F12 with every entry fuzzed; WT-F3 for the matrix; the back-edge stability map (WT-65) | ≤ 100 % of 15 % |
-| **S6** | recipes, the dictionary and its bounds, capture, the library, the slot handoff (§1.6), state, the random slot (its generator, TABLECASTER, is not in 1.0: ADR-421, §7 I18) | captures against live blends | WT-F11, WT-F5's load and mid-render cases, WT-F13 (TSan plant), WT-F22, WT-F30; recipe round trip byte-identical; bounds refused at assignment; fallbacks reported | within 2 % |
+| **S6** | recipes, the dictionary and its bounds, capture, the library, the slot handoff (§1.6), state, the random slot, built empty (ADR-421 A5 ruling 32; its generator, TABLECASTER, is not in 1.0: ADR-421, §7 I18), wavetable file import (§3.4's ingest contract; ADR-421 A1 ruling 8), the table preset (§3.4, I20) | captures against live blends | WT-F11, WT-F5's load and mid-render cases, WT-F13 (TSan plant), WT-F22, WT-F29's state leg, WT-F30; recipe round trip byte-identical; bounds refused at assignment; fallbacks reported; the import's gate (TEST-PLAN §4.6), every IC refusal named | within 2 % |
 | **S6b** | the C++ generators (INTEGRATION §11 step 8): the eight factory tables and "Basic shapes" only, each frozen by goldens (TABLECASTER is not in 1.0, ADR-421, §7 I18) | factory tables | WT-F15, WT-F29, WT-41, WT-43, WT-47 for every generator | within 2 % |
 | **S6c** (lead; ADR-406) | the blade bake (BLADE-BAKE.md), run once, offline, by the lead on the frozen clean-room engine, in the build repo's tools beside `s0-1` to `s0-3`; no port, nothing in the build: the tap (BB-12), the render, the frame axis, the mappings, the report | the bank and demos baked into tables (a bake A/B, the exemption below) | the bake's own gates, on its outputs: BB-F13 first, then BB-F1, F2, F3 (a), F5, F6, F7, F8 (BB-F9 and BB-F12 deleted, ADR-406) | — (offline; nothing at load) |
 | **S7** | the seam in `seam/` (§5.8) **at K = 3** (ADR-388 #4a): the table member in `Swarm::render`, the table sets in `HordeEngine`, osc 3 (its block, `mix.osc3`, the five-source arrays), the voice's render order, both render modes and PM buffers, the loop amendment, the retired class | the table member in the real swarm, three oscillators | WT-P4 (every `member` at `base`: all 83 bank presets bit-identical to the pinned commit); the clean-room suite green, by-index tests reseeded by key (WT-F36); WT-F1, WT-F4, WT-F5, WT-F14 (a), WT-F35 in the engine; BB-F11 by ear, reported: the real swarm plays the baked tables at the preset's U (ADR-406) | cells in the engine |
@@ -864,8 +906,8 @@ I23, H4 is I10, H8 is I8. The PROPOSED numbers are listed by gate (C3a to C3k), 
 | F1 | The repo name `horde-wavetable`, local only | **Answered** (ADR-390): Approve. | S0 |
 | F2 | The clips (§5.6) | **Answered** (ADR-390): The human may swap any before its stage closes. | each stage |
 | G1 | The factory set: the bench's eight at 1,024 harmonics, Sine → saw negated, plus "Basic shapes" (A2) | **Answered** (ADR-390): Approve. | S1 |
-| G2 | The random generator's slot | **Superseded** by TABLECASTER (ADR-386): I18. TABLECASTER is not in 1.0 (ADR-421, I18). | — |
-| G3 | Import of wavetable files made elsewhere | **Answered** (ADR-390): After 1.0, as a user table with its own recipe kind. | after 1.0 |
+| G2 | The random generator's slot | **Superseded** by TABLECASTER (ADR-386): I18. TABLECASTER is not in 1.0 (ADR-421, I18); the slot is built empty in 1.0 (ADR-421 A5 ruling 32, WT-46). | — |
+| G3 | Import of wavetable files made elsewhere | **Answered** (ADR-390): After 1.0, as a user table with its own recipe kind. Amended by ADR-421 A1 ruling 8 ("In 1.0, in S6."): S6 builds import of wavetable files (single-cycle frames) with its own checks, under its own recipe kind `imp` and §3.4's ingest contract. Audio import of recorded sounds stays after 1.0 (ADR-415 ruling 2). | S6 |
 | H1 | Named algorithms (stacks, loops) | **Answered** (ADR-390): As page presets that fill the matrix, never an engine mode. | S5b |
 | H2 | The back-edge law (WT-63) | **Answered** (ADR-390): Averaged over two samples, C.14's law. | S5b |
 | H3 | Osc 3 in a new patch | **Answered** (ADR-390): Off. | S5b |
@@ -882,11 +924,11 @@ I23, H4 is I10, H8 is I8. The PROPOSED numbers are listed by gate (C3a to C3k), 
 | I12 | No waypoints or region locks on table keys in 1.0 | **Answered** (ADR-390): Approve; refused and counted. | the round |
 | I13 | Save current sound past the bounds | **Answered** (ADR-390): Refuse the whole save, named. | the round |
 | I15 | Aftertouch's default route on all three oscillators | **Answered** (ADR-390): Approve. | the round |
-| I16 | The host chunk's ceiling, the tables counted in it | Rule one figure. | S6 |
+| I16 | The host chunk's ceiling, the tables counted in it | Rule one figure. **Moved to S8** by ADR-421 A5 ruling 33 ("Decide at S8"); until then the tables' share is C3i's approved 32 KiB (§3.2). | S8 |
 | I17 | Osc 3 in Random | **Answered** (ADR-390): Never alone; off at low chaos; untouched while off; ADR-374 A2 includes it. | the round |
 | I18 | TABLECASTER as recipe generators | **Answered** (ADR-390): ADR-386's five points; engines with goldens; a refused roll re-drawn up to 8 times, then refused and named. Amended by ADR-421 (INTEGRATION decision 18, "Not in 1.0"): its ten engines, their goldens and every Random roll role leave 1.0; S6b builds the eight factory tables and "Basic shapes" only; ADR-386 stays a candidate for after 1.0. | after 1.0 |
 | I19 | Random's wavetable roles | **Answered** (ADR-390): The chaos ladder as INTEGRATION §5 proposes; "sync off at low chaos" now reads "ratio 1". Amended by ADR-421: the ladder's TABLECASTER rolls leave 1.0 (I18). | the round |
-| I20 | The oscillator preset tier | **Answered** (ADR-390): One oscillator's rows and one table, slot-agnostic. Amended by ADR-421 (INTEGRATION decision 20; the human: "Just the table, not the settings. This way we can write a contract for ingest of custom wavetable files."): a table preset, one table and no oscillator settings, slot-agnostic. A contract for ingesting custom wavetable files is to be written (the lead's); its place in or after 1.0 is the human's to rule. | S6 |
+| I20 | The oscillator preset tier | **Answered** (ADR-390): One oscillator's rows and one table, slot-agnostic. Amended by ADR-421 (INTEGRATION decision 20; the human: "Just the table, not the settings. This way we can write a contract for ingest of custom wavetable files."): a table preset, one table and no oscillator settings, slot-agnostic. A contract for ingesting custom wavetable files is to be written (the lead's); its place in or after 1.0 is the human's to rule. Amended by ADR-421 A1 ruling 8: ingest is in 1.0, in S6; the ingest contract and the table preset's form are §3.4 (the lead's readings, open to overrule). | S6 |
 | I21 | The banks | **Answered** (ADR-390): A "Demo (wavetable)" section at S8; the blade demos kept until the retirement round; the factory bank re-voiced; the bank and demos also load baked. Amended by ADR-406: the bank and demos are baked once, offline, as raw material for the factory patch session; their tables live as library files (WT-45) on the human's machine; only what that session keeps ships in 1.0, in a storage form ruled then. | S8 |
 | I22 | When the blade code leaves the engine | **Answered** (ADR-390): One retirement round after the factory patch session; the bake's port stays (BB-60). Amended by ADR-406: there is no port; the blade code stays through S8 as WT-19's oracle and leaves at that round, as ruled; the blade engine is archived as `blade-engine-final` (tags and a release) before then. | after S8 |
 | I23 (= F3) | How the patch series lands (§5.8) | **Answered** (ADR-390): Merged, the clean-room builder reviewing it, with the round. | S8 |
