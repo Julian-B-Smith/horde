@@ -20,6 +20,14 @@ this draft says old patches migrate or a load report names blade rows (§1, §2.
 goldens and every Random roll role leave 1.0, and ADR-386 stays a candidate for after 1.0. Where this draft plans
 them (§1, §5, §7.2, §8.3, §12 decision 19), they wait for after 1.0.
 
+**Superseded in part, 2026-12-08 (ADR-424, ADR-425 R2).** The blade code leaves the clean-room engine before S7, in
+its own round (amending ADR-422), and WT-P4's 83-preset bit-identity bar is dropped. The 136 blade rows are removed
+before the first release, before the lockfile freezes. The keepers start from six
+sounds (Harmonic stack, Smear and strike, Swarm-linked spread, Breathing pad, Bamboo Flute, Rainglass); the human
+hears the bakes and the good ones enter the factory library. No modulation source moves the morph position (ADR-425
+R2). Where this draft says otherwise (§1, §1a, §2.2, §2.3, §2.8, §4, §6.4, §6.5, §7.1, §11, §12 decisions 3, 21 and 22),
+these rule.
+
 **What was read.** SPEC-ENGINE (sections 4, 5, 6.6 to 6.8, 7, 9, Appendices B, D, E) and SPEC-WAVETABLE on
 origin/main (c85c5e03); CONTRACT in full; DECISIONS ADR-247, ADR-254, ADR-374 (A1, A2), ADR-376 to ADR-387, GUI-30,
 GUI-38, GUI-55; the lab `docs/wavetable/lab/wavetable-lab.html` and its traces (B650, B651, B652); the B648 cost bench
@@ -99,7 +107,7 @@ human wants; a lab choice made for browser CPU is not.
 | 2× FM oversampling switch (line 1479) | `quality` High (WT-37); no opt-out for table members (CONTRACT §7 E3) | **The spec's**: it is the same 2× | none |
 | Sync restart corrected by a polyBLEP; Structural flips step at a block edge | ED-1/ED-6 corrections; PA-5's 5 ms crossfade | **The spec's**: the lab's are browser shortcuts | none |
 | Two oscillators only (the lab predates B654) | three, with the matrix | **The spec's**: S5b's clips are where the human first hears three | none |
-| Every setting a corner value; drawn LFOs whose points travel (ADR-349, LF-8); only LFOs move the pad (MS-29) | the same | the same | none |
+| Every setting a corner value; drawn LFOs whose points travel (ADR-349, LF-8); only LFOs move the pad (MS-29) | the same, except the pad: no modulation source moves the morph position (ADR-425 R2, 2026-12-08) | the spec's; the lab presets that move the pad by LFO or the 2-D random drop that motion and keep static positions (ADR-425 R2) | none (ruled) |
 
 ---
 
@@ -170,7 +178,7 @@ clean-room test that seeds or iterates by index is reseeded by key (S7's gate).
 
 | question | recommendation |
 |---|---|
-| Delete, reserve, or a new class? | ADR-387: "ids are frozen and never deleted" (RC-9.1). **A new class word, `retired`, that shares reserved's mechanism** (5.1): not a host parameter, kept in a state byte for byte and read as inert, a `Param` addressed to it refused and counted by PA-7. "Reserved" means "designed, not yet built" and its v = 0 is a later default; a retired row is the opposite, so it gets its own word and its own count in 5.8 (decision 3). |
+| Delete, reserve, or a new class? | **Ruled 2026-12-08 (ADR-424): removed before the first release**, before the lockfile freezes (amending ADR-387 ruling 1's wording, ADR-388 #3 and RC-9.1); the rest of this cell is the draft's. ADR-387: "ids are frozen and never deleted" (RC-9.1). **A new class word, `retired`, that shares reserved's mechanism** (5.1): not a host parameter, kept in a state byte for byte and read as inert, a `Param` addressed to it refused and counted by PA-7. "Reserved" means "designed, not yet built" and its v = 0 is a later default; a retired row is the opposite, so it gets its own word and its own count in 5.8 (decision 3). |
 | Shown? | No. Not in any GUI page, the Random lab, or the host's list. A load report names any retired row a patch set away from its default (section 6.4). |
 | Which rows | both blades of osc 1 and osc 2 (5.4, 62 rows each), the six blade-only oscillator rows, and the `ratios` text (5.3's oscillator state). `crossMod`, `feedback`, `loopDrive`, `spreadLaw`, `spreadDrift`, `motionGrain` and `bandLimit` stay live for table members (CONTRACT §2.4). |
 | PA-8 | the three loop rows' condition "a blade is on in Sync, FM or Ring" (SPEC-ENGINE lines 590–592) becomes "the oscillator is on" (WT-31) |
@@ -276,7 +284,7 @@ boundaries (ADR-377 A3).
 | New destinations (MS-12 (a)) | every continuous `wt.` row on all three oscillators: `wt.frame`, `wt.frameSpread`, `wt.sync`, `wt.syncHz`, `wt.window`, `wt.asym`, `wt.bend`, the six matrix rows, the internal modulator's continuous rows; scope **per-voice** | MS-12; CONTRACT §4.1 | lead | none |
 | The engine path (MS-41) | `wt.sync`, `wt.syncHz`, the matrix rows and `wt.modDepth` join PA-4, so ENV 1 to 4, velocity and per-note LFOs reach them sample-exact; the rest take the outside path | PA-4, MS-41 | lead | approve CONTRACT §7 E1 |
 | Not destinations | `wt.law`, `wt.syncIn`, `wt.modShape`, `wt.modIn`, `wt.modType` (stepped, MS-12), the table keys (corner state), `member` (state) | MS-12 | — | none |
-| MS-29 | stands (ADR-385): only global LFOs and the 2-D random move `morph.x`, `morph.y`. Per-note timbre motion comes from the per-voice frame | MS-29 | — | none |
+| MS-29 | **amended** (ADR-425 R2, 2026-12-08; ADR-385's "stands" superseded): no modulation source moves `morph.x`, `morph.y`, no global LFO and no 2-D random; the host and the pad do. Per-note timbre motion comes from the per-voice frame | MS-29 | — | none (ruled) |
 | MS-46, MS-47 | under WT-22 as written, `wt.frame` under Spectral log is shared, so a per-note route to it reads the newest note, the page warns, and Refuse mutes it (CONTRACT §7 B2). **Under the lab's model (decision 6) the frame is per voice under both laws and none of this arises** | MS-46, MS-47 | lead; GUI session (the warning) | decision 6 |
 | The internal modulator as a source | it runs per member at audio rate inside the read (WT-70); making it routable would mean publishing a per-member value no other source has | E.1 | lead | decision 9: **not a source** |
 | Osc 3's swarm sources | `osc3.R`, `osc3.psi`, `osc3.onset`, `osc3.gravity` join MS-8 (per-note) | MS-8, IF-3 | lead | none |
@@ -380,7 +388,7 @@ only other blade patches are the human's own test sessions.
 
 **`member` (WT-19).** WT-19 keeps `member = base` for old patches, which is the old engine path with its blades.
 Under ADR-387 every state migrates to `table`, so `member` has one job left: the oracle switch that lets S7 prove the
-seam changes nothing (WT-P4: all 83 bank presets bit-identical with every `member` at `base`). Decision 5: keep it
+seam changes nothing (WT-P4; its 83-preset bit-identity bar dropped, ADR-424, 2026-12-08). Decision 5: keep it
 as engine state through S8 only, and remove `base` in the 1.0 round, so 1.0 has no hidden second path.
 
 ### 6.5 The banks
@@ -525,12 +533,12 @@ CONTRACT's stages S0 to S8 are the spine. The clean room's queue runs beside it 
 | 7 | **S5a, S5b** | wavetable builder; lead | S4; decision 8 before S5a | 3, 4, 8 | D1, D2, E3, H1, H2, H6; decisions 9, 10; PF-2 (decision 7, again) |
 | 8 | **S6**, and **S6b** (the C++ generators: eight factory and "Basic shapes" only, decision 18); built ahead, each closing at checkpoint 3 with S5b, its share judged against S5b's count (the lead's reading, open to overrule: CONTRACT §6.1) | the second wavetable builder (lane 2, ADR-421) | S6b: now; S6: S2 (ADR-421) | 4, 5, 7, 9 | decisions 13, 16 |
 | 9 | The SPEC-ENGINE round(s): sections 2 to 6 of this file; critic; ratified; both clean-room repos the same turn; the harness header change request; worked ahead so S7 opens as soon as possible (ADR-421) | lead (lane 3); test author; human | step 1; S5b (engine-free numbers only) | 8 | ratification; decisions 11, 12, 15, 17, 19 |
-| 10 | **S7**: the seam at its own pinned commit (section 8.1), not waiting for stage 9, opening when S5b, step 8 and step 9 are all done (ADR-421; CONTRACT §6.1), **K = 3**, both render modes, the loop amendment; WT-P4 (the 83 bit-identical with `member` at `base`) | wavetable builder; lead | S5b; 8, 9 | 4; the bridge's preparation (11a) | — |
+| 10 | **S7**: the seam at its own pinned commit (section 8.1), not waiting for stage 9, opening when S5b, step 8 and step 9 are all done (ADR-421; CONTRACT §6.1), **K = 3**, both render modes, the loop amendment; WT-P4 with `member` at `base` (its 83-preset bit-identity bar dropped, ADR-424, 2026-12-08) | wavetable builder; lead | S5b; 8, 9; the blade code's removal (ADR-424) | 4; the bridge's preparation (11a) | — |
 | 11a | The bridge prepared against S7's seam: three oscillators, the messages, version 5, the oracles | lead | 10 | 10, 4 | — |
 | 11 | **S8**: the spectral-blend class, `set_corner_tables`, the `wt` state and migration, osc 3's sources (the destinations: step 11b); the test plug-in built from `seam/`; the "Demo (wavetable)" section | wavetable builder (engine); lead (bridge, demos); GUI session (pages) | 10, 11a, 4; whether also rounds 63 and 64 (step 3) is not ruled (section 8.1) | — | **the wavetable in the test plug-in: the human plays it** (`s8-4-human-take`), at checkpoint 4 with S7 (ADR-421); decision 21 |
-| 11b | The modulation destinations, after stage 9 (ADR-421), as their own row (CONTRACT §5.7) closed by CONTRACT §6.1, with MS-29's refusals and BB-F10's routes as its gates (the lead's reading, open to overrule: CONTRACT §6.1) | wavetable builder; lead | 3, 11 | — | — |
+| 11b | The modulation destinations, after stage 9 (ADR-421), as their own row (CONTRACT §5.7) closed by CONTRACT §6.1, with no route reaching the morph position (ADR-425 R2, 2026-12-08; was MS-29's refusals) and BB-F10's routes as its gates (the lead's reading, open to overrule: CONTRACT §6.1) | wavetable builder; lead | 3, 11 | — | — |
 | 12 | After: the patch series lands in the clean-room engine (F3); the test author's tests from the round | clean-room builder and test author | 11 | — | decision 23 |
-| 13 | After: the factory patch session; then one retirement round removes the blade code, retires B.1's bank tests, re-anchors PF-1 | human; lead; clean room | 11, 12 | — | decision 22 |
+| 13 | After: the factory patch session; then one retirement round retires B.1's bank tests and re-anchors PF-1. The blade code no longer waits for it: it leaves before S7, in its own round (ADR-424, 2026-12-08, amending ADR-422) | human; lead; clean room | 11, 12 | — | decision 22 |
 
 **What can start today without any ruling:** step 2's S0 tooling and the timed follow-up cells, step 3, and the
 GUI session's design work for the parts that do not depend on osc 3.
@@ -566,9 +574,10 @@ Numbered once; **Needed** says by when. Step 0 of section 11 puts the "now" ones
 2. **Osc 3's ids.** *Needed: now.* Block 0x8000 with osc 1's offsets (`osc3.on` 0x8000, `wt.` rows 0x8030–0x803A,
    the modulator from 0x803B, `stream` 0x8300), no blade blocks and none of the six blade-only rows; `mix.osc3` at
    0x0013; the morph's and modulators' lockfile blocks fixed first. *Recommendation: approve.*
-3. **The blade rows.** *Needed: now.* A new class word, `retired`, sharing reserved's mechanism (not host parameters,
-   kept in a state, refused as `Param`s, hidden), for both blades, the six blade-only oscillator rows and the
-   `ratios` text. *Recommendation: approve.*
+3. **The blade rows.** **Answered** (ADR-424, 2026-12-08, amending ADR-388 #3): the 136 rows are removed before the
+   first release, before the lockfile freezes. *Was needed: now.* A new class word, `retired`, sharing reserved's
+   mechanism (not host parameters, kept in a state, refused as `Param`s, hidden), for both blades, the six blade-only
+   oscillator rows and the `ratios` text. *Recommendation: approve.*
 4. **Old patches.** *Needed: now.* Flagged, with the base wave mapped to a "Basic shapes" factory table per corner,
    every retired setting named in the load report; IF-4 `version` 2 with a migration. Not a blade-cycle generator in
    1.0. *Recommendation: approve.* What the human hears: the swarm on its plain base wave, without the blade's
@@ -621,10 +630,11 @@ Numbered once; **Needed** says by when. Step 0 of section 11 puts the "now" ones
     one table (a capture where the corners differ), with its recipe closure; slot-agnostic. *Recommendation: approve.*
 21. **The banks.** *Needed: at S8.* A "Demo (wavetable)" section seeded from the lab's 24 presets at S8; the 16 blade
     demos kept until the retirement round; the factory bank not translated, re-voiced at the factory patch session,
-    B.1 kept as a test fixture meanwhile. *Recommendation: approve.*
-22. **When the blade code leaves the engine.** *Needed: after S8.* One retirement round after the factory patch
-    session: the blade code deleted, B.1's bank items retired, PF-1 re-anchored. Until then WT-P4 needs the blades.
-    *Recommendation: approve.*
+    B.1 kept as a test fixture meanwhile. *Recommendation: approve.* **Amended** (ADR-424 with ADR-406 A3, 2026-12-08): the retirement round now comes before S7; the bake covers the keepers only, which start from six; the good ones enter the factory library.
+22. **When the blade code leaves the engine.** **Answered** (ADR-424, 2026-12-08, amending ADR-422): before S7, in its
+    own round; WT-P4's 83-preset bit-identity bar is dropped. *Was needed: after S8.* One retirement round after the
+    factory patch session: the blade code deleted, B.1's bank items retired, PF-1 re-anchored. Until then WT-P4 needs
+    the blades. *Recommendation: approve.*
 23. **How the patch series lands** (CONTRACT §7 F3). *Needed: before S8 ends.* Merged, the clean-room builder
     reviewing it, with the round, so the test author writes tests from the spec and never sees the build's numbers.
     *Recommendation: (i), merged.*

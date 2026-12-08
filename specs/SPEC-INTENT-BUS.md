@@ -2,6 +2,7 @@
 
 **Project:** HORDE
 **Status:** Recommendation for implementation. Numbering follows the QM-0…3 series; renumber if it collides.
+**Amended (ADR-425 R2, R3, 2026-12-08):** the morph position is not a modulation target: no modulation source, corner-level or global, moves it (R2). Macros and the pad axes X, Y stay modulation sources. The intent bus is part of the morph component and is built for 1.0 (R3). §3.4, §4.1, §6.1, §9 step 4, §10 and T3 are rewritten to match.
 **Parity oracle:** `reference/intent-bus.html` (browser prototype, 4 corners, 8 parameters, 1 structural parameter, 1 corner-level modulator, 1 global modulator). The prototype defines the *behavior* this spec describes; where the spec and the prototype disagree, the spec wins and the discrepancy should be logged as an ADR.
 
 ---
@@ -80,7 +81,7 @@ Depths are in *normalized parameter units per full intent swing*: intent at +1 w
 ```
 Routing {
   source           : ModSource                // LFO, envelope, random, etc.
-  target           : Parameter | Intent | MorphAxis
+  target           : Parameter | Intent       // no MorphAxis (ADR-425 R2, 2026-12-08)
   depth            : Float
   scope            : corner | global
   respectRange     : Bool                     // global scope only; default false
@@ -113,10 +114,10 @@ Runs once per control-rate tick. Order matters.
 
 ### 4.1 Effective morph position
 
-Global routings targeting `MorphX` / `MorphY` are applied here, before anything else:
+No routing targets the morph position (ADR-425 R2, 2026-12-08), so the effective position is the user-set one:
 
 ```
-morphEff = clamp01( morph + Σ globalMods[target ∈ {MorphX, MorphY}] )
+morphEff = morph
 ```
 
 ### 4.2 Corner weights
@@ -205,10 +206,10 @@ Corner-level modulators whose own parameters are morphable (e.g., LFO rate) are 
 | Morphable parameter | ✓ (default) | ✓ (by promotion) |
 | Structural parameter | ✗ | ✗ (structural params are not modulation targets) |
 | Intent | ✗ | ✓ |
-| Morph axis | ✗ | ✓ |
+| Morph axis | ✗ | ✗ (the morph position is not a modulation target, ADR-425 R2, 2026-12-08) |
 | Another modulator's rate/depth, when that modulator is corner-level | ✗ | ✓ |
 
-The UI enforces this by construction: the corner-level target picker does not list intents, morph axes, or structural parameters. Do not implement as a validation error.
+The UI enforces this by construction: the corner-level target picker does not list intents or structural parameters, and no picker lists morph axes. Do not implement as a validation error.
 
 ### 6.2 Corner-scope routings
 
@@ -254,7 +255,7 @@ Corners may leave a structural request unset, meaning "inherit the device defaul
 1. **Classify every parameter** (morphable / structural / device) in the engine definition. This is the first PR; nothing else can land before it.
 2. **Convert the existing XY mapping into default bindings.** The current device-level XY→parameter map becomes the *default* `bind[X]` / `bind[Y]` for a new corner. Existing corners get the same defaults, then the author can zero or change them per corner. The default depth should be modest (≤ 0.3) so the migration doesn't reproduce P1 at reduced scale.
 3. **Backfill `home`** for every existing corner as pad center. Backfill `range` as `[0, 1]` everywhere; locks are opt-in and should be added by hand to the corners that actually need them.
-4. **Re-home the existing mod matrix.** Routings targeting the morph position or macros become device-level. Everything else becomes corner-scope in every corner that had it, with the promotion toggle available.
+4. **Re-home the existing mod matrix.** Routings targeting macros become device-level. A routing targeting the morph position is dropped, and the position keeps its set value (ADR-425 R2, 2026-12-08; lead's reading, open to overrule). Everything else becomes corner-scope in every corner that had it, with the promotion toggle available.
 5. **Seeds:** generate on first load; persist thereafter.
 
 Open question for migration: whether default bindings should be *inherited* (a corner stores only its deltas from device defaults) or *copied* (every corner stores a full binding table). Inheritance keeps new corners sane and the pad never blank; copying is simpler in the resolver and makes corner export/import self-contained. Prototype copies. Recommend copying for v1 with a "reset bindings to device default" action per corner, and revisiting inheritance only if authoring friction shows up.
@@ -279,6 +280,7 @@ Open question for migration: whether default bindings should be *inherited* (a c
 - Prototype's `respectRange` is a single global toggle; production is per-routing.
 - Prototype tint is by `Σ|depth|`; production may weight by current contribution `Σ|intent · depth|` instead. Either is acceptable; choose one and log it.
 - Prototype reach box is fixed at ±0.5; production may expose reach as a device parameter.
+- Prototype's global LFO can target Morph X / Morph Y; production offers no morph-axis target (ADR-425 R2, 2026-12-08).
 
 ---
 
@@ -297,7 +299,7 @@ Open question for migration: whether default bindings should be *inherited* (a c
 
 - **T1 (P1):** Author corner B with `cutoff` locked. Move the pad and macros through their full range while B owns cutoff. Cutoff does not move; the clamp indicator shows. Save B; reload; B sounds identical regardless of pad position.
 - **T2 (P2):** Corner B has zero depth for macro MOT on all parameters. While B owns every parameter, MOT reads "nothing here" and turning it changes nothing. Morph toward A; MOT progressively acquires A's targets and tint.
-- **T3 (P3):** Corner-level target picker never offers MorphX/MorphY/intents/structural parameters. A device-level routing to MorphX moves the effective morph position and every downstream owner.
+- **T3 (P3):** Corner-level target picker never offers intents/structural parameters, and no picker offers MorphX/MorphY. No routing moves the effective morph position (ADR-425 R2, 2026-12-08).
 - **T4 (P4):** At morph (0.5, 0.5) with steepness 1, a single macro measurably acts through at least two corners' bindings simultaneously.
 - **T5 (P5):** With four corners requesting unison 1/3/5/7, sweeping the morph never produces a voice count outside {1,3,5,7} and never produces a partial reallocation.
 - **T6 (commit):** Displace pad and macros; commit; resolved output is bit-identical (within control-rate smoothing) before and after; all offsets read zero; the committed corner's home equals the puck position.

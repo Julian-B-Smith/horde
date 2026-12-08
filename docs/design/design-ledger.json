@@ -8953,6 +8953,26 @@
   {
    "adr": "ADR-423",
    "reason": "The human's ruling that the lead answers the open FX glass questions (Weir, Kiln, Mangle, Echo), each marked fact or a reading open to overrule, with one writers-list format and FX hosting still paused: who answers and how answers are marked, with nothing in the design master. The readings themselves are the GUI session's to confirm or change, as GUI-n with their own ledger rows (B721)."
+  },
+  {
+   "adr": "ADR-424",
+   "reason": "The human's clean break from SCALPEL: blade code leaves the clean-room engine before S7, six keepers, the 136 retired blade rows removed before release, the unison clamp dropped, reference renders as a reported yardstick: engine, state and process rulings with nothing in the design master. GUI-30's waveform views for table members stay the GUI session's call (D9)."
+  },
+  {
+   "adr": "ADR-425",
+   "reason": "The human's ratification of the structure chart (seams first) and R1 to R6, including R2 (the morph position is no modulation target): architecture and spec rulings with nothing in the design master. GUI-52 item 4's Mod-page morph target is the GUI session's to amend, as GUI-n with its own ledger row (ADR-336)."
+  },
+  {
+   "adr": "ADR-426",
+   "reason": "The human's risk-based test standard and its 17 triage rulings: test cadence, tiers and gate wiring, with nothing in the design master."
+  },
+  {
+   "adr": "ADR-427",
+   "reason": "The human's adoption of the lint spec and style guide: code-hygiene rules with nothing in the design master."
+  },
+  {
+   "adr": "ADR-428",
+   "reason": "The human's factory-table stage (twelve categories, about 112 tables, genre tags, listening at checkpoints): sound-content rulings with nothing in the design master."
   }
  ],
  "engine_impact": {
