@@ -14681,3 +14681,152 @@ A reading is not a ruling. The ruling settles who answers now, how each answer i
 Facts restated, not ruled here: a Device-class gain has no corner mark (RS-4.1, RS-4.5); a hidden key is still saved and morphed (RS-6.10, RS-4.1); today's page holds one gesture key per drag (`docs/design/gui3/device.js:306-311`), a gap that waits while FX hosting is paused.
 
 **FX-device consequence (ADR-254).** The FX device hosts the same modules through the same page and the same tap (B724's FX-device line), so the writers-list format and these readings carry to it unchanged. Nothing is built while FX hosting is paused.
+
+## ADR-424 — RULED by the human: a clean break from SCALPEL. The blade code leaves the clean-room engine before S7, in its own round; the old bank is no yardstick; the keepers start from six; the 136 retired blade rows are removed before the first release; the unison clamp is dropped (B732; amends ADR-422; 2026-12-07 and 2026-12-08)
+
+**Context.** The human, 2026-12-07: "Scalpel is out, we're stripping the presets for parts and moving on." And: "I'm a little concerned the whole build is going to be tangled up in the old scalpel stuff. The wavetable is the new direction, we don't need to preserve more than just a few sounds that I liked from Scalpel." The first quote answered whether the 83 blade presets must stay bit-identical at the wavetable's S7 (WT-P4, INTEGRATION decision 22, speed-up candidate 1's 83-of-83 bar): they need not. The lead answered with a decision memo built from four read-only maps and a separate checking pass, read at horde `572750cc`, horde-wavetable `64c7ae0`, cleanroom-engine `9189fe2` and cleanroom-tests `a1beeb6`. Nothing was built or run. Its finding: the plug-in that ships has no blade code, the wavetable's own code almost none, and what is left is about a quarter of the clean-room engine plus the tests and plan rules that use the 83 old presets as their measuring stick; the bake runs from the frozen archive and needs no live blade code. Its recommended option (blade code out before S7) is the alternative ADR-422 rejected on 2026-12-07, for a reason (the 83-preset bit-identity check) the human's answer removed. Evidence: the lead's memo and its maps, not kept in a tracked file.
+
+**Rulings** (the human, 2026-12-08, by poll, unless quoted):
+- **The bank's bit-identity** (2026-12-07, the first quote above). WT-P4's 83-preset bit-identity bar is dropped, with INTEGRATION decision 22's and speed-up candidate 1's 83-of-83 bar.
+- **Q0. The host.** The clean room stays the wavetable's host; ADR-422 stands on that point.
+- **Q1. When the blade code leaves.** Before S7, in its own round. Amends ADR-422's "the blades retire in one round after the factory patch session" and INTEGRATION decision 22 (ADR-426 D14 asked for this record).
+- **Q2. The keepers** start from six: Harmonic stack, Smear and strike, Swarm-linked spread, Breathing pad, Bamboo Flute, Rainglass. The human hears the bakes; the good ones enter the factory library. The factory library's breadth is, in the human's words, inspired by two commercial wavetable synths they named, "more like the latter in scope" (the names are kept out of tracked files), and it includes every table built for the breath and flute bench. No third-party name enters a table, preset or parameter name anywhere tracked (with this ruling; the standing precedents are ADR-219 A2 and WT-F37). ADR-428 carries the factory-table stage and ADR-406 A3.
+- **Q4. The 136 retired blade parameters are removed before the first release**, before the lockfile freezes. Amends ADR-387 ruling 1's "ids are frozen and never deleted" and ADR-388 #3 (the `retired` class) for these rows; RC-9.1 ("never reused, renumbered or removed") and CONTRACT §2.4 (ids frozen, values kept byte for byte) are amended to match.
+- **The unison clamp is dropped fully**, including its guard on version-0 saves. Unison stays 1 to 9 per oscillator (ADR-381).
+- **The yardstick is not the old bank**, not even with blades off. It is reference renders the human exports from two third-party synths: reported, never a gate; at 44.1 kHz; on horde's tables; for a few factory presets. The third-party renders stay untracked.
+- **Q5. The memo's defaults D1 and D3 to D9 stand; D2 does not** (the yardstick above replaces it):
+  - D1: WT-19's "base" switch, the plain-saw self-check, stays through S8 (ADR-388 #4(c) unchanged).
+  - D3: old version-0 saves retire with the old bank format (B.1).
+  - D4: the known failure 3.b retires with its blade fixture; 9.b1 is restated on new fixtures. Each is an ADR-247 gate move.
+  - D5: the bank and old-save clamp text goes (SPEC-ENGINE's B.1 clamp; ADR-381's "B.1's bank `N`, clamped to 9 and reported", DECISIONS.md:13390); unison stays 1 to 9.
+  - D6: the pan flute and plink tables are copied into the wavetable repo now.
+  - D7: `h2/`'s blade gates in `./verify` retire in their own round, after the seven armor rows that name an h2 gate are re-pointed at the clean-room engine. Not tied to S7.
+  - D8: the stale SCALPEL-era ROADMAP rows (B252 to B491) are marked SUPERSEDED as one class, as ADR-395 did.
+  - D9: a hand-over note to the GUI session; whether GUI-30's waveform views survive for table members is the GUI session's and the human's, later (ADR-336).
+
+**Rejected:** the poll's other options. Q4 carried no recommendation.
+
+**Amends.** ADR-422's plan half (Q0 stands); INTEGRATION decisions 21 and 22 and CONTRACT I21 and I22 (ADR-390's answers, with ADR-406's readings that the blade code stays through S8 and the retired ids stay frozen); ADR-387 ruling 1's wording and ADR-388 #3 for the 136 rows; ADR-406 ruling 2's scope, "over the 83 bank presets and the 16 demos", and A2's "bake all" (B709), narrowed to the keepers (ADR-406 A3, recorded in ADR-428); ADR-381's B.1 clamp bullet; WT-P4's 83-preset bar; and, when D4 lands, ADR-364 ruling 1 on 9.b1.
+
+**The lead's readings** (open to overrule):
+- ADR-422's first snag (the retired class against WT-P4) dissolves, since no blade path reaches S7; its second (two known reds at S7) is answered by D4. B731's acceptance (2) is moot.
+- ADR-422's reading that the blades still anchor candidate 1's 83-of-83 bar, PF-3's Glass horde pad anchor and 9.b1 lapses with the bar.
+- "Not the old bank" reaches ADR-223 item 3's "the human's ears on the bank" (DECISIONS.md:8170) and SPEC-ENGINE's "The bank of 83 presets … must stay recognisable" (SPEC-ENGINE.md:23), and the charter's ADR-224 scope line ("the human's ears on the bank", CLAUDE.md §Domain): none binds on the old bank any more. The charter's line is text for the human to change (charter edits are human-gated).
+
+**What follows** (B732, B738): the blade round's brief to the clean room before S7 opens; the gates ADR-426 D15 retires listed for one approval when their blade code goes (h2's in their own round, D7); a queue note to both clean-room repos' `ANSWERS.md` that supersedes B731's, split by ADR-247 and B519; the keepers' bakes heard at the first checkpoint after they are ready (Bamboo Flute and Rainglass have no blade rows and enter as patches, ADR-428 T4); D6, D8 and D9 carried out.
+
+**What changed here.** `specs/SPEC-ENGINE.md` (Purpose, the bank glossary row, RC-9.1, the bank-renders paragraph in 10.3; the unison row's and B.1's clamp text is left as it stands and goes with B.1 in the blade round, D3 and D5, since the translator still implements it and no stored count exceeds 9), `specs/SPEC-WAVETABLE.md` (its header, section 1, WT-19, WT-48, WT-P4, WT-F35), `docs/wavetable/CONTRACT.md` (§2.4, I21, I22 and the rows that cite ADR-424), `docs/wavetable/INTEGRATION.md` (decisions 3 and 22 and the rows that cite ADR-424) and `docs/wavetable/TEST-PLAN.md` (WT-P4, RG-2, E2E-5, RG-5). The SPEC-ENGINE text goes to both clean-room repos (B738).
+
+**Not decided here:** how a kept bake is stored in the factory library, and how it stands beside WT-40's formulas-only factory set and ADR-415 ruling 2's "to the library, not WT-40's factory set" (ADR-406 ruling 3 leaves the storage form to the factory patch session); when B.1 and its bank tests leave (INTEGRATION step 13 keeps them to the retirement round); when D4's two gate moves land, since ADR-426 D17 defers clean-room test changes until the clean-room recommendation is ruled; and, for the same reason, whether the blade round's retirement of CR-3 to CR-6 (RETIRE-WITH-BLADES in the test standard's appendix) waits on D17 or is excepted from it (a gap for the human, not a reading).
+
+**FX-device consequence (ADR-254).** None: blades, the bank and the keepers belong to the oscillators, which the FX device does not host.
+
+## ADR-425 — RULED by the human: seams first, fill from donors; the structure chart v1 ratified; morph and modulation beside the FX rack; the morph position is no modulation target; the intent bus in the morph component, built for 1.0; the oscillator its own component; a filter in 1.0 through Weir's per-voice slot; one CPU table (B733; 2026-12-08)
+
+**Context.** The lead proposed building horde 1.0 seams first: a structure chart of components, each with one contract, ratified by the human, then filled from existing code (the donors). Chart v1 (https://claude.ai/artifact/YKa8APBnnajEZF1xzc9owH) has 20 boxes in seven layers (host, product, engine/conductor, control, voice, sound, foundation); its uses-edges point downward and it is acyclic. Each box's card lists the clauses it found; R2's list of clauses that make the morph position a modulation target is the lead's, read at horde `572750cc`.
+
+**Rulings** (the human, 2026-12-08, by poll, unless quoted):
+- **Direction: "Seams first, fill from donors".** The chart is RATIFIED as v1. The open questions on each card stay open and are ruled as each box is filled.
+- **R1.** Morph and modulation live beside the FX rack, in the public horde repo.
+- **R2.** The human: "I think I'm making an executive decision to remove morph as a mod target". No modulation source moves the morph position: no global LFO, no 2-D random. Morph and modulation still exchange per-tick data: the erosion flags (MS-44), the picks (MS-25, MS-27), and the macro, X and Y values from the intent bus as route sources (MS-10). The position loop goes, and with it MS-34's one-step lag through the position.
+- **R2's consequences, ruled:** the nine lab presets that move the morph by LFO or 2-D random (Choir and vowel pad, Fixed formants, Comb scanner, Notch and peak morph, Sync sweep lead, Soft-sync pad, Soft formant voice, Capture morph, Opening · horde morph) drop that motion now and keep static morph positions; they are re-voiced at the factory patch session.
+- **R3.** The intent bus is part of the morph component and is built for 1.0 (ADR-190 A8, DECISIONS.md:6845, stands). SPEC-ENGINE's "Deferred: macros and the intent bus themselves" (SPEC-ENGINE.md:732) means deferred from the engine spec, since they live outside it (its scope, SPEC-ENGINE.md:36); the wording is clarified to say so.
+- **R4.** The oscillator is its own component.
+- **R5.** A filter ships in 1.0, through Weir's per-voice slot.
+- **R6.** One CPU table, in % of a min-spec core. The lead drafts the missing rows (filter, noise, swarm, conductor) from measurements; the human ratifies them.
+
+**Rejected:** the poll's other options.
+
+**Supersedes,** wherever they make the morph position a modulation target: ADR-371 MQ8's morph-position target and its limit (DECISIONS.md:13110); ADR-379 M5 (:13306) and its "Save under a position route" (:13313); ADR-385 #6, "MS-29 stands" (:13467); ADR-403 r2's "Only a global path may move the morph pad" (:13831) and its knock-ons (:13837, :13838, :13841, :13846, :13857). GUI-52 item 4 (:12208) makes the position a Mod-page target; it is the GUI session's to amend (ADR-336), and a note goes to it. The lead does not edit `docs/design/`.
+
+**The lead's readings** (open to overrule):
+- WT-P2's cells and WT-BUDGET's conditions, which moved X and Y by a 5 Hz global LFO, restate as host automation of `morph.x` and `morph.y` at 5 Hz, so the 22.5 % and 15 %-of-an-M3 figures keep their meaning.
+- SPEC-INTENT-BUS §9 step 4: a saved routing to the morph position is dropped on migration, and the position keeps its set value.
+- SPEC-ENGINE: MS-31's pad clauses are moot, and MS-12's destination-kind field (with PM-14's reading of it) loses the morph position's kind.
+
+**What changed here.** The protected `specs/SPEC-INTENT-BUS.md` is edited under this ruling (R2, R3; the human did not name the file, so editing it is the lead's reading of R2, open to overrule, and it lands as its own commit): its header, §3.4, §4.1, §6.1, §9 step 4, the prototype-divergence list and T3. `specs/SPEC-WAVETABLE.md` (its header, WT-50, WT-P2), `docs/wavetable/CONTRACT.md`, `docs/wavetable/TEST-PLAN.md`, `docs/wavetable/INTEGRATION.md`, and SPEC-ENGINE's clauses that make the position a target (MS-29 and its knock-ons in Appendix E and the ledger) and its deferred line (R3).
+
+**What follows:** B737 (the lab presets lose their morph motion, with a plant that routes an LFO to `morph.x` refused); B738 (the spec amendments to both clean-room repos and the wavetable repo's copies); B739 (R6's rows drafted from Release measurements and put to the human as one list); each box's fill opens as its own row, citing its card.
+
+**Not decided here:** each card's open questions, including whether, within one tick, morph reads this tick's or last tick's erosion flags while modulation reads this tick's picks and intent-bus values (the conductor's card); R6's figures.
+
+**FX-device consequence (ADR-254).** R1 places morph and modulation where the FX device can share them. The FX device hosts the same matrix (MS-38), which already lets no source move its morph position in 1.0; R2 keeps it so.
+
+## ADR-426 — RULED by the human: the risk-based test standard. Every check earns its place by likelihood and consequence; the triage of every test family is its appendix; all 17 triage rulings accepted (B734; 2026-12-08)
+
+**Context.** The human, 2026-12-08, asked for a testing standard "prioritizing the likelier and higher consequence exceptions". The lead wrote `docs/standards/TEST-STANDARD.md` (risk classes, BLOCK or REPORT, edge-case triage, cadence) and a triage of every inventoried test family, measured at horde `572750cc`, horde-wavetable `6c4c6b7` and its recorded ctest log, cleanroom-tests `a1beeb6` and cleanroom-engine `9189fe2`, each revised after three critics (safety, speed, consistency). Precedent: ADR-215, the human's 2026-10-12 version of the same request.
+
+**Rulings** (the human, 2026-12-08, by poll: all 17 accepted as recommended; cited as ruling n or by its batch label, A to D, as the amended files cite them):
+- 1 (A1). **Adopt the standard as one ADR, the triage list as its appendix** (a dated snapshot, not a living document). Amends ADR-089 (a new check enters only as BLOCK or REPORT); ADR-180 §1 and the charter's Gate wiring (a REPORT check is wired with a `REPORT: <cadence>` header that `test_table_check` accepts); ADR-197 (a new tolerance needs no ADR, loosening stays the human's, and ruled cadence skips count as expected skips); the wavetable's CONTRACT §6.2 (a demotion argued from the risk class needs the human's ruling plus engine-free risk evidence, never the builder's numbers).
+- 2 (A2). **PINNED.** A gate that fires on an engine-free conforming reference may be pinned by the lead: it prints PINNED, never green, never blocking, and goes into the next checkpoint's batch instead of halting the stage. Anything the human could hear goes into the listening batch as a clip first.
+- 3 (A3). **Numeric margins live in the TEST-PLAN only**, so the spec states the requirement and a margin change edits one file. Forward only.
+- 4 (A4). **The independent spec-only check runs once per checkpoint** (four remain), from when the checkpoint's first brief issues; only its BLOCK-cell findings hold a close.
+- 5 (B5). **Wavetable per-change cadence.** Per change, the 231 `proof`-labelled and `.D.` entries are skipped; everything runs when a change touches `tests/`, `tools/` or `harness/`, at every close and at every checkpoint, ctest at -j4 under nice with the 37 CPU entries serial. A skip under ADR-089: every gate keeps its verdict at close.
+- 6 (B6). **A standing delegation:** the lead may move to close, with a TRIAGE line, any entry recorded over 30 s per change whose render cannot be shortened, and the slowest entries whenever the per-change median stays over 120 s through two closes.
+- 7 (B7). **horde records-only diffs** (only DECISIONS.md, ROADMAP.md, `traces/`, `integrations/`, `specs/*.md`, or `docs/` outside `docs/design`, `docs/reports` and `docs/scalpel`) skip `fast`'s five background gates (gui3_seam, gui3_browser, sandbox, build_flags, stop_gate). Every foreground gate still runs, golden_pin_check included. Amends the charter's `fast`.
+- 8 (C8). **The WT-43 hash tier is retired** (its bit-for-bit hash comparison and its three ulp_nudge plant entries, WT-4b); the coefficient tier (within 10⁻⁶ of peak, any machine) stays. Amends ADR-405 rulings 5 and 6 and WT-43.
+- 9 (C9). **Until the first public release**, a core fix that moves a golden past the coefficient tier re-freezes it in place with a TRIAGE line; versioning starts at the first release. Amends WT-43's "old versions stay buildable" for unreleased versions.
+- 10 (C10). **Tier 1 narrowed** (WT-13, 22 entries): it blocks above -90 dB below peak and prints from -120 dB; ADR-421 ruling 20's literal bit-for-bit stop goes, and CONTRACT §5.4's tier 1 moves with it. Amends ADR-421 rulings 20 and 25.
+- 11 (C11). **20 entries report-only at close:** WT-12's read counters (18) and WT-14's similarity gate (2). Amends ADR-421 rulings 15, 19 and 21 to 24; WT-F24 is reworded "measured".
+- 12 (C12). **WT-15's frame-literal scan (3 entries) retires when the frame count is ruled** (ADR-415 ruling 1), running at close only until then.
+- 13 (C13). **C1, the level spacing, is ruled by ear before S4 starts.** The chosen spacing's WT-S entries take their parent family's treatment and the rest retire.
+- 14 (D14). **The blades-before-S7 poll is recorded as an ADR amending ADR-422:** ADR-424.
+- 15 (D15). **When the blade code goes,** HG-23 retires (after armor rows R1, R3, R5, R6, R10, R11 and S5 are re-pointed), HG-34 except engine2_cleanroom_check's deny-list, and patch_check with agent_manual_check's patch leg; HG-24's checks and the three h2 nightly jobs are re-pointed to the new engine, and `h2/` retires only after the new engine's fuzz has an output bound whose plant fires; the new baselines of weakening, golden_registry, tolerance_registry and parity_floor and the armor catalogue's re-pointing are approved as one.
+- 16 (D16). **Every horde legacy-shell cleanup is deferred** (HG-2; HG-4's control grids; HG-11's history sweep; HG-27; HG-28's exemplar legs; HG-29; HG-33's manual_scaffold, agent_manual and playbook rule 1) to one ruling when the legacy shell retires.
+- 17 (D17). **Every clean-room test change is deferred** (the ADR-247 amendment, the CR demotions, items 36 to 39, PF-1's instruction-count gate) until the human rules on the lead's clean-room recommendation.
+
+Kept as ruled, not asked: WT-9's residual click gate from S4, WT-6's direct-sum FFT check and WT-11's 10⁻³ one-gain bound (ADR-421 rulings 26, 23 and 18).
+
+**Rejected:** none; every ruling was accepted.
+
+**Additions the lead makes under ADR-089** (no ruling needed; listed so the human can see them): the wavetable's ASan and UBSan build at every close, with a planted out-of-bounds read; `codesign --verify --deep` on every install; the nightly receipt read at session open, a night with no runner counting as a hole; the 1.0 engine's output latch as an S7 acceptance line; and, before any public build, the new engine's parameter-id lock, state corpus and malformed-chunk refusal.
+
+**What changed here.** `docs/standards/TEST-STANDARD.md` (adopted; its appendix the triage list); `specs/SPEC-WAVETABLE.md` (WT-4, WT-43, WT-F24); `docs/wavetable/CONTRACT.md` and `docs/wavetable/TEST-PLAN.md` where A1 to A4, B5, B6, C8 to C11 and C13 reach them. The `test_table_check` and `./verify fast` changes (A1, A2, B7) land on B734 with must-fail plants; the charter's Gate wiring and `fast` text follow on B734 (a human-gated edit).
+
+**Not decided here:** D15 to D17 wait on their triggers (the blade code going, the legacy shell retiring, the clean-room recommendation).
+
+**FX-device consequence (ADR-254).** None: a standard for checks, not a device change.
+
+## ADR-427 — RULED by the human: the lint spec and the style guide adopted; targets 1 to 5 start now as net-negative lead PRs; a shrink-only baseline; warnings on new targets only; scan-proven-unused files deleted (B735; 2026-12-08)
+
+**Context.** The human, 2026-12-08, asked for redundancy, inefficiency and antipatterns to be pruned deterministically. The lead wrote `docs/standards/LINT-SPEC.md` (sixteen deterministic rules that survived a 46-rule draft after three critiques, a shrink-only ratchet, a 1,500-line cap on new lines) and `docs/standards/STYLE-GUIDE.md` (`[LINT-nn]` marks a line a rule enforces), measured at horde `572750cc` and horde-wavetable `6c4c6b7`.
+
+**Rulings** (the human, 2026-12-08, by poll, each as recommended):
+- **L1. Start now.** Targets 1 to 5 start as small lead PRs in lane 3's spare time, each removing more lines than it adds. Nothing touches the paused FX trees until the FX pause lifts (ADR-421 ruling 3). Nothing goes to the clean room until after S7.
+- **L2. Shrink-only baseline.** Existing findings sit in a list that may only shrink, so a new one is blocked from the day its rule lands. Adding to the list is weakening a gate and is the human's ruling (charter; ADR-180 §1).
+- **L3. Warning set for new targets only:** `-Wall -Wextra -Wshadow` (`/W4` on MSVC), measured first, from the first 1.0 shell target. The legacy plug-in and anything linked against `src/` or `h2/` are excluded.
+- **L4. Deleting what the scan finds unused.** The lead may delete the 12 unreferenced tool files, one of the two identical state fixtures, and `./verify`'s scratch-path cleanup, one PR each; each PR lists what goes and its last use, and shows every gate's verdict unchanged.
+
+**Rejected:** the poll's other options.
+
+**What changed here.** `docs/standards/LINT-SPEC.md` and `docs/standards/STYLE-GUIDE.md`, adopted; LINT-SPEC §4 holds the four rulings.
+
+**Not decided here:** when targets after 5 start; anything for the clean room (not before S7, L1).
+
+**FX-device consequence (ADR-254).** None until FX work resumes: no rule touches the paused FX trees (L1).
+
+## ADR-428 — RULED by the human: the factory-table stage, twelve categories and about 112 tables with genre tags; TABLECASTER rolls may ship as fixed Journeys tables; listening at the checkpoints; Bamboo Flute and Rainglass as patches; ADR-406 A3, the bake narrowed to the keepers (B736; 2026-12-08)
+
+**Context.** The human, 2026-12-08: "let's plan a stage where we think through the major categories of factory table to include, and then how to approach each". The lead's plan (`docs/wavetable/FACTORY-TABLES.md`, after three critics: process weight, consistency, sound design) proposed about 90 tables in ten categories, all from horde's own formulas, engines, labs and bakes, each made offline by a deterministic maker, gated by WT-47 and kept or dropped by ear, and asked five questions. ADR-424 Q2 set the keepers and the factory library's breadth.
+
+**Rulings** (the human, 2026-12-08, by poll, unless quoted):
+- **T1. The stage is approved** with the ten categories (Primitives; Partials & combs; Breath & flute; Plinks, bells & strikes; Voices; Drive & fold; Digital & grit; Ensembles; Journeys; Reeds, brass & bowed), plus, from the human: "I want more aimed at complex growling bass and organic/metallic resonance as well as classic trance and DNB and dubstep and electro sounds". Ruled: two new categories, Bass & growl (about 12) and Resonance & metal (about 10); genre tags (trance, DnB, dubstep, electro) on every table; each listening batch shows its genre coverage; about 112 tables in all. Reeds, brass & bowed stays optional and last. No detune or beating tables. The lead runs it offline in lane 3, after each stage's gate preparation; it gets a new CONTRACT §5.6 row.
+- **T2. TABLECASTER rolls** the human keeps in its own page may ship as fixed Journeys tables; none is keyed `random`. ADR-421 ruling 4 and `docs/PARKED.md` 25 stand: no TABLECASTER engine is in 1.0.
+- **T3. Listening at the checkpoints:** at most two batches per checkpoint, Ensembles at checkpoint 3, overflow to the factory patch session. ADR-421 ruling 1 is unchanged.
+- **T4. Bamboo Flute and Rainglass** enter as patches at the factory patch session.
+- **T5. Three readings confirmed:**
+  - (a) **ADR-406 A3.** Keepers-from-six (ADR-424 Q2) narrows ADR-406 A2's and B709's bake of every corner to the keepers; the near-duplicate analysis is not built.
+  - (b) "Every table built for the bench" means the kit's eight final tables, the concert flute's included, not its drafts.
+  - (c) bake-1's three tables are heard as they are, and re-baked only if the human rejects them.
+
+**Not a ruling (a watch note).** The human on T2: "Yes, but if we get on schedule soon I would consider re-including the tablecaster." A watch on B736: the lead raises it if the build gets back on schedule.
+
+**Rejected:** the poll's other options.
+
+**The lead's reading** (open to overrule): WT-40 and WT-F29 are unchanged; the factory library's tables join WT-40's own set only by the storage-form ruling at the factory patch session.
+
+**What changed here.** `docs/wavetable/FACTORY-TABLES.md` (the plan, ruled; §6 holds T1 to T5); `docs/wavetable/CONTRACT.md` §5.6's new row.
+
+**Not decided here:** the storage form of the factory tables and the kept bakes (ADR-406 ruling 3: ruled at the factory patch session); which tables are kept (by ear, batch by batch).
+
+**FX-device consequence (ADR-254).** None: factory tables belong to the oscillators, which the FX device does not host.

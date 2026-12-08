@@ -578,6 +578,7 @@ To remove it, delete those three bundles and, if its presets are not wanted, the
 | `tools/` | The oracle: golden generator, parity/trajectory/invariant checks |
 | `docs/design/` | 36 labs, plus review pages such as the plan map — where behaviour is auditioned before it becomes code |
 | `docs/playbooks/` | How to wire a new source or feature through every seam (ids, class, morph, mod matrix, history, presets, GUI, RT safety, parity, checks), with a PR checklist — its citations are re-read by `tools/playbook_check.py` |
+| `docs/standards/` | Adopted engineering standards: what earns a test and how often it runs, the lint rules, the style guide (ADR-426, ADR-427) |
 | `integrations/` | The inbound mailbox: briefs other projects file to this one, one folder per sender |
 | `traces/` | Provenance log — one entry per merged change set |
 
