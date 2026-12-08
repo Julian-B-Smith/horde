@@ -8973,6 +8973,10 @@
   {
    "adr": "ADR-428",
    "reason": "The human's factory-table stage (twelve categories, about 112 tables, genre tags, listening at checkpoints): sound-content rulings with nothing in the design master."
+  },
+  {
+   "adr": "ADR-429",
+   "reason": "The modularity contract (a check reads every new part's declaration on ingest; parameters first; docs/standards/MODULARITY.md; a FOUNDATIONS notice): engine-spec and process rulings with nothing in the design master."
   }
  ],
  "engine_impact": {
