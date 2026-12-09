@@ -14830,3 +14830,36 @@ Kept as ruled, not asked: WT-9's residual click gate from S4, WT-6's direct-sum 
 **Not decided here:** the storage form of the factory tables and the kept bakes (ADR-406 ruling 3: ruled at the factory patch session); which tables are kept (by ear, batch by batch).
 
 **FX-device consequence (ADR-254).** None: factory tables belong to the oscillators, which the FX device does not host.
+
+## ADR-429 — RULED by the human: the modularity contract. Every new part declares itself on ingest and a deterministic check reads the declaration; parameters first (enforced), then modulation sources, FX module parameters, chart components, presets and saved state; the contract lives in docs/standards/MODULARITY.md; FOUNDATIONS gets a notice now and a brief later (B741 to B745; 2026-12-08)
+
+**Context.** The human asked whether any automatic test holds every new parameter to the table that sets its morph and modulation behaviour (smooth or stepped, global or per voice). The lead's answer was partly. `tools/gen_gui3_controls.py --check` validates the law and the first letter of the class, and nothing else. The clean room's item 12.1 compares the engine with a hand transcription that nothing compares with the spec. The human: "Please do. Part of the modularity contract must be that every new parameter plays well with the mod matrix and the morph, and that should be enforced automatically and deterministically upon ingest. It might also be worth asking a few questions about what other things have a similar shape to obey the modularity discipline. Also, I feel like Foundations needs to be alerted to a lot of our new structural information, because Horde is essentially acting as the project that models future builds."
+
+**Rulings** (the human, 2026-12-08, by poll):
+- **M1. The same rule binds four more kinds of part:** modulation sources, FX module parameters, chart components, and presets and saved state. Each declares itself on ingest, and a deterministic check reads the declaration.
+- **M2. The contract lives in `docs/standards/MODULARITY.md`.** It states each rule and names the check and must-fail plant that enforce it. The specs keep the clauses.
+- **M3. FOUNDATIONS: "Notice now, brief later".** A notice goes to its mailbox today and owes no reply. A brief proposing what FOUNDATIONS adopts as its template follows once MODULARITY.md's sections are enforced.
+
+**Rejected:** the poll's other options.
+
+**What changed here.**
+- `tools/param_contract_check.py`, wired in `./verify fast` and BLOCK on the spec rules. It has 16 tags, each with its own must-fail plant. Its clean-room legs are REPORT (ADR-247: the lead reads the clean room and never writes it).
+- `docs/standards/MODULARITY.md`, with section 1 enforced and sections 2 to 5 as visible holes.
+- `docs/standards/README.md`.
+
+**First findings** (REPORT). The clean room's transcription `spec_manifest.h` differs from its own spec copy in 15 places:
+- 13 rows are rate A in the spec and C in the transcription: `mix.osc1`, `mix.osc2`, `mix.sub`, `mix.noise`, `noise.cutoff`, and the blade1 and blade2 position and width rows of osc 1 and osc 2. Round 62 (ADR-379 A1) made them A.
+- `osc1.unison` and `osc2.unison` have 16 steps in the transcription and 9 in the spec. Round 63 (ADR-381) made it 9.
+
+The lead routes these to the test author as a spec item, with no builder numbers (ADR-247).
+
+**Open, for the human** (printed as NOTE every run, not gated):
+- may a stepped row be Morphable (MO-9 and MO-13 imply not; PM-6 says so only for modulator settings)?
+- may a continuous row be Device-class (no clause forbids it)?
+- may a stepped row have rate N (PA-5 leaves it open)?
+
+**Not decided here:**
+- each extension check's design (B742 to B745);
+- the FX field names, which wait on FOUNDATIONS' answer to `hypersaw-brief-manifest-law-mod-names`.
+
+**FX-device consequence (ADR-254).** Section 3 of MODULARITY.md is the FX device's admission contract too. Its check is built while FX is paused (ADR-421), and gates FX when FX resumes.

@@ -321,6 +321,18 @@ fast() {
   # well under 1 s.
   python3 tools/gen_gui3_controls.py --check || ok=1
 
+  # EVERY ENGINE PARAMETER KEEPS THE MODULARITY CONTRACT (the human, 2026-12-08: "every new parameter plays well
+  # with the mod matrix and the morph ... enforced automatically and deterministically upon ingest"; added under
+  # ADR-180 §1). tools/param_contract_check.py reads section 5 through gen_gui3_controls' parser and holds every
+  # row's class, rate, PV and law to 5.1, MS-12, PA-4, PA-5, PA-7, MO-26 and 5.8 (stepped rows take no route and
+  # flip, continuous host rows are destinations, rate A is PA-4's list, reserved rows are 5.8's), resolves PA-8's
+  # names, and refuses any section-5 table row read_spec did not read. Its clean-room legs are REPORT, never in
+  # the exit code (TEST-STANDARD §4 item 2, ADR-247): the test author's transcription against their spec copy,
+  # and horde's section 5 against that copy (delivery lag); cleanroom-tests origin/main, read with git show; a
+  # HOLE, never a pass, when absent; red only when the path exists and is no clone. One must-fail plant per rule
+  # every run, and an emitted transcription that must read back with zero differences. Python only, under 1 s.
+  python3 tools/param_contract_check.py || ok=1
+
   # THE DESIGN CHAIN OF CUSTODY HOLDS (ADR-336, B595; added under ADR-180 §1). ruling → design master
   # (docs/design-system/master/, held to its VERSION hashes) → vendored bundle (docs/design/arp-face/,
   # == tools/design_vendor.py's vendor(master) or a drift the ledger records, pinned, for the human) →
