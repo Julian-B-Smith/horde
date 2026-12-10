@@ -6,6 +6,8 @@
 //     above -60 dB re the input) and stays finite and below +12 dBFS peak;
 //   - every key the demo's pages write is one the module accepts (set() returns true), so a renamed key goes red here
 //     instead of silently doing nothing in the page.
+// UNWIRED: it needs the binaries build.py compiles from the siblings' trees (em++ and their sources), which stay
+//   out of horde's tree (GUI-78 ruling 4), so ./verify cannot run it; build.py's users run it after a build.
 // Exit 0 when all pass. Run after build.py:  node docs/design/demo/fx_chain_check.mjs
 import { readFileSync, readdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
