@@ -20,6 +20,7 @@
   'use strict';
   const ENG = window.GUI3Engine, DATA = window.GUI3_DATA, W = window.HordeWT, dev = window.GUI3_DEMO_HOOK.dev;
   const ROW = Object.fromEntries(DATA.params.map(r => [r.key, r]));
+  const ARP_SWITCHES = ['arp.enabled', 'arp.arp_enabled', 'arp.chord_enabled'];   // GUI-78 A6: Exempt at every preset load
   const LAB = DATA.demo.lab_keys.filter(k => ROW[k]);
   const FXK = DATA.params.filter(r => r.target === 'rack' && r.fx_slot).map(r => r.key);
   const $ = id => document.getElementById(id);
@@ -264,6 +265,10 @@ registerProcessor('horde-fx', HordeFxProc);`;
         for (let c = 0; c < 4; c++) dev.set(o + '.mute', 0, { corner: c });
         if (o === 'osc1') for (let c = 0; c < 4; c++) dev.set('osc1.on', 1, { corner: c });
       }
+      // GUI-78 A6 (the human: "Arp isn't actually functioning"): the Arp's three power switches are Structural rows, which
+      // follow the pad's owner corner, so a click wrote one corner while the morph heard another and the Arp stayed off.
+      // A module's switch should not morph: each is made Exempt (MO-12), one value at every corner, in the preset's step.
+      for (const k of ARP_SWITCHES) if (ROW[k] && dev.mode(k) !== 'exempt') dev.setMode(k, 'exempt');
     } finally { dev.end(); }
     base = { x: P.puck[0], y: P.puck[1] }; lastSet = null;
     const d = W.bankList().find(b => b.id === id);
