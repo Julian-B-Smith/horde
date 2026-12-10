@@ -57,6 +57,16 @@ PATCHES = [
     # is true of its other pictures)
     ("wrap.append(h('span', { class: 'hd-hint vz-cap', text: big ? 'SAMPLE, not the engine’s output'",
      "wrap.append(h('span', { class: 'hd-hint vz-cap', text: v.kind === 'wt' ? 'The tables the engine reads, blended as the morph blends them' : big ? 'SAMPLE, not the engine’s output'"),
+    # GUI-78 A1: who moves the morph position. The shell's rule (device follows the pad, the pad follows only a hosted
+    # device) fought the demo, which moves the device every tick with the preset's LFOs: the render loop put it back on the
+    # pad ~33 times a second, so the resolved values flipped between the two positions. In the demo the pad follows the
+    # device unless the pad itself moved since the last frame (your drag), and then the device follows the pad.
+    ("let devSeen = null;", "let devSeen = null, padSeen = null;"),
+    ("  if (dev.hosted() && m.on && devSeen && (m.x !== devSeen.x || m.y !== devSeen.y)) { S.pad.x = m.x; S.pad.y = m.y; }",
+     "  const padMoved = !!padSeen && (S.pad.x !== padSeen.x || S.pad.y !== padSeen.y);\n"
+     "  if ((dev.hosted() || (window.GUI3_DEMO_HOOK && !padMoved)) && m.on && devSeen && (m.x !== devSeen.x || m.y !== devSeen.y)) { S.pad.x = m.x; S.pad.y = m.y; }"),
+    ("  devSeen = { x: dev.morph().x, y: dev.morph().y };",
+     "  devSeen = { x: dev.morph().x, y: dev.morph().y }; padSeen = { x: S.pad.x, y: S.pad.y };"),
     ("horde · GUI 3 shell", "horde"),
     ("NO AUDIO · B584", "PROTOTYPE · WORKING NAMES"),
     ('aria-label="horde window (no audio engine)"', 'aria-label="horde window"'),

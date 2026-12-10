@@ -14896,3 +14896,9 @@ The lead routes these to the test author as a spec item, with no builder numbers
 **Engine impact:** none: the demo runs the wavetable lab's engine and the modules' own DSP in the browser; no horde engine row, spec or interface changes.
 
 **FX device (ADR-254):** none. The demo's serial rack is a preview of the nine slots with the modules' own DSP; the FX device's routing (GUI-75, GUI-76) is not drawn or changed here.
+
+**A1 (2026-12-09, a bug the human found: "Why are the morph values flipping around instead of staying settled? Are the stochastic borders not determined upon XY placement but instead continuously?").** The borders are fixed: each key's offsets are seeded once per key and morph seed, and a structural key keeps its corner until another beats it by the latch margin (`gui3/device.js`, `offsets()` and `reown()`). The flipping was the demo's. Each tick it moved the device to the point the preset's LFOs reach. The shell's render loop then put the device back on the pad, because outside a host the device follows the pad (`gui3.html`, the FIRST view). An instrumented run counted 50 writes each way in 1.5 s, the device alternating between (0.50, 0.50) and (0.11, 0.16). A value read in between took either position.
+- **The fix, in the demo build only** (`page.py`; `gui3.html` unchanged): the pad follows the device unless the pad itself moved since the last frame (your drag), and then the device follows the pad. The demo's loop already takes a moved pad as the new centre of the LFO motion.
+- **Evidence:** after the fix the render loop writes the position 0 times in 4 s (the demo 164), the pad equals the engine's heard point (difference 0.000), and over 5 s each structural value changed once, one way, at the point the pad crossed its border (9 changes, none back and forth).
+- **State:** none new. Position writes still make no undo steps (2 steps before and after 2 s of motion).
+- **Engine impact:** none. **FX device:** none.
