@@ -15051,7 +15051,7 @@ GN-61 (the wire model on the bridge) and GN-63 (filter routing as wires) are unc
   - None for Kiln EQ, Kiln Drive and Echo.
 
 **Readings (open to the human).**
-- **Sluice's subtitle is asked, not guessed:** the repo doesn't say in one word what kind of device Sluice is.
+- **Sluice has no subtitle** (the human, 2026-12-10: "No subtitle"): its title still says it.
 - **Mangle** (seven-mode crush) isn't drawn yet, because it has no vendored glass tokens. When it is, its subtitle would be "crush".
 - **A grey module keeps a trace of its glass** (greyscale 0.7). A logo face greys by fading only: Sluice's amber title and its Game Boy green have nearly the same luminance, so any greyscale made the word vanish.
 - **The lab loads Press Start 2P from Google Fonts,** as the Shriek wordmark lab does. G2 asks the shipped glass to draw its font as data, which is the master's job.
@@ -15060,3 +15060,23 @@ GN-61 (the wire model on the bridge) and GN-63 (filter routing as wires) are unc
 **State (GUI-27):** none. This is drawing only.
 
 **Engine impact:** none, beyond GN-65. **FX device:** the same faces.
+
+### GUI-80 A2 — a loop made across corners flips by the quantum rule, with a brief crossfade, instead of blending through (2026-12-10)
+
+**The human, 2026-12-10**, with a screenshot of Echo and Maw (now Shriek) feeding each other from two corners mid-pad: "we need to create some system for flipping feedback loops with a brief crossfade instead of going through the intermediate steps; they should essentially follow the quantum rule by default".
+
+**Built in the lab** (amends r3 and r7):
+1. **A loop within one corner is still refused, in words.** A loop made only across corners is allowed: one corner wires Weir into Echo, and another wires Echo into Weir.
+2. **A loop wire** is any wire on a cycle of the union of every corner's wires. The lab finds them by strongly connected components.
+   - Under Blend, a loop wire doesn't fade. It follows the quantum pick, with all loop wires as one set, and changes by the brief crossfade already ruled for a wire-set change (ADR-411 X122 (a), PA-5).
+   - Every other wire still glides.
+   - Loop wires are drawn dashed: they flip, they don't fade.
+3. **The heard graph never loops.** Every cycle in it would be made of loop wires, all from the one picked corner, and no corner holds a loop. The lab holds this at 25 pad points on a demo with a cross-corner loop. As the control, blending the loop wires through instead loops at 9 of the 25.
+4. **The way-out rule counts only wires that aren't loop wires.** A loop wire can flip away while the box's input still glides in, so only a gliding way out guarantees the path. A write re-checks all four corners, because loop status depends on every corner.
+   - The demo shows it: at D, Echo → Out can't be removed, because Echo's other way out, Echo → Weir, is a loop wire.
+
+**"By default."** Flipping is the default. A way to hear a cross-corner loop blend through (feedback mid-morph) would be ADR-411 r1's Settings toggle, which is still the lead's to put to the human.
+
+**State (GUI-27):** none new. Loop status is computed from the wires and isn't stored.
+
+**Engine impact:** GN-65 is amended: loops are refused per corner when a wire is written, loop wires follow the pick with X122's crossfade under Blend, and the way-out rule counts gliding wires. **FX device:** the same.
