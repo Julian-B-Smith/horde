@@ -1,0 +1,128 @@
+"""The job demo's page (GUI-78): GUI 3 itself (docs/design/gui3.html), patched at build time, as one self-contained file.
+
+build.py calls assemble(out, revs) last. The shell's own files are never edited; each patch below names an exact
+anchor and the build stops if an anchor is gone or appears twice, so a change to the shell fails here, loudly, instead
+of shipping a page that silently lost its sound. The patches:
+  1. the page data: build/demo-data.js in place of gui3/shell-data.js (demo_data.py says what it changes);
+  1b. the device: the shell's `dev` lives inside its main(), so one line hands it to demo-host.js;
+  2. the wavetable picture: vizView draws `kind: 'wt'` through demo-host.js (the shell's only picture kinds are its
+     own), and redraws it every paced frame, since the frame moves with the sound, not only with a control;
+  3. the lab chrome: the header names the prototype, everything around the window (size bar, notes, the seam, the
+     self-check panel) is hidden, the FX page's MOCK routing graph is not built (the demo's rack is serial), and
+     the self-checks are off (they probe the stub's state with test edits, which would reach the audio);
+  4. the demo: the wavetable engine, the FX chain, the modules' WebAssembly (base64), Sluice's engine and presets
+     (build-time only, never committed: Sluice D-094), the About text and demo-host.js, after the shell's script.
+Then every <script src> and stylesheet is put inline, as tools/gui3_inline.py does for the plug-in's web view.
+"""
+import base64
+import json
+import re
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+DESIGN = HERE.parent
+
+CSS = """
+.col > :not(#win):not(#bar):not(.dm-dock) { display: none !important; }   /* the lab chrome around the window */
+.dm-dock { margin: 0 0 8px; padding: 8px 10px; border: 1px solid var(--div); border-radius: 8px; background: var(--bg); }
+.dm-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+.dm-lab { display: inline-flex; align-items: center; gap: 6px; font: 600 12px/1.2 var(--font-sans); color: var(--ink); }
+.dm-lab select { font: 13px var(--font-sans); max-width: 260px; padding: 4px 6px; }
+.dm-go { font-weight: 700; }
+.dm-meter { display: inline-block; width: 120px; height: 8px; border-radius: 4px; background: var(--div); overflow: hidden; }
+.dm-meter > span { display: block; height: 100%; width: 0; background: var(--lumen-meter, #00857f); transition: width .08s linear; }
+.dm-meter > span.hot { background: var(--alarm, #d00); }
+.dm-keys { display: flex; height: 54px; margin: 8px 0 4px; user-select: none; touch-action: none; }
+.dm-key { flex: 1 1 0; position: relative; border: 1px solid var(--div); border-radius: 0 0 4px 4px; background: #fbfafc; padding: 0; cursor: pointer; }
+.dm-key.blk { background: #2a2433; flex: 0 0 0; width: 0; margin: 0 -1.6%; z-index: 1; height: 62%; min-width: 3.2%; }
+.dm-key.lit { background: var(--value); }
+.dm-desc { margin: 4px 0 0; font: 13px/1.45 var(--font-sans); color: var(--ink); }
+.dm-status { margin: 4px 0 0; }
+.dm-about { margin-top: 8px; font: 13px/1.5 var(--font-sans); color: var(--ink); max-width: 980px; }
+.dm-about h3 { font-size: 14px; margin: 10px 0 4px; }
+.dm-about ul { margin: 2px 0 6px 18px; padding: 0; }
+.dm-about code { font: 12px var(--font-mono); }
+"""
+
+PATCHES = [
+    ('<script src="gui3/shell-data.js"></script>', '<script src="demo/build/demo-data.js"></script>'),
+    ("} else if (v.kind === 'osc') {",
+     "} else if (v.kind === 'wt') {\n      if (window.GUI3_DEMO) window.GUI3_DEMO.drawWt(main, v, pid, big);   // GUI-78: the job demo's wavetable\n    } else if (v.kind === 'osc') {"),
+    ("if (sig === last && v.kind !== 'noise') return;", "if (sig === last && v.kind !== 'noise' && v.kind !== 'wt') return;"),
+    ("dev = DEV.create(DATA, transport, { seed: SEED, adopt: !!BRIDGE });",
+     "dev = DEV.create(DATA, transport, { seed: SEED, adopt: !!BRIDGE });\nwindow.GUI3_DEMO_HOOK = { dev, selectPage: id => selectPage(id) };   // GUI-78: the job demo's host reads the device"),
+    ("  if (pg.id === 'fx') el.insertBefore(fxRack(pg), el.children[1] || null);",
+     "  // GUI-78: the job demo plays a fixed serial rack, so the shell's MOCK routing graph (sources, two filters) is not drawn"),
+    ("horde · GUI 3 shell", "horde"),
+    ("NO AUDIO · B584", "PROTOTYPE · WORKING NAMES"),
+    ('aria-label="horde window (no audio engine)"', 'aria-label="horde window"'),
+    ('<script src="arp-face/bundle.js"></script>', '<script>window.GUI3_NOCHECKS = true;</script>\n<script src="arp-face/bundle.js"></script>'),
+    ("</head>", "<style>" + CSS + "</style>\n</head>"),
+]
+
+
+def about(revs):
+    mods = [("Shriek", "saturator", "Maw"), ("Mangle", "bit crusher", "Mangle"), ("Kiln Drive", "drive", "Kiln"),
+            ("Weir", "filter", "Weir"), ("Kiln EQ", "EQ", "Kiln"), ("Bulwark", "compressor", "Bulwark"),
+            ("Echo", "delay", "Echo"), ("Sluice", "FX network", "Sluice"), ("Scape", "reverb", "Scape")]
+    li = "".join(f"<li><b>{n}</b>, {k} <span class=hd-hint>(build {revs.get(r, '?')})</span></li>" for n, k, r in mods)
+    return f"""
+<h3>What this is</h3>
+<p>A working browser prototype of <b>horde</b>, a synthesizer in development: the real interface (GUI 3) driving a
+wavetable synth engine and a rack of nine effect slots. Names are working names. Every control on the pages shown
+reaches the sound; pages and controls the prototype cannot play yet are left out rather than drawn dead.</p>
+<h3>The sound</h3>
+<ul><li><b>Two wavetable oscillators</b>, each a swarm of up to nine detuned members reading 16-frame tables of
+1,024 harmonics, with sync, warp and FM/PM, through a per-voice filter (Weir's SVF 12, its C++ compiled to
+WebAssembly).</li>
+<li><b>The morph.</b> Every setting has a value in each of four corners, and the pad blends them; each corner has its
+own table, and the tables blend spectrally. Some presets move the pad by themselves with an LFO.</li>
+<li><b>The FX rack</b>, in playing order, each module running its own reference DSP (C++ compiled to WebAssembly;
+Sluice's in JavaScript):<ul>{li}</ul></li></ul>
+<h3>Playing it</h3>
+<p>Start audio, then use the on-screen keys, switch <b>Play keys</b> on to play from the computer keyboard (A to the
+apostrophe, Z and X for the octave), or press <b>MIDI</b>. Turn FX slots on from the FX page. Undo and Redo cover
+every edit, and History shows them as a tree.</p>
+<h3>Prototype limits</h3>
+<ul><li>The browser engine runs the wavetable lab's code, a sketch of the spec; the plug-in's engine is C++.</li>
+<li>The Sub and Noise oscillators, the Ledger page and the blade (SCALPEL) controls are not in this prototype.</li>
+<li>Only one table per corner, from the factory set; the table editor and import are not here yet.</li></ul>"""
+
+
+def assemble(out, revs):
+    page = (DESIGN / "gui3.html").read_text(encoding="utf-8")
+    for old, new in PATCHES:
+        n = page.count(old)
+        if n != 1:
+            raise SystemExit(f"page.py: the shell changed: {old[:60]!r} appears {n} times (expected once)")
+        page = page.replace(old, new)
+
+    wasm = {p.stem: base64.b64encode(p.read_bytes()).decode() for p in sorted((out / "wasm").glob("*.wasm"))}
+    data = ("window.HORDE_DEMO_WASM = " + json.dumps(wasm) + ";\n"
+            "window.HORDE_SLUICE_SRC = " + json.dumps((out / "sluice-engine.js").read_text()) + ";\n"
+            "window.HORDE_SLUICE_PRESETS = " + (out / "sluice-presets.json").read_text() + ";\n"
+            "window.HORDE_DEMO_ABOUT = " + json.dumps(about(revs)) + ";\n")
+    (out / "demo-blobs.js").write_text(data)
+    tail = "\n".join(f'<script src="{s}"></script>' for s in
+                     ["demo/fx-chain.js", "demo/build/demo-blobs.js", "demo/build/wt-engine.js", "demo/build/arp-engine.js",
+                      "demo/demo-host.js"])
+    page = page.replace("</body></html>", tail + "\n</body></html>")
+    page, n = re.subn(r"<title>.*?</title>", "<title>horde — browser prototype</title>\n<meta name=\"claude:search\" content=\""
+                      "A working browser prototype of a wavetable synthesizer with a morph pad and a rack of effects. Play it "
+                      "with the on-screen keys, the computer keyboard or MIDI, load presets and turn effects on.\">", page, count=1)
+    if n != 1:
+        raise SystemExit("page.py: the shell has no <title>")
+
+    def css(m):
+        return "<style>\n" + (DESIGN / m.group(1)).read_text(encoding="utf-8") + "\n</style>"   # the fonts' @import stays: the artifact allows Google Fonts
+
+    def js(m):
+        return "<script>\n" + (DESIGN / m.group(1)).read_text(encoding="utf-8").replace("</script", "<\\/script") + "\n</script>"
+
+    page = re.sub(r'<link rel="stylesheet" href="([^"]+)">', css, page)
+    page = re.sub(r'<script src="([^"]+)"></script>', js, page)
+    left = re.findall(r'<link[^>]+href=|<script[^>]+src=', page)
+    if left:
+        raise SystemExit("page.py: references left after inlining: " + ", ".join(left[:4]))
+    (out / "horde-demo.html").write_text(page, encoding="utf-8")
+    return len(page.encode("utf-8"))

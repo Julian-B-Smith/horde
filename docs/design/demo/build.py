@@ -113,6 +113,21 @@ def cut(text, start, end, what):
     return text[a:b]
 
 
+def extract_arp():
+    """The Arp's core: the engine half of the Arp lab (lab/arp-lab.html on Arp's origin/main), from its first script to
+    the line where its UI begins ("/* ===== UI ====="), cut whole into window.HordeArp. The Arp is a MIDI module: it
+    makes notes, and the demo's host plays them on the wavetable engine (demo-host.js)."""
+    html = (OUT / "src" / "Arp" / "lab" / "arp-lab.html").read_text()
+    a = html.index("\n<script>\n") + len("\n<script>\n")
+    b = html.index("/* ================= UI =================")
+    if not (0 < a < b):
+        sys.exit("build.py: the Arp lab changed shape; update the cut")
+    out = ("/* The Arp's core, cut from the Arp lab (lab/arp-lab.html) by build.py. Generated: do not edit. */\n"
+           "window.HordeArp = (function () {\n" + html[a:b] + "\nreturn { ARP_PARAMS, ArpCore, simHost };\n})();\n")
+    (OUT / "arp-engine.js").write_text(out)
+    return len(out)
+
+
 def extract_wt():
     """The wavetable engine: the engine half of horde's own wavetable lab, cut whole (so the lab stays the one source),
     wrapped with wt-api.js into window.HordeWT. Two blocks: everything from the table library to the end of the corner
@@ -183,14 +198,16 @@ def fx_rows():
             text = (OUT / "src" / path).read_text()
             src_desc = path
         extra = {}
-        src = {"format": fmt, "id": slot, "name": name, "target": "rack"}
+        # Bulwark's rows keep the shell's key prefix (fx.bulwark.compressor.*), which its glass screen reads
+        pre = "bulwark" if slot == "comp" else slot
+        src = {"format": fmt, "id": pre, "name": name, "target": "rack"}
         if fmt == "echo-params":
             src["lock"] = "lock"; extra["lock"] = (OUT / "src" / "Echo/core/manifest.lock.json").read_text()
         got = G.read_module(src, text, extra)
         if fmt == "bulwark-lock":   # the demo's Bulwark is its compressor face (the bench ABI); the limiter face waits
-            got = [r for r in got if r["key"].startswith("fx.comp.compressor.")]
+            got = [r for r in got if r["key"].startswith("fx.bulwark.compressor.")]
         for r in got:
-            mk = r["key"][len("fx." + slot + "."):]
+            mk = r["key"][len("fx." + pre + "."):]
             r["fx_slot"], r["fx_key"] = slot, mk[len(strip):] if strip and mk.startswith(strip) else mk
             if r.get("law") == "step":
                 r["fx_values"] = seen.get(r["key"]) or [r.get("lo", 0) + i for i in range(r["n"])]
@@ -200,12 +217,13 @@ def fx_rows():
     # The host's rows: each slot's power (the rack's, not the module's), the host mix where the module has none, and
     # Sluice's two: its preset (a whole patch, PRESETLIB as it ships) and its Dry/Wet knob (globalKnobs.dryWet's law).
     sl = json.loads((OUT / "sluice-presets.json").read_text())
-    host = lambda slot, key, *a, **k: dict(orig({"name": "horde demo rack", "target": "rack"}, f"fx.{slot}.{key}", *a, **k),
+    host = lambda slot, key, *a, **k: dict(orig({"name": "horde demo rack", "target": "rack"},
+                                                f"fx.{'bulwark' if slot == 'comp' else slot}.{key}", *a, **k),
                                            fx_slot=slot, fx_host=key, source="the demo's rack (GUI-78)")
     for g in groups:
         on = host(g["slot"], "on", "On", "", "step", "S", 0, 1, ["off", "on"], 0, "", -1, "fx." + g["slot"])
         rows.append(on); g["keys"].insert(0, on["key"])
-    mix = host("comp", "mix", "Mix", "", "lin", "M", 0, 1, None, 1, "", 99, "fx.comp")
+    mix = host("comp", "mix", "Mix", "", "lin", "M", 0, 1, None, 1, "", 99, "fx.bulwark")
     rows.append(mix); next(g for g in groups if g["slot"] == "comp")["keys"].append(mix["key"])
     sk = [host("sluice", "on", "On", "", "step", "S", 0, 1, ["off", "on"], 0, "", -1, "fx.sluice"),
           host("sluice", "preset", "Preset", "", "step", "S", 0, len(sl) - 1, [p["name"] for p in sl], 0, "", 0, "fx.sluice"),
@@ -222,7 +240,7 @@ def main():
     WASM.mkdir(parents=True, exist_ok=True)
     abi = HERE / "abi"
     revs = {}
-    for repo in ["Weir", "Kiln", "Maw", "Mangle", "Echo", "Scape", "Bulwark", "Sluice"]:
+    for repo in ["Weir", "Kiln", "Maw", "Mangle", "Echo", "Scape", "Bulwark", "Sluice", "Arp"]:
         revs[repo] = export(repo)
         print(f"{repo}: origin/main {revs[repo]}")
 
@@ -250,12 +268,18 @@ def main():
                      "-sDISABLE_EXCEPTION_CATCHING=1", "-sERROR_ON_UNDEFINED_SYMBOLS=1", "tools/wasm/bulwark_wasm.cpp"],
          "bulwark.wasm", "4MB")
     print(f"  wt-engine.js ({extract_wt()} chars)")
+    print(f"  arp-engine.js ({extract_arp()} chars)")
     print(f"  fx-rows-raw.json ({fx_rows()} rows)")
     subprocess.run(["node", str(HERE / "fx_rows.mjs")], check=True)
+    sys.path.insert(0, str(HERE))
+    import demo_data
+    import page
+    print("  demo-data.js (%d wavetable rows, %d FX rows)" % demo_data.make(OUT))
     n = extract_sluice()
     print(f"  sluice-engine.js ({n} chars)")
     files = {p.name: p.stat().st_size for p in sorted(WASM.glob("*.wasm"))}
     (OUT / "manifest.json").write_text(json.dumps({"origin_main": revs, "wasm_bytes": files}, indent=1) + "\n")
+    print(f"  horde-demo.html ({page.assemble(OUT, revs)} bytes)")
     print("wrote", OUT)
 
 
