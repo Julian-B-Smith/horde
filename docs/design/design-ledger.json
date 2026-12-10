@@ -8977,6 +8977,10 @@
   {
    "adr": "ADR-429",
    "reason": "The modularity contract (a check reads every new part's declaration on ingest; parameters first; docs/standards/MODULARITY.md; a FOUNDATIONS notice): engine-spec and process rulings with nothing in the design master."
+  },
+  {
+   "adr": "GUI-78",
+   "reason": "A browser prototype for job applications (docs/design/demo/): GUI 3 patched at build time, the wavetable lab's engine, the FX modules' own DSP and the Arp's core. No design element enters the master; gui3.html is unchanged."
   }
  ],
  "engine_impact": {
@@ -9208,7 +9212,8 @@
    "GN-50",
    "GN-63"
   ],
-  "GUI-77": "none: a module reports its own live-when data and horde's DOM view reads it; no horde engine row changes"
+  "GUI-77": "none: a module reports its own live-when data and horde's DOM view reads it; no horde engine row changes",
+  "GUI-78": "none: the demo runs the wavetable lab's engine and the modules' own DSP in the browser; no horde engine row, spec or interface changes"
  },
  "audit_notes": [
   "[A] Counts: 33 design ADRs with 56 rows (ruled 31, of which 6 superseded and 7 legacy-only; wired 9; in-shell 7; vendored 4; in-master 4; unknown 1); 79 not_design. Every primary heading ADR-001..ADR-112 appears exactly once. Headings out of numeric order (ADR-052, ADR-053 before ADR-051; ADR-095, 094, 093, 092; ADR-091 A1-A4 after ADR-112 A3) were all covered. One non-ADR heading sits in range: 'NOTICE · Library standby (plugin-skeleton FOUNDATIONS)', line 661, not design and not listed.",

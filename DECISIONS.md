@@ -14863,3 +14863,35 @@ The lead routes these to the test author as a spec item, with no builder numbers
 - the FX field names, which wait on FOUNDATIONS' answer to `hypersaw-brief-manifest-law-mod-names`.
 
 **FX-device consequence (ADR-254).** Section 3 of MODULARITY.md is the FX device's admission contract too. Its check is built while FX is paused (ADR-421), and gates FX when FX resumes.
+
+## GUI-78 — RULED by the human: a browser prototype of horde for job applications, built now from GUI 3, the wavetable lab's engine, the eight FX modules' own DSP and the Arp's core; Sluice at build time only; ADR-203's second review waived for this demo; Sub, Noise, Ledger and Mix hidden, History marked (GB44; 2026-12-09)
+
+**Context.** The human, 2026-12-09: "I need a demo for job applications and I can no longer wait until Horde is finished. Please pull together all the work each FX agent has been doing and set up a browser prototype, including replacing the scalpel oscillators with the wavetable". Two polls followed.
+
+**Rulings** (the human, 2026-12-09, by poll):
+1. **Hosting:** a Claude artifact, private; the human shares the link. The source goes to horde's repo by a PR ("Claude artifact (Recommended)").
+2. **Look:** "Start with the GUI 3 you already built and just fix the relevant pages".
+3. **FX scope:** all eight modules (Weir, Kiln EQ and Drive, Shriek, Mangle, Echo, Scape, Bulwark, Sluice), under their real names, marked "prototype, working names".
+4. **Sluice is build-time only:** horde's repo gets the build script; Sluice's code reaches only the private demo page, never horde's public tree (Sluice D-094). `docs/design/demo/build/` is gitignored.
+5. **Shriek:** ADR-203's second-model review before a binary leaves is waived for this demo only ("Waive it for the demo"). Nothing else leaves under this waiver.
+6. **Pages:** "I think Random and Arp both have browser demos available; you can hide ledger and mark history". Random and Arp play; Ledger is removed; History is marked "PROTOTYPE PAGE".
+
+**What was built** (`docs/design/demo/`, a build that writes one self-contained page, `build/horde-demo.html`):
+- `build.py` exports each sibling's `origin/main` by `git archive` (read-only, never their working trees), compiles each module's own C++ to WebAssembly with em++ (`abi/*.cpp`, a thin C ABI per module), cuts the wavetable lab's engine (`HordeWT`) and the Arp lab's `ArpCore` whole into the page, and checks every binary for machine paths. It records each sibling's hash in the page's About box.
+- `fx-chain.js` runs the nine slots in series in one AudioWorklet (shriek, mangle, drive, filter, eq, comp, echo, sluice, scape), with 10 ms ramps on power and mix and a non-finite guard that latches, bypasses and names the slot. `fx_chain_check.mjs` holds it (10 checks).
+- `fx_rows.mjs` keeps only the FX rows a module accepts at their defaults (262 kept; Weir's filter type refused and left out).
+- `demo_data.py` rewrites the shell's data: wavetable rows from the lab on Osc 1 and 2 (the blade rows go), the FX page from the modules' manifests, Sub, Noise, Ledger and Mix out of the menus.
+- `page.py` patches `gui3.html` at fixed anchors, each required exactly once or the build stops: the data file, a device hook (`GUI3_DEMO_HOOK`), a wavetable picture kind, the header, the lab chrome hidden, the MOCK routing graph not built (the demo's rack is serial). `gui3.html` in the repo is unchanged.
+- `demo-host.js` drives the engine, the rack and the Arp from the shell's device: what you see is what is heard, morph included.
+
+**Readings (the GUI session's, open to the human).**
+- **The demo opens with Scape on** at its own defaults (mix 0.35, decay 2.2 s), so the first note has a room; every other slot starts off. This is the demo page's default only.
+- **A safety limiter ends the chain** at -1 dBFS (instant attack, 150 ms release), because a random draw can turn on a feedback stage. It reports: the meter turns hot and the status line says it is acting (blind-spot armor: never clamp silently). Proven to fire on a forced overload (peak held at 0.891) and to stay out on five random draws (peaks 0.19 to 0.62).
+- **The Arp's notes are timed from the page** (128-sample blocks 60 ms ahead, then a timer), so they can drift by milliseconds when the browser is busy; the About box says so.
+- **Pages left MOCK** stay marked MOCK (the scope, the spectrum, the Arp's piano roll); the About box says which pages reach the sound.
+
+**State.** The demo's own, nothing new in horde: a preset load is one undo step; switching the Arp module off ends every note it holds (the Arp's T4); the limiter keeps nothing between blocks but its gain.
+
+**Engine impact:** none: the demo runs the wavetable lab's engine and the modules' own DSP in the browser; no horde engine row, spec or interface changes.
+
+**FX device (ADR-254):** none. The demo's serial rack is a preview of the nine slots with the modules' own DSP; the FX device's routing (GUI-75, GUI-76) is not drawn or changed here.
