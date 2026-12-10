@@ -53,6 +53,10 @@ PATCHES = [
      "dev = DEV.create(DATA, transport, { seed: SEED, adopt: !!BRIDGE });\nwindow.GUI3_DEMO_HOOK = { dev, selectPage: id => selectPage(id) };   // GUI-78: the job demo's host reads the device"),
     ("  if (pg.id === 'fx') el.insertBefore(fxRack(pg), el.children[1] || null);",
      "  // GUI-78: the job demo plays a fixed serial rack, so the shell's MOCK routing graph (sources, two filters) is not drawn"),
+    # the wavetable picture is drawn from the engine's own tables, so its caption says so (the shell's SAMPLE caption
+    # is true of its other pictures)
+    ("wrap.append(h('span', { class: 'hd-hint vz-cap', text: big ? 'SAMPLE, not the engine’s output'",
+     "wrap.append(h('span', { class: 'hd-hint vz-cap', text: v.kind === 'wt' ? 'The tables the engine reads, blended as the morph blends them' : big ? 'SAMPLE, not the engine’s output'"),
     ("horde · GUI 3 shell", "horde"),
     ("NO AUDIO · B584", "PROTOTYPE · WORKING NAMES"),
     ('aria-label="horde window (no audio engine)"', 'aria-label="horde window"'),
