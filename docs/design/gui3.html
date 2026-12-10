@@ -533,11 +533,29 @@ S.add({ render() {
 // Every write goes through here. A drag of the bundle's control is one gesture (RC-11.3: begin and end reach the engine);
 // any other write (double-click reset, alt+wheel, arrows, a corner revert) joins one step that closes when the event does.
 // `batch` marks the step this function opened, so its microtask never closes a gesture opened after it.
-let batch = false;
+// GUI-79's switch (the human: "flag the morph drag discrepancy … I want to test both versions later"): on, an edit lands
+// where you drag (D.land, by weight); off, it writes the owner corner alone, the rule before GUI-79. A preference of this
+// machine (Settings › Interface), never patch state, so a patch sounds the same under either.
+const LAND_KEY = 'horde.gui3.landEdits';
+let landEdits = true; try { landEdits = localStorage.getItem(LAND_KEY) !== '0'; } catch (_) { /* no storage: the default */ }
+let batch = false, landFrom = null;
 function write(row, v, corner) {
-  if (S.drag && S.drag.key === row.key) {
-    if (dev.gestureKey() !== row.key) { if (batch) { batch = false; dev.end(); } else if (dev.inTx()) dev.end(); dev.begin(row.label + ' (drag)', row.key); }
+  const drag = S.drag && S.drag.key === row.key;
+  if (drag) {
+    if (dev.gestureKey() !== row.key) { if (batch) { batch = false; dev.end(); } else if (dev.inTx()) dev.end(); dev.begin(row.label + ' (drag)', row.key); landFrom = null; }
   } else if (!dev.inTx()) { dev.begin(row.label); batch = true; queueMicrotask(() => { if (batch) { batch = false; dev.end(); } }); }
+  // GUI-79: with the morph on and no corner pinned, the edit moves what you HEAR by the control's step, shared across
+  // the corners by weight (D.land). The bundle moved the corner it shows (`corner`) from its value to v; that step is
+  // the move. A drag measures it from the gesture's start so each frame recomputes rather than compounds. A pinned
+  // corner is the designer shaping that corner: it alone is written, as before. So is a write that NAMES its corner: the
+  // Morph page's grid (a cell is one corner) and any write to a corner other than the one the control is editing.
+  const ev = window.event, named = !!(ev && ev.target && ev.target.closest && ev.target.closest('#morphGrid')), p = S.params[row.key];
+  if (landEdits && S.pinned === null && !named && p && corner !== null && corner !== undefined && S.editing(p) === corner && dev.lands(row.key)) {
+    // a reset (the bundle's double-click writes the default) brings what you hear home; a wheel or arrow step moves it by the step
+    if (!drag) return dev.land(row.key, v === row.default_v ? v - dev.shown(row.key) : v - dev.corner(row.key, corner), { skip: S.locks });
+    if (!landFrom || landFrom.key !== row.key) landFrom = { key: row.key, at: corner, from: [0, 1, 2, 3].map(i => dev.corner(row.key, i)) };
+    return dev.land(row.key, v - landFrom.from[landFrom.at], { from: landFrom.from, skip: S.locks });
+  }
   return dev.set(row.key, v, { corner });
 }
 // A stepped write (pills, select, toggle, stepper) goes to the pinned corner, else the owner; a locked corner refuses it.
@@ -1534,6 +1552,11 @@ function fillMain() {
   specBtn.addEventListener('click', () => { const on = specBtn.getAttribute('aria-checked') !== 'true'; setSpec(on); try { localStorage.setItem(SPEC_KEY, on ? '1' : '0'); } catch (_) { /* no storage: this session only */ } });
   { let saved = null; try { saved = localStorage.getItem(SPEC_KEY); } catch (_) { /* no storage: the default */ } setSpec(saved !== '0'); }
   pageEls.settings.querySelector('section[aria-label="Interface"] .face').append(h('label', { class: 'hd-row hd-label' }, h('span', { text: 'Specimen under the XY' }), specBtn));
+  { const landBtn = h('button', { class: 'hd-toggle hd-focus', type: 'button', role: 'switch', 'aria-label': 'Edits land where you drag', id: 'landEditsOn', title: 'With the morph on, an edit moves what you hear by as much as you drag, shared across the corners by weight (GUI-79). Off: it changes the corner that owns the setting, the rule before GUI-79. Being compared (the human).' });
+    const setLand = on => { landEdits = on; landBtn.setAttribute('aria-checked', String(on)); };
+    landBtn.addEventListener('click', () => { const on = !landEdits; setLand(on); S.say(on ? 'Edits land where you drag (GUI-79)' : 'Edits change the corner that owns the setting'); try { localStorage.setItem(LAND_KEY, on ? '1' : '0'); } catch (_) { /* no storage: this session only */ } });
+    setLand(landEdits);
+    pageEls.settings.querySelector('section[aria-label="Interface"] .face').append(h('label', { class: 'hd-row hd-label' }, h('span', { text: 'Edits land where you drag (morph on)' }), landBtn)); }
   placePad();
 }
 /* MOCK tabs: these have no parameter rows yet. Filter: Weir's slot isn't in the stub (ADR-307). Bend: RC-3 defers the pitch system. Scale: the global scale has no rows (B260). They use the bundle's parts and say what they are. */
@@ -2032,6 +2055,7 @@ function openMenu(key, x, y) {
     h('div', { class: 'face' },
       item('Reset to default', () => {
         if (r.law === 'step') writeStep(r, r.label, r.default_index);
+        else if (landEdits && S.pinned === null && dev.lands(r.key)) { if (dev.land(r.key, r.default_v - dev.shown(r.key), { skip: S.locks, label: 'Reset ' + r.label }) !== null) S.say('Reset ' + r.label + ' to ' + r.default_text); }   // GUI-79: what you hear comes home
         else { const m = dev.morph(), ai = m.on && S.pinned !== null ? S.pinned : dev.owner(r.key); if (!(m.on && S.locks[ai]) && dev.set(r.key, r.default_v, { corner: ai, label: 'Reset ' + r.label }) !== null) S.say('Reset ' + r.label + ' to ' + r.default_text); }
       }),
       item('Open in manual', () => S.say('Open in manual (stub): no page exists yet. B583 needs the manual’s HTML pages (B451); this would open the local manual at #param-' + r.key + '.')),
@@ -2050,6 +2074,7 @@ $('win').addEventListener('dblclick', e => {
   if (!r || t.dataset.w === 'toggle') return;
   if (dev.shown(r.key) === r.default_v) return;
   if (r.law === 'step') { writeStep(r, r.label + ', home', r.default_index); return; }
+  if (landEdits && S.pinned === null && dev.lands(r.key)) { dev.land(r.key, r.default_v - dev.shown(r.key), { skip: S.locks, label: r.label + ', home' }); if (menu) closeMenu(); return; }   // GUI-79
   const m = dev.morph(), ai = r.class === 'D' ? null : (m.on && S.pinned !== null ? S.pinned : dev.owner(r.key));   // a fader that has no double-click of its own (the Mix page's)
   if (ai === null || !m.on || S.writable({ key: r.key, name: r.label, locked: false }, ai)) dev.set(r.key, r.default_v, { corner: ai, label: r.label + ', home' });
   if (menu) closeMenu();
@@ -2919,6 +2944,33 @@ CLOCK.checking = true;
     dev.setMorphLaw(law0); M.mode = LAWS[law0]; M.view = view0; S.selected = sel0; grid.build(); mw.blend(); selectPage(pg0); S.pad.x = x0; S.pad.y = y0; dev.setMorph({ x: x0, y: y0 }); setMorphOn(false); while (dev.history().past.length > steps0) dev.undo(); dev.clearRedo(); paintDock(); S.message = '';
     const miss = Object.entries({ padOk, allRows, labelled, agree: !off0, wrong, cell: !!cell, moved, keptRest, oneStep, undone, locked, lockStep, unlocked, pulled: pulled === 1 || pulled === 3, snapNote, lawNote, shown, snapBlend, backIn, puckTo, keepsRow, addPin: !!addPin, pinned, pinStep, pinGone, offOk, refused }).filter(e => !e[1]).map(e => e[0]);
     line(!miss.length, (miss.length ? '(MISSED: ' + miss.join(', ') + ') ' : '') + 'Morph page (GUI-19): its own pad is ' + Math.round(bigW) + ' px; the field has all ' + members.length + ' members, and ' + off0 + ' of them disagree with the device about their owner under Quantum (control: the same row reads another owner elsewhere on the pad); a drag on one corner’s cell wrote that corner alone as one step, and undo took it back; a region lock is one step in the device’s undo, and a pulled lock moves the knobs’ owner; the blend maps show only for a continuous row under Blend, and a pin is one step in the device’s undo; with morph off the audible corner is heard and the others refuse.'); }
+  // GUI-79 (the human: "Land where I drag", spread "By weight", ADR-109): with the morph on and no corner pinned, a control's
+  // edit moves what you hear by its step, shared across the corners by weight. Control: the old write (the owner corner
+  // alone, dev.set) moves what you hear by only that corner's share, which this check would catch.
+  { const steps0 = dev.history().past.length, x0 = S.pad.x, y0 = S.pad.y, on0 = dev.morph().on, locks0 = S.locks.slice(), pin0 = S.pinned, drag0 = S.drag;
+    const k = Object.keys(S.params).find(q => ROW[q] && ROW[q].class === 'M' && ROW[q].law !== 'step' && dev.mode(q) === 'follow') || null;
+    const at = (x, y) => { S.pad.x = x; S.pad.y = y; dev.setMorph({ on: true, x, y }); };
+    const apart = () => { dev.begin('self-check'); [.30, .45, .60, .75].forEach((v, i) => dev.set(k, v, { corner: i })); dev.end(); };
+    const cs = () => [0, 1, 2, 3].map(i => dev.corner(k, i)), blend = () => { const w = dev.morph().weights; return cs().reduce((a, v, i) => a + w[i] * v, 0); };
+    const dragBy = (steps) => { const p = S.params[k], ai = S.editing(p), c0 = p.vals[ai]; S.drag = { key: k, ai, mode: 'value' }; steps.forEach(d => { p.vals[ai] = c0 + d; }); S.drag = null; if (dev.inTx()) dev.end(); };
+    let lands = false, shared = false, oneStep = false, cornerOnly = false, pinnedOne = false, lockHeld = false, home = false, control = false, off = false, switchOff = false;
+    if (k) {
+      setMorphOn(true); S.setPin(null); at(.3, .6); apart();
+      let w = dev.morph().weights, f = cs(), h = blend(), past = dev.history().past.length; dragBy([.04, .07, .1]); const n = cs();
+      lands = Math.abs(blend() - h - .1) < 1e-9; oneStep = dev.history().past.length === past + 1;
+      const r = n.map((v, i) => (v - f[i]) / w[i]); shared = r.every(x => Math.abs(x - r[0]) < 1e-9);
+      at(0, 0); apart(); f = cs(); dragBy([.1]); cornerOnly = cs().every((v, i) => i === 0 ? Math.abs(v - f[0] - .1) < 1e-9 : v === f[i]);
+      at(.5, .5); apart(); f = cs(); S.setPin(1); { const p = S.params[k]; S.drag = { key: k, ai: 1, mode: 'value' }; p.vals[1] = f[1] + .1; S.drag = null; if (dev.inTx()) dev.end(); }
+      pinnedOne = cs().every((v, i) => i === 1 ? Math.abs(v - f[1] - .1) < 1e-9 : v === f[i]); S.setPin(null);
+      apart(); f = cs(); h = blend(); S.locks[2] = true; dragBy([.1]); lockHeld = cs()[2] === f[2] && Math.abs(blend() - h - .1) < 1e-9; S.locks[2] = locks0[2];
+      apart(); { const p = S.params[k]; p.vals[S.editing(p)] = ROW[k].default_v; } if (dev.inTx()) dev.end(); home = Math.abs(dev.shown(k) - ROW[k].default_v) < 1e-9;
+      apart(); h = blend(); { const ai = dev.owner(k); dev.begin('self-check'); dev.set(k, dev.corner(k, ai) + .1, { corner: ai }); dev.end(); } control = Math.abs(blend() - h - .1) > 1e-3;
+      { const was = landEdits; landEdits = false; at(.3, .6); apart(); const f2 = cs(), ow = dev.owner(k); dragBy([.1]); switchOff = cs().every((v, i) => i === ow ? Math.abs(v - f2[i] - .1) < 1e-9 : v === f2[i]); landEdits = was; }
+      setMorphOn(false); off = dev.land(k, .1) === null;
+    }
+    at(x0, y0); setMorphOn(on0); S.setPin(pin0); S.drag = drag0; locks0.forEach((l, i) => { S.locks[i] = l; }); while (dev.history().past.length > steps0) dev.undo(); dev.clearRedo(); S.message = '';
+    const miss = Object.entries({ key: !!k, lands, shared, oneStep, cornerOnly, pinnedOne, lockHeld, home, control, off, switchOff }).filter(e => !e[1]).map(e => e[0]);
+    line(!miss.length, (miss.length ? '(MISSED: ' + miss.join(', ') + ') ' : '') + 'Land where you drag (GUI-79): with the corners apart at (0.3, 0.6), a drag of 0.1 on ' + k + ' moved what you hear by 0.1 in one undo step, each corner by its weight; on corner A only A moved; a pinned corner was edited alone; a locked corner held while the rest landed; a reset brought what you hear to the default; morph off lands nothing; with the Settings switch off, the same drag changed the owner corner alone (the rule before GUI-79). Control: the old one-corner write misses by the other corners’ share.'); }
   // GUI-22: nothing in the top bar lands on anything else as the window narrows. Control: the same boxes, measured with the switches back on the top row where they were, do collide.
   { const w0 = $('win').style.width, pg0 = page, hits = [], boxes = () => [...$('pnav').querySelectorAll('button, [role="tab"]')].filter(e => e.offsetWidth).map(e => [e.textContent.trim() || 'tab', e.getBoundingClientRect()]).concat([['preset', $('presetHost').getBoundingClientRect()], ['colours', $('colourHost').getBoundingClientRect()], ['switches', document.querySelector('.switches').getBoundingClientRect()]]), meet = (a, b) => a.left < b.right - .5 && b.left < a.right - .5 && a.top < b.bottom - .5 && b.top < a.bottom - .5, scan = () => { const out = [], B = boxes(), own = new Set(['preset', 'colours', 'switches']); B.forEach((x, i) => B.forEach((y, j) => { if (i < j && (own.has(x[0]) || own.has(y[0])) && meet(x[1], y[1])) out.push(x[0] + ' on ' + y[0]); })); return out; };
     const widths = [980, 900, 860, 780]; DATA.pages.forEach(pg => { selectPage(pg.id); widths.forEach(w => { $('win').style.width = w + 'px'; scan().forEach(h => hits.push(pg.id + ' at ' + w + ': ' + h)); }); });

@@ -14863,3 +14863,42 @@ The lead routes these to the test author as a spec item, with no builder numbers
 - the FX field names, which wait on FOUNDATIONS' answer to `hypersaw-brief-manifest-law-mod-names`.
 
 **FX-device consequence (ADR-254).** Section 3 of MODULARITY.md is the FX device's admission contract too. Its check is built while FX is paused (ADR-421), and gates FX when FX resumes.
+
+## GUI-79 — RULED by the human, PROVISIONAL and FLAGGED: with the morph on, an edit lands where you drag, shared across the corners by weight; both rules stay switchable to be compared (GB45; ADR-109; 2026-12-09)
+
+**Context.** The job demo (GUI-78) showed a drag with the morph on trailing the pointer. The shell wrote an edit to the corner that owns the setting, so the heard value moved by that corner's share: on Bulwark's threshold, a drag to −40 dB was heard at −23.5. Asked "should a drag on a screen or knob land where you drag?", the human answered "Land where I drag", then "Yes, in GUI 3 too". The GUI session then found that ADR-109 (2026-08-22, the legacy plug-in) had already answered the same question for the continuous case: "the delta is distributed across corners in proportion to their bilinear weight", and it rejected an even spread. The demo's first version had used an even spread. Asked, the human chose "By weight (Recommended)".
+
+**The flag (the human, 2026-12-09, verbatim).** "Let's also flag the morph drag discrepancy because I think this new system contradicts my original plan and I want to test both versions later." So this ruling is provisional. Both rules stay in the shell behind a switch until the human has compared them. Which original plan it contradicts is the human's to say at the comparison (GB45). ADR-109 holds both readings: its unarmed edit "lands on the corner that OWNS that parameter right now, so it STICKS", and it answered the continuous case by weight.
+
+**Rulings.**
+1. **Land where you drag.** With the morph on and no corner pinned, a control's edit to a blended setting moves what you hear by the control's step.
+2. **By weight.** The move is shared in proportion to each corner's weight at the pad (ADR-109): on a corner only that corner changes, at the centre all four move alike, and a corner you cannot hear is not touched. A corner at an end drops out and the others take the rest. A locked corner is never written.
+3. **Both rules, switchable.** Settings › Interface, "Edits land where you drag (morph on)", is on by default. Off, an edit writes the owner corner alone, the rule before this one.
+
+**Readings (the GUI session's, open to the human).**
+- **What lands:** knob and fader drags, alt-wheel and arrow steps, and resets. A reset (double-click, or the menu's Reset to default) brings what you hear to the default. Under the old rule it set the owner corner alone to the default.
+- **What does not:**
+  - **A pinned corner:** you are designing that corner, so it alone is written.
+  - **The Morph page's grid and any write that names a corner:** a cell is one corner.
+  - **A stepped key:** each corner must stay one of its options.
+  - **Structural, Exempt and Quantum keys:** what you hear is already one corner's value.
+  - **Device keys and morph off:** there are no corners to share.
+  - **The Random page, presets and the corner tools:** they write named corners.
+- **A drag recomputes from its start.** Each frame shares the gesture's total move from the corners as they were at the press, so it never compounds. It is one undo step per gesture, as before.
+- **Exact against the stand-in, close against the plug-in.** The share uses the stand-in's bilinear weights. Under the plug-in's resolver with waypoints or the Stepped law, the landing can miss by the difference between the two laws. GN-64 asks for what would make it exact there.
+- **The switch is a preference of this machine** (localStorage, like the Specimen's). It is not patch state, so a patch sounds the same under either rule.
+
+**Evidence.** A self-check in `gui3.html`, "Land where you drag (GUI-79)", runs in `gui3_browser_check`. With the corners at 0.30, 0.45, 0.60 and 0.75 and the pad at (0.3, 0.6), a three-frame drag of 0.1 moved the blend by 0.1 (to 1e-9) in one undo step, and every corner moved by the same multiple of its weight. Further cases:
+- On corner A, only A moved.
+- A pinned corner was edited alone.
+- A locked corner held while the blend still landed.
+- A reset brought the heard value to the default.
+- With the morph off, nothing landed.
+- With the switch off, the same drag changed the owner corner alone.
+- **Must-fail control:** the old one-corner write moves the blend by more than 1e-3 less than the drag.
+- The Morph page's own check still passes: a cell drag wrote its corner alone (it failed while the first draft let the grid land, and the rule was narrowed to the control's editing corner).
+
+**State.** The switch is a per-machine preference. An edit writes up to four corners, one undo step per gesture, and nothing new persists in a patch.
+
+**Engine impact:** GN-64. **FX device (ADR-254):** the FX modules' rows are morph keys, so the same rule and switch apply to them and to a hosted module's glass.
+

@@ -369,6 +369,33 @@
       if (key === 'morph.law' || key === 'morph.cohesion' || key === 'morph.seed') { reown(); send(morphing.map(function (x) { return x.key; })); }   // what's heard and who owns it depend on these
       send([key]); changed(); return v;
     };
+    /* GUI-79 (the human, "Land where I drag"; the spread is ADR-109's, "By weight"): with the morph on, an edit to a
+       blended key moves what you hear by `d` and shares the move across the corners IN PROPORTION TO THEIR WEIGHT, so on
+       a corner only that corner changes, at the centre all four move alike, and a corner you can't hear is not touched.
+       sum(w[i] * corner[i]) moves by exactly d unless every corner that may move has reached an end.
+       `o.from`: the four corners to share from (a drag passes its gesture's start, so each frame recomputes from the
+       start rather than stacking onto its own last share, which would run away whenever a corner's share is not 1).
+       `o.skip`: corners that must not change (the shell's locked corners). Returns the new blend, or null when the key
+       does not blend: a Device key, a Structural key, a stepped key (each corner must stay one of its options), an
+       Exempt or Quantum key, or the morph off. The caller then writes one corner as before. */
+    D.lands = function (key) {
+      var r = by[key];
+      return !!r && st.morphOn && r.class === 'M' && r.law !== 'step' && (st.modes[key] || 'follow') === 'follow';
+    };
+    D.land = function (key, d, o) {
+      if (!D.lands(key) || typeof d !== 'number' || d !== d) return null;
+      o = o || {};
+      var w = weights(), from = o.from || [0, 1, 2, 3].map(function (i) { return st.corners[i][key]; }), n = from.slice(), left = d;
+      for (var it = 0; it < 4 && Math.abs(left) > 1e-12; it++) {   // a corner that hits an end drops out and the rest take what is left
+        var free = [0, 1, 2, 3].filter(function (i) { return w[i] > 0 && !(o.skip && o.skip[i]) && (left > 0 ? n[i] < 1 : n[i] > 0); });
+        var ww = free.reduce(function (a, i) { return a + w[i] * w[i]; }, 0); if (ww < 1e-12) break;
+        var k = left / ww;
+        free.forEach(function (i) { var v = Math.min(1, Math.max(0, n[i] + k * w[i])); left -= w[i] * (v - n[i]); n[i] = v; });
+      }
+      if (n.every(function (v, i) { return v === st.corners[i][key]; })) return heard(key);
+      step((o && o.label) || by[key].label, function () { for (var i = 0; i < 4; i++) st.corners[i][key] = n[i]; });
+      send([key]); changed(); return heard(key);
+    };
     D.morph = function () { return { on: st.morphOn, x: pos.x, y: pos.y, audible: st.audible, weights: weights() }; };
     /* Position: performance, never a step. On/off: one undo step (ADR-319 item 2). */
     D.setMorph = function (m) {
