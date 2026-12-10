@@ -106,6 +106,10 @@ def make(out):
     # --- the FX rows (fx_rows.mjs kept the ones the modules accept) ---
     fx = json.loads((out / "fx-rows.json").read_text())
     data["params"] = [r for r in data["params"] if r.get("target") != "rack"] + fx["rows"]
+    # The demo opens with Scape (the reverb) on at its own defaults, so a first note has a room around it (GUI-78);
+    # every other slot starts off. This is the demo page's default only: no module's default changes.
+    scape_on = next(r for r in fx["rows"] if r["key"] == "fx.scape.on")
+    scape_on.update(default_index=1, default_v=1, default_text="1")
     by = {r["key"]: r for r in data["params"]}
 
     def c(key, sub=None, **k):
@@ -227,6 +231,13 @@ def make(out):
     for nav in data["nav"]:
         nav["pages"] = [p for p in nav["pages"] if p not in ("sub", "noise", "ledger", "mix")]
     data["nav"] = [nav for nav in data["nav"] if nav["pages"]]
+    # The pages the demo wires get notes that say what is live; the shell's own notes say MOCK, true of the shell alone
+    pages["arp"]["note"] = ("Plays. Switch Arp module on, then hold a chord: your keys go through the Arp's own core (cut "
+                            "from its lab at build time) and its notes play the wavetable engine at 120 bpm. The piano "
+                            "roll above Order is still the shell's sample picture, not the notes you hear.")
+    pages["random"]["note"] = ("Plays. Randomize patch writes the oscillators, envelopes and the rack's modules through the "
+                               "same device as every knob, so a draw is heard at once and Undo takes it back. The levels "
+                               "Sub, Noise and FX routing have nothing to reach in this demo.")
     hist = pages["history"]
     hist["note"] = "PROTOTYPE PAGE. " + (hist.get("note") or "")
     data["pages"] = [p for p in data["pages"] if p["id"] != "ledger"]

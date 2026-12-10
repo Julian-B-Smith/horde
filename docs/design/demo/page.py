@@ -69,8 +69,9 @@ def about(revs):
     return f"""
 <h3>What this is</h3>
 <p>A working browser prototype of <b>horde</b>, a synthesizer in development: the real interface (GUI 3) driving a
-wavetable synth engine and a rack of nine effect slots. Names are working names. Every control on the pages shown
-reaches the sound; pages and controls the prototype cannot play yet are left out rather than drawn dead.</p>
+wavetable synth engine, an arpeggiator and a rack of nine effect slots. Names are working names. The controls on the
+Main, Osc, Filters, Mod, FX, Arp and Random pages reach the sound; a part marked MOCK is the interface's own picture,
+not yet fed by the engine. The Sub and Noise oscillators and the Ledger page are left out rather than drawn dead.</p>
 <h3>The sound</h3>
 <ul><li><b>Two wavetable oscillators</b>, each a swarm of up to nine detuned members reading 16-frame tables of
 1,024 harmonics, with sync, warp and FM/PM, through a per-voice filter (Weir's SVF 12, its C++ compiled to
@@ -78,14 +79,18 @@ WebAssembly).</li>
 <li><b>The morph.</b> Every setting has a value in each of four corners, and the pad blends them; each corner has its
 own table, and the tables blend spectrally. Some presets move the pad by themselves with an LFO.</li>
 <li><b>The FX rack</b>, in playing order, each module running its own reference DSP (C++ compiled to WebAssembly;
-Sluice's in JavaScript):<ul>{li}</ul></li></ul>
+Sluice's in JavaScript):<ul>{li}</ul></li>
+<li><b>The Arp</b>, its own core from its lab: switch Arp module on (Arp page) and hold a chord.</li>
+<li><b>A safety limiter</b> at the very end, at -1 dBFS; the meter turns hot and the status line says so whenever it
+acts.</li></ul>
 <h3>Playing it</h3>
 <p>Start audio, then use the on-screen keys, switch <b>Play keys</b> on to play from the computer keyboard (A to the
-apostrophe, Z and X for the octave), or press <b>MIDI</b>. Turn FX slots on from the FX page. Undo and Redo cover
-every edit, and History shows them as a tree.</p>
+apostrophe, Z and X for the octave), or press <b>MIDI</b>. Turn FX slots on from the FX page. Random draws a new patch at
+a click. Undo and Redo cover every edit, and History shows them as a tree.</p>
 <h3>Prototype limits</h3>
 <ul><li>The browser engine runs the wavetable lab's code, a sketch of the spec; the plug-in's engine is C++.</li>
 <li>The Sub and Noise oscillators, the Ledger page and the blade (SCALPEL) controls are not in this prototype.</li>
+<li>The Arp's notes are timed from the page, so they can drift by a few milliseconds when the browser is busy.</li>
 <li>Only one table per corner, from the factory set; the table editor and import are not here yet.</li></ul>"""
 
 

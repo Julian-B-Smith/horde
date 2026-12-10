@@ -68,9 +68,19 @@ class HordeFxProc extends AudioWorkletProcessor {
     const i = inputs[0], o = outputs[0], n = o[0].length, L = this.L, R = this.R;
     if (i && i.length) { L.set(i[0].subarray(0, n)); R.set((i[1] || i[0]).subarray(0, n)); } else { L.fill(0); R.fill(0); }
     this.chain.process(L, R, n);
-    let pk = this.peak; for (let k = 0; k < n; k++) { const a = Math.abs(L[k]), b = Math.abs(R[k]); if (a > pk) pk = a; if (b > pk) pk = b; }
+    // Ear safety, last in the chain: an instant-attack peak limiter at -1 dBFS with a 150 ms release. A random draw can
+    // switch on a feedback stage; this keeps that bearable. It reports every block it acts in (shown under the keys), so it
+    // never reshapes the sound silently.
+    const ceil = 0.891, rel = Math.exp(-1 / (0.15 * sampleRate));
+    let g = this.g === undefined ? 1 : this.g, cut = 0;
+    let pk = this.peak; for (let k = 0; k < n; k++) { const a = Math.max(Math.abs(L[k]), Math.abs(R[k]));
+      const want = a * g > ceil ? ceil / a : 1;
+      g = want < g ? want : want - (want - g) * rel;
+      if (g < 0.999) cut++;
+      L[k] *= g; R[k] *= g; const y = a * g; if (y > pk) pk = y; }
+    this.g = g; if (cut) this.cut = (this.cut || 0) + 1;
     o[0].set(L.subarray(0, n)); if (o[1]) o[1].set(R.subarray(0, n));
-    this.peak = pk; if (++this.n >= 30) { this.port.postMessage({ type: 'peak', v: pk }); this.peak = 0; this.n = 0; }
+    this.peak = pk; if (++this.n >= 30) { this.port.postMessage({ type: 'peak', v: pk, limited: this.cut || 0 }); this.peak = 0; this.n = 0; this.cut = 0; }
     return true;
   }
 }
@@ -102,9 +112,11 @@ registerProcessor('horde-fx', HordeFxProc);`;
     })().catch(e => { setStatus('Audio did not start: ' + (e && e.message || e)); starting = null; return false; });
     return starting;
   }
-  let peakShown = 0;
+  let peakShown = 0, limitSaid = false;
   function onFx(m) {
-    if (m.type === 'peak') { peakShown = m.v; const el = $('dmMeter'); if (el) { const db = 20 * Math.log10(Math.max(m.v, 1e-6)); el.style.width = Math.max(0, Math.min(100, (db + 60) / 66 * 100)) + '%'; el.classList.toggle('hot', db > -0.5); } }
+    if (m.type === 'peak') { peakShown = m.v; const el = $('dmMeter'); if (el) { const db = 20 * Math.log10(Math.max(m.v, 1e-6)); el.style.width = Math.max(0, Math.min(100, (db + 60) / 66 * 100)) + '%'; el.classList.toggle('hot', db > -0.5 || m.limited > 0); el.title = m.limited ? 'The safety limiter is acting: the rack is louder than full scale' : ''; }
+      if (m.limited && !limitSaid) { limitSaid = true; setStatus('The safety limiter at the output is acting: something in the rack is louder than full scale. Turn a module down, or Undo.'); }
+      if (!m.limited) limitSaid = false; }
     else if (m.type === 'latched') setStatus(m.name + ' produced a non-finite sample and was switched out (switch it on again to reset it).');
     else if (m.type === 'refused') setStatus(m.id + ' refused ' + m.k);
   }
@@ -364,5 +376,8 @@ registerProcessor('horde-fx', HordeFxProc);`;
     $('dmPreset').value = 'opening';
     setStatus('Ready. Press Start audio, then play the keys below, or switch Play keys on and use A to ’ on your keyboard.');
     setInterval(tick, 30);
+    // ?page=<id> opens a page directly (a link to the FX page, say); an unknown id is ignored
+    const pg = new URLSearchParams(location.search).get('page');
+    if (pg && DATA.pages.some(p => p.id === pg)) window.GUI3_DEMO_HOOK.selectPage(pg);
   }).catch(e => setStatus('The wavetables did not build: ' + (e && e.message || e)));
 })();
