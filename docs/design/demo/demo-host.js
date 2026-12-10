@@ -95,8 +95,9 @@ registerProcessor('horde-fx', HordeFxProc);`;
       await ctx.resume();
       const names = ['weir', 'kiln', 'shriek', 'mangle', 'echo', 'scape', 'bulwark'], mods = {};
       for (const n of names) mods[n] = await wasm(n);
-      const url = URL.createObjectURL(new Blob([FX_WORKLET()], { type: 'application/javascript' }));
-      await ctx.audioWorklet.addModule(url);
+      // A blob: module first; a page whose script policy refuses blob: worklets gets the same code as a data: URL
+      await ctx.audioWorklet.addModule(URL.createObjectURL(new Blob([FX_WORKLET()], { type: 'application/javascript' })))
+        .catch(() => ctx.audioWorklet.addModule('data:application/javascript;charset=utf-8,' + encodeURIComponent(FX_WORKLET())));
       fxNode = new AudioWorkletNode(ctx, 'horde-fx', { numberOfInputs: 1, numberOfOutputs: 1, outputChannelCount: [2],
         channelCount: 2, channelCountMode: 'explicit', processorOptions: { mods } });
       fxNode.connect(ctx.destination);

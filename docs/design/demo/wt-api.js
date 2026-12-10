@@ -63,8 +63,9 @@ const API = {
     ctx = audioCtx;
     const ph = [lfoPhase(0), lfoPhase(1)];
     LF.forEach((l, n) => { l.ph0 = ph[n]; l.t0 = ctx.currentTime; }); lastClock = null;
-    const url = URL.createObjectURL(new Blob([WORKLET_SRC], { type: 'application/javascript' }));
-    await ctx.audioWorklet.addModule(url);
+    // A blob: module first; a page whose script policy refuses blob: worklets gets the same code as a data: URL
+    await ctx.audioWorklet.addModule(URL.createObjectURL(new Blob([WORKLET_SRC], { type: 'application/javascript' })))
+      .catch(() => ctx.audioWorklet.addModule('data:application/javascript;charset=utf-8,' + encodeURIComponent(WORKLET_SRC)));
     WEIR.module = weirModule || null;
     if (weirModule) {
       const x = (await WebAssembly.instantiate(weirModule, WEIR_IMPORTS)).exports; if (x._initialize) x._initialize();
