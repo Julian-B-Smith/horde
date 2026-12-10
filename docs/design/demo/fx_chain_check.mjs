@@ -9,6 +9,7 @@
 // UNWIRED: it needs the binaries build.py compiles from the siblings' trees (em++ and their sources), which stay
 //   out of horde's tree (GUI-78 ruling 4), so ./verify cannot run it; build.py's users run it after a build.
 // Exit 0 when all pass. Run after build.py:  node docs/design/demo/fx_chain_check.mjs
+import { homedir } from 'node:os';
 import { readFileSync, readdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -17,7 +18,7 @@ import { createRequire } from 'node:module';
 const here = dirname(fileURLToPath(import.meta.url));
 const require = createRequire(import.meta.url);
 const HORDE_FX = require(join(here, 'fx-chain.js'));
-const build = join(here, 'build');
+const build = process.argv[2] || process.env.HORDE_DEMO_OUT || join(homedir(), '.cache', 'horde-demo');
 const mods = {};
 for (const f of readdirSync(join(build, 'wasm'))) mods[f.replace('.wasm', '')] = new WebAssembly.Module(readFileSync(join(build, 'wasm', f)));
 const ENGINE_FACTORY = new Function(readFileSync(join(build, 'sluice-engine.js'), 'utf8') + '\nreturn ENGINE_FACTORY;')();

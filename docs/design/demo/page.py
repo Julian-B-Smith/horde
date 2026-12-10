@@ -3,7 +3,7 @@
 build.py calls assemble(out, revs) last. The shell's own files are never edited; each patch below names an exact
 anchor and the build stops if an anchor is gone or appears twice, so a change to the shell fails here, loudly, instead
 of shipping a page that silently lost its sound. The patches:
-  1. the page data: build/demo-data.js in place of gui3/shell-data.js (demo_data.py says what it changes);
+  1. the page data: <out>/demo-data.js in place of gui3/shell-data.js (demo_data.py says what it changes);
   1b. the device: the shell's `dev` lives inside its main(), so one line hands it to demo-host.js;
   2. the wavetable picture: vizView draws `kind: 'wt'` through demo-host.js (the shell's only picture kinds are its
      own), and redraws it every paced frame, since the frame moves with the sound, not only with a control;
@@ -126,7 +126,9 @@ def assemble(out, revs):
         return "<style>\n" + (DESIGN / m.group(1)).read_text(encoding="utf-8") + "\n</style>"   # the fonts' @import stays: the artifact allows Google Fonts
 
     def js(m):
-        return "<script>\n" + (DESIGN / m.group(1)).read_text(encoding="utf-8").replace("</script", "<\\/script") + "\n</script>"
+        f = m.group(1)   # demo/build/<name> is the build's output, which lives outside the tree (build.py: OUT)
+        path = out / f[len("demo/build/"):] if f.startswith("demo/build/") else DESIGN / f
+        return "<script>\n" + path.read_text(encoding="utf-8").replace("</script", "<\\/script") + "\n</script>"
 
     page = re.sub(r'<link rel="stylesheet" href="([^"]+)">', css, page)
     page = re.sub(r'<script src="([^"]+)"></script>', js, page)

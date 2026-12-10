@@ -14872,17 +14872,18 @@ The lead routes these to the test author as a spec item, with no builder numbers
 1. **Hosting:** a Claude artifact, private; the human shares the link. The source goes to horde's repo by a PR ("Claude artifact (Recommended)").
 2. **Look:** "Start with the GUI 3 you already built and just fix the relevant pages".
 3. **FX scope:** all eight modules (Weir, Kiln EQ and Drive, Shriek, Mangle, Echo, Scape, Bulwark, Sluice), under their real names, marked "prototype, working names".
-4. **Sluice is build-time only:** horde's repo gets the build script; Sluice's code reaches only the private demo page, never horde's public tree (Sluice D-094). `docs/design/demo/build/` is gitignored.
+4. **Sluice is build-time only:** horde's repo gets the build script; Sluice's code reaches only the private demo page, never horde's public tree (Sluice D-094). The build writes outside the repo (`$HORDE_DEMO_OUT`, default `~/.cache/horde-demo`).
 5. **Shriek:** ADR-203's second-model review before a binary leaves is waived for this demo only ("Waive it for the demo"). Nothing else leaves under this waiver.
 6. **Pages:** "I think Random and Arp both have browser demos available; you can hide ledger and mark history". Random and Arp play; Ledger is removed; History is marked "PROTOTYPE PAGE".
 
-**What was built** (`docs/design/demo/`, a build that writes one self-contained page, `build/horde-demo.html`):
+**What was built** (`docs/design/demo/`, a build that writes one self-contained page, `horde-demo.html`, outside the tree):
 - `build.py` exports each sibling's `origin/main` by `git archive` (read-only, never their working trees), compiles each module's own C++ to WebAssembly with em++ (`abi/*.cpp`, a thin C ABI per module), cuts the wavetable lab's engine (`HordeWT`) and the Arp lab's `ArpCore` whole into the page, and checks every binary for machine paths. It records each sibling's hash in the page's About box.
 - `fx-chain.js` runs the nine slots in series in one AudioWorklet (shriek, mangle, drive, filter, eq, comp, echo, sluice, scape), with 10 ms ramps on power and mix and a non-finite guard that latches, bypasses and names the slot. `fx_chain_check.mjs` holds it (10 checks).
 - `fx_rows.mjs` keeps only the FX rows a module accepts at their defaults (262 kept; Weir's filter type refused and left out).
 - `demo_data.py` rewrites the shell's data: wavetable rows from the lab on Osc 1 and 2 (the blade rows go), the FX page from the modules' manifests, Sub, Noise, Ledger and Mix out of the menus.
 - `page.py` patches `gui3.html` at fixed anchors, each required exactly once or the build stops: the data file, a device hook (`GUI3_DEMO_HOOK`), a wavetable picture kind, the header, the lab chrome hidden, the MOCK routing graph not built (the demo's rack is serial). `gui3.html` in the repo is unchanged.
 - `demo-host.js` drives the engine, the rack and the Arp from the shell's device: what you see is what is heard, morph included.
+- **Why the output lives outside the repo:** inside `docs/design` it was read by `lab_wheel_scroll_check`, which scans that folder on disk, untracked files included (the page and the siblings' exported labs turned it red). The gate is unchanged.
 
 **Readings (the GUI session's, open to the human).**
 - **The demo opens with Scape on** at its own defaults (mix 0.35, decay 2.2 s), so the first note has a room; every other slot starts off. This is the demo page's default only.

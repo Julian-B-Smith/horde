@@ -1,15 +1,15 @@
 #!/usr/bin/env python3
-"""build.py: compiles horde's FX modules for the job demo (GUI-78) and writes them under build/ (gitignored).
+"""build.py: compiles horde's FX modules for the job demo (GUI-78) and writes them under $HORDE_DEMO_OUT (default ~/.cache/horde-demo, outside the tree).
 
 WHY THIS EXISTS. The demo plays every FX module's own DSP, the code each module's repo treats as its reference:
 the shipping C++ compiled to WebAssembly for Weir, Kiln (EQ and Drive), Shriek, Mangle, Echo, Scape and Bulwark,
 and Sluice's JavaScript engine, which is Sluice's ratified reference (its D-062). Nothing is re-implemented here.
 
-WHERE THE SOURCES COME FROM. Each module's ORIGIN/MAIN, exported with `git archive` into build/src/<repo>, never the
+WHERE THE SOURCES COME FROM. Each module's ORIGIN/MAIN, exported with `git archive` into <out>/src/<repo>, never the
 sibling's working tree: those sit on feature branches with work in progress, and an in-progress edit must not leak
-into what the demo plays. Each module's commit is written to build/manifest.json beside the output.
+into what the demo plays. Each module's commit is written to <out>/manifest.json beside the output.
 
-WHAT STAYS OUT OF HORDE'S REPO. Sluice's engine is read at build time and written only under build/ (gitignored):
+WHAT STAYS OUT OF HORDE'S REPO. Sluice's engine is read at build time and written only under $HORDE_DEMO_OUT (default ~/.cache/horde-demo, outside the tree):
 Sluice's D-094 keeps its code out of horde's public repo, and the human ruled the demo build-time only (GUI-78).
 The built .wasm files are not committed either; the published demo page carries them.
 
@@ -28,7 +28,10 @@ import sys
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-OUT = HERE / "build"
+# The output lives OUTSIDE horde's tree (default ~/.cache/horde-demo, or $HORDE_DEMO_OUT). Inside docs/design it was
+# read by the lab checks that scan the folder on disk (lab_wheel_scroll_check found the page and the siblings' exported
+# labs, untracked though they were), and Sluice's code is better nowhere near the public tree (GUI-78 ruling 4).
+OUT = Path(os.environ.get("HORDE_DEMO_OUT", "~/.cache/horde-demo")).expanduser()
 SRC = OUT / "src"
 WASM = OUT / "wasm"
 # The sibling repos sit beside horde. Found through git's COMMON dir (horde/.git), not this file's depth: a worktree
@@ -46,7 +49,7 @@ FX_EXPORTS = "_fx_io,_fx_key,_fx_block,_fx_init,_fx_set,_fx_proc,_fx_reset"
 
 
 def export(repo):
-    """origin/main of a sibling repo into build/src/<repo>; returns its short hash."""
+    """origin/main of a sibling repo into <out>/src/<repo>; returns its short hash."""
     root = SIBLINGS / repo
     if not (root / ".git").exists():
         sys.exit(f"build.py: {root} is not a git repo (set SIBLINGS to the folder holding horde's sibling repos)")
@@ -236,7 +239,7 @@ def fx_rows():
 
 
 def main():
-    OUT.mkdir(exist_ok=True)
+    OUT.mkdir(parents=True, exist_ok=True)
     WASM.mkdir(parents=True, exist_ok=True)
     abi = HERE / "abi"
     revs = {}
@@ -270,7 +273,7 @@ def main():
     print(f"  wt-engine.js ({extract_wt()} chars)")
     print(f"  arp-engine.js ({extract_arp()} chars)")
     print(f"  fx-rows-raw.json ({fx_rows()} rows)")
-    subprocess.run(["node", str(HERE / "fx_rows.mjs")], check=True)
+    subprocess.run(["node", str(HERE / "fx_rows.mjs"), str(OUT)], check=True)
     sys.path.insert(0, str(HERE))
     import demo_data
     import page

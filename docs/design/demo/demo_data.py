@@ -1,7 +1,7 @@
 """The job demo's page data (GUI-78): GUI 3's own GUI3_DATA, with the pages fitted to the engine the demo plays.
 
 build.py calls make(out) after it has cut the wavetable engine and generated the FX rows. It reads the shell's generated
-data (docs/design/gui3/shell-data.js) and writes build/demo-data.js, which the demo page loads IN PLACE of shell-data.js.
+data (docs/design/gui3/shell-data.js) and writes <out>/demo-data.js, which the demo page loads IN PLACE of shell-data.js.
 Nothing in the shell's own files changes.
 
 What changes, and why (each is the smallest change that keeps a control from lying about what it does):
