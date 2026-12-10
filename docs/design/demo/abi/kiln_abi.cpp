@@ -7,6 +7,8 @@
 #include <string_view>
 #include "kiln/drive.h"
 #include "kiln/eq.h"
+#include "kiln/manifest.h"
+#include <string>
 
 namespace {
 constexpr int kBlock = 128;
@@ -34,4 +36,12 @@ double fx_get(int s) {
 }
 void fx_proc(int s, int n) { if (auto* m = slot(s); m && n > 0 && n <= kBlock) m->process(io, io + kBlock, io + 2 * kBlock, io + 3 * kBlock, n); }
 void fx_reset(int s) { if (auto* m = slot(s)) m->reset(); }
+// The module's manifest text, as horde's admission reads it (kiln::manifestJson): the build reads it once, off the
+// audio path, to generate the demo's rack rows from what the module declares today.
+const char* fx_manifest(int s) {
+  static std::string text;
+  auto* m = slot(s); if (!m) return "";
+  text = kiln::manifestJson(s == 0 ? "eq" : "drive", m->declared(), m->manifest());
+  return text.c_str();
+}
 }

@@ -103,6 +103,120 @@ def extract_sluice():
     return len(body)
 
 
+LAB = HERE.parents[1] / "wavetable" / "lab" / "wavetable-lab.html"
+
+
+def cut(text, start, end, what):
+    a, b = text.find(start), text.find(end)
+    if a < 0 or b < 0 or b <= a:
+        sys.exit(f"build.py: the wavetable lab changed shape ({what}: {start[:40]!r} .. {end[:40]!r}); update the cut")
+    return text[a:b]
+
+
+def extract_wt():
+    """The wavetable engine: the engine half of horde's own wavetable lab, cut whole (so the lab stays the one source),
+    wrapped with wt-api.js into window.HordeWT. Two blocks: everything from the table library to the end of the corner
+    resolver, and the audio-graph section; from the second, the three functions that drove the lab's page (fetching
+    Weir, starting audio into the speakers, the warning box) are taken out, and wt-api.js supplies its own."""
+    html = LAB.read_text()
+    a0 = html.rfind("/* =====", 0, html.index("function wtlib(){"))
+    block_a = html[a0:html.index("/* ---------------- generic controls")]
+    b_head = html.index("   Audio graph, workers, messages")
+    b0 = html.rfind("/* =====", 0, b_head)
+    b1 = html.index("\n/* =====", b_head + 200)
+    block_b = html[b0:b1]
+    for what, s, e in [("loadWeir", "async function loadWeir(){", "// the curve instance"),
+                       ("ensureAudio", "async function ensureAudio(){", "function showWarn("),
+                       ("showWarn", "function showWarn(", "const dbLin")]:
+        block_b = block_b.replace(cut(block_b, s, e, what), "")
+    api = (HERE / "wt-api.js").read_text()
+    out = ("/* The wavetable engine: horde's wavetable lab's engine (docs/wavetable/lab/wavetable-lab.html, cut by build.py)"
+           " wrapped by docs/design/demo/wt-api.js. Generated: do not edit. */\nwindow.HordeWT = (function () {\n"
+           + block_a + "\n" + block_b + "\n" + api + "\n})();\n")
+    (OUT / "wt-engine.js").write_text(out)
+    return len(out)
+
+
+# The FX rows: each module's controls in GUI 3's row form, generated from what the module declares TODAY (the shell's
+# vendored manifests are older), by the shell's own generator (tools/gen_gui3_controls.py read_module), so a row here
+# has the shape and laws every other rack row has. Kiln and Mangle declare theirs in code (manifestJson), so their
+# manifests are read from the built binaries; the others are files in their repos. `slot` is fx-chain.js's slot id;
+# `strip` is what the row key carries that the adapter's key does not.
+FX_SOURCES = [
+    ("shriek", "Shriek", "shriek-lock", "Maw/mawcore/manifest.lock.json", ""),
+    ("mangle", "Mangle", "scape-lock", "@mangle:0", ""),
+    ("drive", "Kiln Drive", "scape-lock", "@kiln:1", ""),
+    ("filter", "Weir", "scape-lock", "Weir/docs/fx/manifest-fxfilter.json", "fxfilter."),
+    ("eq", "Kiln EQ", "scape-lock", "@kiln:0", ""),
+    ("comp", "Bulwark", "bulwark-lock", "Bulwark/core/manifest.lock.json", "compressor."),
+    ("echo", "Echo", "echo-params", "Echo/spec/params.json", ""),
+    ("scape", "Scape", "scape-lock", "Scape/core/manifest.lock.json", ""),
+]
+CODE_MANIFESTS = """
+const fs = require('fs'), [wasm, slot] = process.argv.slice(1);
+const x = new WebAssembly.Instance(new WebAssembly.Module(fs.readFileSync(wasm)), {wasi_snapshot_preview1: new Proxy({}, {get: () => () => 0})}).exports;
+x._initialize(); x.fx_init(+slot, 48000);
+const p = x.fx_manifest(+slot), b = new Uint8Array(x.memory.buffer); let t = ''; for (let i = p; b[i]; i++) t += String.fromCharCode(b[i]);
+process.stdout.write(t);
+"""
+
+
+def fx_rows():
+    sys.path.insert(0, str(HERE.parents[2] / "tools"))
+    import gen_gui3_controls as G
+    seen = {}
+    orig = G.module_row
+    def module_row(src, key, *a, values=None, **k):   # keep the stored values the options stand for (Bulwark's labels)
+        r = orig(src, key, *a, values=values, **k)
+        if values is not None:
+            seen[key] = values
+        return r
+    G.module_row = module_row
+    rows, groups = [], []
+    for slot, name, fmt, path, strip in FX_SOURCES:
+        if path.startswith("@"):
+            lib, n = path[1:].split(":")
+            text = subprocess.run(["node", "-e", CODE_MANIFESTS, str(WASM / f"{lib}.wasm"), n], check=True,
+                                  capture_output=True, text=True).stdout
+            src_desc = f"{lib}.wasm fx_manifest({n})"
+        else:
+            text = (OUT / "src" / path).read_text()
+            src_desc = path
+        extra = {}
+        src = {"format": fmt, "id": slot, "name": name, "target": "rack"}
+        if fmt == "echo-params":
+            src["lock"] = "lock"; extra["lock"] = (OUT / "src" / "Echo/core/manifest.lock.json").read_text()
+        got = G.read_module(src, text, extra)
+        if fmt == "bulwark-lock":   # the demo's Bulwark is its compressor face (the bench ABI); the limiter face waits
+            got = [r for r in got if r["key"].startswith("fx.comp.compressor.")]
+        for r in got:
+            mk = r["key"][len("fx." + slot + "."):]
+            r["fx_slot"], r["fx_key"] = slot, mk[len(strip):] if strip and mk.startswith(strip) else mk
+            if r.get("law") == "step":
+                r["fx_values"] = seen.get(r["key"]) or [r.get("lo", 0) + i for i in range(r["n"])]
+            r["source"] = name + " (" + src_desc + ")"
+        rows += [r for r in got if not r.get("reserved")]
+        groups.append({"slot": slot, "name": name, "keys": [r["key"] for r in got if not r.get("reserved")]})
+    # The host's rows: each slot's power (the rack's, not the module's), the host mix where the module has none, and
+    # Sluice's two: its preset (a whole patch, PRESETLIB as it ships) and its Dry/Wet knob (globalKnobs.dryWet's law).
+    sl = json.loads((OUT / "sluice-presets.json").read_text())
+    host = lambda slot, key, *a, **k: dict(orig({"name": "horde demo rack", "target": "rack"}, f"fx.{slot}.{key}", *a, **k),
+                                           fx_slot=slot, fx_host=key, source="the demo's rack (GUI-78)")
+    for g in groups:
+        on = host(g["slot"], "on", "On", "", "step", "S", 0, 1, ["off", "on"], 0, "", -1, "fx." + g["slot"])
+        rows.append(on); g["keys"].insert(0, on["key"])
+    mix = host("comp", "mix", "Mix", "", "lin", "M", 0, 1, None, 1, "", 99, "fx.comp")
+    rows.append(mix); next(g for g in groups if g["slot"] == "comp")["keys"].append(mix["key"])
+    sk = [host("sluice", "on", "On", "", "step", "S", 0, 1, ["off", "on"], 0, "", -1, "fx.sluice"),
+          host("sluice", "preset", "Preset", "", "step", "S", 0, len(sl) - 1, [p["name"] for p in sl], 0, "", 0, "fx.sluice"),
+          host("sluice", "dryWet", "Dry/Wet", "", "lin", "M", 0, 1, None, 0.5, "", 1, "fx.sluice")]
+    rows += sk
+    groups.insert(7, {"slot": "sluice", "name": "Sluice", "keys": [r["key"] for r in sk]})
+    G.module_row = orig
+    (OUT / "fx-rows-raw.json").write_text(json.dumps({"rows": rows, "groups": groups}))
+    return len(rows)
+
+
 def main():
     OUT.mkdir(exist_ok=True)
     WASM.mkdir(parents=True, exist_ok=True)
@@ -115,13 +229,13 @@ def main():
     emxx("Weir", ["-ffp-contract=off", "-fno-exceptions", "-fno-rtti", "-Iinclude", f'-DWEIR_BUILD="{revs["Weir"]}"',
                   "-sFILESYSTEM=0", "lab/weir_abi.cpp"], "weir.wasm", "16MB")
     emxx("Kiln", ["-ffp-contract=off", "-fno-exceptions", "-Icore/include",
-                  f"-sEXPORTED_FUNCTIONS={FX_EXPORTS},_fx_get", "-sERROR_ON_UNDEFINED_SYMBOLS=1",
+                  f"-sEXPORTED_FUNCTIONS={FX_EXPORTS},_fx_get,_fx_manifest", "-sERROR_ON_UNDEFINED_SYMBOLS=1",
                   *sources("Kiln", "core/src/*.cpp"), str(abi / "kiln_abi.cpp")], "kiln.wasm", "16MB")
     emxx("Maw", ["-ffp-contract=off", "-Imawcore/include", "-Imawcore/third_party/foundations/include",
                  "-sEXPORTED_FUNCTIONS=_io,_nameBuf,_blockSize,_init,_setp,_rst,_proc,_lvl,_latency,_oversampled",
                  "mawcore/wasm/engine.cpp"], "shriek.wasm", "32MB")
     emxx("Mangle", ["-ffp-contract=off", "-fno-exceptions", "-Icore/include",
-                    f"-sEXPORTED_FUNCTIONS={FX_EXPORTS},_fx_get", "-sERROR_ON_UNDEFINED_SYMBOLS=1",
+                    f"-sEXPORTED_FUNCTIONS={FX_EXPORTS},_fx_get,_fx_manifest", "-sERROR_ON_UNDEFINED_SYMBOLS=1",
                     *sources("Mangle", "core/src/*.cpp", "core/src/machinery/*.cpp"), str(abi / "mangle_abi.cpp")],
          "mangle.wasm", "16MB")
     emxx("Echo", ["-ffp-contract=off", "-fno-exceptions", "-Icore/include", "-Icore/third_party/foundations/include",
@@ -135,6 +249,9 @@ def main():
                      "_bw_m_gr,_bw_m_boost,_bw_m_det,_bw_curve_gr,_bw_in_l,_bw_in_r,_bw_out_l,_bw_out_r,_bw_keybuf",
                      "-sDISABLE_EXCEPTION_CATCHING=1", "-sERROR_ON_UNDEFINED_SYMBOLS=1", "tools/wasm/bulwark_wasm.cpp"],
          "bulwark.wasm", "4MB")
+    print(f"  wt-engine.js ({extract_wt()} chars)")
+    print(f"  fx-rows-raw.json ({fx_rows()} rows)")
+    subprocess.run(["node", str(HERE / "fx_rows.mjs")], check=True)
     n = extract_sluice()
     print(f"  sluice-engine.js ({n} chars)")
     files = {p.name: p.stat().st_size for p in sorted(WASM.glob("*.wasm"))}

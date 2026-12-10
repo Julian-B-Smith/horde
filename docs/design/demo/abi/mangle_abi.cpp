@@ -4,6 +4,7 @@
 #include <cstring>
 #include <string_view>
 #include "mangle/mangle_module.h"
+#include <string>
 
 namespace {
 constexpr int kBlock = 128;
@@ -28,4 +29,10 @@ double fx_get(int s) {
 }
 void fx_proc(int s, int n) { if (s == 0 && n > 0 && n <= kBlock) mod.process(io, io + kBlock, io + 2 * kBlock, io + 3 * kBlock, n); }
 void fx_reset(int) { mod.reset(); }
+// The manifest text horde's admission reads (mangle::moduleManifestJson); the build reads it once for the rack rows.
+const char* fx_manifest(int) {
+  static std::string text;
+  text = mangle::moduleManifestJson();
+  return text.c_str();
+}
 }
