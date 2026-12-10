@@ -62,7 +62,7 @@ PATCHES = [
     ("if (sig === last && v.kind !== 'noise') return;", "if (sig === last && v.kind !== 'noise' && v.kind !== 'wt') return;"),
     ("dev = DEV.create(DATA, transport, { seed: SEED, adopt: !!BRIDGE });",
      "dev = DEV.create(DATA, transport, { seed: SEED, adopt: !!BRIDGE });\nwindow.GUI3_DEMO_HOOK = { dev, selectPage: id => selectPage(id),   // GUI-78: the job demo's host reads the device\n"
-     "  pinned: () => S.pinned, locks: () => S.locks, landing: () => landEdits, fxModel: () => fxModel };   // GUI-78 A4: the screens edit by GUI-79's rule and switch"),
+     "  pinned: () => S.pinned, locks: () => S.locks, fxModel: () => fxModel };   // GUI-78 A5: the routing model, for the rack"),
     # GUI-78 A5 (the human: "add the routing diagrams"): the FX routing graph is drawn and PLAYS: the rack follows its
     # module wires as heard (fx-chain.js setGraph, demo-host.js routeGraph). Its modules are the demo's nine slots, and
     # Prevent feedback is on, so a loop's back edge is held at 0 (a test loop through Weir and Echo grew to +52 dBFS).
@@ -149,30 +149,14 @@ filter boxes are drawn, not separately routed.</li>
 <li>Only one table per corner, from the factory set; the table editor and import are not here yet.</li>
 <li>The modules' screens are their designers' current drafts.</li></ul>
 <h3>Editing with the morph on</h3>
-<p>A knob, the phase ring or a screen lands the value you hear where you drag it: the four corners share the change
-by how much each is heard, so they keep their differences. To shape one corner on its own, pin it (its chip on the
-pad) and edit. This rule is provisional: <b>Set › Interface › Edits land where you drag</b> switches back to the
-owner-corner rule (GUI-79), so the two can be compared.</p>"""
+<p>A knob, the phase ring or a screen edits the corner that owns the setting: the one whose colour dominates the
+knob. To move what you hear further, go to that corner or add a node on the Morph page. To shape a particular corner,
+pin it (its chip on the pad) and edit.</p>"""
 
-
-# GUI-78 A4 and GUI-79: an edit with the morph on lands where you drag, by weight, with GUI 3's own switch between that
-# and the owner-corner rule. The code is GUI-79's (its own PR), copied hunk for hunk into gui79_patches.json and applied
-# only while main's shell lacks it: once GUI-79 merges, both skip themselves and the file can go.
-GUI79 = json.loads((HERE / "gui79_patches.json").read_text(encoding="utf-8"))
-
-
-def gui79(text, part, have):
-    if have in text:
-        return text
-    for old, new in GUI79[part]:
-        if text.count(old) != 1:
-            raise SystemExit(f"page.py: GUI-79's {part} patch no longer fits: {old[:60]!r}")
-        text = text.replace(old, new)
-    return text
 
 
 def assemble(out, revs):
-    page = gui79((DESIGN / "gui3.html").read_text(encoding="utf-8"), "shell", "let landEdits")
+    page = (DESIGN / "gui3.html").read_text(encoding="utf-8")
     for old, new in PATCHES:
         n = page.count(old)
         if n != 1:
@@ -210,8 +194,6 @@ def assemble(out, revs):
         f = m.group(1)   # demo/build/<name> is the build's output, which lives outside the tree (build.py: OUT)
         path = out / f[len("demo/build/"):] if f.startswith("demo/build/") else DESIGN / f
         src = path.read_text(encoding="utf-8")
-        if f == "gui3/device.js":
-            src = gui79(src, "device", "D.land = function")   # GUI-79's device half (see GUI79 above)
         return "<script>\n" + src.replace("</script", "<\\/script") + "\n</script>"
 
     page = re.sub(r'<link rel="stylesheet" href="([^"]+)">', css, page)

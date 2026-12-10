@@ -41,17 +41,26 @@
       default: return clamp01((x - r.lo) / (r.hi - r.lo));
     }
   }
-  const optOf = key => { const r = ROW[key]; return r.options ? r.options[ENG.lawX(r, dev.shown(key))] : null; };
+  /* GUI-78 A7 (the human: "a lot of things still blend for some reason when morph is set to quantum"). The device's own
+     heard value is the browser stand-in's blend: it blends every Follow key whatever the law is, and in the plug-in the
+     resolver applies the law instead (device.js heard, GUI-59). The demo has no resolver for the rows it sends, so under
+     the Quantum law each Follow key is read at the corner that owns it, as MO-11's Quantum keys already are. Every value
+     the demo sends to the sound goes through heard(); the knobs still draw the stand-in's blend (asked, not changed). */
+  const lawName = () => { const r = ROW['morph.law']; return r && r.options ? r.options[ENG.lawX(r, dev.shown('morph.law'))] : 'Blend'; };
+  const quantumNow = () => dev.morph().on && lawName() === 'Quantum';
+  function heard(key) {
+    const r = ROW[key];
+    if (r && r.class === 'M' && quantumNow() && dev.mode(key) === 'follow') { const o = dev.owner(key); if (o !== null && o !== undefined) return dev.corner(key, o); }
+    return dev.shown(key);
+  }
+  const optOf = key => { const r = ROW[key]; return r.options ? r.options[ENG.lawX(r, heard(key))] : null; };
 
-  /* ---------- LAND WHERE YOU DRAG (GUI-78 A4, GUI-79) ----------
-     The shell's own rule since GUI-79 (patched in by page.py while main lacks it): with the morph on, no corner pinned
-     and Settings' "Edits land where you drag" on, an edit moves what you hear, shared across the corners by weight
-     (dev.land). A screen asks for a value, so it moves what you hear by the difference; otherwise it writes the owner
-     corner, as a knob does with the switch off. */
+  /* ---------- the owner-corner rule (GUI-78 A7; GUI-79 withdrawn by the human) ----------
+     A screen's or the ring's edit writes the corner that owns the setting while the morph is on (the colour that
+     dominates its knob), or the pinned corner when one is pinned, as GUI 3's own knobs do. To move what you hear
+     further, go to that corner or add a node on the Morph page. */
   function screenWrite(key, v) {
-    const H = window.GUI3_DEMO_HOOK;
-    if (H.landing() && H.pinned() === null && dev.lands(key)) return dev.land(key, v - dev.shown(key), { skip: H.locks() });
-    return dev.set(key, v);
+    const p = window.GUI3_DEMO_HOOK.pinned(); return dev.set(key, v, p === null ? undefined : { corner: p });
   }
 
   /* ---------- audio ---------- */
@@ -158,13 +167,13 @@ registerProcessor('horde-fx', HordeFxProc);`;
   function screenHost(slot) {
     const byFx = Object.create(null);
     for (const r of DATA.params) if (r.target === 'rack' && r.fx_slot === slot) byFx[r.fx_key || '@' + r.fx_host] = r;
-    const val = r => { const x = ENG.lawX(r, dev.shown(r.key)); return r.law === 'step' && r.fx_values ? r.fx_values[x] : x; };
+    const val = r => { const x = ENG.lawX(r, heard(r.key)); return r.law === 'step' && r.fx_values ? r.fx_values[x] : x; };
     return {
       slot,
       keys: () => Object.keys(byFx),
       row: k => byFx[k] || null,
       value: k => byFx[k] ? val(byFx[k]) : undefined,
-      on: () => byFx['@on'] ? dev.shown(byFx['@on'].key) >= 0.5 : true,
+      on: () => byFx['@on'] ? heard(byFx['@on'].key) >= 0.5 : true,
       set(k, x) {
         const r = byFx[k]; if (!r) return false;
         let v;
@@ -192,14 +201,14 @@ registerProcessor('horde-fx', HordeFxProc);`;
   function levelOf(o) {   // a source (oscillator, sub or noise) that is off, muted, or not soloed while another is, is silent
     const solo = SRC.some(s => optOf(s + '.solo') === 'on');
     const on = optOf(o + '.on') === 'on' && optOf(o + '.mute') !== 'on' && (!solo || optOf(o + '.solo') === 'on');
-    return on ? labX(ROW['mix.' + o], dev.shown('mix.' + o)) : -Infinity;
+    return on ? labX(ROW['mix.' + o], heard('mix.' + o)) : -Infinity;
   }
   function tick() {
     if (!running) return;
     for (const k of LAB) {
       let x;
       if (k === 'mix.osc1' || k === 'mix.osc2') x = levelOf(k.slice(4));
-      else x = labX(ROW[k], dev.shown(k));
+      else x = labX(ROW[k], heard(k));
       if (sent[k] !== x) { sent[k] = x; W.setCorners(k, [x, x, x, x]); }
     }
     // the Sub and the Noise (wt_sources.py's SOURCE_KEYS order); a level is a dB value, -Infinity (off, muted) is 0
@@ -207,14 +216,14 @@ registerProcessor('horde-fx', HordeFxProc);`;
       'sub.bumpPhase', 'sub.bump2Harmonic', 'sub.bump2Amount', 'sub.bump2Phase', 'sub.pan', 'sub.env', 'mix.noise',
       'noise.type', 'noise.density', 'noise.rate', 'noise.length', 'noise.lfsrKeytrack', 'noise.colour', 'noise.pitch',
       'noise.pan', 'noise.env'].map(k => k === 'mix.sub' || k === 'mix.noise' ? Math.pow(10, levelOf(k.slice(4)) / 20)
-        : labX(ROW[k], dev.shown(k))));
-    W.setDevice('poly', Math.min(8, labX(ROW['voice.polyphony'], dev.shown('voice.polyphony')) + 1));
-    W.setDevice('out', labX(ROW['out.level'], dev.shown('out.level')));
+        : labX(ROW[k], heard(k))));
+    W.setDevice('poly', Math.min(8, labX(ROW['voice.polyphony'], heard('voice.polyphony')) + 1));
+    W.setDevice('out', labX(ROW['out.level'], heard('out.level')));
     // the morph: the pad's position (or the audible corner while morph is off) centres the engine's motion
     const m = dev.morph();
     if (!m.on) { base = { x: m.audible & 1, y: m.audible >> 1 }; lastSet = null; }
     else if (!lastSet || Math.abs(m.x - lastSet.x) > 1e-6 || Math.abs(m.y - lastSet.y) > 1e-6) base = { x: m.x, y: m.y };
-    W.setMorph(base.x, base.y);
+    W.setMorph(base.x, base.y, quantumNow() ? 1 : 0);   // GUI-78 A7: the corner tables obey the law too (the engine's 1 = Quantum)
     W.tick();
     arpPump();
     if (m.on) {
@@ -224,7 +233,7 @@ registerProcessor('horde-fx', HordeFxProc);`;
     }
     // the rack
     for (const k of FXK) {
-      const v = dev.shown(k);
+      const v = heard(k);
       if (fxSent[k] === v) continue;
       fxSent[k] = v;
       const r = ROW[k], id = r.fx_slot;
@@ -237,8 +246,8 @@ registerProcessor('horde-fx', HordeFxProc);`;
   // Sluice's Dry/Wet is relative to the preset's own mix (Sluice D-178): heard = g + (m − ½)(3u − 4u³), u = min(g, 1 − g).
   let sluiceLast = -1;
   function sluicePatch() {
-    const P = window.HORDE_SLUICE_PRESETS, i = ENG.lawX(ROW['fx.sluice.preset'], dev.shown('fx.sluice.preset'));
-    const g = ENG.lawX(ROW['fx.sluice.dryWet'], dev.shown('fx.sluice.dryWet')), p = JSON.parse(JSON.stringify(P[i].patch));
+    const P = window.HORDE_SLUICE_PRESETS, i = ENG.lawX(ROW['fx.sluice.preset'], heard('fx.sluice.preset'));
+    const g = ENG.lawX(ROW['fx.sluice.dryWet'], heard('fx.sluice.dryWet')), p = JSON.parse(JSON.stringify(P[i].patch));
     const mOwn = typeof p.mix === 'number' ? p.mix : 1, u = Math.min(g, 1 - g);
     p.mix = clamp01(g + (mOwn - 0.5) * (3 * u - 4 * u * u * u));
     fxNode.port.postMessage({ type: 'patch', id: 'sluice', p, glide: i === sluiceLast ? 30 : 0 });
@@ -309,7 +318,7 @@ registerProcessor('horde-fx', HordeFxProc);`;
     for (const p of ARP_KEYS) {
       const r = ROW['arp.' + p.key];
       if (!r) { S[p.key] = p.default; continue; }
-      const v = dev.shown('arp.' + p.key);
+      const v = heard('arp.' + p.key);
       if (r.law === 'step') {
         const i = ENG.lawX(r, v);
         S[p.key] = p.type === 'bool' ? r.options[i] === 'on' : p.type === 'enum' ? (p.values ? p.values[i] : r.options[i]) :   // pattern and rate take values_from the bank; the shell's options are those ids
@@ -393,16 +402,14 @@ registerProcessor('horde-fx', HordeFxProc);`;
      diagram with XY linked to detune/coupling on each osc. And I can't select wavetables.") ----------
      The ring is the bundle's own (RingXY over Viz.kuramoto, ADR-156: the oscillator's direct control): X is Detune and Y
      is Coupling, each at its knob's travel, so the ring and the knobs are one value. A drag is one undo step and writes
-     by GUI-79's rule and switch, as a knob does. It draws the swarm of the loudest held voice as the engine reports it
+     the owner corner, as a knob does. It draws the swarm of the loudest held voice as the engine reports it
      (wt-api.js voices(): each member's phase); with no voice it runs a SAMPLE swarm at the settings and says so. GUI 3's
      own ring (oscRing) also drives Cross-mod, a row the wavetable engine does not have, so the demo mounts this one.
      Under it, one table per corner, A to D, from the factory set: the engine's corner tables (wt-api.js setTable), which
      a preset load replaces. They are the engine's state, not the shell's: no undo, not saved. */
   const HZ = window.Horde, RINGS = Object.create(null), KMAX = 4, SPREAD = 1.4;
   function ringWrite(key, v) {
-    const Hk = window.GUI3_DEMO_HOOK;
-    if (Hk.landing() && Hk.pinned() === null && dev.lands(key)) return dev.land(key, v - dev.shown(key), { skip: Hk.locks() });
-    const p = Hk.pinned(); return dev.set(key, v, p === null ? undefined : { corner: p });
+    return screenWrite(key, v);   // the owner-corner rule, as above
   }
   function ringFrame(cv, v) {
     const o = v.osc, src = 'osc' + (o + 1), kd = v.keys.detune, kc = v.keys.coupling, ku = v.keys.unison;
