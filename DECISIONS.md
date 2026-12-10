@@ -15027,3 +15027,36 @@ The lead routes these to the test author as a spec item, with no builder numbers
 GN-61 (the wire model on the bridge) and GN-63 (filter routing as wires) are unchanged and still needed. The board only redraws them.
 
 **FX device (ADR-254).** The same board, bank and gestures, with the device's audio input pinned at the left in place of the sources and filters.
+
+### GUI-80 A1 — a node wears its module's glass and logo, with a subtitle for its kind where the name doesn't say it (2026-12-10)
+
+**The human, 2026-12-10:** "I would like for the nodes to borrow from the logos and glass styles of the individual devices (Maw is now Shriek, by the way), and they should also probably have a small subtile for what kind of device they are when it isn't obvious".
+
+**Built in the lab.**
+- **A module's node is a small screen.** horde's chassis frames the module's own glass (G1). The glass uses its vendored `fxs-<style>` ground and ink. Where the tokens are stand-ins, the colours are too. The name is set in the glass's own type:
+  - **Shriek:** Press Start 2P, as ADR-302 r3 rules its word.
+  - **Sluice:** its own title still, `assets/fx-logos/sluice.png`, at 1× (G2).
+  - **Bulwark, Kiln EQ and Kiln Drive:** a monospace face over scanlines.
+  - **Weir:** a segment-style monospace.
+  - **Echo:** a print serif.
+  - **Scape:** thin, spaced capitals.
+- **Pinned boxes** (sources, filters, Out) stay the plain house chassis.
+- **The bank's chips** wear the same glass.
+- **The rack's roster** follows screens.md: Bulwark, Weir, Kiln EQ, Kiln Drive, Shriek, Echo, Sluice and Scape. Maw is Shriek.
+- **Subtitles**, only where the name doesn't say the kind:
+  - Bulwark: "compressor"
+  - Weir: "filter"
+  - Shriek: "saturator"
+  - Scape: "reverb"
+  - None for Kiln EQ, Kiln Drive and Echo.
+
+**Readings (open to the human).**
+- **Sluice's subtitle is asked, not guessed:** the repo doesn't say in one word what kind of device Sluice is.
+- **Mangle** (seven-mode crush) isn't drawn yet, because it has no vendored glass tokens. When it is, its subtitle would be "crush".
+- **A grey module keeps a trace of its glass** (greyscale 0.7). A logo face greys by fading only: Sluice's amber title and its Game Boy green have nearly the same luminance, so any greyscale made the word vanish.
+- **The lab loads Press Start 2P from Google Fonts,** as the Shriek wordmark lab does. G2 asks the shipped glass to draw its font as data, which is the master's job.
+- **The board is now 470 px tall** with 8 lanes, so nodes have room for their subtitles (112 × 40).
+
+**State (GUI-27):** none. This is drawing only.
+
+**Engine impact:** none, beyond GN-65. **FX device:** the same faces.
