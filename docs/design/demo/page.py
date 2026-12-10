@@ -54,7 +54,8 @@ PATCHES = [
      "} else if (v.kind === 'wt') {\n      if (window.GUI3_DEMO) window.GUI3_DEMO.drawWt(main, v, pid, big);   // GUI-78: the job demo's wavetable\n    } else if (v.kind === 'osc') {"),
     ("if (sig === last && v.kind !== 'noise') return;", "if (sig === last && v.kind !== 'noise' && v.kind !== 'wt') return;"),
     ("dev = DEV.create(DATA, transport, { seed: SEED, adopt: !!BRIDGE });",
-     "dev = DEV.create(DATA, transport, { seed: SEED, adopt: !!BRIDGE });\nwindow.GUI3_DEMO_HOOK = { dev, selectPage: id => selectPage(id) };   // GUI-78: the job demo's host reads the device"),
+     "dev = DEV.create(DATA, transport, { seed: SEED, adopt: !!BRIDGE });\nwindow.GUI3_DEMO_HOOK = { dev, selectPage: id => selectPage(id),   // GUI-78: the job demo's host reads the device\n"
+     "  pinned: () => S.pinned, writable: (k, i) => S.writable({ key: k, name: ROW[k] ? ROW[k].label : k, locked: false }, i) };   // GUI-78 A4"),
     ("  if (pg.id === 'fx') el.insertBefore(fxRack(pg), el.children[1] || null);",
      "  // GUI-78: the job demo plays a fixed serial rack, so the shell's MOCK routing graph (sources, two filters) is not drawn"),
     # the wavetable picture is drawn from the engine's own tables, so its caption says so (the shell's SAMPLE caption
@@ -80,6 +81,12 @@ PATCHES = [
      "    const screen = (g.screen || g.glass) ? ((window.HORDE_SCREENS && HORDE_SCREENS.box(g.glass || g.screen, g.id)) || h('div', { class: 'viz', role: 'img', 'aria-label': g.screen + ' screen placeholder' },\n      h('span', { class: 'hd-hint', text: g.screen + '’s own screen goes here (placeholder)' }))) : null;"),
     # GUI-78 A3: a folded section (the demo's FX cards) has no picture slot, so the module's screen leads its Face tier
     ("faceItems = [].concat(power && !inTitle ? [mk(power)] : [],", "faceItems = [].concat(g.glass && picture ? [picture] : [], power && !inTitle ? [mk(power)] : [],"),
+    # GUI-78 A4 (the human: "Land where I drag"): with the morph on and no corner pinned, a control's write to a blended
+    # setting moves the heard value by the control's own step (demo-host.js GUI3_DEMO_LAND); a pinned corner is edited alone
+    ("  return dev.set(row.key, v, { corner });",
+     "  return S.pinned === null && window.GUI3_DEMO_LAND ? GUI3_DEMO_LAND.by(row.key, v, corner, row.label) : dev.set(row.key, v, { corner });"),
+    ("  if (dev.set(row.key, v, { corner: ai, label: path + ' → ' + optLabel(row, v) }) !== null) S.say",
+     "  if ((S.pinned === null && window.GUI3_DEMO_LAND ? GUI3_DEMO_LAND.to(row.key, v, path + ' → ' + optLabel(row, v), ai) : dev.set(row.key, v, { corner: ai, label: path + ' → ' + optLabel(row, v) })) !== null) S.say"),
     ("horde · GUI 3 shell", "horde"),
     ("NO AUDIO · B584", "PROTOTYPE · WORKING NAMES"),
     ('aria-label="horde window (no audio engine)"', 'aria-label="horde window"'),
@@ -122,8 +129,10 @@ a click. Undo and Redo cover every edit, and History shows them as a tree.</p>
 <li>The Sub and Noise oscillators, the Ledger page and the blade (SCALPEL) controls are not in this prototype.</li>
 <li>The Arp's notes are timed from the page, so they can drift by a few milliseconds when the browser is busy.</li>
 <li>Only one table per corner, from the factory set; the table editor and import are not here yet.</li>
-<li>The modules' screens are their designers' current drafts. With the morph on, an edit on a screen (as on a knob)
-changes the corner that owns the setting, so the value you hear moves by that corner's share.</li></ul>"""
+<li>The modules' screens are their designers' current drafts.</li></ul>
+<h3>Editing with the morph on</h3>
+<p>A knob or a screen moves the value you hear by as much as you drag: all four corners move together and keep their
+differences. To shape one corner on its own, pin it (its chip on the pad) and edit.</p>"""
 
 
 def assemble(out, revs):

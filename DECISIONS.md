@@ -14921,3 +14921,22 @@ The lead routes these to the test author as a spec item, with no builder numbers
   - Frame costs: Bulwark 1.4 ms, Shriek 0.7 ms, Scape 1.75 ms (it repaints at most about 30 times a second), Mangle about 1.7 ms steady. Weir is idle until a value changes, then 12 ms. Sluice's own page costs about 5 ms a frame while on view.
 - **State:** none persists. A screen's edit is the shell's edit (one undo step per drag). With the morph on it changes the corner that owns the setting, exactly as a knob does, so a screen's drag lands on the blend of the corners, not under the pointer. This is the shell's existing rule, kept and not stretched; the human is asked.
 - **Engine impact:** none: the tap is the demo's own rack. **FX device (ADR-254):** none ruled here. The adapters are a working preview of hosting the modules' glasses (ADR-409), and the tap is the shape a host's scope feed could take. Both are evidence for that design, not a decision.
+
+**A4 (2026-12-09, the human: "Land where I drag", asked whether a screen or knob edit with the morph on should land where you drag or keep the corner rule).** In the demo, with the morph on and no corner pinned, an edit to a blended setting moves all four corners by the same amount. The heard value moves exactly as far as the drag, and the corners keep their differences. Before this, the shell wrote the owner corner alone, so the heard value moved by that corner's share: a drag to −40 dB on Bulwark's threshold was heard at −23.5.
+- **Scope:**
+  - The rule covers the shell's two control write paths (`write`, a knob's drag; `writeStep`, pills and toggles) and the modules' screens (`host.set`). It is patched at build time; `gui3.html` is unchanged, and the logic is `demo-host.js` `GUI3_DEMO_LAND`.
+  - A screen asks for a value and the heard value lands on it.
+  - A knob moved the corner it shows by some step, and the heard value moves by that same step.
+- **Left as it was:**
+  - A pinned corner: the human is designing that corner, so the edit stays on it alone.
+  - Morph off, device rows, and settings whose corners take turns instead of blending (structural, Quantum, Exempt). For these the heard value is already one corner's, so the shell's write lands.
+  - The Random page, presets and corner tools, which write named corners.
+- **Edges and locks:** a corner at its end stops and the others take the rest. If every corner is at its end, the value stops there. A locked corner is never written.
+- **Evidence:**
+  - First the corners were set apart (0.30, 0.45, 0.60, 0.75, weights a quarter each).
+  - A screen set to −40 dB read back −40. That was one undo step, and the differences between corners were kept (0.15, 0.30, 0.45 before and after).
+  - A real mouse drag on Bulwark's threshold knob moved all four corners by 0.2375 and the heard value by 0.2375 (0.525 to 0.7625). The differences were kept, and it made one undo step, "Threshold (drag)".
+  - With corner B pinned, the same drag changed corner B alone.
+  - Asking for the top of the range put all four corners at 1.
+- **State:** what an edit writes changes as above, and it is still one undo step per gesture. Nothing new persists.
+- **Engine impact:** none: the demo's own edit rule; the shell's rule (owner corner) stands for GUI 3 until a ruling says otherwise. **FX device (ADR-254):** none.

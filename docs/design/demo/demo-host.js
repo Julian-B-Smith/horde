@@ -42,6 +42,44 @@
   }
   const optOf = key => { const r = ROW[key]; return r.options ? r.options[ENG.lawX(r, dev.shown(key))] : null; };
 
+  /* ---------- LAND WHERE I DRAG (GUI-78 A4, the human) ----------
+     The shell writes an edit to ONE corner (the owner, or the pinned one), so with the morph on a blended setting's
+     heard value moved only by that corner's share, and a drag trailed the pointer. In the demo, with no corner pinned,
+     an edit to a blended setting moves all four corners by the same amount, so the heard value lands where you drag
+     and the corners keep their differences. A corner at its end stops and the others take the rest. A locked corner
+     is never written. What this leaves alone: a pinned corner (you are designing that corner), morph off, a device
+     row, and a setting whose corners take turns rather than blend (structural, Quantum, Exempt): for those the heard
+     value IS one corner's, so the shell's own write already lands. */
+  function blended(key) {
+    const r = ROW[key], m = dev.morph(), H = window.GUI3_DEMO_HOOK;
+    return !!r && m.on && r.class !== 'D' && r.class !== 'S' && dev.mode(key) === 'follow' && H.pinned() === null;
+  }
+  // Move `key`'s heard value to `target` (0..1) across the writable corners; returns the heard value, or null if refused
+  function landTo(key, target, label) {
+    const H = window.GUI3_DEMO_HOOK, w = dev.morph().weights;
+    const can = [0, 1, 2, 3].map(i => H.writable(key, i) !== false), c = [0, 1, 2, 3].map(i => dev.corner(key, i)), n = c.slice();
+    const blend = a => a.reduce((s, x, i) => s + w[i] * x, 0);
+    target = clamp01(target);
+    for (let it = 0; it < 4; it++) {
+      const d = target - blend(n); if (Math.abs(d) < 1e-9) break;
+      let free = 0; for (let i = 0; i < 4; i++) if (can[i] && (d > 0 ? n[i] < 1 : n[i] > 0)) free += w[i];
+      if (free < 1e-9) break;
+      for (let i = 0; i < 4; i++) if (can[i] && (d > 0 ? n[i] < 1 : n[i] > 0)) n[i] = clamp01(n[i] + d / free);
+    }
+    if (n.every((x, i) => x === c[i])) return dev.shown(key);
+    const own = !dev.inTx(); if (own) dev.begin(label || ROW[key].label);
+    try { for (let i = 0; i < 4; i++) if (n[i] !== c[i]) dev.set(key, n[i], { corner: i, label }); }
+    finally { if (own) dev.end(); }
+    return dev.shown(key);
+  }
+  window.GUI3_DEMO_LAND = {
+    // a control's drag: it moved the corner it shows from that corner's value to v, so the heard value moves as far
+    by(key, v, corner, label) { if (!blended(key) || corner === null || corner === undefined) return dev.set(key, v, { corner, label });
+      return landTo(key, dev.shown(key) + (ENG.snap(ROW[key], v) - dev.corner(key, corner)), label); },
+    // a stepped write (pills, a toggle): the option picked is the option heard
+    to(key, v, label, corner) { return blended(key) ? landTo(key, ENG.snap(ROW[key], v), label) : dev.set(key, v, { corner, label }); },
+  };
+
   /* ---------- audio ---------- */
   let ctx = null, fxNode = null, running = false, starting = null;
   const sent = Object.create(null), fxSent = Object.create(null);
@@ -140,7 +178,7 @@ registerProcessor('horde-fx', HordeFxProc);`;
         let v;
         if (r.law === 'step') { const i = r.fx_values ? r.fx_values.indexOf(x) : Math.round(x); if (i < 0 || i >= r.n) return false; v = r.n === 1 ? 0 : i / (r.n - 1); }
         else v = toV(r, x);
-        dev.set(r.key, v); return true;
+        if (blended(r.key)) landTo(r.key, v); else dev.set(r.key, v); return true;
       },
       begin: label => dev.begin(label || slot), end: () => dev.end(),
       tap: () => taps[slot] || null,
