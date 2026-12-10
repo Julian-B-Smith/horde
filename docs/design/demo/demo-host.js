@@ -56,13 +56,14 @@ class HordeFxProc extends AudioWorkletProcessor {
     const p = o.processorOptions;
     this.chain = FX.makeChain(p.mods, ENGINE_FACTORY, sampleRate, m => this.port.postMessage(m));
     this.chain.tempo(120);
-    this.L = new Float32Array(FX.B); this.R = new Float32Array(FX.B); this.peak = 0; this.n = 0;
+    this.L = new Float32Array(FX.B); this.R = new Float32Array(FX.B); this.peak = 0; this.n = 0; this.tn = 0; this.watched = 0;
     this.port.onmessage = e => { const m = e.data, c = this.chain;
       if (m.type === 'set') { if (!c.set(m.id, m.k, m.v)) this.port.postMessage({ type: 'refused', id: m.id, k: m.k }); }
       else if (m.type === 'on') c.on(m.id, m.on);
       else if (m.type === 'mix') c.mix(m.id, m.v);
       else if (m.type === 'patch') c.patch(m.id, m.p, m.glide);
-      else if (m.type === 'tempo') c.tempo(m.bpm); };
+      else if (m.type === 'tempo') c.tempo(m.bpm);
+      else if (m.type === 'watch') { c.watch(m.ids); this.watched = m.ids.length; } };
   }
   process(inputs, outputs) {
     const i = inputs[0], o = outputs[0], n = o[0].length, L = this.L, R = this.R;
@@ -80,6 +81,9 @@ class HordeFxProc extends AudioWorkletProcessor {
       L[k] *= g; R[k] *= g; const y = a * g; if (y > pk) pk = y; }
     this.g = g; if (cut) this.cut = (this.cut || 0) + 1;
     o[0].set(L.subarray(0, n)); if (o[1]) o[1].set(R.subarray(0, n));
+    // the modules' screens (screens/host.js): the watched slots' taps, about 30 times a second
+    if (this.watched && ++this.tn >= Math.round(sampleRate / 128 / 30)) { this.tn = 0; const t = this.chain.taps();
+      this.port.postMessage({ type: 'taps', taps: t }, t.flatMap(x => [x.in.buffer, x.out.buffer])); }
     this.peak = pk; if (++this.n >= 30) { this.port.postMessage({ type: 'peak', v: pk, limited: this.cut || 0 }); this.peak = 0; this.n = 0; this.cut = 0; }
     return true;
   }
@@ -102,6 +106,7 @@ registerProcessor('horde-fx', HordeFxProc);`;
         channelCount: 2, channelCountMode: 'explicit', processorOptions: { mods } });
       fxNode.connect(ctx.destination);
       fxNode.port.onmessage = e => onFx(e.data);
+      if (watched.length) fxNode.port.postMessage({ type: 'watch', ids: watched });
       await W.start(ctx, fxNode, mods.weir);
       running = true;
       for (const k in sent) delete sent[k];
@@ -114,10 +119,39 @@ registerProcessor('horde-fx', HordeFxProc);`;
     return starting;
   }
   let peakShown = 0, limitSaid = false;
+  const taps = Object.create(null);
+  let watched = [];
+  function watch(ids) { watched = ids.slice(); for (const k in taps) if (watched.indexOf(k) < 0) delete taps[k];
+    if (fxNode) fxNode.port.postMessage({ type: 'watch', ids: watched }); }
+
+  /* ---------- a module's screen sees its slot through this (screens/host.js has the contract) ---------- */
+  function screenHost(slot) {
+    const byFx = Object.create(null);
+    for (const r of DATA.params) if (r.target === 'rack' && r.fx_slot === slot) byFx[r.fx_key || '@' + r.fx_host] = r;
+    const val = r => { const x = ENG.lawX(r, dev.shown(r.key)); return r.law === 'step' && r.fx_values ? r.fx_values[x] : x; };
+    return {
+      slot,
+      keys: () => Object.keys(byFx),
+      row: k => byFx[k] || null,
+      value: k => byFx[k] ? val(byFx[k]) : undefined,
+      on: () => byFx['@on'] ? dev.shown(byFx['@on'].key) >= 0.5 : true,
+      set(k, x) {
+        const r = byFx[k]; if (!r) return false;
+        let v;
+        if (r.law === 'step') { const i = r.fx_values ? r.fx_values.indexOf(x) : Math.round(x); if (i < 0 || i >= r.n) return false; v = r.n === 1 ? 0 : i / (r.n - 1); }
+        else v = toV(r, x);
+        dev.set(r.key, v); return true;
+      },
+      begin: label => dev.begin(label || slot), end: () => dev.end(),
+      tap: () => taps[slot] || null,
+      sr: () => ctx ? ctx.sampleRate : 48000,
+    };
+  }
   function onFx(m) {
     if (m.type === 'peak') { peakShown = m.v; const el = $('dmMeter'); if (el) { const db = 20 * Math.log10(Math.max(m.v, 1e-6)); el.style.width = Math.max(0, Math.min(100, (db + 60) / 66 * 100)) + '%'; el.classList.toggle('hot', db > -0.5 || m.limited > 0); el.title = m.limited ? 'The safety limiter is acting: the rack is louder than full scale' : ''; }
       if (m.limited && !limitSaid) { limitSaid = true; setStatus('The safety limiter at the output is acting: something in the rack is louder than full scale. Turn a module down, or Undo.'); }
       if (!m.limited) limitSaid = false; }
+    else if (m.type === 'taps') { const now = performance.now(); for (const t of m.taps) { t.t = now; taps[t.id] = t; } }
     else if (m.type === 'latched') setStatus(m.name + ' produced a non-finite sample and was switched out (switch it on again to reset it).');
     else if (m.type === 'refused') setStatus(m.id + ' refused ' + m.k);
   }
@@ -377,7 +411,7 @@ registerProcessor('horde-fx', HordeFxProc);`;
     buildKeys(); setOct();
   }
 
-  window.GUI3_DEMO = { drawWt, start, loadPreset, tick, get running() { return running; }, get ctx() { return ctx; }, peak: () => peakShown };
+  window.GUI3_DEMO = { drawWt, start, loadPreset, tick, screenHost, watch, get running() { return running; }, get ctx() { return ctx; }, peak: () => peakShown };
   buildDock();
   W.build().then(() => {
     loadPreset('opening', { still: true });

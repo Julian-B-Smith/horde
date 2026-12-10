@@ -280,6 +280,12 @@ def main():
     print("  demo-data.js (%d wavetable rows, %d FX rows)" % demo_data.make(OUT))
     n = extract_sluice()
     print(f"  sluice-engine.js ({n} chars)")
+    # GUI-78 A3: each module's screen. screens/<module>_build.py reads that module's sources from <out>/src and writes
+    # <out>/screens/<Name>.js (the module's renderer plus its adapter); page.py inlines every one it finds.
+    (OUT / "screens").mkdir(exist_ok=True)
+    for b in sorted((HERE / "screens").glob("*_build.py")):
+        subprocess.run([sys.executable, str(b), str(OUT)], check=True)
+        print(f"  screens: {b.name}")
     files = {p.name: p.stat().st_size for p in sorted(WASM.glob("*.wasm"))}
     (OUT / "manifest.json").write_text(json.dumps({"origin_main": revs, "wasm_bytes": files}, indent=1) + "\n")
     print(f"  horde-demo.html ({page.assemble(OUT, revs)} bytes)")

@@ -38,6 +38,9 @@ process.stdout.write(JSON.stringify([...W.PDEF].map(([k, d]) => [k, {cls: d.cls,
 
 
 SCREENS = {"echo": "Echo", "scape": "Scape", "shriek": "Shriek", "comp": "Bulwark"}
+# GUI-78 A3: the module whose own screen each slot shows (screens/host.js); Echo and Kiln have none yet, and say so
+GLASS = {"shriek": "Shriek", "mangle": "Mangle", "drive": "Kiln", "filter": "Weir", "eq": "Kiln", "comp": "Bulwark",
+         "echo": "Echo", "sluice": "Sluice", "scape": "Scape"}
 
 
 def ctl(key, widget, sub=None, abbr=None, live=None, role=None, short=None, size=None):
@@ -221,6 +224,7 @@ def make(out):
             ctls.append(ctl(k, widget_of(r), sub, role="power" if r.get("fx_host") == "on" else None))
         gr = group(f"fx/{g['slot']}", g["name"], ctls, tag=f"SLOT {i + 1} · {kinds[g['slot']]}", fold=True)
         gr["screen"] = SCREENS.get(g["slot"])   # the bundle's glass screen, for the four modules it draws one for
+        gr["glass"] = GLASS[g["slot"]]
         fx_groups.append(gr)
     fxp.update(groups=fx_groups, status="designed",
                note="Nine slots, eight modules, each running its own reference C++ compiled to WebAssembly (Sluice's "

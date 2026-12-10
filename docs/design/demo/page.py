@@ -15,6 +15,7 @@ of shipping a page that silently lost its sound. The patches:
 Then every <script src> and stylesheet is put inline, as tools/gui3_inline.py does for the plug-in's web view.
 """
 import base64
+import os
 import json
 import re
 from pathlib import Path
@@ -24,6 +25,9 @@ DESIGN = HERE.parent
 
 CSS = """
 .col > :not(#win):not(#bar):not(.dm-dock) { display: none !important; }   /* the lab chrome around the window */
+.dm-screen { display: block; flex: 0 0 100%; width: 100%; height: auto !important; min-height: 24px !important; padding: 0 !important; margin: 0 0 6px; overflow: hidden; }   /* GUI-78 A3: a full row of the Face tier */
+.dm-screen > canvas { display: block; width: 100%; height: auto; image-rendering: pixelated; }
+.dm-screen > .hd-hint { display: block; padding: 10px; }
 .dm-dock { margin: 0 0 8px; padding: 8px 10px; border: 1px solid var(--div); border-radius: 8px; background: var(--bg); }
 .dm-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
 .dm-lab { display: inline-flex; align-items: center; gap: 6px; font: 600 12px/1.2 var(--font-sans); color: var(--ink); }
@@ -67,6 +71,15 @@ PATCHES = [
      "  if ((dev.hosted() || (window.GUI3_DEMO_HOOK && !padMoved)) && m.on && devSeen && (m.x !== devSeen.x || m.y !== devSeen.y)) { S.pad.x = m.x; S.pad.y = m.y; }"),
     ("  devSeen = { x: dev.morph().x, y: dev.morph().y };",
      "  devSeen = { x: dev.morph().x, y: dev.morph().y }; padSeen = { x: S.pad.x, y: S.pad.y };"),
+    # GUI-78 A3: a module card asks the screens runtime (screens/host.js) for the module's own screen before drawing the
+    # shell's placeholder. The demo's FX groups carry `glass` (the module's name), not `screen`: `screen` also makes
+    # Random levels and routing entries (gui3.html), which the demo leaves as they were.
+    ("  } else if (g.screen) {\n    // A module card (the FX page) carries an inset where the module's own screen will go: a labelled placeholder (ADR-235).\n    picture = h('div', { class: 'viz', role: 'img', 'aria-label': g.screen + ' screen placeholder' }, h('span', { class: 'hd-hint', text: g.screen + '’s own screen goes here (placeholder)' }));",
+     "  } else if (g.screen || g.glass) {\n    // A module card (the FX page) carries an inset where the module's own screen will go: a labelled placeholder (ADR-235).\n    picture = (window.HORDE_SCREENS && HORDE_SCREENS.box(g.glass || g.screen, g.id)) || h('div', { class: 'viz', role: 'img', 'aria-label': g.screen + ' screen placeholder' }, h('span', { class: 'hd-hint', text: g.screen + '’s own screen goes here (placeholder)' }));"),
+    ("    const screen = g.screen ? h('div', { class: 'viz', role: 'img', 'aria-label': g.screen + ' screen placeholder' },\n      h('span', { class: 'hd-hint', text: g.screen + '’s own screen goes here (placeholder)' })) : null;",
+     "    const screen = (g.screen || g.glass) ? ((window.HORDE_SCREENS && HORDE_SCREENS.box(g.glass || g.screen, g.id)) || h('div', { class: 'viz', role: 'img', 'aria-label': g.screen + ' screen placeholder' },\n      h('span', { class: 'hd-hint', text: g.screen + '’s own screen goes here (placeholder)' }))) : null;"),
+    # GUI-78 A3: a folded section (the demo's FX cards) has no picture slot, so the module's screen leads its Face tier
+    ("faceItems = [].concat(power && !inTitle ? [mk(power)] : [],", "faceItems = [].concat(g.glass && picture ? [picture] : [], power && !inTitle ? [mk(power)] : [],"),
     ("horde · GUI 3 shell", "horde"),
     ("NO AUDIO · B584", "PROTOTYPE · WORKING NAMES"),
     ('aria-label="horde window (no audio engine)"', 'aria-label="horde window"'),
@@ -93,7 +106,10 @@ WebAssembly).</li>
 <li><b>The morph.</b> Every setting has a value in each of four corners, and the pad blends them; each corner has its
 own table, and the tables blend spectrally. Some presets move the pad by themselves with an LFO.</li>
 <li><b>The FX rack</b>, in playing order, each module running its own reference DSP (C++ compiled to WebAssembly;
-Sluice's in JavaScript):<ul>{li}</ul></li>
+Sluice's in JavaScript):<ul>{li}</ul>
+Six of them show <b>their own screens</b> on the FX page, drawn by each module's own screen code and fed by the
+demo's values and the signal it is processing: Shriek, Mangle, Weir, Bulwark, Sluice and Scape. Echo and Kiln have not
+drawn theirs yet. What a screen cannot get from the demo is drawn idle and labelled.</li>
 <li><b>The Arp</b>, its own core from its lab: switch Arp module on (Arp page) and hold a chord.</li>
 <li><b>A safety limiter</b> at the very end, at -1 dBFS; the meter turns hot and the status line says so whenever it
 acts.</li></ul>
@@ -105,7 +121,9 @@ a click. Undo and Redo cover every edit, and History shows them as a tree.</p>
 <ul><li>The browser engine runs the wavetable lab's code, a sketch of the spec; the plug-in's engine is C++.</li>
 <li>The Sub and Noise oscillators, the Ledger page and the blade (SCALPEL) controls are not in this prototype.</li>
 <li>The Arp's notes are timed from the page, so they can drift by a few milliseconds when the browser is busy.</li>
-<li>Only one table per corner, from the factory set; the table editor and import are not here yet.</li></ul>"""
+<li>Only one table per corner, from the factory set; the table editor and import are not here yet.</li>
+<li>The modules' screens are their designers' current drafts. With the morph on, an edit on a screen (as on a knob)
+changes the corner that owns the setting, so the value you hear moves by that corner's share.</li></ul>"""
 
 
 def assemble(out, revs):
@@ -125,6 +143,14 @@ def assemble(out, revs):
     tail = "\n".join(f'<script src="{s}"></script>' for s in
                      ["demo/fx-chain.js", "demo/build/demo-blobs.js", "demo/build/wt-engine.js", "demo/build/arp-engine.js",
                       "demo/demo-host.js"])
+    # GUI-78 A3: the screens runtime and each module's screen (as its screens/<module>_build.py left it; a missing one keeps
+    # the shell's placeholder) load BEFORE the shell's own script, which builds the FX cards as it starts
+    early = "\n".join(f'<script src="{s}"></script>' for s in
+                      ["demo/screens/host.js"] + [f"demo/build/screens/{p.name}" for p in sorted((out / "screens").glob("*.js"))])
+    anchor = '<script src="gui3/shell-logic.js"></script>'
+    if page.count(anchor) != 1:
+        raise SystemExit("page.py: the shell changed: shell-logic.js is not loaded exactly once")
+    page = page.replace(anchor, early + "\n" + anchor)
     page = page.replace("</body></html>", tail + "\n</body></html>")
     page, n = re.subn(r"<title>.*?</title>", "<title>horde — browser prototype</title>\n<meta name=\"claude:search\" content=\""
                       "A working browser prototype of a wavetable synthesizer with a morph pad and a rack of effects. Play it "
@@ -145,5 +171,6 @@ def assemble(out, revs):
     left = re.findall(r'<link[^>]+href=|<script[^>]+src=', page)
     if left:
         raise SystemExit("page.py: references left after inlining: " + ", ".join(left[:4]))
-    (out / "horde-demo.html").write_text(page, encoding="utf-8")
+    # HORDE_DEMO_PAGE names another output file, so a screen's builder can assemble its own copy without racing others
+    (out / os.environ.get("HORDE_DEMO_PAGE", "horde-demo.html")).write_text(page, encoding="utf-8")
     return len(page.encode("utf-8"))

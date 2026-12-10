@@ -88,6 +88,27 @@ for (const id of Object.keys(SETUPS)) {
     (id === 'sluice' ? ` (preset "${sluicePresets[0].name}")` : '');
   (ok ? lines : fails).push(line);
 }
+// THE TAP (GUI-78 A3), for the modules' screens: watching never changes the audio, the rings hold the last 1024 samples in time
+// order (mono, ½(L+R)), the peaks restart after each read, an off slot passes its input through, and an unwatched slot has no tap.
+{
+  const setup = chain => { chain.set('comp', 'comp.thr', -30); chain.on('comp', true); };
+  const plain = run(chain => { setup(chain); });
+  let taps = null;
+  const watched = run(chain => { setup(chain); chain.watch(['comp', 'scape']); taps = chain; });
+  let same = true; for (let i = 0; i < N; i++) if (plain.L[i] !== watched.L[i] || plain.R[i] !== watched.R[i]) { same = false; break; }
+  const t = taps.taps(), comp = t.find(x => x.id === 'comp'), scape = t.find(x => x.id === 'scape');
+  const mono = (L, R, i) => Math.fround(0.5 * (L[i] + R[i]));
+  let inOrder = true, outOrder = true;
+  for (let j = 0; j < 1024; j++) { const i = N - 1024 + j;
+    if (Math.abs(comp.in[j] - mono(inL, inR, i)) > 1e-6) inOrder = false;
+    if (Math.abs(comp.out[j] - mono(watched.L, watched.R, i)) > 1e-6) outOrder = false; }
+  let pass = true; for (let j = 0; j < 1024; j++) if (scape.in[j] !== scape.out[j]) pass = false;
+  const again = taps.taps(), restart = again.every(x => x.inPeak === 0 && x.outPeak === 0);
+  const ok = same && inOrder && outOrder && pass && restart && t.length === 2 && !t.some(x => x.id === 'shriek') &&
+    comp.inPeak > 0 && comp.meters && typeof comp.meters.gr === 'number' && scape.meters && typeof scape.meters.inPeak === 'number' && !scape.on;
+  (ok ? lines : fails).push(`tap        audio unchanged ${same}, rings in time order ${inOrder && outOrder}, off slot passes through ${pass}, ` +
+    `peaks restart ${restart}, ${t.length} watched, Bulwark gr ${comp.meters ? comp.meters.gr.toFixed(2) : '?'} dB`);
+}
 for (const l of lines) console.log('ok   ' + l);
 for (const l of fails) console.log('FAIL ' + l);
 console.log(fails.length ? `fx_chain_check: ${fails.length} failed` : `fx_chain_check: all ${lines.length} passed`);

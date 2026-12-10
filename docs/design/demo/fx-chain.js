@@ -78,6 +78,9 @@ function HORDE_FX() {
       proc(L, R, n) { iL.set(L.subarray(0, n)); iR.set(R.subarray(0, n)); x.scape_process(n);
         for (let i = 0; i < n; i++) { L[i] = oL[i]; R[i] = oR[i]; } },
       reset() { x.scape_reset(); },
+      // Its own meters since the last read (scape_meter 0..4), cleared after each read as horde's rack does at 30 fps
+      meters() { const m = { inPeak: x.scape_meter(0), outPeak: x.scape_meter(1), inClip: x.scape_meter(2), outClip: x.scape_meter(3), nonFinite: x.scape_meter(4) };
+        x.scape_clear_meters(); return m; },
     };
   }
   // Bulwark's glass surface (tools/wasm/bulwark_wasm.cpp): the Compressor face, keys through the bw_keybuf global.
@@ -93,6 +96,8 @@ function HORDE_FX() {
         for (let i = 0; i < n; i++) { L[i] = oL[i]; R[i] = oR[i]; } },
       reset() { x.bw_init(sr); },
       gr() { x.bw_read_meters(); return x.bw_m_gr(); },
+      // Its own meter block (bw_read_meters fills it), for the glass: linear peaks and gain reduction in dB
+      meters() { x.bw_read_meters(); return { in: x.bw_m_in(), out: x.bw_m_out(), gr: x.bw_m_gr(), boost: x.bw_m_boost(), det: x.bw_m_det() }; },
     };
   }
   // Sluice's engine (ENGINE_FACTORY, cut whole from its lab by build.py): a patch object, ticked per sample.
@@ -139,6 +144,12 @@ function HORDE_FX() {
     const byId = Object.fromEntries(slots.map(s => [s.id, s]));
     let order = slots.slice();
     const dL = new Float32Array(B), dR = new Float32Array(B);
+    /* THE TAP (GUI-78 A3), for the modules' own screens: a slot the page watches keeps the last TAPN samples of its input
+       and output (mono), their peaks since the last read, and its module's own meters, if it has any. Rings are made when
+       a slot is first watched (on the message thread's call, never in process), so process() still allocates nothing. */
+    const TAPN = 1024;
+    function tapPush(t, ring, L, R, n) { let w = t.w, pk = 0; for (let i = 0; i < n; i++) { const v = 0.5 * (L[i] + R[i]); ring[w] = v; w = (w + 1) % TAPN;
+      const a = Math.abs(L[i]) > Math.abs(R[i]) ? Math.abs(L[i]) : Math.abs(R[i]); if (a > pk) pk = a; } return pk; }
     const chain = {
       slots, byId,
       set(id, k, v) { const s = byId[id]; return s ? s.fx.set(k, v) : false; },
@@ -149,31 +160,47 @@ function HORDE_FX() {
       patch(id, p, glide) { const s = byId[id]; if (s && s.fx.patch) s.fx.patch(p, glide); },
       tempo(b) { for (const s of slots) if (s.fx.tempo) s.fx.tempo(b); },
       reset() { for (const s of slots) s.fx.reset(); },
+      watch(ids) { for (const s of slots) { const w = ids.indexOf(s.id) >= 0;
+        if (w && !s.tap) s.tap = { w: 0, inR: new Float32Array(TAPN), outR: new Float32Array(TAPN), inPk: 0, outPk: 0 };
+        else if (!w) s.tap = null; } },
+      // A read: the rings in time order, oldest first, and the peaks since the last read (which restart)
+      taps() { return slots.filter(s => s.tap).map(s => { const t = s.tap;
+        const ord = r => { const o = new Float32Array(TAPN); o.set(r.subarray(t.w), 0); o.set(r.subarray(0, t.w), TAPN - t.w); return o; };
+        const m = { id: s.id, on: s.on && !s.latched, latched: s.latched, inPeak: t.inPk, outPeak: t.outPk, in: ord(t.inR), out: ord(t.outR),
+          meters: s.fx.meters ? s.fx.meters() : null };
+        t.inPk = 0; t.outPk = 0; return m; }); },
       process(L, R, n) {
         for (const s of order) {
-          const tgt = s.on && !s.latched ? 1 : 0;
-          if (tgt === 0 && s.g === 0) continue;
-          const wet = s.ownMix ? 1 : s.mix;
-          const steady = s.g === tgt && wet === 1 && s.m === 1;
-          if (!steady) { dL.set(L.subarray(0, n)); dR.set(R.subarray(0, n)); }
-          s.fx.proc(L, R, n);
-          let bad = false;
-          for (let i = 0; i < n; i++) if (!isFinite(L[i]) || !isFinite(R[i])) { bad = true; break; }
-          if (bad) {   // latch and report: this slot is reset and bypassed until it is switched on again
-            s.latched = true; s.g = 0; s.fx.reset(); L.set(dL.subarray(0, n)); R.set(dR.subarray(0, n));
-            if (report) report({ type: 'latched', id: s.id, name: s.name });
-            continue;
-          }
-          if (steady) continue;
-          for (let i = 0; i < n; i++) {
-            s.g += s.g < tgt ? Math.min(RAMP, tgt - s.g) : -Math.min(RAMP, s.g - tgt);
-            s.m += s.m < wet ? Math.min(RAMP, wet - s.m) : -Math.min(RAMP, s.m - wet);
-            const w = s.g * s.m;
-            L[i] = dL[i] + (L[i] - dL[i]) * w; R[i] = dR[i] + (R[i] - dR[i]) * w;
-          }
+          const t = s.tap;
+          if (t) { const w0 = t.w, pk = tapPush(t, t.inR, L, R, n); if (pk > t.inPk) t.inPk = pk; t.w = w0; }
+          run(s, L, R, n);
+          if (t) { const pk = tapPush(t, t.outR, L, R, n); if (pk > t.outPk) t.outPk = pk; t.w = (t.w + n) % TAPN; }
         }
       },
     };
+    // One slot's turn in the chain: its module, its 10 ms on/mix ramps and the non-finite latch.
+    function run(s, L, R, n) {
+      const tgt = s.on && !s.latched ? 1 : 0;
+      if (tgt === 0 && s.g === 0) return;
+      const wet = s.ownMix ? 1 : s.mix;
+      const steady = s.g === tgt && wet === 1 && s.m === 1;
+      if (!steady) { dL.set(L.subarray(0, n)); dR.set(R.subarray(0, n)); }
+      s.fx.proc(L, R, n);
+      let bad = false;
+      for (let i = 0; i < n; i++) if (!isFinite(L[i]) || !isFinite(R[i])) { bad = true; break; }
+      if (bad) {   // latch and report: this slot is reset and bypassed until it is switched on again
+        s.latched = true; s.g = 0; s.fx.reset(); L.set(dL.subarray(0, n)); R.set(dR.subarray(0, n));
+        if (report) report({ type: 'latched', id: s.id, name: s.name });
+        return;
+      }
+      if (steady) return;
+      for (let i = 0; i < n; i++) {
+        s.g += s.g < tgt ? Math.min(RAMP, tgt - s.g) : -Math.min(RAMP, s.g - tgt);
+        s.m += s.m < wet ? Math.min(RAMP, wet - s.m) : -Math.min(RAMP, s.m - wet);
+        const w = s.g * s.m;
+        L[i] = dL[i] + (L[i] - dL[i]) * w; R[i] = dR[i] + (R[i] - dR[i]) * w;
+      }
+    }
     return chain;
   }
   return { SLOTS, makeChain, B };
