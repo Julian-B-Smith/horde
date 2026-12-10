@@ -1183,6 +1183,7 @@ function oscRing(cv, K, pid, wrap) {
     if (Math.abs(dev.shown(row.key) - v) < 1e-9) return;
     if (p && p.locked) { p.g = v; return; }
     if (ai === null || ai === undefined) return;
+    if (landEdits && S.pinned === null && dev.lands(row.key)) { dev.land(row.key, v - dev.shown(row.key), { skip: S.locks }); return; }   // GUI-79: the ring asks for what you hear
     dev.set(row.key, v, { corner: ai });
   };
   H.RingXY(cv, st, (s, info) => {
@@ -1244,6 +1245,7 @@ function oscPictures(v, pid, full) {
     const p = PROPS[key + '@' + pid] || PROPS[key + '@' + src], ai = p ? S.editing(p) : null;
     if (p && p.locked) { p.g = val; return; }
     if (ai === null || ai === undefined) return;
+    if (landEdits && S.pinned === null && dev.lands(key)) { dev.land(key, val - dev.shown(key), { skip: S.locks }); return; }   // GUI-79: the waveform's handles ask for what you hear
     dev.set(key, val, { corner: ai });
   };
   const pin = h('div', { class: 'bv-pin' });

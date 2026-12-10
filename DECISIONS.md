@@ -14876,7 +14876,7 @@ The lead routes these to the test author as a spec item, with no builder numbers
 3. **Both rules, switchable.** Settings › Interface, "Edits land where you drag (morph on)", is on by default. Off, an edit writes the owner corner alone, the rule before this one.
 
 **Readings (the GUI session's, open to the human).**
-- **What lands:** knob and fader drags, alt-wheel and arrow steps, and resets. A reset (double-click, or the menu's Reset to default) brings what you hear to the default. Under the old rule it set the owner corner alone to the default.
+- **What lands:** knob and fader drags, alt-wheel and arrow steps, resets, and the Osc page's phase ring and waveform handles. The ring and the handles ask for a value, so what you hear moves by the difference. A reset (double-click, or the menu's Reset to default) brings what you hear to the default. Under the old rule it set the owner corner alone to the default.
 - **What does not:**
   - **A pinned corner:** you are designing that corner, so it alone is written.
   - **The Morph page's grid and any write that names a corner:** a cell is one corner.
