@@ -1,0 +1,181 @@
+/* fx-chain.js: the job demo's FX rack (GUI-78). One serial chain of horde's eight hosted modules, each playing its OWN
+   reference DSP: the shipping C++ compiled to WebAssembly (Weir, Kiln EQ and Drive, Shriek, Mangle, Echo, Scape,
+   Bulwark; docs/design/demo/build.py) and Sluice's JavaScript engine (its ratified reference, Sluice D-062). Nothing
+   here is a module's DSP: each adapter only moves samples and keys across that module's own C surface.
+
+   HOW IT RUNS. HORDE_FX is self-contained (no closure over the page) so the page can ship it into an AudioWorklet as
+   HORDE_FX.toString(), as Sluice's lab does with its engine; Node runs the same function for the chain's check
+   (fx_chain_check.mjs). The page compiles the wasm modules and passes them in processorOptions; the worklet
+   instantiates them synchronously (an AudioWorklet cannot fetch or await while it starts).
+
+   WHAT THE HOST ADDS, and only this: per-slot on/off and a wet/dry mix for modules that have no mix key of their own
+   (Weir's FX filter and Bulwark; Weir's ROADMAP puts the mix in horde's adapter, and Bulwark's glass mixes in JS too),
+   both ramped over 10 ms so a switch never clicks; and a non-finite guard that LATCHES and REPORTS (blind-spot armor:
+   never clamp silently): a slot that emits NaN or Inf is reset, bypassed and named to the page. Nothing allocates in
+   process(). */
+function HORDE_FX() {
+  'use strict';
+  const B = 128;   // the render quantum; every adapter's fixed io buffers are this size
+  // Two of the binaries (Scape, Bulwark) import WASI's environ calls from libc's startup; nothing reads them, so every
+  // import answers 0 (Scape's own engine_wasm.mjs does the same with a Proxy).
+  const IMPORTS = { wasi_snapshot_preview1: new Proxy({}, { get: () => () => 0 }) };
+  function instance(mod) { const x = new WebAssembly.Instance(mod, IMPORTS).exports; if (x._initialize) x._initialize(); return x; }
+  function putKey(x, ptr, s) { const b = new Uint8Array(x.memory.buffer, ptr, 96); let i = 0; for (; i < s.length && i < 95; i++) b[i] = s.charCodeAt(i); b[i] = 0; }
+  function getStr(x, ptr) { const b = new Uint8Array(x.memory.buffer); let s = ''; for (let i = ptr; b[i]; i++) s += String.fromCharCode(b[i]); return s; }
+
+  // ---- adapters: {set(key, v) → bool, proc(L, R, n) in place on Float32Arrays, reset()} ----
+  // horde's own flat surface (abi/*.cpp): fx_io = inL, inR, outL, outR of B doubles each; keys through fx_key.
+  function fxAbi(x, slot, sr) {
+    if (!x.fx_init(slot, sr)) throw new Error('fx_init refused slot ' + slot);
+    const io = new Float64Array(x.memory.buffer, x.fx_io(), 4 * B), key = x.fx_key();
+    return {
+      set(k, v) { putKey(x, key, k); return !!x.fx_set(slot, v); },
+      proc(L, R, n) { io.set(L.subarray(0, n), 0); io.set(R.subarray(0, n), B); x.fx_proc(slot, n);
+        for (let i = 0; i < n; i++) { L[i] = io[2 * B + i]; R[i] = io[3 * B + i]; } },
+      reset() { x.fx_reset(slot); },
+      tempo(b) { if (x.fx_tempo) x.fx_tempo(b); },
+    };
+  }
+  // Shriek's bench surface (mawcore/wasm/engine.cpp): io() = 4 x 128, keys through nameBuf(), setp(v).
+  function shriek(x, sr) {
+    x.init(sr);
+    const io = new Float64Array(x.memory.buffer, x.io(), 4 * B), key = x.nameBuf();
+    return {
+      set(k, v) { putKey(x, key, k); return !!x.setp(v); },
+      proc(L, R, n) { io.set(L.subarray(0, n), 0); io.set(R.subarray(0, n), B); x.proc(n);
+        for (let i = 0; i < n; i++) { L[i] = io[2 * B + i]; R[i] = io[3 * B + i]; } },
+      reset() { x.rst(); },
+    };
+  }
+  // Weir's lab surface (lab/weir_abi.cpp): one SVF 12 (kind 0), in place on its own L/R buffers. weir_set takes every
+  // value at once, so the adapter keeps them. The FX module's manifest (docs/fx/manifest-fxfilter.json) numbers its
+  // modes 0..4 = LP, BP, HP, NOTCH, PEAK, which is the library's mode − 1 (its 0 is bypass).
+  function weir(x, sr) {
+    const h = x.weir_create(0);
+    x.weir_prepare(h, sr, B, 0.005);
+    const Lb = new Float64Array(x.memory.buffer, x.weir_left(h), B), Rb = new Float64Array(x.memory.buffer, x.weir_right(h), B);
+    const p = { cutoff: 1000, resonance: 0, morph: 0, mode: 0 };
+    const push = () => x.weir_set(h, p.cutoff, 0, p.resonance, 0, p.morph, Math.round(p.mode) + 1);
+    push();
+    return {
+      set(k, v) { if (!(k in p)) return false; p[k] = v; push(); return true; },
+      proc(L, R, n) { Lb.set(L.subarray(0, n)); Rb.set(R.subarray(0, n)); x.weir_process(h, n, 0);
+        for (let i = 0; i < n; i++) { L[i] = Lb[i]; R[i] = Rb[i]; } },
+      reset() { x.weir_reset(h); },
+    };
+  }
+  // Scape's bench surface (tools/engine-lab/live/wasm_api.cpp): parameters by index, named by scape_address(k);
+  // in and out must not alias (fx_module.h), so planar in, planar out.
+  function scape(x, sr) {
+    if (!x.scape_create(sr)) throw new Error('scape_create refused');
+    const idx = {}; for (let k = 0; k < x.scape_param_count(); k++) idx[getStr(x, x.scape_address(k))] = k;
+    const mem = () => x.memory.buffer;
+    const iL = new Float64Array(mem(), x.scape_in(0), B), iR = new Float64Array(mem(), x.scape_in(1), B);
+    const oL = new Float64Array(mem(), x.scape_out(0), B), oR = new Float64Array(mem(), x.scape_out(1), B);
+    return {
+      keys: idx,
+      set(k, v) { if (!(k in idx)) return false; x.scape_set(idx[k], v); return true; },
+      proc(L, R, n) { iL.set(L.subarray(0, n)); iR.set(R.subarray(0, n)); x.scape_process(n);
+        for (let i = 0; i < n; i++) { L[i] = oL[i]; R[i] = oR[i]; } },
+      reset() { x.scape_reset(); },
+    };
+  }
+  // Bulwark's glass surface (tools/wasm/bulwark_wasm.cpp): the Compressor face, keys through the bw_keybuf global.
+  function bulwark(x, sr) {
+    x.bw_init(sr);
+    const key = typeof x.bw_keybuf === 'object' ? x.bw_keybuf.value : x.bw_keybuf;
+    const m = () => x.memory.buffer;
+    const iL = new Float64Array(m(), x.bw_in_l(), B), iR = new Float64Array(m(), x.bw_in_r(), B);
+    const oL = new Float64Array(m(), x.bw_out_l(), B), oR = new Float64Array(m(), x.bw_out_r(), B);
+    return {
+      set(k, v) { putKey(x, key, k); return !!x.bw_set(v); },
+      proc(L, R, n) { iL.set(L.subarray(0, n)); iR.set(R.subarray(0, n)); x.bw_process(n);
+        for (let i = 0; i < n; i++) { L[i] = oL[i]; R[i] = oR[i]; } },
+      reset() { x.bw_init(sr); },
+      gr() { x.bw_read_meters(); return x.bw_m_gr(); },
+    };
+  }
+  // Sluice's engine (ENGINE_FACTORY, cut whole from its lab by build.py): a patch object, ticked per sample.
+  function sluice(factory, sr) {
+    const ENG = factory(), eng = ENG.makeEngine(sr), out2 = [0, 0];
+    return {
+      set() { return false; },
+      patch(p, glideMs) { if (glideMs && eng.glideTo) eng.glideTo(p, glideMs); else eng.applyPatch(p); },
+      proc(L, R, n) { for (let i = 0; i < n; i++) { eng.tickStereo(L[i], R[i], out2); L[i] = out2[0]; R[i] = out2[1]; } },
+      reset() { eng.clear(); },
+      tempo(b) { if (eng.setTempo) eng.setTempo(b); },
+    };
+  }
+
+  /* The rack, in its default order: colour first, then tone, then dynamics, then time. Each slot's `ownMix` says the
+     module mixes itself (its own mix key), so the host's mix stays at 1 for it. */
+  const SLOTS = [
+    { id: 'shriek', name: 'Shriek', kind: 'Saturator', ownMix: true },
+    { id: 'mangle', name: 'Mangle', kind: 'Crush', ownMix: true },
+    { id: 'drive', name: 'Kiln Drive', kind: 'Drive', ownMix: true },
+    { id: 'filter', name: 'Weir', kind: 'Filter', ownMix: false },
+    { id: 'eq', name: 'Kiln EQ', kind: 'EQ', ownMix: true },
+    { id: 'comp', name: 'Bulwark', kind: 'Dynamics', ownMix: false },
+    { id: 'echo', name: 'Echo', kind: 'Delay', ownMix: true },
+    { id: 'sluice', name: 'Sluice', kind: 'FX network', ownMix: true },
+    { id: 'scape', name: 'Scape', kind: 'Reverb', ownMix: true },
+  ];
+
+  function makeChain(mods, sluiceFactory, sr, report) {
+    const kilnX = instance(mods.kiln);
+    const make = {
+      shriek: () => shriek(instance(mods.shriek), sr),
+      mangle: () => fxAbi(instance(mods.mangle), 0, sr),
+      drive: () => fxAbi(kilnX, 1, sr),
+      filter: () => weir(instance(mods.weir), sr),
+      eq: () => fxAbi(kilnX, 0, sr),
+      comp: () => bulwark(instance(mods.bulwark), sr),
+      echo: () => fxAbi(instance(mods.echo), 0, sr),
+      sluice: () => sluice(sluiceFactory, sr),
+      scape: () => scape(instance(mods.scape), sr),
+    };
+    const RAMP = 1 / Math.max(1, Math.round(0.010 * sr));   // 10 ms
+    const slots = SLOTS.map(s => Object.assign({}, s, { fx: make[s.id](), on: false, g: 0, mix: 1, m: 1, latched: false }));
+    const byId = Object.fromEntries(slots.map(s => [s.id, s]));
+    let order = slots.slice();
+    const dL = new Float32Array(B), dR = new Float32Array(B);
+    const chain = {
+      slots, byId,
+      set(id, k, v) { const s = byId[id]; return s ? s.fx.set(k, v) : false; },
+      // Switching on from silence resets the module, so a delay or reverb never replays a tail from before it was off.
+      on(id, on) { const s = byId[id]; if (!s) return; if (on && (s.latched || (!s.on && s.g === 0))) { s.latched = false; s.fx.reset(); } s.on = !!on; },
+      mix(id, v) { const s = byId[id]; if (s) s.mix = Math.max(0, Math.min(1, +v)); },
+      order(ids) { const o = ids.map(i => byId[i]).filter(Boolean); if (o.length === slots.length) order = o; },
+      patch(id, p, glide) { const s = byId[id]; if (s && s.fx.patch) s.fx.patch(p, glide); },
+      tempo(b) { for (const s of slots) if (s.fx.tempo) s.fx.tempo(b); },
+      reset() { for (const s of slots) s.fx.reset(); },
+      process(L, R, n) {
+        for (const s of order) {
+          const tgt = s.on && !s.latched ? 1 : 0;
+          if (tgt === 0 && s.g === 0) continue;
+          const wet = s.ownMix ? 1 : s.mix;
+          const steady = s.g === tgt && wet === 1 && s.m === 1;
+          if (!steady) { dL.set(L.subarray(0, n)); dR.set(R.subarray(0, n)); }
+          s.fx.proc(L, R, n);
+          let bad = false;
+          for (let i = 0; i < n; i++) if (!isFinite(L[i]) || !isFinite(R[i])) { bad = true; break; }
+          if (bad) {   // latch and report: this slot is reset and bypassed until it is switched on again
+            s.latched = true; s.g = 0; s.fx.reset(); L.set(dL.subarray(0, n)); R.set(dR.subarray(0, n));
+            if (report) report({ type: 'latched', id: s.id, name: s.name });
+            continue;
+          }
+          if (steady) continue;
+          for (let i = 0; i < n; i++) {
+            s.g += s.g < tgt ? Math.min(RAMP, tgt - s.g) : -Math.min(RAMP, s.g - tgt);
+            s.m += s.m < wet ? Math.min(RAMP, wet - s.m) : -Math.min(RAMP, s.m - wet);
+            const w = s.g * s.m;
+            L[i] = dL[i] + (L[i] - dL[i]) * w; R[i] = dR[i] + (R[i] - dR[i]) * w;
+          }
+        }
+      },
+    };
+    return chain;
+  }
+  return { SLOTS, makeChain, B };
+}
+if (typeof module !== 'undefined') module.exports = HORDE_FX;
