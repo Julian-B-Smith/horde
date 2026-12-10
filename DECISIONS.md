@@ -14902,3 +14902,8 @@ The lead routes these to the test author as a spec item, with no builder numbers
 - **Evidence:** after the fix the render loop writes the position 0 times in 4 s (the demo 164), the pad equals the engine's heard point (difference 0.000), and over 5 s each structural value changed once, one way, at the point the pad crossed its border (9 changes, none back and forth).
 - **State:** none new. Position writes still make no undo steps (2 steps before and after 2 s of motion).
 - **Engine impact:** none. **FX device:** none.
+
+**A2 (2026-12-09, the human: "Open with it still").** At first load the demo sets the depth of every route whose destination is the morph to 0 at all four corners, inside the preset's one undo step, so the page opens with the morph where the preset puts it. The preset description says how to start the motion: raise Route 1 and 2 on the Mod page. Choosing a preset from the menu, Opening included, loads it as authored.
+- **Evidence:** after a fresh load both depths read 0, the heard morph point moved 0.000 over 2 s, and history holds "Morph on" and the preset only. Raising both routes again moved the point (span 0.157 by 0.125 over 1.5 s).
+- **State:** the opening state differs from the bank preset in two route depths; nothing persists, and undo is unchanged.
+- **Engine impact:** none. **FX device:** none.
