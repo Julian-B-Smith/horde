@@ -42,43 +42,16 @@
   }
   const optOf = key => { const r = ROW[key]; return r.options ? r.options[ENG.lawX(r, dev.shown(key))] : null; };
 
-  /* ---------- LAND WHERE I DRAG (GUI-78 A4, the human) ----------
-     The shell writes an edit to ONE corner (the owner, or the pinned one), so with the morph on a blended setting's
-     heard value moved only by that corner's share, and a drag trailed the pointer. In the demo, with no corner pinned,
-     an edit to a blended setting moves all four corners by the same amount, so the heard value lands where you drag
-     and the corners keep their differences. A corner at its end stops and the others take the rest. A locked corner
-     is never written. What this leaves alone: a pinned corner (you are designing that corner), morph off, a device
-     row, and a setting whose corners take turns rather than blend (structural, Quantum, Exempt): for those the heard
-     value IS one corner's, so the shell's own write already lands. */
-  function blended(key) {
-    const r = ROW[key], m = dev.morph(), H = window.GUI3_DEMO_HOOK;
-    return !!r && m.on && r.class !== 'D' && r.class !== 'S' && dev.mode(key) === 'follow' && H.pinned() === null;
+  /* ---------- LAND WHERE YOU DRAG (GUI-78 A4, GUI-79) ----------
+     The shell's own rule since GUI-79 (patched in by page.py while main lacks it): with the morph on, no corner pinned
+     and Settings' "Edits land where you drag" on, an edit moves what you hear, shared across the corners by weight
+     (dev.land). A screen asks for a value, so it moves what you hear by the difference; otherwise it writes the owner
+     corner, as a knob does with the switch off. */
+  function screenWrite(key, v) {
+    const H = window.GUI3_DEMO_HOOK;
+    if (H.landing() && H.pinned() === null && dev.lands(key)) return dev.land(key, v - dev.shown(key), { skip: H.locks() });
+    return dev.set(key, v);
   }
-  // Move `key`'s heard value to `target` (0..1) across the writable corners; returns the heard value, or null if refused
-  function landTo(key, target, label) {
-    const H = window.GUI3_DEMO_HOOK, w = dev.morph().weights;
-    const can = [0, 1, 2, 3].map(i => H.writable(key, i) !== false), c = [0, 1, 2, 3].map(i => dev.corner(key, i)), n = c.slice();
-    const blend = a => a.reduce((s, x, i) => s + w[i] * x, 0);
-    target = clamp01(target);
-    for (let it = 0; it < 4; it++) {
-      const d = target - blend(n); if (Math.abs(d) < 1e-9) break;
-      let free = 0; for (let i = 0; i < 4; i++) if (can[i] && (d > 0 ? n[i] < 1 : n[i] > 0)) free += w[i];
-      if (free < 1e-9) break;
-      for (let i = 0; i < 4; i++) if (can[i] && (d > 0 ? n[i] < 1 : n[i] > 0)) n[i] = clamp01(n[i] + d / free);
-    }
-    if (n.every((x, i) => x === c[i])) return dev.shown(key);
-    const own = !dev.inTx(); if (own) dev.begin(label || ROW[key].label);
-    try { for (let i = 0; i < 4; i++) if (n[i] !== c[i]) dev.set(key, n[i], { corner: i, label }); }
-    finally { if (own) dev.end(); }
-    return dev.shown(key);
-  }
-  window.GUI3_DEMO_LAND = {
-    // a control's drag: it moved the corner it shows from that corner's value to v, so the heard value moves as far
-    by(key, v, corner, label) { if (!blended(key) || corner === null || corner === undefined) return dev.set(key, v, { corner, label });
-      return landTo(key, dev.shown(key) + (ENG.snap(ROW[key], v) - dev.corner(key, corner)), label); },
-    // a stepped write (pills, a toggle): the option picked is the option heard
-    to(key, v, label, corner) { return blended(key) ? landTo(key, ENG.snap(ROW[key], v), label) : dev.set(key, v, { corner, label }); },
-  };
 
   /* ---------- audio ---------- */
   let ctx = null, fxNode = null, running = false, starting = null;
@@ -101,7 +74,8 @@ class HordeFxProc extends AudioWorkletProcessor {
       else if (m.type === 'mix') c.mix(m.id, m.v);
       else if (m.type === 'patch') c.patch(m.id, m.p, m.glide);
       else if (m.type === 'tempo') c.tempo(m.bpm);
-      else if (m.type === 'watch') { c.watch(m.ids); this.watched = m.ids.length; } };
+      else if (m.type === 'watch') { c.watch(m.ids); this.watched = m.ids.length; }
+      else if (m.type === 'graph') c.setGraph(m.g); };
   }
   process(inputs, outputs) {
     const i = inputs[0], o = outputs[0], n = o[0].length, L = this.L, R = this.R;
@@ -145,6 +119,7 @@ registerProcessor('horde-fx', HordeFxProc);`;
       fxNode.connect(ctx.destination);
       fxNode.port.onmessage = e => onFx(e.data);
       if (watched.length) fxNode.port.postMessage({ type: 'watch', ids: watched });
+      graphSent = ''; setInterval(routeGraph, 50);
       await W.start(ctx, fxNode, mods.weir);
       running = true;
       for (const k in sent) delete sent[k];
@@ -155,6 +130,22 @@ registerProcessor('horde-fx', HordeFxProc);`;
       return true;
     })().catch(e => { setStatus('Audio did not start: ' + (e && e.message || e)); starting = null; return false; });
     return starting;
+  }
+  /* ---------- the FX routing graph plays (GUI-78 A5, the human: "add the routing diagrams") ----------
+     The shell's routing card draws one wire model (fxModel, gui3.html fxGraph, patched by page.py to the demo's nine slots).
+     Every 50 ms the wires as heard at the pad, with Prevent feedback's back edges held at 0, become the rack's graph
+     (fx-chain.js setGraph). The sources and the filter are inside the voices here, one signal, so every wire leaving
+     a per-voice box leaves 'in', and two into one module count once, at the higher level. */
+  let graphSent = '';
+  function routeGraph() {
+    const M = window.GUI3_DEMO_HOOK.fxModel(); if (!M || !fxNode) return;   // the shell's own model (page.py's hook)
+    const items = M.shown(4, dev.morph().weights, true), best = Object.create(null);   // 4: Heard (FxWires.HEARD)
+    for (const it of items) { if (it.held || !(it.L > 0)) continue;
+      const u = M.perVoice(it.w.u) ? 'in' : it.w.u, v = it.w.v; if (M.perVoice(v)) continue;   // into a source or filter: inside the voices
+      const k = u + '>' + v; best[k] = Math.max(best[k] || 0, it.L); }
+    const wires = Object.keys(best).map(k => { const [u, v] = k.split('>'); return { u, v, level: best[k] }; });
+    const key = JSON.stringify(wires); if (key === graphSent) return; graphSent = key;
+    fxNode.port.postMessage({ type: 'graph', g: { wires } });
   }
   let peakShown = 0, limitSaid = false;
   const taps = Object.create(null);
@@ -178,7 +169,7 @@ registerProcessor('horde-fx', HordeFxProc);`;
         let v;
         if (r.law === 'step') { const i = r.fx_values ? r.fx_values.indexOf(x) : Math.round(x); if (i < 0 || i >= r.n) return false; v = r.n === 1 ? 0 : i / (r.n - 1); }
         else v = toV(r, x);
-        if (blended(r.key)) landTo(r.key, v); else dev.set(r.key, v); return true;
+        screenWrite(r.key, v); return true;
       },
       begin: label => dev.begin(label || slot), end: () => dev.end(),
       tap: () => taps[slot] || null,
@@ -195,9 +186,9 @@ registerProcessor('horde-fx', HordeFxProc);`;
   }
 
   /* ---------- the 30 ms host tick: values, morph, rack ---------- */
-  const SRC = ['osc1', 'osc2'];
+  const SRC = ['osc1', 'osc2', 'sub', 'noise'];
   let base = null, lastSet = null;
-  function levelOf(o) {   // an oscillator that is off, muted, or not soloed while another is, is silent
+  function levelOf(o) {   // a source (oscillator, sub or noise) that is off, muted, or not soloed while another is, is silent
     const solo = SRC.some(s => optOf(s + '.solo') === 'on');
     const on = optOf(o + '.on') === 'on' && optOf(o + '.mute') !== 'on' && (!solo || optOf(o + '.solo') === 'on');
     return on ? labX(ROW['mix.' + o], dev.shown('mix.' + o)) : -Infinity;
@@ -210,6 +201,12 @@ registerProcessor('horde-fx', HordeFxProc);`;
       else x = labX(ROW[k], dev.shown(k));
       if (sent[k] !== x) { sent[k] = x; W.setCorners(k, [x, x, x, x]); }
     }
+    // the Sub and the Noise (wt_sources.py's SOURCE_KEYS order); a level is a dB value, -Infinity (off, muted) is 0
+    W.setSources(['mix.sub', 'sub.wave', 'sub.octave', 'sub.pulseWidth', 'sub.softness', 'sub.bumpHarmonic', 'sub.bumpAmount',
+      'sub.bumpPhase', 'sub.bump2Harmonic', 'sub.bump2Amount', 'sub.bump2Phase', 'sub.pan', 'sub.env', 'mix.noise',
+      'noise.type', 'noise.density', 'noise.rate', 'noise.length', 'noise.lfsrKeytrack', 'noise.colour', 'noise.pitch',
+      'noise.pan', 'noise.env'].map(k => k === 'mix.sub' || k === 'mix.noise' ? Math.pow(10, levelOf(k.slice(4)) / 20)
+        : labX(ROW[k], dev.shown(k))));
     W.setDevice('poly', Math.min(8, labX(ROW['voice.polyphony'], dev.shown('voice.polyphony')) + 1));
     W.setDevice('out', labX(ROW['out.level'], dev.shown('out.level')));
     // the morph: the pad's position (or the audible corner while morph is off) centres the engine's motion
@@ -369,8 +366,89 @@ registerProcessor('horde-fx', HordeFxProc);`;
     } catch (e) { setStatus('MIDI is not available on this page (' + (e && e.message || e) + '). The keyboard still plays.'); }
   }
 
+  /* ---------- the voices, for the Specimen and the phase rings (GUI-78 A5, the human: "The specimen ripples aren't
+     hooked up to the notes") ----------
+     The shell's Specimen strikes from dev.feed(), which reads window.GUI3_FEED before the engine's frame (device.js,
+     GUI-34): { t: 'vz', peak, act, env, gates, r }. The stub plays no notes, so on main it stays still. Here the frame
+     comes from the wavetable engine's own voice report (wt-api.js voices(), the lab's stats poll), polled at most once a
+     frame. A value the shell's self-check assigns still wins until it assigns null. */
+  let feedSet, feedAt = -1, feedNow = null;
+  function feed() {
+    if (feedSet !== undefined && feedSet !== null) return feedSet;
+    if (!running) return null;
+    const f = performance.now(); if (f - feedAt < 12) return feedNow; feedAt = f;   // one read per frame, however often it is asked
+    W.poll(); const vs = W.voices(); if (!vs.length) return (feedNow = null);
+    let env = 0, r = 0; const gates = [];
+    for (const v of vs) { if (v.gate) gates.push(Math.round(v.note)); if (v.env > env) { env = v.env; r = v.R1; } }
+    return (feedNow = { t: 'vz', peak: W.peak(), act: vs.length, env, gates, r });
+  }
+  Object.defineProperty(window, 'GUI3_FEED', { configurable: true, get: feed, set: v => { feedSet = v; } });
+
+  /* ---------- each Osc page's phase ring and corner tables (GUI-78 A5, the human: "there needs to be a kuramoto circle
+     diagram with XY linked to detune/coupling on each osc. And I can't select wavetables.") ----------
+     The ring is the bundle's own (RingXY over Viz.kuramoto, ADR-156: the oscillator's direct control): X is Detune and Y
+     is Coupling, each at its knob's travel, so the ring and the knobs are one value. A drag is one undo step and writes
+     by GUI-79's rule and switch, as a knob does. It draws the swarm of the loudest held voice as the engine reports it
+     (wt-api.js voices(): each member's phase); with no voice it runs a SAMPLE swarm at the settings and says so. GUI 3's
+     own ring (oscRing) also drives Cross-mod, a row the wavetable engine does not have, so the demo mounts this one.
+     Under it, one table per corner, A to D, from the factory set: the engine's corner tables (wt-api.js setTable), which
+     a preset load replaces. They are the engine's state, not the shell's: no undo, not saved. */
+  const HZ = window.Horde, RINGS = Object.create(null), KMAX = 4, SPREAD = 1.4;
+  function ringWrite(key, v) {
+    const Hk = window.GUI3_DEMO_HOOK;
+    if (Hk.landing() && Hk.pinned() === null && dev.lands(key)) return dev.land(key, v - dev.shown(key), { skip: Hk.locks() });
+    const p = Hk.pinned(); return dev.set(key, v, p === null ? undefined : { corner: p });
+  }
+  function ringFrame(cv, v) {
+    const o = v.osc, src = 'osc' + (o + 1), kd = v.keys.detune, kc = v.keys.coupling, ku = v.keys.unison;
+    let R = RINGS[src];
+    if (!R || !R.cv.isConnected) {
+      const well = cv.closest('.vz-well') || cv.parentElement; if (!well || !well.parentElement) return;
+      const box = document.createElement('div'); box.className = 'dm-ring';
+      const rc = document.createElement('canvas'); rc.className = 'vz-cv'; rc.setAttribute('role', 'slider'); rc.setAttribute('aria-label', 'Phase ring: Detune × Coupling');
+      const cap = document.createElement('span'); cap.className = 'hd-hint';
+      const tabs = document.createElement('div'); tabs.className = 'dm-tables';
+      const sels = [0, 1, 2, 3].map(c => {
+        const lab = document.createElement('label'), s = document.createElement('select');
+        lab.textContent = 'ABCD'[c] + ' '; lab.title = 'The table corner ' + 'ABCD'[c] + ' reads'; s.setAttribute('aria-label', 'Osc ' + (o + 1) + ' table, corner ' + 'ABCD'[c]);
+        W.tables().forEach(t => { const op = document.createElement('option'); op.value = t.id; op.textContent = t.name; s.append(op); });
+        s.addEventListener('change', () => { if (W.setTable(o, c, s.value)) setStatus('Osc ' + (o + 1) + ', corner ' + 'ABCD'[c] + ': ' + s.selectedOptions[0].textContent); });
+        lab.append(s); tabs.append(lab); return s;
+      });
+      box.append(rc, cap, tabs); well.parentElement.insertBefore(box, well.nextSibling);
+      R = RINGS[src] = { cv: rc, cap, sels, st: { x: 0, y: 0, sx: 0 }, live: { drag: false, hover: false }, held: false, sw: null, n: 0, last: null };
+      HZ.RingXY(rc, R.st, (s, info) => {
+        R.live = info;
+        if (info.drag && !R.held) { R.held = true; dev.begin('Osc ' + (o + 1) + ' · ring (drag)'); }
+        if (info.drag) { ringWrite(kd, clamp01(s.x)); ringWrite(kc, clamp01(s.y)); }
+        if (!info.drag && R.held) { R.held = false; dev.end(); }
+      });
+    }
+    if (!R.live.drag) { R.st.x = dev.shown(kd); R.st.y = dev.shown(kc); }
+    const ids = W.cornerTables(o); R.sels.forEach((s, c) => { if (document.activeElement !== s && s.value !== ids[c]) s.value = ids[c]; });
+    // the engine's swarm: the loudest held voice's members (phases relative to the swarm's own, so the ring turns with it)
+    let vs = null; if (running) { const all = W.voices().filter(x => x.gate); for (const x of all) if (!vs || x.env > vs.env) vs = x; }
+    let phase, tag;
+    if (vs && (o === 0 ? vs.U1 : vs.U2) > 0) {
+      const U = (o === 0 ? vs.U1 : vs.U2) | 0, ph = o === 0 ? vs.ph1 : vs.ph2; phase = Array.from(ph.subarray(0, U)); R.last = phase; tag = 'engine, note ' + Math.round(vs.note);
+    } else {
+      const m = Math.max(1, Math.round(ENG.lawX(ROW[ku], dev.shown(ku))) || 1);
+      if (!R.sw || R.n !== m) { R.n = m; R.sw = HZ.Synth.ring(7, m); }
+      if (!S_reduce()) R.sw.step(1 / 60, (R.st.y - .5) * 2 * KMAX, R.st.x * SPREAD);
+      phase = R.sw.phase; tag = 'SAMPLE swarm (no note held)';
+    }
+    if (!R.cv.clientWidth) return;
+    const coh = HZ.Viz.kuramoto(R.cv, { phase, xy: R.st, drag: R.live.drag });
+    const d = k => ENG.display(ROW[k], dev.shown(k));
+    const t = R.live.drag ? 'DRAG · ↔ Detune ' + d(kd) + ' · ↕ Coupling ' + d(kc) : 'Detune ' + d(kd) + ' · Coupling ' + d(kc) + ' · ' + tag;
+    if (R.cap.textContent !== t) R.cap.textContent = t;
+    R.cv.setAttribute('aria-valuetext', 'Detune ' + d(kd) + ', Coupling ' + d(kc) + ', Coherence ' + (+coh || 0).toFixed(2));
+  }
+  const S_reduce = () => !!(window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches);
+
   /* ---------- the wavetable picture (the shell calls this from its picture loop) ---------- */
   function drawWt(cv, v, pid, big) {
+    if (big) ringFrame(cv, v);   // GUI-78 A5: the page's phase ring and corner tables ride the main picture's frame
     const o = v.osc, w = cv.clientWidth, hgt = cv.clientHeight; if (!w || !hgt || !W.ready) return;
     const dpr = window.devicePixelRatio || 1;
     if (cv.width !== Math.round(w * dpr) || cv.height !== Math.round(hgt * dpr)) { cv.width = Math.round(w * dpr); cv.height = Math.round(hgt * dpr); }

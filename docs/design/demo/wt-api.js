@@ -16,6 +16,7 @@
 
 // What the cut-out lab code still names from its page, answered quietly.
 let vizDirty = false, stackDirty = false;
+let srcKey = '';   // the last Sub/Noise values posted (setSources)
 function showWarn(id, t) { API.warnings.push(t); console.warn('[horde demo]', t); }
 function changed() {}
 // The lab's generic-controls section (not cut: it builds sliders) holds these two laws the resolver reads.
@@ -74,12 +75,13 @@ const API = {
     }
     node = new AudioWorkletNode(ctx, 'horde-wt', { numberOfInputs: 0, outputChannelCount: [2], processorOptions: { weir: WEIR.module, weirKind: WEIR.kind } });
     node.connect(dest);
-    node.port.onmessage = e => { if (e.data.type === 'weir' && WEIR.module && !e.data.ok) showWarn('weir', 'Weir failed in the audio thread: ' + e.data.err); };
+    node.port.onmessage = e => { if (e.data.type === 'weir' && WEIR.module && !e.data.ok) showWarn('weir', 'Weir failed in the audio thread: ' + e.data.err);
+      if (e.data.type === 'stats') { VSTAT.buf = e.data.buf; VSTAT.out.set(e.data.buf); VSTAT.at++; } };
     const ch = [new MessageChannel(), new MessageChannel()];
     node.port.postMessage({ type: 'ports', p1: ch[0].port1, p2: ch[1].port1 }, [ch[0].port1, ch[1].port1]);
     for (let o = 0; o < 2; o++) workers[o].postMessage({ type: 'port', port: ch[o].port2 }, [ch[o].port2]);
     for (let o = 0; o < 2; o++) ST.osc[o].corners.forEach(id => sendTable(o, id));
-    lastParamKey = ''; lfoKey = ['', '']; lastWorkerKey = ['', ''];
+    srcKey = ''; lastParamKey = ''; lfoKey = ['', '']; lastWorkerKey = ['', ''];
     API.tick();
     return true;
   },
@@ -103,6 +105,8 @@ const API = {
   setMorph(x, y, law) { ST.morph.x = x; ST.morph.y = y; if (law === 0 || law === 1) ST.morph.law = law; },
   heard: () => ({ x: heard.x, y: heard.y }),
   weights: o => TW[o].slice(),
+  /* The Sub's and Noise's values (wt_sources.py's SOURCE_KEYS order), posted to the worklet when they change. */
+  setSources(values) { const key = values.join(','); if (!node || key === srcKey) return; srcKey = key; node.port.postMessage({ type: 'src', v: values }); },
   setDevice(k, v) { if (k === 'poly') ST.poly = Math.max(1, Math.min(8, Math.round(v))); else if (k === 'out') ST.out.level = v; else if (k === 'vel') ST.vel = v; },
   routes: () => ST.routes.map((R, r) => ({ src: R.src, dst: R.dst, label: (destOf(R.dst) || {}).label || R.dst, srcName: SRC_NAMES[R.src] })),
   resolved: key => RES[key],
@@ -112,5 +116,17 @@ const API = {
   /* The lab's tick: the position, the resolver at it, then the worklet's values, the LFO shapes and the workers. */
   tick() { const m = stepMotion(); resolve(m.dt); pushParams(); pushLfos(); pushWorkers(); },
   lfoValue,
+  /* The voices as the worklet last reported them (the lab's own stats poll and field layout, its voices()): note, env,
+     gate, age, and per oscillator the Kuramoto order R, the unison count U and each member's phase relative to the
+     swarm's (ph, cycles). For the Specimen's notes and the Osc pages' phase rings (GUI-78 A5). One poll in flight at a
+     time; the buffer goes back and forth by transfer, so nothing is allocated per poll. */
+  poll() { if (!node || !VSTAT.buf) return; const b = VSTAT.buf; VSTAT.buf = null; node.port.postMessage({ type: 'poll', buf: b }, [b.buffer]); },
+  voices() { const s = VSTAT.out, out = [];
+    for (let v = 0; v < 8; v++) { const o = 16 + v * 48; if (s[o] > 0) out.push({ v, note: s[o + 1], env: s[o + 2], R1: s[o + 7], R2: s[o + 30],
+      ph1: s.subarray(o + 10, o + 19), U1: s[o + 19], ph2: s.subarray(o + 20, o + 29), U2: s[o + 29], age: s[o + 31], gate: s[o + 32] > 0 }); }
+    return out.sort((a, b) => a.age - b.age); },
+  peak: () => VSTAT.out[3],
+  polls: () => VSTAT.at,
 };
+const VSTAT = { buf: new Float32Array(STATS_LEN), out: new Float32Array(STATS_LEN), at: 0 };
 return API;

@@ -13,10 +13,10 @@ What changes, and why (each is the smallest change that keeps a control from lyi
     (`viz.kind = 'wt'`, drawn by demo-host.js) in place of the blade picture.
   - Filters gets Weir's filter; Mod gets ENV 2, the LFO rates and the route depths; the FX page gets the eight
     modules as the demo's rack plays them, from the rows fx_rows.mjs kept.
-  - Rows the demo's engine has no use for (the SCALPEL blades, the sub, the noise, ENV 3 and 4, curves, holds) stay
-    in the data, so nothing in the shell that names them breaks, but leave every page: a dead control is never drawn.
-    The Sub and Noise pages leave the Osc menu, and Ledger leaves the Set menu (the human, 2026-12-09); History stays,
-    marked as a prototype page.
+  - Rows the demo's engine has no use for (the SCALPEL blades, the sub's and noise's rows wt_sources.py does not play,
+    ENV 3 and 4, curves, holds) stay in the data, so nothing in the shell that names them breaks, but leave every page:
+    a dead control is never drawn. The Sub, Noise and Mix pages play (wt_sources.py); Ledger leaves the Set menu (the
+    human, 2026-12-09); History stays, marked as a prototype page.
 """
 import json
 import subprocess
@@ -186,14 +186,16 @@ def make(out):
             t = dict(t, rows=[[f"{o}.on", f"{o}.unison", f"{o}.detune", f"{o}.coupling"],
                               [f"{o}.wt.frame", f"{o}.wt.frameSpread", f"{o}.wt.sync", f"{o}.wt.window", f"{o}.wt.asym", f"{o}.wt.bend"],
                               [f"{o}.fm.index", f"{o}.fm.ratio", f"mix.{o}"]])
-        elif t["id"] in ("sub", "noise"):
-            continue
+        elif t["id"] == "sub":
+            t = dict(t, rows=[["sub.on", "sub.wave", "sub.octave", "sub.pan"]])
+        elif t["id"] == "noise":
+            t = dict(t, rows=[["noise.on", "noise.type", "noise.colour", "noise.pan"]])
         elif t["id"] == "filter":
             t = {"id": "filter", "label": "Filter", "source": "filters",
                  "rows": [["filter.mode", "filter.cutoff", "filter.resonance", "filter.ring"],
                           ["filter.keytrack", "filter.envAmt", "filter.velocity"]]}
         elif t["id"] == "voice":
-            t = dict(t, rows=[["mix.osc1", "mix.osc2"]])
+            t = dict(t, rows=[["mix.osc1", "mix.osc2", "mix.sub", "mix.noise"]])
         tabs.append(t)
     main["deck"]["tabs"] = tabs
 
@@ -206,8 +208,34 @@ def make(out):
         g["controls"] = [c(f"{o}.on", role="power"), c(f"mix.{o}", size="utility"), c(f"{o}.wt.frame", size="utility"),
                          c(f"{o}.detune", size="utility"), c(f"{o}.wt.sync", size="utility"), c(f"{o}.fm.index", size="utility")]
 
-    # Mix is a MOCK picture of the whole chain (its meters are the stub's), built for four sources: its data stays as
-    # the shell has it and the page leaves the menu below, so the console never draws strips that play nothing
+    # Sub and Noise (wt_sources.py): the rows the worklet plays stay on their pages, the rest leave (a dead control is
+    # never drawn). The envelope menus offer ENV 1 and ENV 2, the two the engine has; the noise's Pitch moves only the
+    # LFSR's clock here (no Resonator or filter to follow it), so it shows for LFSR alone, as Length does.
+    sub_keep = {"sub.on", "mix.sub", "sub.pan", "sub.mute", "sub.solo", "sub.env", "sub.wave", "sub.pulseWidth",
+                "sub.softness", "sub.bumpHarmonic", "sub.bumpAmount", "sub.bumpPhase", "sub.bump2Harmonic",
+                "sub.bump2Amount", "sub.bump2Phase", "sub.octave"}
+    noise_keep = {"noise.on", "mix.noise", "noise.mute", "noise.solo", "noise.env", "noise.type", "noise.density",
+                  "noise.rate", "noise.length", "noise.lfsrKeytrack", "noise.colour", "noise.pitch", "noise.pan"}
+    for k in ("sub.env", "noise.env"):
+        by[k].update(options=["ENV 1", "ENV 2"], n=2, range_text="ENV 1, ENV 2")
+    lab_set = set(lab_keys)
+    for pid, keep in (("sub", sub_keep), ("noise", noise_keep)):
+        pg = pages[pid]
+        for g in pg["groups"]:
+            g["controls"] = [x for x in g["controls"] if x["key"] in keep or (x["key"].startswith("env") and x["key"] in lab_set)]
+            for x in g["controls"]:
+                if x["key"] in ("sub.env", "noise.env"):
+                    x["short"] = ["ENV1", "ENV2"]
+                if x["key"] == "noise.pitch":
+                    x["live"] = {"is": ["LFSR"], "key": "noise.type"}
+        pg["groups"] = [g for g in pg["groups"] if g["controls"]]
+        pg["note"] = ("Plays: mixed with the oscillators before the amp envelope and Weir's filter. " +
+                      ("Shapes, octave and pan; no tone, drive, erode, pitch or voice-mode rows yet." if pid == "sub" else
+                       "Clean, Crackle, S&H and LFSR with colour and pan; no Resonator, Whisper, Wind, filter or spread yet."))
+    pages["mix"]["note"] = ("The four sources' level, on, mute and solo play. The meters, the flow picture and the scope under "
+                            "the strips are the shell's MOCK until the demo's engine reports levels.")
+
+    # (Mix: its meters stay the stub's, labelled MOCK by the page itself)
     pages["settings"]["groups"][0]["controls"] = [c("voice.polyphony")]
 
     # FX: the demo's rack, in the order it plays
@@ -231,17 +259,17 @@ def make(out):
                     "lab engine in JavaScript). Switch a slot on with its power; each module mixes itself, except Weir "
                     "and Bulwark, whose mix the rack applies.")
 
-    # The menus: Sub and Noise leave Osc, Ledger leaves Set, Mix leaves; History stays, marked
+    # The menus: Ledger leaves Set; History stays, marked
     for nav in data["nav"]:
-        nav["pages"] = [p for p in nav["pages"] if p not in ("sub", "noise", "ledger", "mix")]
+        nav["pages"] = [p for p in nav["pages"] if p != "ledger"]
     data["nav"] = [nav for nav in data["nav"] if nav["pages"]]
     # The pages the demo wires get notes that say what is live; the shell's own notes say MOCK, true of the shell alone
     pages["arp"]["note"] = ("Plays. Switch Arp module on, then hold a chord: your keys go through the Arp's own core (cut "
                             "from its lab at build time) and its notes play the wavetable engine at 120 bpm. The piano "
                             "roll above Order is still the shell's sample picture, not the notes you hear.")
     pages["random"]["note"] = ("Plays. Randomize patch writes the oscillators, envelopes and the rack's modules through the "
-                               "same device as every knob, so a draw is heard at once and Undo takes it back. The levels "
-                               "Sub, Noise and FX routing have nothing to reach in this demo.")
+                               "same device as every knob, so a draw is heard at once and Undo takes it back. FX routing "
+                               "has nothing to reach in this demo.")
     hist = pages["history"]
     hist["note"] = "PROTOTYPE PAGE. " + (hist.get("note") or "")
     data["pages"] = [p for p in data["pages"] if p["id"] != "ledger"]

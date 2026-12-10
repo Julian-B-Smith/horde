@@ -151,6 +151,7 @@ def extract_wt():
     out = ("/* The wavetable engine: horde's wavetable lab's engine (docs/wavetable/lab/wavetable-lab.html, cut by build.py)"
            " wrapped by docs/design/demo/wt-api.js. Generated: do not edit. */\nwindow.HordeWT = (function () {\n"
            + block_a + "\n" + block_b + "\n" + api + "\n})();\n")
+    from wt_sources import patch; out = patch(out)   # the Sub and the Noise, added to the worklet (wt_sources.py)
     (OUT / "wt-engine.js").write_text(out)
     return len(out)
 

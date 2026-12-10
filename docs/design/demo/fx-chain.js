@@ -12,7 +12,16 @@
    (Weir's FX filter and Bulwark; Weir's ROADMAP puts the mix in horde's adapter, and Bulwark's glass mixes in JS too),
    both ramped over 10 ms so a switch never clicks; and a non-finite guard that LATCHES and REPORTS (blind-spot armor:
    never clamp silently): a slot that emits NaN or Inf is reset, bypassed and named to the page. Nothing allocates in
-   process(). */
+   process().
+
+   GRAPH ROUTING. chain.setGraph({ wires: [{ u, v, level }] }) routes the rack as a graph (u: 'in' or a slot id; v: a slot
+   id or 'out'; level: linear gain >= 0, already blended by the page); setGraph(null) restores the serial chain, which is
+   also the exact result of a serial graph at level 1. Slots run in rack order; a slot's input is the sum of level x
+   source over its incoming wires, the source being the rack input or an earlier slot's output THIS block. A back edge
+   (from a slot that runs later, or itself) reads that slot's output from the PREVIOUS block, a one-block delay: that is
+   how feedback exists. A slot with no incoming wire hears silence; an OFF slot passes its input through. The rack output
+   is the sum of the wires into 'out'. A non-finite summed input is replaced by 0 and LATCHES flags().fault (reset by
+   the next setGraph), so feedback never blows up silently. */
 function HORDE_FX() {
   'use strict';
   const B = 128;   // the render quantum; every adapter's fixed io buffers are this size
@@ -150,8 +159,53 @@ function HORDE_FX() {
     const TAPN = 1024;
     function tapPush(t, ring, L, R, n) { let w = t.w, pk = 0; for (let i = 0; i < n; i++) { const v = 0.5 * (L[i] + R[i]); ring[w] = v; w = (w + 1) % TAPN;
       const a = Math.abs(L[i]) > Math.abs(R[i]) ? Math.abs(L[i]) : Math.abs(R[i]); if (a > pk) pk = a; } return pk; }
+    /* GRAPH STATE. Every buffer is made here or in setGraph (message thread), never in process(). `gr` is swapped in
+       whole, so the audio thread sees the old graph or the new one. oL/oR hold each slot's output of the latest block it
+       ran: read before that slot runs this block, they are the previous block's (the back-edge rule falls out of order). */
+    const inL = new Float32Array(B), inR = new Float32Array(B), wL = new Float32Array(B), wR = new Float32Array(B);
+    for (const s of slots) { s.oL = new Float32Array(B); s.oR = new Float32Array(B); }
+    let gr = null, fault = false;
+    const lvl = x => (isFinite(+x) && +x > 0 ? +x : 0);
+    function setGraph(g) {
+      fault = false;
+      if (!g || !g.wires) { gr = null; return; }
+      const into = new Map(), out = [];
+      for (const s of slots) into.set(s, []);
+      for (const w of g.wires) {
+        const src = w.u === 'in' ? 'in' : byId[w.u];
+        if (!src || (w.v !== 'out' && !byId[w.v])) continue;   // an unknown id is dropped, not guessed at
+        const e = { src: src === 'in' ? null : src, level: lvl(w.level) };
+        (w.v === 'out' ? out : into.get(byId[w.v])).push(e);
+      }
+      gr = { into, out };
+    }
+    // dst = sum of level x source over wires (null source = the rack input); a non-finite sum becomes 0 and latches.
+    function sumInto(dL, dR, wires, n) {
+      dL.fill(0, 0, n); dR.fill(0, 0, n);
+      for (let k = 0; k < wires.length; k++) { const e = wires[k], a = e.level, sL = e.src ? e.src.oL : inL, sR = e.src ? e.src.oR : inR;
+        for (let i = 0; i < n; i++) { dL[i] += a * sL[i]; dR[i] += a * sR[i]; } }
+      for (let i = 0; i < n; i++) {
+        if (!isFinite(dL[i])) { dL[i] = 0; fault = true; }
+        if (!isFinite(dR[i])) { dR[i] = 0; fault = true; }
+      }
+    }
+    function processGraph(L, R, n) {
+      inL.set(L.subarray(0, n)); inR.set(R.subarray(0, n));
+      for (let k = 0; k < order.length; k++) {
+        const s = order[k], t = s.tap;
+        sumInto(wL, wR, gr.into.get(s), n);
+        if (t) { const w0 = t.w, pk = tapPush(t, t.inR, wL, wR, n); if (pk > t.inPk) t.inPk = pk; t.w = w0; }
+        run(s, wL, wR, n);
+        if (t) { const pk = tapPush(t, t.outR, wL, wR, n); if (pk > t.outPk) t.outPk = pk; t.w = (t.w + n) % TAPN; }
+        s.oL.set(wL.subarray(0, n)); s.oR.set(wR.subarray(0, n));
+      }
+      sumInto(L, R, gr.out, n);
+    }
     const chain = {
-      slots, byId,
+      slots, byId, setGraph,
+      flags() { return { fault }; },
+      // The preallocated graph buffers, for the check to prove process() leaves them in place
+      graphBuffers() { return [inL, inR, wL, wR].concat(slots.map(s => s.oL), slots.map(s => s.oR)); },
       set(id, k, v) { const s = byId[id]; return s ? s.fx.set(k, v) : false; },
       // Switching on from silence resets the module, so a delay or reverb never replays a tail from before it was off.
       on(id, on) { const s = byId[id]; if (!s) return; if (on && (s.latched || (!s.on && s.g === 0))) { s.latched = false; s.fx.reset(); } s.on = !!on; },
@@ -170,6 +224,7 @@ function HORDE_FX() {
           meters: s.fx.meters ? s.fx.meters() : null };
         t.inPk = 0; t.outPk = 0; return m; }); },
       process(L, R, n) {
+        if (gr) { processGraph(L, R, n); return; }
         for (const s of order) {
           const t = s.tap;
           if (t) { const w0 = t.w, pk = tapPush(t, t.inR, L, R, n); if (pk > t.inPk) t.inPk = pk; t.w = w0; }

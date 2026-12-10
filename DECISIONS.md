@@ -14940,3 +14940,25 @@ The lead routes these to the test author as a spec item, with no builder numbers
   - Asking for the top of the range put all four corners at 1.
 - **State:** what an edit writes changes as above, and it is still one undo step per gesture. Nothing new persists.
 - **Engine impact:** none: the demo's own edit rule; the shell's rule (owner corner) stands for GUI 3 until a ruling says otherwise. **FX device (ADR-254):** none.
+
+**A4 superseded in part (2026-12-10, the human chose "By weight", then: "flag the morph drag discrepancy … I want to test both versions later").** A4's even spread is replaced by GUI-79's rule (#1557): the corners share an edit by their weight at the pad, as ADR-109 asked. The demo applies GUI-79's hunks verbatim (`docs/design/demo/gui79_patches.json`, applied by `page.py`), so its switch under Set › Interface works here too, and the screens and the phase ring follow it. A4's scope, edges, locks and pinned rule stand. GUI-79 is PROVISIONAL and FLAGGED; GB45 holds the comparison.
+
+**A5 (2026-12-10, the human: "Can we set up the FX modules in one column so they can be full size? And they need borders Let's also add the routing diagrams", "The specimen ripples aren't hooked up to the notes", "there needs to be a kuramoto circle diagram with XY linked to detune/coupling on each osc. And I can't select wavetables.", "What happened to the sub and noise oscs and the mix page?").** In the demo:
+- **FX page:** the module cards run in one column at full width, each with a full border in its own colour.
+- **FX routing:** GUI 3's routing card is drawn over the demo's nine slots, and it plays. Every 50 ms the wires as heard at the pad become the rack's graph (`fx-chain.js` `setGraph`; a back edge is one block late). The voices are one signal here, so a wire from any source or filter box leaves the rack's input, and two into one module count once at the higher level. Prevent feedback is on: a test loop through Weir and Echo at 0.5 grew to +52.7 dBFS in 2 s, and only non-finite input is guarded.
+- **Specimen:** the ripples are struck by the notes. `GUI3_FEED` reads the voice worklet's own stats (the lab's poll: notes, gates, envelope, the loudest voice's order R).
+- **Phase ring:** each Osc page draws the held note's swarm from the engine (each member's phase relative to the swarm's), or a SAMPLE swarm at the settings with no note held. X is Detune and Y is Coupling at their knobs' travel, and a drag is one undo step written by GUI-79's rule. GUI 3's own ring (`oscRing`) is not used, because it also drives Cross-mod, which the wavetable engine does not have.
+- **Tables:** under the ring, one factory table per corner, A to D (`wt-api.js` `setTable`). The tables are the engine's state, not the shell's: no undo, not saved, and a preset load replaces them.
+- **Sub and Noise:** a sub oscillator and a noise source per voice, patched into the voice worklet at build time (`wt_sources.py`). They are mixed in after the oscillators' amp and before the filter. The Sub, Noise and Mix pages are back. Settings with no DSP here are dropped from those pages: sub tone, drive, crunch, character, order, erode, tuning and voice mode; the noise resonator, whisper, wind, filter and spread; ENV 3 and 4 as source envelopes. The Mix meters stay the stub's MOCK.
+- **Evidence:**
+  - `fx_chain_check`: all 19 passed. The graph part includes a serial graph bit-identical to serial and a must-fail control (dropping a slot changes the output). The graph adds under 1 % CPU (317 µs serial, 319 µs as a graph, nine slots on).
+  - `sources_check`: all passed. With sources off the output is bit-identical to the unpatched engine; the sub at −1 octave sits at f0/2; noise is bit-identical across two runs.
+  - Voice CPU, 8 voices: 0.041 ms per block with the oscillator alone, 0.079 with smooth sub and coloured LFSR.
+  - In the browser:
+    - The ring showed "engine, note 57", 7 members, coherence 0.92.
+    - A real mouse drag on it moved Detune from 18 % to 74 % and was undone in one step.
+    - Corner A's picker changed the engine's table.
+    - The Specimen feed read gates [57, 64].
+    - Cutting the routing wire into Out took the output peak from 0.098 to 0, and restoring it brought it back.
+- **State:** the routing wires are the shell's own (morphed, undone, kept as GUI 3 keeps them). The tables, as above, are not. Nothing else new persists.
+- **Engine impact:** none: the demo's own engine and rack. GUI 3's routing stays MOCK for the plug-in until its sources and filters are measured (ADR-414). **FX device (ADR-254):** the graph routing is the FX device's question too; this demo answers it only for a browser rack.

@@ -26,6 +26,13 @@ DESIGN = HERE.parent
 CSS = """
 .col > :not(#win):not(#bar):not(.dm-dock) { display: none !important; }   /* the lab chrome around the window */
 .dm-screen { display: block; flex: 0 0 100%; width: 100%; height: auto !important; min-height: 24px !important; padding: 0 !important; margin: 0 0 6px; overflow: hidden; }   /* GUI-78 A3: a full row of the Face tier */
+.dm-ring { display: flex; flex-direction: column; gap: 4px; margin: 6px 0; }   /* GUI-78 A5: each Osc page's phase ring and corner tables */
+.dm-ring > canvas { width: 100%; max-width: 320px; aspect-ratio: 1; align-self: center; border: 1px solid var(--hint); border-radius: 4px; }
+.dm-tables { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px 8px; font: 11px var(--font-mono, monospace); }
+.dm-tables select { width: calc(100% - 18px); font: inherit; background: var(--panel); color: var(--ink); border: 1px solid var(--hint); border-radius: 3px; }
+#page-fx .pv-secs { grid-template-columns: minmax(0, 1fr) !important; }   /* GUI-78 A5 (the human: "set up the FX modules in one column so they can be full size") */
+#page-fx .pv-secs > .hd-fold { border-style: solid; border-width: 3px 1px 1px; border-radius: 4px; padding-left: 8px; padding-right: 8px; }   /* "And they need borders": the card's own colour, as its top stripe */
+#page-fx .dm-screen > canvas, #page-fx .dm-screen > iframe { max-width: 960px; margin: 0 auto; display: block; }
 .dm-screen > canvas { display: block; width: 100%; height: auto; image-rendering: pixelated; }
 .dm-screen > .hd-hint { display: block; padding: 10px; }
 .dm-dock { margin: 0 0 8px; padding: 8px 10px; border: 1px solid var(--div); border-radius: 8px; background: var(--bg); }
@@ -55,9 +62,19 @@ PATCHES = [
     ("if (sig === last && v.kind !== 'noise') return;", "if (sig === last && v.kind !== 'noise' && v.kind !== 'wt') return;"),
     ("dev = DEV.create(DATA, transport, { seed: SEED, adopt: !!BRIDGE });",
      "dev = DEV.create(DATA, transport, { seed: SEED, adopt: !!BRIDGE });\nwindow.GUI3_DEMO_HOOK = { dev, selectPage: id => selectPage(id),   // GUI-78: the job demo's host reads the device\n"
-     "  pinned: () => S.pinned, writable: (k, i) => S.writable({ key: k, name: ROW[k] ? ROW[k].label : k, locked: false }, i) };   // GUI-78 A4"),
-    ("  if (pg.id === 'fx') el.insertBefore(fxRack(pg), el.children[1] || null);",
-     "  // GUI-78: the job demo plays a fixed serial rack, so the shell's MOCK routing graph (sources, two filters) is not drawn"),
+     "  pinned: () => S.pinned, locks: () => S.locks, landing: () => landEdits, fxModel: () => fxModel };   // GUI-78 A4: the screens edit by GUI-79's rule and switch"),
+    # GUI-78 A5 (the human: "add the routing diagrams"): the FX routing graph is drawn and PLAYS: the rack follows its
+    # module wires as heard (fx-chain.js setGraph, demo-host.js routeGraph). Its modules are the demo's nine slots, and
+    # Prevent feedback is on, so a loop's back edge is held at 0 (a test loop through Weir and Echo grew to +52 dBFS).
+    ("  pg.groups.forEach(g => { const k = (g.screen || '').toLowerCase(); if (k && !seen.has(k) && order.includes(k)) { seen.add(k); modules.push({ id: k, name: g.screen, short: g.screen.slice(0, 4), style: k }); } });",
+     "  const SHORT = { shriek: 'Shri', mangle: 'Mang', drive: 'Drv', filter: 'Weir', eq: 'EQ', comp: 'Bulw', echo: 'Echo', sluice: 'Slui', scape: 'Scap' };\n  const STY = { shriek: 'shriek', mangle: 'drive', drive: 'drive', filter: 'filter', eq: 'eq', comp: 'bulwark', echo: 'echo', sluice: 'sluice', scape: 'scape' };   // GUI-78 A5: the demo's slots\n"
+     "  pg.groups.forEach(g => { const k = g.glass ? g.id.split('/')[1] : ''; if (k && STY[k] && !seen.has(k)) { seen.add(k); modules.push({ id: k, name: g.title, short: SHORT[k], style: STY[k] }); } });"),
+    ("prevent: () => false, keys: () => S.keys", "prevent: () => true, keys: () => S.keys"),
+    ("const c = card('FX routing', 'MOCK', [host,", "const c = card('FX routing', 'PLAYS', [host,"),
+    ("The source and filter wires are MOCK: drawn, not live until measured (ADR-414). Filters 1 and 2 are Weir, and Sluice has no manifest yet.",
+     "In this demo the voices (both oscillators, the sub, the noise and Weir’s filter) are one signal, so a module that any source or "
+     "filter box feeds hears the voices at the highest of those levels; the module wires play as drawn. Prevent feedback is on: a loop’s "
+     "back edge is held at 0 %."),
     # the wavetable picture is drawn from the engine's own tables, so its caption says so (the shell's SAMPLE caption
     # is true of its other pictures)
     ("wrap.append(h('span', { class: 'hd-hint vz-cap', text: big ? 'SAMPLE, not the engine’s output'",
@@ -81,12 +98,6 @@ PATCHES = [
      "    const screen = (g.screen || g.glass) ? ((window.HORDE_SCREENS && HORDE_SCREENS.box(g.glass || g.screen, g.id)) || h('div', { class: 'viz', role: 'img', 'aria-label': g.screen + ' screen placeholder' },\n      h('span', { class: 'hd-hint', text: g.screen + '’s own screen goes here (placeholder)' }))) : null;"),
     # GUI-78 A3: a folded section (the demo's FX cards) has no picture slot, so the module's screen leads its Face tier
     ("faceItems = [].concat(power && !inTitle ? [mk(power)] : [],", "faceItems = [].concat(g.glass && picture ? [picture] : [], power && !inTitle ? [mk(power)] : [],"),
-    # GUI-78 A4 (the human: "Land where I drag"): with the morph on and no corner pinned, a control's write to a blended
-    # setting moves the heard value by the control's own step (demo-host.js GUI3_DEMO_LAND); a pinned corner is edited alone
-    ("  return dev.set(row.key, v, { corner });",
-     "  return S.pinned === null && window.GUI3_DEMO_LAND ? GUI3_DEMO_LAND.by(row.key, v, corner, row.label) : dev.set(row.key, v, { corner });"),
-    ("  if (dev.set(row.key, v, { corner: ai, label: path + ' → ' + optLabel(row, v) }) !== null) S.say",
-     "  if ((S.pinned === null && window.GUI3_DEMO_LAND ? GUI3_DEMO_LAND.to(row.key, v, path + ' → ' + optLabel(row, v), ai) : dev.set(row.key, v, { corner: ai, label: path + ' → ' + optLabel(row, v) })) !== null) S.say"),
     ("horde · GUI 3 shell", "horde"),
     ("NO AUDIO · B584", "PROTOTYPE · WORKING NAMES"),
     ('aria-label="horde window (no audio engine)"', 'aria-label="horde window"'),
@@ -104,16 +115,21 @@ def about(revs):
 <h3>What this is</h3>
 <p>A working browser prototype of <b>horde</b>, a synthesizer in development: the real interface (GUI 3) driving a
 wavetable synth engine, an arpeggiator and a rack of nine effect slots. Names are working names. The controls on the
-Main, Osc, Filters, Mod, FX, Arp and Random pages reach the sound; a part marked MOCK is the interface's own picture,
-not yet fed by the engine. The Sub and Noise oscillators and the Ledger page are left out rather than drawn dead.</p>
+Main, Osc, Sub, Noise, Mix, Filters, Mod, FX, Arp and Random pages reach the sound; a part marked MOCK is the
+interface's own picture, not yet fed by the engine. The Ledger page is left out rather than drawn dead.</p>
 <h3>The sound</h3>
 <ul><li><b>Two wavetable oscillators</b>, each a swarm of up to nine detuned members reading 16-frame tables of
 1,024 harmonics, with sync, warp and FM/PM, through a per-voice filter (Weir's SVF 12, its C++ compiled to
-WebAssembly).</li>
+WebAssembly). Each Osc page has a <b>phase ring</b>: the swarm of the note you hold, drawn from the engine, where
+dragging across sets Detune and up sets Coupling; under it, the table each corner reads, A to D.</li>
+<li><b>A sub oscillator and a noise source</b> per voice (seven sub shapes, four noise types, four colours), mixed on
+the Mix page with the oscillators.</li>
 <li><b>The morph.</b> Every setting has a value in each of four corners, and the pad blends them; each corner has its
 own table, and the tables blend spectrally. Some presets move the pad by themselves with an LFO.</li>
 <li><b>The FX rack</b>, in playing order, each module running its own reference DSP (C++ compiled to WebAssembly;
 Sluice's in JavaScript):<ul>{li}</ul>
+The <b>FX routing</b> graph at the top of the FX page plays: wire the modules in any order, in parallel or in loops
+(a loop's back edge is held at 0 while Prevent feedback is on), each wire with its own level at each corner.
 Six of them show <b>their own screens</b> on the FX page, drawn by each module's own screen code and fed by the
 demo's values and the signal it is processing: Shriek, Mangle, Weir, Bulwark, Sluice and Scape. Echo and Kiln have not
 drawn theirs yet. What a screen cannot get from the demo is drawn idle and labelled.</li>
@@ -126,17 +142,37 @@ apostrophe, Z and X for the octave), or press <b>MIDI</b>. Turn FX slots on from
 a click. Undo and Redo cover every edit, and History shows them as a tree.</p>
 <h3>Prototype limits</h3>
 <ul><li>The browser engine runs the wavetable lab's code, a sketch of the spec; the plug-in's engine is C++.</li>
-<li>The Sub and Noise oscillators, the Ledger page and the blade (SCALPEL) controls are not in this prototype.</li>
+<li>The Ledger page, the blade (SCALPEL) controls and some sub and noise settings (sub tone and drive, noise
+resonator) are not in this prototype. The voices reach the FX graph as one signal: the oscillator, sub, noise and
+filter boxes are drawn, not separately routed.</li>
 <li>The Arp's notes are timed from the page, so they can drift by a few milliseconds when the browser is busy.</li>
 <li>Only one table per corner, from the factory set; the table editor and import are not here yet.</li>
 <li>The modules' screens are their designers' current drafts.</li></ul>
 <h3>Editing with the morph on</h3>
-<p>A knob or a screen moves the value you hear by as much as you drag: all four corners move together and keep their
-differences. To shape one corner on its own, pin it (its chip on the pad) and edit.</p>"""
+<p>A knob, the phase ring or a screen lands the value you hear where you drag it: the four corners share the change
+by how much each is heard, so they keep their differences. To shape one corner on its own, pin it (its chip on the
+pad) and edit. This rule is provisional: <b>Set › Interface › Edits land where you drag</b> switches back to the
+owner-corner rule (GUI-79), so the two can be compared.</p>"""
+
+
+# GUI-78 A4 and GUI-79: an edit with the morph on lands where you drag, by weight, with GUI 3's own switch between that
+# and the owner-corner rule. The code is GUI-79's (its own PR), copied hunk for hunk into gui79_patches.json and applied
+# only while main's shell lacks it: once GUI-79 merges, both skip themselves and the file can go.
+GUI79 = json.loads((HERE / "gui79_patches.json").read_text(encoding="utf-8"))
+
+
+def gui79(text, part, have):
+    if have in text:
+        return text
+    for old, new in GUI79[part]:
+        if text.count(old) != 1:
+            raise SystemExit(f"page.py: GUI-79's {part} patch no longer fits: {old[:60]!r}")
+        text = text.replace(old, new)
+    return text
 
 
 def assemble(out, revs):
-    page = (DESIGN / "gui3.html").read_text(encoding="utf-8")
+    page = gui79((DESIGN / "gui3.html").read_text(encoding="utf-8"), "shell", "let landEdits")
     for old, new in PATCHES:
         n = page.count(old)
         if n != 1:
@@ -173,7 +209,10 @@ def assemble(out, revs):
     def js(m):
         f = m.group(1)   # demo/build/<name> is the build's output, which lives outside the tree (build.py: OUT)
         path = out / f[len("demo/build/"):] if f.startswith("demo/build/") else DESIGN / f
-        return "<script>\n" + path.read_text(encoding="utf-8").replace("</script", "<\\/script") + "\n</script>"
+        src = path.read_text(encoding="utf-8")
+        if f == "gui3/device.js":
+            src = gui79(src, "device", "D.land = function")   # GUI-79's device half (see GUI79 above)
+        return "<script>\n" + src.replace("</script", "<\\/script") + "\n</script>"
 
     page = re.sub(r'<link rel="stylesheet" href="([^"]+)">', css, page)
     page = re.sub(r'<script src="([^"]+)"></script>', js, page)

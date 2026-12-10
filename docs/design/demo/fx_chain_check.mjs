@@ -6,6 +6,9 @@
 //     above -60 dB re the input) and stays finite and below +12 dBFS peak;
 //   - every key the demo's pages write is one the module accepts (set() returns true), so a renamed key goes red here
 //     instead of silently doing nothing in the page.
+//   - GRAPH ROUTING (setGraph): a serial graph at level 1 equals setGraph(null) bit for bit (control first); two parallel
+//     slots equal the sum of each alone; a level of 0.5 halves a path; a back edge runs, stays finite over 2 s and its first
+//     block equals the graph without it; a non-finite feedback latches flags().fault; process() allocates no buffer.
 // UNWIRED: it needs the binaries build.py compiles from the siblings' trees (em++ and their sources), which stay
 //   out of horde's tree (GUI-78 ruling 4), so ./verify cannot run it; build.py's users run it after a build.
 // Exit 0 when all pass. Run after build.py:  node docs/design/demo/fx_chain_check.mjs
@@ -108,6 +111,65 @@ for (const id of Object.keys(SETUPS)) {
     comp.inPeak > 0 && comp.meters && typeof comp.meters.gr === 'number' && scape.meters && typeof scape.meters.inPeak === 'number' && !scape.on;
   (ok ? lines : fails).push(`tap        audio unchanged ${same}, rings in time order ${inOrder && outOrder}, off slot passes through ${pass}, ` +
     `peaks restart ${restart}, ${t.length} watched, Bulwark gr ${comp.meters ? comp.meters.gr.toFixed(2) : '?'} dB`);
+}
+// GRAPH ROUTING. Slots in rack order: shriek, mangle, drive, filter, eq, comp, echo, sluice, scape.
+{
+  const ORDER = FX.SLOTS.map(s => s.id), W = (u, v, level = 1) => ({ u, v, level });
+  const serial = []; ORDER.forEach((id, i) => serial.push(W(i ? ORDER[i - 1] : 'in', id))); serial.push(W(ORDER[ORDER.length - 1], 'out'));
+  const SERIAL_SETUP = chain => { for (const id of ['drive', 'filter', 'comp', 'echo']) { for (const [k, v] of Object.entries(SETUPS[id])) chain.set(id, k, v); chain.on(id, true); } };
+  const go = (graph, extra = () => {}, secs = 1) => { let ch; const r = run(c => { ch = c; SERIAL_SETUP(c); extra(c); c.setGraph(graph); }); return { ...r, ch }; };
+  const same = (a, b) => { for (let i = 0; i < N; i++) if (a.L[i] !== b.L[i] || a.R[i] !== b.R[i]) return false; return true; };
+  const maxd = (a, b) => { let m = 0; for (let i = 0; i < N; i++) m = Math.max(m, Math.abs(a.L[i] - b.L[i]), Math.abs(a.R[i] - b.R[i])); return m; };
+  const rec = (name, ok, extra = '') => (ok ? lines : fails).push('graph      ' + name + ' ' + (ok ? 'holds' : 'FAILS') + extra);
+
+  const plain = go(null), ser = go({ wires: serial });
+  rec('serial graph at level 1 is bit-identical to setGraph(null)', same(plain, ser));
+  // Control that can read nonzero: a graph that drops a slot differs from the serial one
+  rec('control: dropping a slot from the graph changes the output', !same(plain, go({ wires: serial.filter(w => w.u !== 'filter' && w.v !== 'filter').concat(W('drive', 'eq')) })));
+
+  // Parallel: in -> A, in -> B, A -> out, B -> out, with only A and B on, against each alone (the others off in all three).
+  const only = ids => c => { for (const id of ['drive', 'filter', 'comp', 'echo']) if (!ids.includes(id)) c.on(id, false); };
+  const solo = id => go({ wires: [W('in', id), W(id, 'out')] }, only([id]));
+  const A = solo('drive'), Bm = solo('filter');
+  const par = go({ wires: [W('in', 'drive'), W('in', 'filter'), W('drive', 'out'), W('filter', 'out')] }, only(['drive', 'filter']));
+  const sum = { L: new Float32Array(N), R: new Float32Array(N) };
+  for (let i = 0; i < N; i++) { sum.L[i] = Math.fround(A.L[i] + Bm.L[i]); sum.R[i] = Math.fround(A.R[i] + Bm.R[i]); }
+  rec('parallel pair equals A(in) + B(in)', maxd(par, sum) < 1e-5, ` (max diff ${maxd(par, sum).toExponential(1)}, A != B ${maxd(A, Bm) > 1e-3})`);
+
+  const half = go({ wires: [W('in', 'drive', 0.5), W('drive', 'out')] }, only(['drive']));
+  const h = { L: new Float32Array(N), R: new Float32Array(N) };
+  for (let i = 0; i < N; i++) { h.L[i] = 0.5 * A.L[i]; h.R[i] = 0.5 * A.R[i]; }
+  // The drive module is nonlinear, so 0.5 on the INPUT is not half the output; the half-level path is checked on the OUTPUT wire.
+  const half2 = go({ wires: [W('in', 'drive'), W('drive', 'out', 0.5)] }, only(['drive']));
+  rec('level 0.5 on a path halves it', maxd(half2, h) < 1e-6 && maxd(half2, A) > 1e-3, ` (max diff ${maxd(half2, h).toExponential(1)}; input-side 0.5 differs from full ${maxd(half, A) > 1e-3})`);
+
+  // Back edge: echo -> filter feeds back one block late; the filter comes before the echo in rack order.
+  const fwd = [W('in', 'filter'), W('filter', 'echo'), W('echo', 'out')], back = fwd.concat([W('echo', 'filter', 0.5)]);
+  const g0 = go({ wires: fwd }, only(['filter', 'echo'])), g1 = go({ wires: back }, only(['filter', 'echo']));
+  let first = true, fin = true;
+  for (let i = 0; i < FX.B; i++) if (g0.L[i] !== g1.L[i] || g0.R[i] !== g1.R[i]) first = false;
+  const long = new Float32Array(2 * SR); { let a = 0; for (let i = 0; i < long.length; i++) { a = (a + 110 / SR) % 1; long[i] = 0.35 * (2 * a - 1) * Math.exp(-((i % (SR / 4)) / SR) * 12); } }
+  { const c = FX.makeChain(mods, ENGINE_FACTORY, SR, () => {}); SERIAL_SETUP(c); c.on('drive', false); c.on('comp', false); c.setGraph({ wires: back });
+    const bl = new Float32Array(FX.B), br = new Float32Array(FX.B); let pk = 0;
+    for (let o = 0; o + FX.B <= long.length; o += FX.B) { bl.set(long.subarray(o, o + FX.B)); br.set(bl); c.process(bl, br, FX.B);
+      for (let i = 0; i < FX.B; i++) { if (!isFinite(bl[i]) || !isFinite(br[i])) fin = false; pk = Math.max(pk, Math.abs(bl[i])); } }
+    rec('back edge runs: first block equals the graph without it', first && maxd(g0, g1) > 1e-4, ` (later blocks differ ${maxd(g0, g1) > 1e-4})`);
+    rec('back edge stays finite over 2 s', fin && !c.flags().fault, ` (peak ${db(pk).toFixed(1)} dBFS)`); }
+
+  // Safety: a gain-8 loop through Weir/Echo is allowed to grow, but a NaN source must latch, not pass.
+  { const c = FX.makeChain(mods, ENGINE_FACTORY, SR, () => {}); const bl = new Float32Array(FX.B).fill(0.1), br = new Float32Array(FX.B).fill(0.1);
+    c.setGraph({ wires: [W('in', 'drive', Infinity), W('drive', 'out')] });   // level is sanitised to 0, so no fault
+    c.process(bl, br, FX.B); const sane = !c.flags().fault;
+    bl.fill(NaN); c.setGraph({ wires: [W('in', 'drive'), W('drive', 'out')] }); c.process(bl, br, FX.B);
+    rec('non-finite input latches flags().fault and is zeroed', sane && c.flags().fault && bl.every(Number.isFinite)); }
+
+  // No allocation in process(): the preallocated buffers keep their identity, and no Float32Array is constructed.
+  { const c = FX.makeChain(mods, ENGINE_FACTORY, SR, () => {}); SERIAL_SETUP(c); c.watch(['drive']); c.setGraph({ wires: back });
+    const before = c.graphBuffers(), bl = new Float32Array(FX.B), br = new Float32Array(FX.B), RealF32 = globalThis.Float32Array; let made = 0;
+    globalThis.Float32Array = new Proxy(RealF32, { construct(t, a, nt) { made++; return Reflect.construct(t, a, nt); } });
+    try { for (let k = 0; k < 200; k++) { bl.fill(0.2); br.fill(0.2); c.process(bl, br, FX.B); } } finally { globalThis.Float32Array = RealF32; }
+    const after = c.graphBuffers();
+    rec('process() allocates nothing', made === 0 && before.length === after.length && before.every((b, i) => b === after[i]), ` (${made} Float32Arrays made)`); }
 }
 for (const l of lines) console.log('ok   ' + l);
 for (const l of fails) console.log('FAIL ' + l);
