@@ -1,0 +1,224 @@
+"""The job demo's page (GUI-78): GUI 3 itself (docs/design/gui3.html), patched at build time, as one self-contained file.
+
+build.py calls assemble(out, revs) last. The shell's own files are never edited; each patch below names an exact
+anchor and the build stops if an anchor is gone or appears twice, so a change to the shell fails here, loudly, instead
+of shipping a page that silently lost its sound. The patches:
+  1. the page data: <out>/demo-data.js in place of gui3/shell-data.js (demo_data.py says what it changes);
+  1b. the device: the shell's `dev` lives inside its main(), so one line hands it to demo-host.js;
+  2. the wavetable picture: vizView draws `kind: 'wt'` through demo-host.js (the shell's only picture kinds are its
+     own), and redraws it every paced frame, since the frame moves with the sound, not only with a control;
+  3. the lab chrome: the header names the prototype, everything around the window (size bar, notes, the seam, the
+     self-check panel) is hidden, the FX page's MOCK routing graph is not built (the demo's rack is serial), and
+     the self-checks are off (they probe the stub's state with test edits, which would reach the audio);
+  4. the demo: the wavetable engine, the FX chain, the modules' WebAssembly (base64), Sluice's engine and presets
+     (build-time only, never committed: Sluice D-094), the About text and demo-host.js, after the shell's script.
+Then every <script src> and stylesheet is put inline, as tools/gui3_inline.py does for the plug-in's web view.
+"""
+import base64
+import os
+import json
+import re
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+DESIGN = HERE.parent
+
+CSS = """
+.col > :not(#win):not(#bar):not(.dm-dock) { display: none !important; }   /* the lab chrome around the window */
+.dm-screen { display: block; flex: 0 0 100%; width: 100%; height: auto !important; min-height: 24px !important; padding: 0 !important; margin: 0 0 6px; overflow: hidden; }   /* GUI-78 A3: a full row of the Face tier */
+.dm-ring { display: flex; flex-direction: column; gap: 4px; margin: 6px 0; }   /* GUI-78 A5: each Osc page's phase ring and corner tables */
+.dm-ring > canvas { width: 100%; max-width: 320px; aspect-ratio: 1; align-self: center; border: 1px solid var(--hint); border-radius: 4px; }
+.dm-tables { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px 8px; font: 11px var(--font-mono, monospace); }
+.dm-tables select { width: calc(100% - 18px); font: inherit; background: var(--panel); color: var(--ink); border: 1px solid var(--hint); border-radius: 3px; }
+#page-fx .pv-secs { grid-template-columns: minmax(0, 1fr) !important; }   /* GUI-78 A5 (the human: "set up the FX modules in one column so they can be full size") */
+#page-fx .pv-secs > .hd-fold { border-style: solid; border-width: 3px 1px 1px; border-radius: 4px; padding-left: 8px; padding-right: 8px; }   /* "And they need borders": the card's own colour, as its top stripe */
+#page-fx .dm-screen > canvas, #page-fx .dm-screen > iframe { max-width: 960px; margin: 0 auto; display: block; }
+.dm-screen > canvas { display: block; width: 100%; height: auto; image-rendering: pixelated; }
+.dm-screen > .hd-hint { display: block; padding: 10px; }
+.dm-dock { margin: 0 0 8px; padding: 8px 10px; border: 1px solid var(--div); border-radius: 8px; background: var(--bg); }
+.dm-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+.dm-lab { display: inline-flex; align-items: center; gap: 6px; font: 600 12px/1.2 var(--font-sans); color: var(--ink); }
+.dm-lab select { font: 13px var(--font-sans); max-width: 260px; padding: 4px 6px; }
+.dm-go { font-weight: 700; }
+.dm-meter { display: inline-block; width: 120px; height: 8px; border-radius: 4px; background: var(--div); overflow: hidden; }
+.dm-meter > span { display: block; height: 100%; width: 0; background: var(--lumen-meter, #00857f); transition: width .08s linear; }
+.dm-meter > span.hot { background: var(--alarm, #d00); }
+.dm-keys { display: flex; height: 54px; margin: 8px 0 4px; user-select: none; touch-action: none; }
+.dm-key { flex: 1 1 0; position: relative; border: 1px solid var(--div); border-radius: 0 0 4px 4px; background: #fbfafc; padding: 0; cursor: pointer; }
+.dm-key.blk { background: #2a2433; flex: 0 0 0; width: 0; margin: 0 -1.6%; z-index: 1; height: 62%; min-width: 3.2%; }
+.dm-key.lit { background: var(--value); }
+.dm-desc { margin: 4px 0 0; font: 13px/1.45 var(--font-sans); color: var(--ink); }
+.dm-status { margin: 4px 0 0; }
+.dm-about { margin-top: 8px; font: 13px/1.5 var(--font-sans); color: var(--ink); max-width: 980px; }
+.dm-about h3 { font-size: 14px; margin: 10px 0 4px; }
+.dm-about ul { margin: 2px 0 6px 18px; padding: 0; }
+.dm-about code { font: 12px var(--font-mono); }
+"""
+
+PATCHES = [
+    ('<script src="gui3/shell-data.js"></script>', '<script src="demo/build/demo-data.js"></script>'),
+    ("} else if (v.kind === 'osc') {",
+     "} else if (v.kind === 'wt') {\n      if (window.GUI3_DEMO) window.GUI3_DEMO.drawWt(main, v, pid, big);   // GUI-78: the job demo's wavetable\n    } else if (v.kind === 'osc') {"),
+    ("if (sig === last && v.kind !== 'noise') return;", "if (sig === last && v.kind !== 'noise' && v.kind !== 'wt') return;"),
+    ("dev = DEV.create(DATA, transport, { seed: SEED, adopt: !!BRIDGE });",
+     "dev = DEV.create(DATA, transport, { seed: SEED, adopt: !!BRIDGE });\nwindow.GUI3_DEMO_HOOK = { dev, selectPage: id => selectPage(id),   // GUI-78: the job demo's host reads the device\n"
+     "  pinned: () => S.pinned, locks: () => S.locks, landing: () => landEdits, fxModel: () => fxModel };   // GUI-78 A4: the screens edit by GUI-79's rule and switch"),
+    # GUI-78 A5 (the human: "add the routing diagrams"): the FX routing graph is drawn and PLAYS: the rack follows its
+    # module wires as heard (fx-chain.js setGraph, demo-host.js routeGraph). Its modules are the demo's nine slots, and
+    # Prevent feedback is on, so a loop's back edge is held at 0 (a test loop through Weir and Echo grew to +52 dBFS).
+    ("  pg.groups.forEach(g => { const k = (g.screen || '').toLowerCase(); if (k && !seen.has(k) && order.includes(k)) { seen.add(k); modules.push({ id: k, name: g.screen, short: g.screen.slice(0, 4), style: k }); } });",
+     "  const SHORT = { shriek: 'Shri', mangle: 'Mang', drive: 'Drv', filter: 'Weir', eq: 'EQ', comp: 'Bulw', echo: 'Echo', sluice: 'Slui', scape: 'Scap' };\n  const STY = { shriek: 'shriek', mangle: 'drive', drive: 'drive', filter: 'filter', eq: 'eq', comp: 'bulwark', echo: 'echo', sluice: 'sluice', scape: 'scape' };   // GUI-78 A5: the demo's slots\n"
+     "  pg.groups.forEach(g => { const k = g.glass ? g.id.split('/')[1] : ''; if (k && STY[k] && !seen.has(k)) { seen.add(k); modules.push({ id: k, name: g.title, short: SHORT[k], style: STY[k] }); } });"),
+    ("prevent: () => false, keys: () => S.keys", "prevent: () => true, keys: () => S.keys"),
+    ("const c = card('FX routing', 'MOCK', [host,", "const c = card('FX routing', 'PLAYS', [host,"),
+    ("The source and filter wires are MOCK: drawn, not live until measured (ADR-414). Filters 1 and 2 are Weir, and Sluice has no manifest yet.",
+     "In this demo the voices (both oscillators, the sub, the noise and Weir’s filter) are one signal, so a module that any source or "
+     "filter box feeds hears the voices at the highest of those levels; the module wires play as drawn. Prevent feedback is on: a loop’s "
+     "back edge is held at 0 %."),
+    # the wavetable picture is drawn from the engine's own tables, so its caption says so (the shell's SAMPLE caption
+    # is true of its other pictures)
+    ("wrap.append(h('span', { class: 'hd-hint vz-cap', text: big ? 'SAMPLE, not the engine’s output'",
+     "wrap.append(h('span', { class: 'hd-hint vz-cap', text: v.kind === 'wt' ? 'The tables the engine reads, blended as the morph blends them' : big ? 'SAMPLE, not the engine’s output'"),
+    # GUI-78 A1: who moves the morph position. The shell's rule (device follows the pad, the pad follows only a hosted
+    # device) fought the demo, which moves the device every tick with the preset's LFOs: the render loop put it back on the
+    # pad ~33 times a second, so the resolved values flipped between the two positions. In the demo the pad follows the
+    # device unless the pad itself moved since the last frame (your drag), and then the device follows the pad.
+    ("let devSeen = null;", "let devSeen = null, padSeen = null;"),
+    ("  if (dev.hosted() && m.on && devSeen && (m.x !== devSeen.x || m.y !== devSeen.y)) { S.pad.x = m.x; S.pad.y = m.y; }",
+     "  const padMoved = !!padSeen && (S.pad.x !== padSeen.x || S.pad.y !== padSeen.y);\n"
+     "  if ((dev.hosted() || (window.GUI3_DEMO_HOOK && !padMoved)) && m.on && devSeen && (m.x !== devSeen.x || m.y !== devSeen.y)) { S.pad.x = m.x; S.pad.y = m.y; }"),
+    ("  devSeen = { x: dev.morph().x, y: dev.morph().y };",
+     "  devSeen = { x: dev.morph().x, y: dev.morph().y }; padSeen = { x: S.pad.x, y: S.pad.y };"),
+    # GUI-78 A3: a module card asks the screens runtime (screens/host.js) for the module's own screen before drawing the
+    # shell's placeholder. The demo's FX groups carry `glass` (the module's name), not `screen`: `screen` also makes
+    # Random levels and routing entries (gui3.html), which the demo leaves as they were.
+    ("  } else if (g.screen) {\n    // A module card (the FX page) carries an inset where the module's own screen will go: a labelled placeholder (ADR-235).\n    picture = h('div', { class: 'viz', role: 'img', 'aria-label': g.screen + ' screen placeholder' }, h('span', { class: 'hd-hint', text: g.screen + '’s own screen goes here (placeholder)' }));",
+     "  } else if (g.screen || g.glass) {\n    // A module card (the FX page) carries an inset where the module's own screen will go: a labelled placeholder (ADR-235).\n    picture = (window.HORDE_SCREENS && HORDE_SCREENS.box(g.glass || g.screen, g.id)) || h('div', { class: 'viz', role: 'img', 'aria-label': g.screen + ' screen placeholder' }, h('span', { class: 'hd-hint', text: g.screen + '’s own screen goes here (placeholder)' }));"),
+    ("    const screen = g.screen ? h('div', { class: 'viz', role: 'img', 'aria-label': g.screen + ' screen placeholder' },\n      h('span', { class: 'hd-hint', text: g.screen + '’s own screen goes here (placeholder)' })) : null;",
+     "    const screen = (g.screen || g.glass) ? ((window.HORDE_SCREENS && HORDE_SCREENS.box(g.glass || g.screen, g.id)) || h('div', { class: 'viz', role: 'img', 'aria-label': g.screen + ' screen placeholder' },\n      h('span', { class: 'hd-hint', text: g.screen + '’s own screen goes here (placeholder)' }))) : null;"),
+    # GUI-78 A3: a folded section (the demo's FX cards) has no picture slot, so the module's screen leads its Face tier
+    ("faceItems = [].concat(power && !inTitle ? [mk(power)] : [],", "faceItems = [].concat(g.glass && picture ? [picture] : [], power && !inTitle ? [mk(power)] : [],"),
+    ("horde · GUI 3 shell", "horde"),
+    ("NO AUDIO · B584", "PROTOTYPE · WORKING NAMES"),
+    ('aria-label="horde window (no audio engine)"', 'aria-label="horde window"'),
+    ('<script src="arp-face/bundle.js"></script>', '<script>window.GUI3_NOCHECKS = true;</script>\n<script src="arp-face/bundle.js"></script>'),
+    ("</head>", "<style>" + CSS + "</style>\n</head>"),
+]
+
+
+def about(revs):
+    mods = [("Shriek", "saturator", "Maw"), ("Mangle", "bit crusher", "Mangle"), ("Kiln Drive", "drive", "Kiln"),
+            ("Weir", "filter", "Weir"), ("Kiln EQ", "EQ", "Kiln"), ("Bulwark", "compressor", "Bulwark"),
+            ("Echo", "delay", "Echo"), ("Sluice", "FX network", "Sluice"), ("Scape", "reverb", "Scape")]
+    li = "".join(f"<li><b>{n}</b>, {k} <span class=hd-hint>(build {revs.get(r, '?')})</span></li>" for n, k, r in mods)
+    return f"""
+<h3>What this is</h3>
+<p>A working browser prototype of <b>horde</b>, a synthesizer in development: the real interface (GUI 3) driving a
+wavetable synth engine, an arpeggiator and a rack of nine effect slots. Names are working names. The controls on the
+Main, Osc, Sub, Noise, Mix, Filters, Mod, FX, Arp and Random pages reach the sound; a part marked MOCK is the
+interface's own picture, not yet fed by the engine. The Ledger page is left out rather than drawn dead.</p>
+<h3>The sound</h3>
+<ul><li><b>Two wavetable oscillators</b>, each a swarm of up to nine detuned members reading 16-frame tables of
+1,024 harmonics, with sync, warp and FM/PM, through a per-voice filter (Weir's SVF 12, its C++ compiled to
+WebAssembly). Each Osc page has a <b>phase ring</b>: the swarm of the note you hold, drawn from the engine, where
+dragging across sets Detune and up sets Coupling; under it, the table each corner reads, A to D.</li>
+<li><b>A sub oscillator and a noise source</b> per voice (seven sub shapes, four noise types, four colours), mixed on
+the Mix page with the oscillators.</li>
+<li><b>The morph.</b> Every setting has a value in each of four corners, and the pad blends them; each corner has its
+own table, and the tables blend spectrally. Some presets move the pad by themselves with an LFO.</li>
+<li><b>The FX rack</b>, in playing order, each module running its own reference DSP (C++ compiled to WebAssembly;
+Sluice's in JavaScript):<ul>{li}</ul>
+The <b>FX routing</b> graph at the top of the FX page plays: wire the modules in any order, in parallel or in loops
+(a loop's back edge is held at 0 while Prevent feedback is on), each wire with its own level at each corner.
+Six of them show <b>their own screens</b> on the FX page, drawn by each module's own screen code and fed by the
+demo's values and the signal it is processing: Shriek, Mangle, Weir, Bulwark, Sluice and Scape. Echo and Kiln have not
+drawn theirs yet. What a screen cannot get from the demo is drawn idle and labelled.</li>
+<li><b>The Arp</b>, its own core from its lab: switch Arp module on (Arp page) and hold a chord.</li>
+<li><b>A safety limiter</b> at the very end, at -1 dBFS; the meter turns hot and the status line says so whenever it
+acts.</li></ul>
+<h3>Playing it</h3>
+<p>Start audio, then use the on-screen keys, switch <b>Play keys</b> on to play from the computer keyboard (A to the
+apostrophe, Z and X for the octave), or press <b>MIDI</b>. Turn FX slots on from the FX page. Random draws a new patch at
+a click. Undo and Redo cover every edit, and History shows them as a tree.</p>
+<h3>Prototype limits</h3>
+<ul><li>The browser engine runs the wavetable lab's code, a sketch of the spec; the plug-in's engine is C++.</li>
+<li>The Ledger page, the blade (SCALPEL) controls and some sub and noise settings (sub tone and drive, noise
+resonator) are not in this prototype. The voices reach the FX graph as one signal: the oscillator, sub, noise and
+filter boxes are drawn, not separately routed.</li>
+<li>The Arp's notes are timed from the page, so they can drift by a few milliseconds when the browser is busy.</li>
+<li>Only one table per corner, from the factory set; the table editor and import are not here yet.</li>
+<li>The modules' screens are their designers' current drafts.</li></ul>
+<h3>Editing with the morph on</h3>
+<p>A knob, the phase ring or a screen lands the value you hear where you drag it: the four corners share the change
+by how much each is heard, so they keep their differences. To shape one corner on its own, pin it (its chip on the
+pad) and edit. This rule is provisional: <b>Set › Interface › Edits land where you drag</b> switches back to the
+owner-corner rule (GUI-79), so the two can be compared.</p>"""
+
+
+# GUI-78 A4 and GUI-79: an edit with the morph on lands where you drag, by weight, with GUI 3's own switch between that
+# and the owner-corner rule. The code is GUI-79's (its own PR), copied hunk for hunk into gui79_patches.json and applied
+# only while main's shell lacks it: once GUI-79 merges, both skip themselves and the file can go.
+GUI79 = json.loads((HERE / "gui79_patches.json").read_text(encoding="utf-8"))
+
+
+def gui79(text, part, have):
+    if have in text:
+        return text
+    for old, new in GUI79[part]:
+        if text.count(old) != 1:
+            raise SystemExit(f"page.py: GUI-79's {part} patch no longer fits: {old[:60]!r}")
+        text = text.replace(old, new)
+    return text
+
+
+def assemble(out, revs):
+    page = gui79((DESIGN / "gui3.html").read_text(encoding="utf-8"), "shell", "let landEdits")
+    for old, new in PATCHES:
+        n = page.count(old)
+        if n != 1:
+            raise SystemExit(f"page.py: the shell changed: {old[:60]!r} appears {n} times (expected once)")
+        page = page.replace(old, new)
+
+    wasm = {p.stem: base64.b64encode(p.read_bytes()).decode() for p in sorted((out / "wasm").glob("*.wasm"))}
+    data = ("window.HORDE_DEMO_WASM = " + json.dumps(wasm) + ";\n"
+            "window.HORDE_SLUICE_SRC = " + json.dumps((out / "sluice-engine.js").read_text()) + ";\n"
+            "window.HORDE_SLUICE_PRESETS = " + (out / "sluice-presets.json").read_text() + ";\n"
+            "window.HORDE_DEMO_ABOUT = " + json.dumps(about(revs)) + ";\n")
+    (out / "demo-blobs.js").write_text(data)
+    tail = "\n".join(f'<script src="{s}"></script>' for s in
+                     ["demo/fx-chain.js", "demo/build/demo-blobs.js", "demo/build/wt-engine.js", "demo/build/arp-engine.js",
+                      "demo/demo-host.js"])
+    # GUI-78 A3: the screens runtime and each module's screen (as its screens/<module>_build.py left it; a missing one keeps
+    # the shell's placeholder) load BEFORE the shell's own script, which builds the FX cards as it starts
+    early = "\n".join(f'<script src="{s}"></script>' for s in
+                      ["demo/screens/host.js"] + [f"demo/build/screens/{p.name}" for p in sorted((out / "screens").glob("*.js"))])
+    anchor = '<script src="gui3/shell-logic.js"></script>'
+    if page.count(anchor) != 1:
+        raise SystemExit("page.py: the shell changed: shell-logic.js is not loaded exactly once")
+    page = page.replace(anchor, early + "\n" + anchor)
+    page = page.replace("</body></html>", tail + "\n</body></html>")
+    page, n = re.subn(r"<title>.*?</title>", "<title>horde — browser prototype</title>\n<meta name=\"claude:search\" content=\""
+                      "A working browser prototype of a wavetable synthesizer with a morph pad and a rack of effects. Play it "
+                      "with the on-screen keys, the computer keyboard or MIDI, load presets and turn effects on.\">", page, count=1)
+    if n != 1:
+        raise SystemExit("page.py: the shell has no <title>")
+
+    def css(m):
+        return "<style>\n" + (DESIGN / m.group(1)).read_text(encoding="utf-8") + "\n</style>"   # the fonts' @import stays: the artifact allows Google Fonts
+
+    def js(m):
+        f = m.group(1)   # demo/build/<name> is the build's output, which lives outside the tree (build.py: OUT)
+        path = out / f[len("demo/build/"):] if f.startswith("demo/build/") else DESIGN / f
+        src = path.read_text(encoding="utf-8")
+        if f == "gui3/device.js":
+            src = gui79(src, "device", "D.land = function")   # GUI-79's device half (see GUI79 above)
+        return "<script>\n" + src.replace("</script", "<\\/script") + "\n</script>"
+
+    page = re.sub(r'<link rel="stylesheet" href="([^"]+)">', css, page)
+    page = re.sub(r'<script src="([^"]+)"></script>', js, page)
+    left = re.findall(r'<link[^>]+href=|<script[^>]+src=', page)
+    if left:
+        raise SystemExit("page.py: references left after inlining: " + ", ".join(left[:4]))
+    # HORDE_DEMO_PAGE names another output file, so a screen's builder can assemble its own copy without racing others
+    (out / os.environ.get("HORDE_DEMO_PAGE", "horde-demo.html")).write_text(page, encoding="utf-8")
+    return len(page.encode("utf-8"))

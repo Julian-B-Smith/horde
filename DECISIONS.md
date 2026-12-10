@@ -14863,3 +14863,107 @@ The lead routes these to the test author as a spec item, with no builder numbers
 - the FX field names, which wait on FOUNDATIONS' answer to `hypersaw-brief-manifest-law-mod-names`.
 
 **FX-device consequence (ADR-254).** Section 3 of MODULARITY.md is the FX device's admission contract too. Its check is built while FX is paused (ADR-421), and gates FX when FX resumes.
+
+## GUI-78 — RULED by the human: a browser prototype of horde for job applications, built now from GUI 3, the wavetable lab's engine, the eight FX modules' own DSP and the Arp's core; Sluice at build time only; ADR-203's second review waived for this demo; Sub, Noise, Ledger and Mix hidden, History marked (GB44; 2026-12-09)
+
+**Context.** The human, 2026-12-09: "I need a demo for job applications and I can no longer wait until Horde is finished. Please pull together all the work each FX agent has been doing and set up a browser prototype, including replacing the scalpel oscillators with the wavetable". Two polls followed.
+
+**Rulings** (the human, 2026-12-09, by poll):
+1. **Hosting:** a Claude artifact, private; the human shares the link. The source goes to horde's repo by a PR ("Claude artifact (Recommended)").
+2. **Look:** "Start with the GUI 3 you already built and just fix the relevant pages".
+3. **FX scope:** all eight modules (Weir, Kiln EQ and Drive, Shriek, Mangle, Echo, Scape, Bulwark, Sluice), under their real names, marked "prototype, working names".
+4. **Sluice is build-time only:** horde's repo gets the build script; Sluice's code reaches only the private demo page, never horde's public tree (Sluice D-094). The build writes outside the repo (`$HORDE_DEMO_OUT`, default `~/.cache/horde-demo`).
+5. **Shriek:** ADR-203's second-model review before a binary leaves is waived for this demo only ("Waive it for the demo"). Nothing else leaves under this waiver.
+6. **Pages:** "I think Random and Arp both have browser demos available; you can hide ledger and mark history". Random and Arp play; Ledger is removed; History is marked "PROTOTYPE PAGE".
+
+**What was built** (`docs/design/demo/`, a build that writes one self-contained page, `horde-demo.html`, outside the tree):
+- `build.py` exports each sibling's `origin/main` by `git archive` (read-only, never their working trees), compiles each module's own C++ to WebAssembly with em++ (`abi/*.cpp`, a thin C ABI per module), cuts the wavetable lab's engine (`HordeWT`) and the Arp lab's `ArpCore` whole into the page, and checks every binary for machine paths. It records each sibling's hash in the page's About box.
+- `fx-chain.js` runs the nine slots in series in one AudioWorklet (shriek, mangle, drive, filter, eq, comp, echo, sluice, scape), with 10 ms ramps on power and mix and a non-finite guard that latches, bypasses and names the slot. `fx_chain_check.mjs` holds it (10 checks).
+- `fx_rows.mjs` keeps only the FX rows a module accepts at their defaults (262 kept; Weir's filter type refused and left out).
+- `demo_data.py` rewrites the shell's data: wavetable rows from the lab on Osc 1 and 2 (the blade rows go), the FX page from the modules' manifests, Sub, Noise, Ledger and Mix out of the menus.
+- `page.py` patches `gui3.html` at fixed anchors, each required exactly once or the build stops: the data file, a device hook (`GUI3_DEMO_HOOK`), a wavetable picture kind, the header, the lab chrome hidden, the MOCK routing graph not built (the demo's rack is serial). `gui3.html` in the repo is unchanged.
+- `demo-host.js` drives the engine, the rack and the Arp from the shell's device: what you see is what is heard, morph included.
+- **Why the output lives outside the repo:** inside `docs/design` it was read by `lab_wheel_scroll_check`, which scans that folder on disk, untracked files included (the page and the siblings' exported labs turned it red). The gate is unchanged.
+
+**Readings (the GUI session's, open to the human).**
+- **The demo opens with Scape on** at its own defaults (mix 0.35, decay 2.2 s), so the first note has a room; every other slot starts off. This is the demo page's default only.
+- **A safety limiter ends the chain** at -1 dBFS (instant attack, 150 ms release), because a random draw can turn on a feedback stage. It reports: the meter turns hot and the status line says it is acting (blind-spot armor: never clamp silently). Proven to fire on a forced overload (peak held at 0.891) and to stay out on five random draws (peaks 0.19 to 0.62).
+- **The Arp's notes are timed from the page** (128-sample blocks 60 ms ahead, then a timer), so they can drift by milliseconds when the browser is busy; the About box says so.
+- **Pages left MOCK** stay marked MOCK (the scope, the spectrum, the Arp's piano roll); the About box says which pages reach the sound.
+
+**State.** The demo's own, nothing new in horde: a preset load is one undo step; switching the Arp module off ends every note it holds (the Arp's T4); the limiter keeps nothing between blocks but its gain.
+
+**Engine impact:** none: the demo runs the wavetable lab's engine and the modules' own DSP in the browser; no horde engine row, spec or interface changes.
+
+**FX device (ADR-254):** none. The demo's serial rack is a preview of the nine slots with the modules' own DSP; the FX device's routing (GUI-75, GUI-76) is not drawn or changed here.
+
+**A1 (2026-12-09, a bug the human found: "Why are the morph values flipping around instead of staying settled? Are the stochastic borders not determined upon XY placement but instead continuously?").** The borders are fixed: each key's offsets are seeded once per key and morph seed, and a structural key keeps its corner until another beats it by the latch margin (`gui3/device.js`, `offsets()` and `reown()`). The flipping was the demo's. Each tick it moved the device to the point the preset's LFOs reach. The shell's render loop then put the device back on the pad, because outside a host the device follows the pad (`gui3.html`, the FIRST view). An instrumented run counted 50 writes each way in 1.5 s, the device alternating between (0.50, 0.50) and (0.11, 0.16). A value read in between took either position.
+- **The fix, in the demo build only** (`page.py`; `gui3.html` unchanged): the pad follows the device unless the pad itself moved since the last frame (your drag), and then the device follows the pad. The demo's loop already takes a moved pad as the new centre of the LFO motion.
+- **Evidence:** after the fix the render loop writes the position 0 times in 4 s (the demo 164), the pad equals the engine's heard point (difference 0.000), and over 5 s each structural value changed once, one way, at the point the pad crossed its border (9 changes, none back and forth).
+- **State:** none new. Position writes still make no undo steps (2 steps before and after 2 s of motion).
+- **Engine impact:** none. **FX device:** none.
+
+**A2 (2026-12-09, the human: "Open with it still").** At first load the demo sets the depth of every route whose destination is the morph to 0 at all four corners, inside the preset's one undo step, so the page opens with the morph where the preset puts it. The preset description says how to start the motion: raise Route 1 and 2 on the Mod page. Choosing a preset from the menu, Opening included, loads it as authored.
+- **Evidence:** after a fresh load both depths read 0, the heard morph point moved 0.000 over 2 s, and history holds "Morph on" and the preset only. Raising both routes again moved the point (span 0.157 by 0.125 over 1.5 s).
+- **State:** the opening state differs from the bank preset in two route depths; nothing persists, and undo is unchanged.
+- **Engine impact:** none. **FX device:** none.
+
+**A3 (2026-12-09, the human: "Also please integrate the Screen GUIs that each of the FX module agents have been building").** The FX page's module cards show each module's OWN screen, drawn by that module's own screen code from its origin/main, where the shell drew a placeholder (ADR-235). Six modules have one: Shriek (`design/glass/shriek-glass.html`), Mangle (`docs/design/glass/`), Weir (`docs/glass/`, Teletext revision 1), Bulwark (`docs/glass/live.html`'s sources), Sluice (the plug-in's `plugin/src/gui/glass.html`) and Scape (`glass/scape-glass.html`, revision 2). Echo and Kiln have none on their main branches, and their cards say so instead of the placeholder.
+- **How:** `demo/screens/host.js` is the runtime and its header is the contract. Each `screens/<module>_build.py` writes one IIFE bundle to the build output: the module's code inlined, with only stated build-time edits, plus its adapter `screens/<module>.js`. Every edit is asserted to match once.
+  - The shell's two placeholder spots and the folded card's Face tier ask the runtime first. The demo's groups carry `glass`, not `screen`, so Random's levels and the routing list stay as they were.
+  - A screen sees its slot only through the device: values, on, and writes with begin and end, so a screen and the knobs never disagree. It also gets a tap.
+  - The tap is new in the rack (`fx-chain.js`). A watched slot keeps its last 1,024 input and output samples, their peaks since the last read, and the module's own meter block (Bulwark's `bw_m_*`, Scape's `scape_meter`). The page reads it about 30 times a second, only for screens on view.
+  - Weir's and Bulwark's curves come from their own WebAssembly, compiled again on the main thread.
+- **What is live and what is not:** each card draws what the demo cannot feed idle, and labels it. That covers Bulwark's macros and presets, Weir's Type and modulation, Scape's PING, onset and stereo, Sluice's offline renders and its edits beyond preset, Dry/Wet and On, Shriek's macros (local to the glass), and Mangle's sixth mode (noise-shaped), which its glass does not know yet. Scape's one `Math.random`, a ripple's birth time, and its `crypto.getRandomValues` are seeded from the module name at build time.
+- **Evidence:**
+  - `fx_chain_check.mjs` adds the tap check, 11 of 11 passing: watching never changes the audio, bit for bit; the rings are in time order; an off slot passes through; peaks restart; Bulwark's gain reduction reads.
+  - In the browser with audio on and a note held, all six screens drew with live signal and no errors. Each builder checked its own bundle: two builds byte-identical, its values followed within a frame, no fetch, and frame cost measured.
+  - Frame costs: Bulwark 1.4 ms, Shriek 0.7 ms, Scape 1.75 ms (it repaints at most about 30 times a second), Mangle about 1.7 ms steady. Weir is idle until a value changes, then 12 ms. Sluice's own page costs about 5 ms a frame while on view.
+- **State:** none persists. A screen's edit is the shell's edit (one undo step per drag). With the morph on it changes the corner that owns the setting, exactly as a knob does, so a screen's drag lands on the blend of the corners, not under the pointer. This is the shell's existing rule, kept and not stretched; the human is asked.
+- **Engine impact:** none: the tap is the demo's own rack. **FX device (ADR-254):** none ruled here. The adapters are a working preview of hosting the modules' glasses (ADR-409), and the tap is the shape a host's scope feed could take. Both are evidence for that design, not a decision.
+
+**A4 (2026-12-09, the human: "Land where I drag", asked whether a screen or knob edit with the morph on should land where you drag or keep the corner rule).** In the demo, with the morph on and no corner pinned, an edit to a blended setting moves all four corners by the same amount. The heard value moves exactly as far as the drag, and the corners keep their differences. Before this, the shell wrote the owner corner alone, so the heard value moved by that corner's share: a drag to −40 dB on Bulwark's threshold was heard at −23.5.
+- **Scope:**
+  - The rule covers the shell's two control write paths (`write`, a knob's drag; `writeStep`, pills and toggles) and the modules' screens (`host.set`). It is patched at build time; `gui3.html` is unchanged, and the logic is `demo-host.js` `GUI3_DEMO_LAND`.
+  - A screen asks for a value and the heard value lands on it.
+  - A knob moved the corner it shows by some step, and the heard value moves by that same step.
+- **Left as it was:**
+  - A pinned corner: the human is designing that corner, so the edit stays on it alone.
+  - Morph off, device rows, and settings whose corners take turns instead of blending (structural, Quantum, Exempt). For these the heard value is already one corner's, so the shell's write lands.
+  - The Random page, presets and corner tools, which write named corners.
+- **Edges and locks:** a corner at its end stops and the others take the rest. If every corner is at its end, the value stops there. A locked corner is never written.
+- **Evidence:**
+  - First the corners were set apart (0.30, 0.45, 0.60, 0.75, weights a quarter each).
+  - A screen set to −40 dB read back −40. That was one undo step, and the differences between corners were kept (0.15, 0.30, 0.45 before and after).
+  - A real mouse drag on Bulwark's threshold knob moved all four corners by 0.2375 and the heard value by 0.2375 (0.525 to 0.7625). The differences were kept, and it made one undo step, "Threshold (drag)".
+  - With corner B pinned, the same drag changed corner B alone.
+  - Asking for the top of the range put all four corners at 1.
+- **State:** what an edit writes changes as above, and it is still one undo step per gesture. Nothing new persists.
+- **Engine impact:** none: the demo's own edit rule; the shell's rule (owner corner) stands for GUI 3 until a ruling says otherwise. **FX device (ADR-254):** none.
+
+**A4 superseded in part (2026-12-10, the human chose "By weight", then: "flag the morph drag discrepancy … I want to test both versions later").** A4's even spread is replaced by GUI-79's rule (#1557): the corners share an edit by their weight at the pad, as ADR-109 asked. The demo applies GUI-79's hunks verbatim (`docs/design/demo/gui79_patches.json`, applied by `page.py`), so its switch under Set › Interface works here too, and the screens and the phase ring follow it. A4's scope, edges, locks and pinned rule stand. GUI-79 is PROVISIONAL and FLAGGED; GB45 holds the comparison.
+
+**A5 (2026-12-10, the human: "Can we set up the FX modules in one column so they can be full size? And they need borders Let's also add the routing diagrams", "The specimen ripples aren't hooked up to the notes", "there needs to be a kuramoto circle diagram with XY linked to detune/coupling on each osc. And I can't select wavetables.", "What happened to the sub and noise oscs and the mix page?").** In the demo:
+- **FX page:** the module cards run in one column at full width, each with a full border in its own colour.
+- **FX routing:** GUI 3's routing card is drawn over the demo's nine slots, and it plays. Every 50 ms the wires as heard at the pad become the rack's graph (`fx-chain.js` `setGraph`; a back edge is one block late). The voices are one signal here, so a wire from any source or filter box leaves the rack's input, and two into one module count once at the higher level. Prevent feedback is on: a test loop through Weir and Echo at 0.5 grew to +52.7 dBFS in 2 s, and only non-finite input is guarded.
+- **Specimen:** the ripples are struck by the notes. `GUI3_FEED` reads the voice worklet's own stats (the lab's poll: notes, gates, envelope, the loudest voice's order R).
+- **Phase ring:** each Osc page draws the held note's swarm from the engine (each member's phase relative to the swarm's), or a SAMPLE swarm at the settings with no note held. X is Detune and Y is Coupling at their knobs' travel, and a drag is one undo step written by GUI-79's rule. GUI 3's own ring (`oscRing`) is not used, because it also drives Cross-mod, which the wavetable engine does not have.
+- **Tables:** under the ring, one factory table per corner, A to D (`wt-api.js` `setTable`). The tables are the engine's state, not the shell's: no undo, not saved, and a preset load replaces them.
+- **Sub and Noise:** a sub oscillator and a noise source per voice, patched into the voice worklet at build time (`wt_sources.py`). They are mixed in after the oscillators' amp and before the filter. The Sub, Noise and Mix pages are back. Settings with no DSP here are dropped from those pages: sub tone, drive, crunch, character, order, erode, tuning and voice mode; the noise resonator, whisper, wind, filter and spread; ENV 3 and 4 as source envelopes. The Mix meters stay the stub's MOCK.
+- **Evidence:**
+  - `fx_chain_check`: all 19 passed. The graph part includes a serial graph bit-identical to serial and a must-fail control (dropping a slot changes the output). The graph adds under 1 % CPU (317 µs serial, 319 µs as a graph, nine slots on).
+  - `sources_check`: all passed. With sources off the output is bit-identical to the unpatched engine; the sub at −1 octave sits at f0/2; noise is bit-identical across two runs.
+  - Voice CPU, 8 voices: 0.041 ms per block with the oscillator alone, 0.079 with smooth sub and coloured LFSR.
+  - In the browser:
+    - The ring showed "engine, note 57", 7 members, coherence 0.92.
+    - A real mouse drag on it moved Detune from 18 % to 74 % and was undone in one step.
+    - Corner A's picker changed the engine's table.
+    - The Specimen feed read gates [57, 64].
+    - Cutting the routing wire into Out took the output peak from 0.098 to 0, and restoring it brought it back.
+- **State:** the routing wires are the shell's own (morphed, undone, kept as GUI 3 keeps them). The tables, as above, are not. Nothing else new persists.
+- **Engine impact:** none: the demo's own engine and rack. GUI 3's routing stays MOCK for the plug-in until its sources and filters are measured (ADR-414). **FX device (ADR-254):** the graph routing is the FX device's question too; this demo answers it only for a browser rack.
+
+**A6 (2026-12-10, the human: "Arp isn't actually functioning. Can we fix this?").** The Arp's three power switches (`arp.enabled` "Arp module", `arp.arp_enabled` "Arp on", `arp.chord_enabled`) are Structural rows, which follow the pad's owner corner. With the Opening preset, a click on "Arp module" wrote corner A while the morph heard another corner, so the switch read on while the Arp stayed off and the keys played plain notes. In the demo each preset load now makes the three switches Exempt (MO-12: one value at every corner), inside the preset's one undo step. The Arp core was never at fault: with both switches heard on, it arpeggiated from the start.
+- **Evidence:** a reload, then a real click on "Arp module" and a held C–E–G: before the fix, the notes went straight to the voices and the corners read 1/0/0/0; after it, the Arp cycled 48, 52, 55 at the Arp page's rate, the three modes read Exempt, and one undo turned the module off.
+- **Open, for GUI 3 itself:** the shell gives these switches the same Structural class, so the plug-in's Arp page may have the same trap. Asked, not changed.
+- **State:** a preset load now also sets those three keys' morph mode. **Engine impact:** none: the demo's own load. **FX device (ADR-254):** none.

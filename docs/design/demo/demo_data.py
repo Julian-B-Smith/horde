@@ -1,0 +1,282 @@
+"""The job demo's page data (GUI-78): GUI 3's own GUI3_DATA, with the pages fitted to the engine the demo plays.
+
+build.py calls make(out) after it has cut the wavetable engine and generated the FX rows. It reads the shell's generated
+data (docs/design/gui3/shell-data.js) and writes <out>/demo-data.js, which the demo page loads IN PLACE of shell-data.js.
+Nothing in the shell's own files changes.
+
+What changes, and why (each is the smallest change that keeps a control from lying about what it does):
+  - The wavetable lab's rows (78: the wavetable, swarm, pitch and FM of both oscillators, ENV 1 and 2, the two LFO
+    rates, Weir's filter, the six route depths) become engine rows with the lab's own ranges and laws. A key the
+    shell already has keeps its label and block; its range and law become the lab's, because the lab's engine is
+    what plays them.
+  - The Osc 1 and Osc 2 pages lose their blade groups and gain Wavetable and FM groups, with a wavetable picture
+    (`viz.kind = 'wt'`, drawn by demo-host.js) in place of the blade picture.
+  - Filters gets Weir's filter; Mod gets ENV 2, the LFO rates and the route depths; the FX page gets the eight
+    modules as the demo's rack plays them, from the rows fx_rows.mjs kept.
+  - Rows the demo's engine has no use for (the SCALPEL blades, the sub's and noise's rows wt_sources.py does not play,
+    ENV 3 and 4, curves, holds) stay in the data, so nothing in the shell that names them breaks, but leave every page:
+    a dead control is never drawn. The Sub, Noise and Mix pages play (wt_sources.py); Ledger leaves the Set menu (the
+    human, 2026-12-09); History stays, marked as a prototype page.
+"""
+import json
+import subprocess
+import sys
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+DESIGN = HERE.parent
+
+UNITS = {"attack": "s", "decay": "s", "release": "s", "rate": "Hz", "syncHz": "Hz", "hz": "Hz", "cutoff": "Hz",
+         "fine": "cents", "envAmt": "oct", "velocity": "oct", "sustain": "%", "detune": "%", "width": "%",
+         "unison": "voices", "octave": "oct", "semitone": "st", "ratio": "×", "index": "rad", "mix": "%"}
+PDEF_DUMP = """
+global.window = globalThis; require(process.argv[1]);
+const W = window.HordeWT;
+process.stdout.write(JSON.stringify([...W.PDEF].map(([k, d]) => [k, {cls: d.cls, label: d.label, law: d.law, lo: d.lo,
+  hi: d.hi, def: d.def, options: d.options || null, range: d.range}])));
+"""
+
+
+SCREENS = {"echo": "Echo", "scape": "Scape", "shriek": "Shriek", "comp": "Bulwark"}
+# GUI-78 A3: the module whose own screen each slot shows (screens/host.js); Echo and Kiln have none yet, and say so
+GLASS = {"shriek": "Shriek", "mangle": "Mangle", "drive": "Kiln", "filter": "Weir", "eq": "Kiln", "comp": "Bulwark",
+         "echo": "Echo", "sluice": "Sluice", "scape": "Scape"}
+
+
+def ctl(key, widget, sub=None, abbr=None, live=None, role=None, short=None, size=None):
+    return {"abbr": abbr, "advanced": False, "follow": None, "key": key, "live": live, "override": None, "role": role,
+            "short": short, "size": size, "sub": sub, "widget": widget}
+
+
+def group(gid, title, controls, tag=None, viz=None, fold=False, title_power=False):
+    return {"controls": controls, "fold": fold, "follow": None, "id": gid, "master": False, "matrix": None,
+            "minimized": False, "num": None, "rule": None, "screen": None, "side": False, "source": None, "strip": None,
+            "tag": tag, "title": title, "titlePower": title_power, "viz": viz}
+
+
+def widget_of(r):
+    if r["law"] != "step":
+        return "knob"
+    if not r.get("options"):
+        return "stepper"   # an integer range too long to list (the shell's stepped face for it)
+    if r["n"] == 2 and r.get("options") == ["off", "on"]:
+        return "toggle"
+    return "pills" if r["n"] <= 5 else "select"
+
+
+def make(out):
+    sys.path.insert(0, str(DESIGN.parent.parent / "tools"))
+    import gen_gui3_controls as G
+
+    text = (DESIGN / "gui3" / "shell-data.js").read_text()
+    head = text.index("window.GUI3_DATA = ") + len("window.GUI3_DATA = ")
+    data = json.loads(text[head:text.rindex(";")])
+    by = {r["key"]: r for r in data["params"]}
+
+    # --- the wavetable lab's rows, in the shell's row form ---
+    pdef = json.loads(subprocess.run(["node", "-e", PDEF_DUMP, str((out / "wt-engine.js").resolve())], check=True,
+                                     capture_output=True, text=True).stdout)
+    src = {"name": "the wavetable lab (docs/wavetable/lab)", "target": "engine"}
+    lab_keys = []
+    for order, (key, d) in enumerate(pdef):
+        law = {"db": "dB", "int": "step"}.get(d["law"], d["law"])
+        opts = d["options"]
+        last = key.split(".")[-1]
+        unit = UNITS.get(last, "")
+        if key.startswith("mix."):
+            unit = "dB"
+        base = by.get(key)
+        label = base["label"] if base else d["label"]
+        block = base["block"] if base else key.split(".")[0]
+        if law == "step" and opts is None:
+            r = G.module_row(src, key, label, unit, "step", d["cls"], d["lo"], d["hi"], None, d["def"], "", order, block)
+        elif law == "step":
+            r = G.module_row(src, key, label, unit, "step", d["cls"], 0, len(opts) - 1, opts, d["def"], "", order, block)
+        else:
+            r = G.module_row(src, key, label, unit, law, d["cls"], d["lo"], d["hi"], None, d["def"], "", order, block)
+        r["range_text"] = d["range"]
+        r["spec"] = (base or {}).get("spec") or ""
+        r["wt_lab"] = True
+        if r["law"] == "step" and opts is None:
+            r["wt_lo"] = d["lo"]   # the lab's value is lo + the option's index
+        if base:
+            base.update({k: v for k, v in r.items() if k not in ("label", "block", "order", "spec", "advanced", "pv", "rate")})
+        else:
+            data["params"].append(r)
+            by[key] = r
+        lab_keys.append(key)
+
+    # --- the FX rows (fx_rows.mjs kept the ones the modules accept) ---
+    fx = json.loads((out / "fx-rows.json").read_text())
+    data["params"] = [r for r in data["params"] if r.get("target") != "rack"] + fx["rows"]
+    # The demo opens with Scape (the reverb) on at its own defaults, so a first note has a room around it (GUI-78);
+    # every other slot starts off. This is the demo page's default only: no module's default changes.
+    scape_on = next(r for r in fx["rows"] if r["key"] == "fx.scape.on")
+    scape_on.update(default_index=1, default_v=1, default_text="1")
+    by = {r["key"]: r for r in data["params"]}
+
+    def c(key, sub=None, **k):
+        return ctl(key, widget_of(by[key]), sub, **k)
+
+    pages = {p["id"]: p for p in data["pages"]}
+
+    for n in (1, 2):
+        o = f"osc{n}"
+        viz = {"kind": "wt", "osc": n - 1, "keys": {"frame": f"{o}.wt.frame", "on": f"{o}.on", "unison": f"{o}.unison",
+                                                    "spread": f"{o}.wt.frameSpread", "law": f"{o}.wt.law",
+                                                    "detune": f"{o}.detune", "coupling": f"{o}.coupling"}}
+        sync_ratio = {"key": f"{o}.wt.syncIn", "is": ["× pitch"]}
+        sync_hz = {"key": f"{o}.wt.syncIn", "is": ["Hz"]}
+        fm_on = {"key": f"{o}.fm.index", "not": []}
+        p = pages[o]
+        p["viz"] = viz
+        p["groups"] = [
+            group(f"{o}/osc", f"Osc {n}", [
+                c(f"{o}.on", role="power"), c(f"{o}.unison", "Swarm", abbr="UNI"), c(f"{o}.detune", "Swarm", abbr="DET"),
+                c(f"{o}.coupling", "Swarm", abbr="CPL"), c(f"{o}.width", "Swarm", abbr="WID"),
+                c(f"{o}.octave", "Pitch", abbr="OCT"), c(f"{o}.semitone", "Pitch", abbr="SEMI"), c(f"{o}.fine", "Pitch", abbr="FINE"),
+                c(f"mix.{o}", "Level", abbr="LVL")], title_power=False),
+            group(f"{o}/wavetable", "Wavetable", [
+                c(f"{o}.wt.frame", "Read", abbr="FRM"), c(f"{o}.wt.frameSpread", "Read", abbr="FSPR"),
+                c(f"{o}.wt.law", "Read", abbr="BLND"),
+                c(f"{o}.wt.syncIn", "Sync", abbr="SYNC"), c(f"{o}.wt.sync", "Sync", abbr="RAT", live=sync_ratio),
+                c(f"{o}.wt.syncHz", "Sync", abbr="HZ", live=sync_hz), c(f"{o}.wt.syncSoft", "Sync", abbr="SOFT"),
+                c(f"{o}.wt.window", "Warp", abbr="WIN"), c(f"{o}.wt.asym", "Warp", abbr="ASYM"), c(f"{o}.wt.bend", "Warp", abbr="BEND")],
+                tag="16 frames × 1,024 harmonics"),
+            group(f"{o}/fm", "FM / PM", [
+                c(f"{o}.fm.source", "Modulator", abbr="SRC"), c(f"{o}.fm.type", "Modulator", abbr="TYPE"),
+                c(f"{o}.fm.shape", "Modulator", abbr="SHP"), c(f"{o}.fm.rateUnit", "Rate", abbr="UNIT"),
+                c(f"{o}.fm.ratio", "Rate", abbr="RAT", live={"key": f"{o}.fm.rateUnit", "is": ["Ratio"]}),
+                c(f"{o}.fm.hz", "Rate", abbr="HZ", live={"key": f"{o}.fm.rateUnit", "is": ["Fixed Hz"]}),
+                c(f"{o}.fm.index", "Depth", abbr="IDX"), c(f"{o}.fm.mix", "Depth", abbr="MIX"),
+                c(f"{o}.fm.members", "Depth", abbr="PER")]),
+        ]
+        del fm_on
+        p["status"] = "designed"
+        p["note"] = (f"Osc {n} reads a wavetable: 16 frames, each a band-limited cycle of 1,024 harmonics, read by "
+                     "every member of the oscillator's swarm. Each morph corner has its own table, and the tables "
+                     "blend as the morph moves (the lab's spectral blend).")
+
+    # Filters: Weir's SVF 12, one per voice
+    pages["filters"].update(status="designed", note="Weir's SVF 12 on every voice: a 2-pole state-variable filter, "
+                            "Weir's own C++ compiled to WebAssembly. Ring adds Weir's resonant ring.", groups=[
+        group("filters/weir", "Filter", [c("filter.mode", abbr="MODE"), c("filter.cutoff", "Cutoff", abbr="CUT"),
+                                         c("filter.keytrack", "Cutoff", abbr="KEY"), c("filter.envAmt", "Cutoff", abbr="ENV"),
+                                         c("filter.velocity", "Cutoff", abbr="VEL"), c("filter.resonance", "Tone", abbr="RES"),
+                                         c("filter.ring", "Tone", abbr="RING")], tag="Weir · SVF 12")])
+
+    # Mod: ENV 2 (the lab's modulation envelope), the LFO rates, the route depths
+    adsr = lambda e: [c(f"{e}.attack", abbr="A"), c(f"{e}.decay", abbr="D"), c(f"{e}.sustain", abbr="S"), c(f"{e}.release", abbr="R")]
+    for i in range(1, 7):
+        by[f"mod.r{i}.depth"]["label"] = f"Route {i}"
+    pages["mod"].update(status="designed", note="ENV 2, the two drawn LFOs and the six routes come with each preset; the "
+                        "knobs here set ENV 2, the LFO rates and each route's depth.", groups=[
+        group("mod/env2", "ENV 2", adsr("env2")),
+        group("mod/lfo", "LFOs", [c("lfo1.rate", abbr="LFO 1"), c("lfo2.rate", abbr="LFO 2")]),
+        group("mod/routes", "Routes", [c(f"mod.r{i}.depth", abbr=f"R{i}") for i in range(1, 7)], tag="depth")])
+
+    # Main: ENV 1's four stages and the level; the deck's tabs that the demo's engine plays
+    main = pages["main"]
+    main["groups"] = [group("main/voice", "Voice", [c("out.level"), c("voice.polyphony")]),
+                      group("main/env1", "ENV 1", adsr("env1"))]
+    tabs = []
+    for t in main["deck"]["tabs"]:
+        if t["id"] in ("osc1", "osc2"):
+            o = t["id"]
+            t = dict(t, rows=[[f"{o}.on", f"{o}.unison", f"{o}.detune", f"{o}.coupling"],
+                              [f"{o}.wt.frame", f"{o}.wt.frameSpread", f"{o}.wt.sync", f"{o}.wt.window", f"{o}.wt.asym", f"{o}.wt.bend"],
+                              [f"{o}.fm.index", f"{o}.fm.ratio", f"mix.{o}"]])
+        elif t["id"] == "sub":
+            t = dict(t, rows=[["sub.on", "sub.wave", "sub.octave", "sub.pan"]])
+        elif t["id"] == "noise":
+            t = dict(t, rows=[["noise.on", "noise.type", "noise.colour", "noise.pan"]])
+        elif t["id"] == "filter":
+            t = {"id": "filter", "label": "Filter", "source": "filters",
+                 "rows": [["filter.mode", "filter.cutoff", "filter.resonance", "filter.ring"],
+                          ["filter.keytrack", "filter.envAmt", "filter.velocity"]]}
+        elif t["id"] == "voice":
+            t = dict(t, rows=[["mix.osc1", "mix.osc2", "mix.sub", "mix.noise"]])
+        tabs.append(t)
+    main["deck"]["tabs"] = tabs
+
+    # Dashboard: the two oscillators, with their wavetable pictures
+    dash = pages["dashboard"]
+    dash["groups"] = [g for g in dash["groups"] if g["title"] in ("Osc 1", "Osc 2")]
+    for g in dash["groups"]:
+        o = "osc1" if g["title"] == "Osc 1" else "osc2"
+        g["viz"] = pages[o]["viz"]
+        g["controls"] = [c(f"{o}.on", role="power"), c(f"mix.{o}", size="utility"), c(f"{o}.wt.frame", size="utility"),
+                         c(f"{o}.detune", size="utility"), c(f"{o}.wt.sync", size="utility"), c(f"{o}.fm.index", size="utility")]
+
+    # Sub and Noise (wt_sources.py): the rows the worklet plays stay on their pages, the rest leave (a dead control is
+    # never drawn). The envelope menus offer ENV 1 and ENV 2, the two the engine has; the noise's Pitch moves only the
+    # LFSR's clock here (no Resonator or filter to follow it), so it shows for LFSR alone, as Length does.
+    sub_keep = {"sub.on", "mix.sub", "sub.pan", "sub.mute", "sub.solo", "sub.env", "sub.wave", "sub.pulseWidth",
+                "sub.softness", "sub.bumpHarmonic", "sub.bumpAmount", "sub.bumpPhase", "sub.bump2Harmonic",
+                "sub.bump2Amount", "sub.bump2Phase", "sub.octave"}
+    noise_keep = {"noise.on", "mix.noise", "noise.mute", "noise.solo", "noise.env", "noise.type", "noise.density",
+                  "noise.rate", "noise.length", "noise.lfsrKeytrack", "noise.colour", "noise.pitch", "noise.pan"}
+    for k in ("sub.env", "noise.env"):
+        by[k].update(options=["ENV 1", "ENV 2"], n=2, range_text="ENV 1, ENV 2")
+    lab_set = set(lab_keys)
+    for pid, keep in (("sub", sub_keep), ("noise", noise_keep)):
+        pg = pages[pid]
+        for g in pg["groups"]:
+            g["controls"] = [x for x in g["controls"] if x["key"] in keep or (x["key"].startswith("env") and x["key"] in lab_set)]
+            for x in g["controls"]:
+                if x["key"] in ("sub.env", "noise.env"):
+                    x["short"] = ["ENV1", "ENV2"]
+                if x["key"] == "noise.pitch":
+                    x["live"] = {"is": ["LFSR"], "key": "noise.type"}
+        pg["groups"] = [g for g in pg["groups"] if g["controls"]]
+        pg["note"] = ("Plays: mixed with the oscillators before the amp envelope and Weir's filter. " +
+                      ("Shapes, octave and pan; no tone, drive, erode, pitch or voice-mode rows yet." if pid == "sub" else
+                       "Clean, Crackle, S&H and LFSR with colour and pan; no Resonator, Whisper, Wind, filter or spread yet."))
+    pages["mix"]["note"] = ("The four sources' level, on, mute and solo play. The meters, the flow picture and the scope under "
+                            "the strips are the shell's MOCK until the demo's engine reports levels.")
+
+    # (Mix: its meters stay the stub's, labelled MOCK by the page itself)
+    pages["settings"]["groups"][0]["controls"] = [c("voice.polyphony")]
+
+    # FX: the demo's rack, in the order it plays
+    fxp = pages["fx"]
+    kinds = {"shriek": "Saturator", "mangle": "Crush", "drive": "Drive", "filter": "Filter", "eq": "EQ",
+             "comp": "Compressor", "echo": "Delay", "sluice": "FX network", "scape": "Reverb"}
+    fx_groups = []
+    for i, g in enumerate(fx["groups"]):
+        ctls = []
+        for k in g["keys"]:
+            r = by[k]
+            parts = r.get("fx_key", r.get("fx_host", "")).split(".")
+            sub = None if r.get("fx_host") else (".".join(parts[:-1]) or None)
+            ctls.append(ctl(k, widget_of(r), sub, role="power" if r.get("fx_host") == "on" else None))
+        gr = group(f"fx/{g['slot']}", g["name"], ctls, tag=f"SLOT {i + 1} · {kinds[g['slot']]}", fold=True)
+        gr["screen"] = SCREENS.get(g["slot"])   # the bundle's glass screen, for the four modules it draws one for
+        gr["glass"] = GLASS[g["slot"]]
+        fx_groups.append(gr)
+    fxp.update(groups=fx_groups, status="designed",
+               note="Nine slots, eight modules, each running its own reference C++ compiled to WebAssembly (Sluice's "
+                    "lab engine in JavaScript). Switch a slot on with its power; each module mixes itself, except Weir "
+                    "and Bulwark, whose mix the rack applies.")
+
+    # The menus: Ledger leaves Set; History stays, marked
+    for nav in data["nav"]:
+        nav["pages"] = [p for p in nav["pages"] if p != "ledger"]
+    data["nav"] = [nav for nav in data["nav"] if nav["pages"]]
+    # The pages the demo wires get notes that say what is live; the shell's own notes say MOCK, true of the shell alone
+    pages["arp"]["note"] = ("Plays. Switch Arp module on, then hold a chord: your keys go through the Arp's own core (cut "
+                            "from its lab at build time) and its notes play the wavetable engine at 120 bpm. The piano "
+                            "roll above Order is still the shell's sample picture, not the notes you hear.")
+    pages["random"]["note"] = ("Plays. Randomize patch writes the oscillators, envelopes and the rack's modules through the "
+                               "same device as every knob, so a draw is heard at once and Undo takes it back. FX routing "
+                               "has nothing to reach in this demo.")
+    hist = pages["history"]
+    hist["note"] = "PROTOTYPE PAGE. " + (hist.get("note") or "")
+    data["pages"] = [p for p in data["pages"] if p["id"] != "ledger"]
+
+    data["demo"] = {"lab_keys": lab_keys, "fx_refused": fx["refused"]}
+    js = ("/* GENERATED by docs/design/demo/build.py (demo_data.py) from GUI 3's shell-data.js, the wavetable lab's rows and\n"
+          "   the FX modules' manifests. The job demo loads this in place of shell-data.js (GUI-78). Do not edit. */\n"
+          "window.GUI3_DATA = " + json.dumps(data, ensure_ascii=False) + ";\n")
+    (out / "demo-data.js").write_text(js)
+    return len(lab_keys), len(fx["rows"])
