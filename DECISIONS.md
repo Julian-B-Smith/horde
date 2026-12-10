@@ -14967,3 +14967,63 @@ The lead routes these to the test author as a spec item, with no builder numbers
 - **Evidence:** a reload, then a real click on "Arp module" and a held C–E–G: before the fix, the notes went straight to the voices and the corners read 1/0/0/0; after it, the Arp cycled 48, 52, 55 at the Arp page's rate, the three modes read Exempt, and one undo turned the module off.
 - **Open, for GUI 3 itself:** the shell gives these switches the same Structural class, so the plug-in's Arp page may have the same trap. Asked, not changed.
 - **State:** a preset load now also sets those three keys' morph mode. **Engine impact:** none: the demo's own load. **FX device (ADR-254):** none.
+## GUI-80 — RULED by the human: the FX routing becomes a board; modules start in a bank; wires are dragged port to port; loops are refused; positions follow the wires; Blend glides, Quantum picks one corner's routing; Lanes; Init is Osc 1 through Filter 1 and the rest dry; the matrix stays on demand (GB46; GUI-75, GUI-76, ADR-411; 2026-12-10)
+
+**The human, 2026-12-10**, finding GUI-75/76's ladder and matrix "really overwhelming and unintuitive": "I realize we could use the same underlying math with different representations ... I think it would be better if all the modules defaulted to off, and the interface was basically a draggable graph where unused modules live in a bank and can be dragged into the environment, then edges could be dragged between inputs and outputs, blocking feedback. Any module that is used on any corner stays on the board but grays out when it's being passed through. Routings and positions update dynamically based on morph position."
+
+**The brainstorm (poll 1).** Positions: "Auto-laid out". Feedback: "Refuse the drop". Grey: "Unwired where you are, and wire thickness should be proportional to send amount; I think leaving active modules visible helps reinforce that there is always a smooth transition (except sort of at the feedback crossfades)". Sources: "Yes, pinned left".
+
+**The lab.** `docs/design/fx-board-lab.html` draws the board over the bundle's `FxWires`, unchanged. It compared Snap and Glide motion, Columns and Lanes layouts, and the loop rule per corner and across corners. Its self-check (22 rows, each law with a control that must read the other way) measured Glide's largest step along the A-to-D diagonal at 3.8 px per 0.5 % of travel, against Snap's 258 px.
+
+**The poll (poll 2).** Motion: "Glide when morph mode is set to blend, and a stochastic distribution of snap when it's set to quantum (we need a rule that guarantees active paths lead to an output)". Layout: "Lanes". Init: "Osc 1 to filter 1, all others straight to out". The ladder: "Board + matrix on demand".
+
+**Rulings.**
+1. **The FX routing is a board.** Osc 1, Osc 2, Sub and Noise are pinned at the left, Filter 1 and Filter 2 beside them, and Out at the right. The FX modules start in a bank under the board.
+   - Drag a module from the bank onto the board to add it.
+   - Drag it back to the bank to remove it. This clears its wires at every corner, as one undo step.
+   - A module wired at any corner stays on the board.
+2. **Wires are dragged from a box's output port onto another box.** A new wire lands at 100 % on the shown corner (GUI-75 r3).
+   - A wire's thickness is its level.
+   - To set a level, drag the wire vertically. A double-click sets 100 %, Delete removes the wire, and a level dragged to 0 removes it at that corner (GUI-75 r4, r5).
+   - Heard is never edited.
+3. **A wire that would close a loop is refused, in words, through any corner's wires.** Under Blend every corner's wires sound at once, so a per-corner rule would let two corners make a loop between them. The voice boundary and ADR-414's filter order stand. The board never makes a return wire.
+4. **Positions are computed from the wires.** A module's column is its longest path from the pinned boxes. Its row is its lane (r6).
+5. **Grey means no heard wire reaches the module where you are.** Under Blend a module's presence rises with the weight of the corners that wire it, so it fades rather than flips. Filters grey by the same rule.
+6. **Lanes.** Each module keeps its own row and moves only left and right with its column. Dragging a module up or down moves it to another lane, and the others shift. Columns stays in the lab as the record.
+7. **The morph law decides the motion.**
+   - **Blend:** each wire's heard level is the pad's weighted sum of its corner levels, where a corner without the wire counts as 0. Wires fade and modules glide: a module's place is the weighted mean of its place at the corners that wire it, pulled toward its home as that weight falls.
+   - **Quantum:** a seeded draw picks one corner's whole wire set by the pad's weights (ADR-411 Q20 (a)), and the board jumps, tweened, where the pick flips.
+8. **Init:** Osc 1 into Filter 1, Filter 1 into Out, and Osc 2, Sub and Noise straight to Out, at every corner, with every FX module in the bank. Filter 2 stays on the board, unwired and grey.
+9. **The send matrix stays, on demand:** a toggle on the board shows GUI-75's matrix for exact percentages. The ladder goes. This supersedes GUI-75 r1, and the drawing parts of GUI-75 r2 and GUI-76 r6.
+
+**Readings (this session's, open to the human).**
+- **The way-out rule** answers the human's "we need a rule that guarantees active paths lead to an output". It holds by construction, not by a check after the fact. At every corner, a fed filter or module always has a way out:
+  - its first input at a corner also wires it to Out at 100 %, and that wire can be removed once it has another way out;
+  - removing a fed box's last way out at a corner is refused, in words;
+  - sending a module back to the bank re-wires to Out anything it was the only way out for.
+
+  Every corner's set is then free of dead ends, so a Quantum pick, being one corner's whole set, always reaches Out. Under Blend the union of the corners' sets reaches Out too. The lab holds both at 25 pad points, with a planted dead end as the control. This is ADR-411's lead reading (a dead-end guard), built as a construction rule.
+- **"A stochastic distribution of snap"** is read as the quantum draw picking whole corners, not single wires. Picking wire by wire could drop a box's only way out while keeping its input, and that is the dead end the human ruled out. Per-slot picks (ADR-411 r3, deferred to listening) are a separate question: with true bypass an off slot passes its input, so they never make a dead end.
+- **Heard under Blend** replaces GUI-75's lab reading, the dominant corner, for the board. Under Quantum, the pick replaces it. The bridge's heard value still replaces both (B715).
+- **The tween** steps per frame toward the target and stops when it settles. It reads no clock.
+- **A port's hit target** has a 14 px radius around a 6 px dot. At the plug-in's scale, a 6 px target missed real mouse drags in testing.
+- **An opaque backing** sits under each box, so a wire passing behind a grey box doesn't read as entering it. Long wires can still pass behind boxes. Routing wires around boxes is left for the master.
+
+**Open for the lead.** ADR-411 r1 built feedback behind a Settings toggle. The board has no gesture that makes a loop, so that feedback has no way in. Whether a Settings switch should let the board accept a loop, drawn as GUI-75 r6's z⁻¹ wire, is the lead's to put to the human.
+
+**State (GUI-27).**
+- **Saved in the patch:** the wires (GN-61, unchanged), and one new value, each module's lane, kept per patch rather than per corner. A lane drag is one undo step.
+- **Page state only:** a module dropped from the bank but not yet wired is never saved, and a reload returns it to the bank.
+- **Init** changes, as r8 sets out, and existing patches are untouched. A default change carries an ADR and a migration (ADR-197). That is the lead's, through GN-65.
+- **Randomize** (`drawCorner`) already draws only forward wires and gives every module a way out, so its draws satisfy r3 and the way-out rule.
+
+**Engine impact.** GN-65:
+- the Blend wire law (absent counts as 0);
+- refusing loops across corners when a wire is written;
+- the way-out rule when a wire is written;
+- the module lane in the patch;
+- the new Init.
+
+GN-61 (the wire model on the bridge) and GN-63 (filter routing as wires) are unchanged and still needed. The board only redraws them.
+
+**FX device (ADR-254).** The same board, bank and gestures, with the device's audio input pinned at the left in place of the sources and filters.
