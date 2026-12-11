@@ -42,6 +42,8 @@ CSS = """
 #page-fx .pv-secs { grid-template-columns: minmax(0, 1fr) !important; }   /* GUI-78 A5 (the human: "set up the FX modules in one column so they can be full size") */
 #page-fx .pv-secs > .hd-fold { border-style: solid; border-width: 3px 1px 1px; border-radius: 4px; padding-left: 8px; padding-right: 8px; }   /* "And they need borders": the card's own colour, as its top stripe */
 #page-fx .dm-screen > canvas, #page-fx .dm-screen > iframe { max-width: 960px; margin: 0 auto; display: block; }
+#page-fx .pv-secs > .hd-fold.dm-bz { border-color: var(--gc); }   /* GUI-78 A9: the module's own colour */
+#page-fx .dm-bz .dm-screen > canvas, #page-fx .dm-bz .dm-screen > iframe { box-sizing: border-box; border: 3px solid var(--gc); border-radius: 6px; box-shadow: 0 0 0 1px rgba(0,0,0,.5), 0 0 12px color-mix(in srgb, var(--gc) 40%, transparent); }
 .dm-screen > canvas { display: block; width: 100%; height: auto; image-rendering: pixelated; }
 .dm-screen > .hd-hint { display: block; padding: 10px; }
 .dm-dock { margin: 0 0 8px; padding: 8px 10px; border: 1px solid var(--div); border-radius: 8px; background: var(--bg); }
@@ -74,16 +76,21 @@ PATCHES = [
      "  pinned: () => S.pinned, locks: () => S.locks, fxModel: () => fxModel };   // GUI-78 A5: the routing model, for the rack"),
     # GUI-78 A5 (the human: "add the routing diagrams"): the FX routing graph is drawn and PLAYS: the rack follows its
     # module wires as heard (fx-chain.js setGraph, demo-host.js routeGraph). Its modules are the demo's nine slots, and
-    # Prevent feedback is on, so a loop's back edge is held at 0 (a test loop through Weir and Echo grew to +52 dBFS).
+    # Loops are refused by the board (GUI-80) and by the matrix it opens (prevent on), so no back edge is heard (a test loop through Weir and Echo grew to +52 dBFS).
     ("  pg.groups.forEach(g => { const k = (g.screen || '').toLowerCase(); if (k && !seen.has(k) && order.includes(k)) { seen.add(k); modules.push({ id: k, name: g.screen, short: g.screen.slice(0, 4), style: k }); } });",
      "  const SHORT = { shriek: 'Shri', mangle: 'Mang', drive: 'Drv', filter: 'Weir', eq: 'EQ', comp: 'Bulw', echo: 'Echo', sluice: 'Slui', scape: 'Scap' };\n  const STY = { shriek: 'shriek', mangle: 'drive', drive: 'drive', filter: 'filter', eq: 'eq', comp: 'bulwark', echo: 'echo', sluice: 'sluice', scape: 'scape' };   // GUI-78 A5: the demo's slots\n"
      "  pg.groups.forEach(g => { const k = g.glass ? g.id.split('/')[1] : ''; if (k && STY[k] && !seen.has(k)) { seen.add(k); modules.push({ id: k, name: g.title, short: SHORT[k], style: STY[k] }); } });"),
-    ("prevent: () => false, keys: () => S.keys", "prevent: () => true, keys: () => S.keys"),
+    # GUI-80 (the human, 2026-12-10: "the new FX routing is pretty much ready to wire in and test out"): the card mounts the FX board
+    # (demo/fx-board.js) over the same live model, in place of GUI 3's ladder. The pad and the law are the demo's morph; the board
+    # refuses loops itself (a cross-corner loop flips with the quantum pick, GUI-80 A2), so Prevent feedback has nothing left to hold.
+    ('fxRouting = H.FxRouting(host, { model, weights: () => dev.morph().weights, prevent: () => false, keys: () => S.keys, start: w.indexOf(Math.max(...w)), onChange: l => S.say(l), say: t => S.say(t) });',
+     "fxRouting = window.HordeFxBoard.mount(host, { model, pad: () => ({ weights: dev.morph().weights, quantum: !!(window.GUI3_DEMO && window.GUI3_DEMO.quantum()) }), keys: () => S.keys, onChange: l => S.say(l), say: t => S.say(t) });"),
     ("const c = card('FX routing', 'MOCK', [host,", "const c = card('FX routing', 'PLAYS', [host,"),
-    ("The source and filter wires are MOCK: drawn, not live until measured (ADR-414). Filters 1 and 2 are Weir, and Sluice has no manifest yet.",
-     "In this demo the voices (both oscillators, the sub, the noise and Weir’s filter) are one signal, so a module that any source or "
-     "filter box feeds hears the voices at the highest of those levels; the module wires play as drawn. Prevent feedback is on: a loop’s "
-     "back edge is held at 0 %."),
+    ('One graph from the sources to Out: each source and filter can go to either filter, any module or Out. Left of the dashed line runs per voice, right of it on the voices summed, and nothing crosses it backwards; the filters go in either order, never both at one corner. Each corner is its own set of wires, each with its own level; Heard is what the pad makes of the four. Forward wires run above the boxes; wires back among the modules run below, one sample late. Drag from a box onto another to make a wire at 100 %; drag a level up or down in either view, and to 0 to remove it; double-click a cell for 100 %. The source and filter wires are MOCK: drawn, not live until measured (ADR-414). Filters 1 and 2 are Weir, and Sluice has no manifest yet.',
+     "The routing is a board. Drag a module from the bank onto it, then from a box’s right-hand port onto another box to make a wire at 100 % on the corner shown; "
+     "drag a wire up or down to set its level (0 removes it), and drag a module back to the bank to remove it. A wire that would close a loop is refused, and a box always keeps a way out. "
+     "Blend fades wires and slides modules with the pad; Quantum picks one corner’s whole routing. A grey module has no heard wire reaching it where you are. "
+     "In this demo the voices (both oscillators, the sub, the noise and Weir’s filter) are one signal, so a module that any source or filter box feeds hears the voices at the highest of those levels."),
     # the wavetable picture is drawn from the engine's own tables, so its caption says so (the shell's SAMPLE caption
     # is true of its other pictures)
     ("wrap.append(h('span', { class: 'hd-hint vz-cap', text: big ? 'SAMPLE, not the engine’s output'",
@@ -137,8 +144,9 @@ the Mix page with the oscillators.</li>
 own table, and the tables blend spectrally. Some presets move the pad by themselves with an LFO.</li>
 <li><b>The FX rack</b>, in playing order, each module running its own reference DSP (C++ compiled to WebAssembly;
 Sluice's in JavaScript):<ul>{li}</ul>
-The <b>FX routing</b> graph at the top of the FX page plays: wire the modules in any order, in parallel or in loops
-(a loop's back edge is held at 0 while Prevent feedback is on), each wire with its own level at each corner.
+The <b>FX routing</b> board at the top of the FX page plays: drag modules from the bank onto it and wire them in any
+order or in parallel (a wire that would close a loop is refused), each wire with its own level at each corner. Blend fades
+the wires with the pad; Quantum picks one corner's whole routing.
 Six of them show <b>their own screens</b> on the FX page, drawn by each module's own screen code and fed by the
 demo's values and the signal it is processing: Shriek, Mangle, Weir, Bulwark, Sluice and Scape. Echo and Kiln have not
 drawn theirs yet. What a screen cannot get from the demo is drawn idle and labelled.</li>
@@ -176,10 +184,12 @@ def assemble(out, revs):
     data = ("window.HORDE_DEMO_WASM = " + json.dumps(wasm) + ";\n"
             "window.HORDE_SLUICE_SRC = " + json.dumps((out / "sluice-engine.js").read_text()) + ";\n"
             "window.HORDE_SLUICE_PRESETS = " + (out / "sluice-presets.json").read_text() + ";\n"
-            "window.HORDE_DEMO_ABOUT = " + json.dumps(about(revs)) + ";\n")
+            "window.HORDE_DEMO_ABOUT = " + json.dumps(about(revs)) + ";\n"
+            # GUI-80: Sluice's own title still (assets/fx-logos/sluice.png) as a data URL, since the page is one file; the board's node face wears it
+            "window.HORDE_FX_LOGOS = " + json.dumps({"sluice": "data:image/png;base64," + base64.b64encode((DESIGN / "assets/fx-logos/sluice.png").read_bytes()).decode()}) + ";\n")
     (out / "demo-blobs.js").write_text(data)
     tail = "\n".join(f'<script src="{s}"></script>' for s in
-                     ["demo/fx-chain.js", "demo/build/demo-blobs.js", "demo/build/wt-engine.js", "demo/build/arp-engine.js",
+                     ["demo/fx-chain.js", "demo/fx-board.js", "demo/build/demo-blobs.js", "demo/build/wt-engine.js", "demo/build/arp-engine.js",
                       "demo/demo-host.js"])
     # GUI-78 A3: the screens runtime and each module's screen (as its screens/<module>_build.py left it; a missing one keeps
     # the shell's placeholder) load BEFORE the shell's own script, which builds the FX cards as it starts
