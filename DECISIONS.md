@@ -15098,6 +15098,10 @@ The lead routes these to the test author as a spec item, with no builder numbers
 **A16 (2026-12-11, the human).** "Blend mode (linear/spectral log) should probably be a global setting instead of per-corner."
 - **In the demo:** each oscillator's Blend row (`osc1.wt.law`, `osc2.wt.law`) is made Exempt at every preset load, as A6 did for the Arp's switches. It holds one value at every corner: corner A's, MO-12. Each oscillator keeps its own Blend.
 - **Engine and spec:** GUI-83 records the request.
+**A17 (2026-12-11, the human).** "I don't think presets should move the morph from within the device; I've removed that functionality from the final version" (ADR-425 R2; B737 merged as #1560).
+- **In the demo:** A2's "open still" handling is removed: the routes it zeroed no longer exist, and the note it added to a preset's description is gone. The demo's preset load now runs the lab's guard, `assertNoMorphRoute`, so a route to `morph.x` or `morph.y` is refused and repaired. The pad moves only by hand.
+- The new demo presets are built to the same rule.
+- **State:** none. **Engine:** none, since ADR-425 R2 is the lead's and already in the lab. **FX device:** none.
 
 ## GUI-80 — RULED by the human: the FX routing becomes a board; modules start in a bank; wires are dragged port to port; loops are refused; positions follow the wires; Blend glides, Quantum picks one corner's routing; Lanes; Init is Osc 1 through Filter 1 and the rest dry; the matrix stays on demand (GB46; GUI-75, GUI-76, ADR-411; 2026-12-10)
 
