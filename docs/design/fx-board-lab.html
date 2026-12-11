@@ -1,0 +1,506 @@
+<!doctype html>
+<!-- fx-board-lab: the FX routing as a board you drag modules onto, over GUI-75's one wire model. horde, 2026-12-10, row GB46.
+     Origin: the human, 2026-12-10, in the GUI session ("can you have a second agent help me brainstorm a new FX routing interface"), finding GUI-75/76's
+     ladder and matrix "really overwhelming and unintuitive". Their idea, verbatim: "I think it would be better if all the modules defaulted to off, and
+     the interface was basically a draggable graph where unused modules live in a bank and can be dragged into the environment, then edges could be
+     dragged between inputs and outputs, blocking feedback. Any module that is used on any corner stays on the board but grays out when it's being
+     passed through. Routings and positions update dynamically based on morph position."
+
+     THE HUMAN'S ANSWERS (2026-12-10, brainstorm poll): positions are auto-laid out from the wires; a wire that would close a loop is refused; grey means
+     "no heard wire where you are", "and wire thickness should be proportional to send amount; I think leaving active modules visible helps reinforce
+     that there is always a smooth transition (except sort of at the feedback crossfades)"; sources and filters are pinned on the left, Out on the right.
+
+     ONE MODEL. The wires are the bundle's H.FxWires (arp-face/bundle.js, "THE MODEL, pure"), unchanged: nodes in/mod/out, wires {u, v, lv:[A,B,C,D]},
+     one writer (setLevel). Everything the board adds is either computed from the wires or page state:
+       - ON THE BOARD = wired at any corner, or dropped from the bank this visit and not wired yet (page state, never saved).
+       - LAYOUT is computed: a module's column is its longest path from the sources over the wires shown. The only new stored value is each module's
+         LANE (its vertical order), one per patch, not per corner. Dragging a module up or down sets it.
+       - LOOP REFUSAL generalises canAt's per-voice no-loop rule to every node.
+     WHAT THE LAB ASKS. Motion: SNAP (the heard graph is GUI-75's reading, heard(): a wire exists where the dominant corner holds it, so modules jump to
+     new places when the dominant corner changes, tweened) or GLIDE (a proposed heard law: each wire's level is the pad's weighted sum of its corner
+     levels, absent = 0, so wires fade and modules slide). Layout: COLUMNS (modules stacked by depth) or LANES (each module keeps its own row and only
+     slides left and right). Loop rule: per corner (today's canAt, widened) or across corners (needed under GLIDE, where two corners' wires sound at once).
+
+     THE POLL (the human, 2026-12-10): motion "Glide when morph mode is set to blend, and a stochastic distribution of snap when it's set to quantum (we
+     need a rule that guarantees active paths lead to an output)"; layout "Lanes"; Init "Osc 1 to filter 1, all others straight to out"; the view
+     "Board + matrix on demand". ROUND 2 builds those: the law switch replaces Snap/Glide (Quantum picks one corner's whole wire set by a seeded draw,
+     ADR-411 Q20 (a)), Lanes is the default, Init is as ruled, loops are refused across corners always (Blend sounds every corner's wires at once), and
+     the WAY-OUT RULE (proposed) keeps every corner's set dead-end-free by construction. Columns and the per-corner loop rule stay in the self-check as
+     the record of what was compared.
+
+     WHAT IS REAL. The wire model and its writer, the tokens, the module cable colours (ADR-273), the corner weight law (FxWires.weights), 980 px.
+     WHAT IS MOCK. Every level, both patches, per-source inputs (ADR-414: measured first), the module list. "Init" is the proposal for "all modules off".
+     HOUSE RULES. No Math.random. No wall-clock reads: the tween steps per frame and stops when settled. No wheel listener (B301). -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="lab-part" content="FX">
+<title>FX board lab — drag modules onto a board, wires follow the morph (GB46)</title>
+<link rel="stylesheet" href="arp-face/tokens.css">
+<link rel="stylesheet" href="arp-face/bundle.css">
+<!-- Shriek's word face (ADR-302 r3: Press Start 2P), as the Shriek wordmark lab loads it; offline it falls back to a monospace -->
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Press+Start+2P&display=swap">
+<style>
+  html, body { background: var(--bg); }
+  body { margin: 0; padding: 20px 16px 60px; color: var(--ink); font: 13px/1.5 var(--font-sans); }
+  .col { max-width: 1012px; margin: 0 auto; display: flex; flex-direction: column; gap: 14px; }
+  h1 { font: 800 19px/1.2 var(--font-sans); margin: 0 0 6px; }
+  h2 { font: 800 13px/1.2 var(--font-sans); margin: 0 0 8px; }
+  p { margin: 0 0 6px; max-width: 84ch; }
+  .tagline { color: var(--t2); }
+  .card { background: var(--panel); border: 1px solid var(--div); border-radius: 8px; padding: 12px 14px; }
+  .bar { display: flex; gap: 18px; align-items: flex-start; flex-wrap: wrap; }
+  .ctl { display: flex; flex-direction: column; gap: 4px; }
+  .ctl b { font: 700 11px/1 var(--font-sans); color: var(--t2); text-transform: uppercase; letter-spacing: .04em; }
+  .seg { display: inline-flex; border: 1px solid var(--div); border-radius: 6px; overflow: hidden; }
+  .seg button { font: 600 12px/1 var(--font-sans); padding: 6px 10px; border: 0; background: var(--panel); color: var(--t2); cursor: pointer; }
+  .seg button + button { border-left: 1px solid var(--div); }
+  .seg button[aria-pressed="true"] { background: var(--ink); color: var(--panel); }
+  .ctl small { color: var(--hint); max-width: 200px; font-size: 11px; line-height: 1.35; }
+  #pad { touch-action: none; cursor: crosshair; display: block; }
+  #boardWrap { position: relative; }
+  #board { display: block; width: 980px; height: 470px; background: var(--well); border: 1px solid var(--div); border-radius: 8px; touch-action: none; user-select: none; }
+  #bank { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; min-height: 44px; padding: 6px 10px; border: 1px dashed var(--div); border-radius: 8px; background: var(--well-alt); width: 958px; }
+  #bank .lbl { font: 700 11px/1 var(--font-sans); color: var(--t2); text-transform: uppercase; letter-spacing: .04em; margin-right: 6px; }
+  #bank .chip small { display: block; font: 600 9px/1.2 var(--font-sans); opacity: .75; margin-top: 3px; pointer-events: none; }
+  #bank .chip { font: 700 12px/1 var(--font-sans); padding: 7px 10px; border-radius: 6px; background: var(--panel); border: 1px solid var(--div); border-left: 5px solid var(--c); cursor: grab; touch-action: none; }
+  #bank .empty { color: var(--hint); font-size: 12px; }
+  #bank.drop { outline: 2px solid var(--ink); }
+  #status { font: 12px/1.4 var(--font-sans); color: var(--t2); min-height: 18px; }
+  #status.no { color: var(--alarm); }
+  .node text { font: 700 12px/1 var(--font-sans); pointer-events: none; }
+  .node .sub { font: 600 10px/1 var(--font-sans); fill: var(--hint); }
+  .node { cursor: grab; }
+  .port { cursor: crosshair; }
+  .wire { cursor: ns-resize; }
+  .chipL { font: 700 10px/1 var(--font-mono); }
+  #ghost { position: fixed; pointer-events: none; font: 700 12px/1 var(--font-sans); padding: 8px 12px; border-radius: 6px; background: var(--panel); border: 1px solid var(--ink); display: none; z-index: 10; }
+  #selfcheck { font: 11px/1.45 var(--font-mono); white-space: pre-wrap; border: 1px solid var(--div); border-radius: 6px; padding: 8px 10px; }
+  #selfcheck.green { border-color: var(--ink); }
+  #selfcheck.red { border-color: var(--alarm); color: var(--alarm); }
+  ul { margin: 4px 0 0; padding-left: 18px; } li { margin: 2px 0; max-width: 90ch; }
+</style>
+</head>
+<body>
+<div class="col">
+  <div>
+    <h1>FX board lab: drag modules onto a board, and the wires follow the morph</h1>
+    <p class="tagline">GB46. Same wire model as today's ladder and send matrix (GUI-75), drawn as a board. Modules start in the bank. Drag one onto the board, then drag from its right-hand port to another box to make a wire. Move the pad and watch the routing change.</p>
+  </div>
+
+  <div class="card bar">
+    <div class="ctl"><b>Morph law</b><div class="seg" id="motion"><button data-v="glide">Blend: glide</button><button data-v="snap">Quantum: pick</button></div>
+      <div class="seg" id="redraw" style="align-self:flex-start"><button data-v="1">Redraw the pick</button></div>
+      <small id="motionNote"></small></div>
+    <div class="ctl"><b>Layout</b><div class="seg" id="layout"><button data-v="cols">Columns</button><button data-v="lanes">Lanes</button></div>
+      <small id="layoutNote"></small></div>
+    <div class="ctl"><b>Show / edit</b><div class="seg" id="show"><button data-v="0">A</button><button data-v="1">B</button><button data-v="2">C</button><button data-v="3">D</button><button data-v="4">Heard</button></div>
+      <small>Edits land on the corner shown. Heard is the pad's blend and isn't edited. Dragging the pad shows Heard.</small></div>
+    <div class="ctl"><b>Patch</b><div class="seg" id="patch"><button data-v="demo">Morph demo</button><button data-v="init">Init</button></div>
+      <small>Init: every module off; Osc 1 through Filter 1, the rest straight to Out.</small></div>
+    <div class="ctl" style="margin-left:auto"><b>Pad</b><svg id="pad" width="120" height="120"></svg></div>
+  </div>
+
+  <div id="boardWrap"><svg id="board" viewBox="0 0 980 470"></svg></div>
+  <div id="bank"></div>
+  <div id="status"></div>
+
+  <div class="card">
+    <h2>How to use it</h2>
+    <ul>
+      <li><b>Add a module:</b> drag it from the bank onto the board. <b>Remove one:</b> drag it back to the bank. That clears its wires at every corner.</li>
+      <li><b>Make a wire:</b> drag from a box's right-hand port onto another box. It lands at 100 % on the corner shown. A wire that would loop is refused, and the reason is shown.</li>
+      <li><b>Set a level:</b> drag a wire up or down (150 px is 100 %). A double-click sets 100 %. Delete removes it. Dragging to 0 removes it at that corner.</li>
+      <li><b>Reorder:</b> drag a module up or down to change its lane. Its column always comes from the wires.</li>
+      <li><b>Dashed wires</b> make a loop with another corner's wires. A loop within one corner is refused. Across corners it's allowed, but those wires flip with the quantum pick by a brief crossfade instead of fading, so the loop never sounds mid-morph.</li>
+      <li><b>Grey</b> means the module is on the board but nothing reaches it here. Wire thickness is the send level.</li>
+    </ul>
+  </div>
+
+  <div class="card">
+    <h2>Self-check</h2>
+    <div id="selfcheck">running…</div>
+  </div>
+</div>
+<div id="ghost"></div>
+
+<script src="arp-face/bundle.js"></script>
+<script>
+(function () {
+  'use strict';
+  var H = window.Horde, SVGNS = 'http://www.w3.org/2000/svg', LET = ['A', 'B', 'C', 'D'], HEARD = 4;
+  var W_ = 980, H_ = 470, NW = 112, NH = 40, X_SRC = 62, X_FIL = 196, X_M0 = 330, X_M1 = 790, X_OUT = 918, Y_MID = 235;
+  function $(id) { return document.getElementById(id); }
+  function el(t, a, p) { var e = document.createElementNS(SVGNS, t); for (var k in a) e.setAttribute(k, a[k]); if (p) p.appendChild(e); return e; }
+  function wts(x, y) { return H && H.FxWires ? H.FxWires.weights(x, y) : [(1 - x) * (1 - y), x * (1 - y), (1 - x) * y, x * y]; }
+
+  /* THE NODES. Sources and filters are pinned (the human: "Yes, pinned left"); modules come from the bank; Out is pinned right. */
+  var SOURCES = [{ id: 'osc1', name: 'Osc 1' }, { id: 'osc2', name: 'Osc 2' }, { id: 'sub', name: 'Sub' }, { id: 'noise', name: 'Noise' }];
+  var FILTERS = [{ id: 'f1', name: 'Filter 1' }, { id: 'f2', name: 'Filter 2' }];
+  /* THE MODULES as the rack has them (docs/design-system/master/screens.md; Maw is Shriek now, the human 2026-12-10). Each node borrows its module's
+     glass: the vendored fxs-<style> ground, ink and mid (stand-in colours where the token says so), a type treatment in the glass's spirit (a pixel face
+     for Shriek's 80s workstation, Press Start 2P as ADR-302 r3 rules its word; Sluice's own title still, assets/fx-logos/sluice.png, at 1x as G2 asks),
+     scanlines on the CRT-like glasses. `sub` is the small subtitle, given only where the name doesn't say what the device is (the human, 2026-12-10).
+     Sluice has none (the human, 2026-12-10: "No subtitle"). Mangle (seven-mode crush) has no vendored glass tokens yet, so it isn't drawn. */
+  var MODULES = [{ id: 'bulwark', name: 'Bulwark', style: 'bulwark', sub: 'compressor', face: 'crt' }, { id: 'weir', name: 'Weir', style: 'filter', sub: 'filter', face: 'lcd' },
+    { id: 'kilneq', name: 'Kiln EQ', style: 'eq', face: 'crt' }, { id: 'kilndrive', name: 'Kiln Drive', style: 'drive', face: 'crt' },
+    { id: 'shriek', name: 'Shriek', style: 'shriek', sub: 'saturator', face: 'pixel' }, { id: 'echo', name: 'Echo', style: 'echo', face: 'print' },
+    { id: 'sluice', name: 'Sluice', style: 'sluice', face: 'logo', logo: 'assets/fx-logos/sluice.png' }, { id: 'scape', name: 'Scape', style: 'scape', sub: 'reverb', face: 'glass' }];
+  var NODES = SOURCES.map(function (s) { return { id: s.id, kind: 'in', name: s.name, short: s.name, mock: true }; })
+    .concat(FILTERS.map(function (f) { return { id: f.id, kind: 'mod', name: f.name, short: f.name, voice: true, mock: true }; }))
+    .concat(MODULES.map(function (m) { return { id: m.id, kind: 'mod', name: m.name, short: m.name, style: m.style }; }))
+    .concat([{ id: 'out', kind: 'out', name: 'Out', short: 'Out' }]);
+  var isModule = {}; MODULES.forEach(function (m) { isModule[m.id] = m; });
+  var SRC_Y = { osc1: 80, osc2: 170, sub: 300, noise: 400 }, FIL_Y = { f1: 150, f2: 320 };
+
+  /* THE PATCHES (MOCK). The demo's corners differ so the board visibly re-routes as the pad moves: Weir sits right after Filter 1 at A and after Echo at D. */
+  function corners(spec) { var map = {};
+    spec.forEach(function (list, c) { list.forEach(function (t) { var k = t[0] + '>' + t[1]; if (!map[k]) map[k] = { u: t[0], v: t[1], lv: [null, null, null, null] }; map[k].lv[c] = t[2]; }); });
+    return Object.keys(map).map(function (k) { return map[k]; }); }
+  var PATCHES = {
+    demo: corners([
+      [['osc1', 'f1', 1], ['osc2', 'f1', .8], ['f1', 'weir', 1], ['weir', 'out', 1], ['weir', 'echo', .5], ['sub', 'out', .8], ['noise', 'echo', .3], ['echo', 'out', .6]],
+      [['osc1', 'f1', 1], ['osc2', 'f1', .8], ['f1', 'shriek', .9], ['shriek', 'echo', .7], ['echo', 'scape', .5], ['scape', 'out', 1], ['shriek', 'out', .6], ['sub', 'out', .8]],
+      [['osc1', 'f1', 1], ['osc2', 'f2', .7], ['f1', 'weir', 1], ['f2', 'sluice', .6], ['weir', 'scape', .5], ['sluice', 'scape', .5], ['scape', 'out', 1], ['weir', 'out', .7], ['sub', 'bulwark', 1], ['bulwark', 'out', .9]],
+      [['osc1', 'f1', 1], ['f1', 'f2', 1], ['f2', 'echo', .8], ['echo', 'weir', .5], ['weir', 'out', 1], ['echo', 'out', .5], ['sub', 'out', .8], ['noise', 'out', .2]]]),
+    /* Init (the human, 2026-12-10): "Osc 1 to filter 1, all others straight to out"; every FX module in the bank */
+    init: [{ u: 'osc1', v: 'f1', lv: [1, 1, 1, 1] }, { u: 'f1', v: 'out', lv: [1, 1, 1, 1] }].concat(SOURCES.slice(1).map(function (s) { return { u: s.id, v: 'out', lv: [1, 1, 1, 1] }; })) };
+
+  /* STATE. model: the bundle's FxWires (the one writer). lane: the one stored layout value, a permutation of the modules (one per patch, not per corner).
+     placed: page state only (dropped from the bank, not wired yet). Everything else is view state. */
+  var S = { motion: 'glide', layout: 'lanes', loop: 'corner', show: HEARD, px: 0, py: 0, patch: 'demo', placed: {}, sel: null, model: null, lane: {}, disp: {} };
+  function loadPatch(name) { S.patch = name; S.model = new H.FxWires({ nodes: NODES, wires: PATCHES[name] }); S.placed = {}; S.sel = null;
+    MODULES.forEach(function (m, i) { S.lane[m.id] = i; }); S.disp = {}; }
+
+  /* ---- PURE: wires present, the loop rule, layout, presence ---- */
+  function wiredAt(model, id, c) { return model.wires.some(function (w) { return (w.u === id || w.v === id) && w.lv[c] !== null; }); }
+  function wiredAny(model, id) { for (var c = 0; c < 4; c++) if (wiredAt(model, id, c)) return true; return false; }
+  function onBoard(id) { return !isModule[id] || wiredAny(S.model, id) || !!S.placed[id]; }
+  /* the heard level of one wire under a motion law. SNAP is the model's own heard() (GUI-75's reading); GLIDE is the proposed fade law. */
+  /* THE QUANTUM PICK (MOCK of the engine's draw, ADR-104/ADR-325; one pick for each corner's whole wire set, ADR-411 Q20 (a)): a seeded threshold u
+     against the cumulative corner weights picks ONE corner, and the heard routing is that corner's whole wire set. Because every corner's set is kept
+     dead-end-free (below), every pick reaches Out. "Redraw" advances the seeded stream (mulberry32; never Math.random). */
+  function mulberry32(a) { return function () { a |= 0; a = a + 0x6D2B79F5 | 0; var t = Math.imul(a ^ a >>> 15, 1 | a); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
+  var RNG = mulberry32(0x46584244), QU = RNG();
+  function pick(W, u) { var cum = 0; for (var k = 0; k < 4; k++) { cum += W[k]; if (u < cum) return k; } return 3; }
+  /* CROSS-CORNER LOOPS FLIP (GUI-80 A2, the human, 2026-12-10: "we need to create some system for flipping feedback loops with a brief crossfade
+     instead of going through the intermediate steps; they should essentially follow the quantum rule by default"). A loop is refused within one corner,
+     but two corners may wire a pair of boxes in opposite directions. A LOOP WIRE is one on a cycle of the union of every corner's wires (its ends share a
+     strongly connected component). Under Blend a loop wire doesn't fade: it follows the quantum pick, all loop wires as one set, changing by the brief
+     crossfade already ruled for a wire-set change (ADR-411 X122 (a), PA-5). Every cycle of the heard graph would be made of loop wires, all from the
+     one picked corner, and no corner holds a loop, so the heard graph never loops. Drawn dashed: "flips, doesn't fade". */
+  function loopSet(model) { var ids = model.nodes.map(function (n) { return n.id; }), adj = {}, idx = {}, low = {}, on = {}, st = [], comp = {}, k = 0, ls = {};
+    ids.forEach(function (i) { adj[i] = []; });
+    model.wires.forEach(function (w) { if (w.lv.some(function (x) { return x !== null; })) adj[w.u].push(w.v); });
+    function sc(v) { idx[v] = low[v] = k++; st.push(v); on[v] = 1;
+      adj[v].forEach(function (u) { if (idx[u] === undefined) { sc(u); low[v] = Math.min(low[v], low[u]); } else if (on[u]) low[v] = Math.min(low[v], idx[u]); });
+      if (low[v] === idx[v]) { var x; do { x = st.pop(); on[x] = 0; comp[x] = v; } while (x !== v); } }
+    ids.forEach(function (i) { if (idx[i] === undefined) sc(i); });
+    model.wires.forEach(function (w) { if (w.u !== w.v && comp[w.u] === comp[w.v]) ls[w.u + '>' + w.v] = 1; });
+    return ls; }
+  function isLoop(ls, w) { return !!ls[w.u + '>' + w.v]; }
+  function heardL(model, w, W, motion, ls) {
+    if (motion === 'snap' || (motion === 'glide' && ls && isLoop(ls, w))) return w.lv[pick(W, QU)];
+    var s = 0; for (var c = 0; c < 4; c++) if (w.lv[c] !== null) s += W[c] * w.lv[c];
+    return s > 0.004 ? s : null; }
+  /* edges shown: [{ w, L }] at corner c, or heard */
+  function edges(model, c, W, motion, blendLoops) { var out = [], ls = c === HEARD && !blendLoops ? loopSet(model) : null;
+    model.wires.forEach(function (w) { var L = c === HEARD ? heardL(model, w, W, motion, ls) : w.lv[c]; if (L !== null) out.push({ w: w, L: L }); });
+    return out; }
+  /* THE LOOP RULE, every node: '' or why not. Per corner: v must not already reach u through corner c's wires (canAt's rule, widened from per-voice
+     nodes to all). Across corners: through any corner's wires, because under GLIDE all four corners' wires sound together mid-pad. */
+  function loopWhy(model, u, v, c, rule) {
+    var seen = {}, todo = [v]; seen[v] = 1;
+    while (todo.length) { var n = todo.pop(); if (n === u) return 'it would make a loop: ' + model.node(v).name + ' already feeds ' + model.node(u).name + (rule === 'all' ? ' at some corner' : ' at corner ' + LET[c]);
+      model.wires.forEach(function (w) { if (w.u !== n || seen[w.v]) return; var live = rule === 'all' ? w.lv.some(function (x) { return x !== null; }) : w.lv[c] !== null;
+        if (live) { seen[w.v] = 1; todo.push(w.v); } }); }
+    return ''; }
+  function why(model, u, v, c, rule) { return model.can(u, v) || loopWhy(model, u, v, c, rule); }
+
+  /* LAYOUT of one edge set: module column = longest path from the pinned nodes (a module fed only by sources/filters, or by nothing, is column 0).
+     Returns { id: {x, y} } for the modules wired in this set. */
+  function depthOf(es) { var d = {}, ids = {}; es.forEach(function (e) { if (isModule[e.w.u]) ids[e.w.u] = 1; if (isModule[e.w.v]) ids[e.w.v] = 1; });
+    Object.keys(ids).forEach(function (k) { d[k] = 0; });
+    for (var it = 0; it < MODULES.length + 1; it++) es.forEach(function (e) { if (isModule[e.w.u] && isModule[e.w.v] && d[e.w.v] < d[e.w.u] + 1) d[e.w.v] = Math.min(MODULES.length - 1, d[e.w.u] + 1); });
+    return d; }
+  function colX(d, maxD) { return maxD <= 0 ? (X_M0 + X_M1) / 2 : X_M0 + d * (X_M1 - X_M0) / maxD; }
+  function laneY(k) { return 40 + k * (H_ - 80) / (MODULES.length - 1); }
+  function place(es, layout, maxD, lane) { var d = depthOf(es), pos = {}, byCol = {};
+    Object.keys(d).forEach(function (id) { (byCol[d[id]] = byCol[d[id]] || []).push(id); });
+    Object.keys(d).forEach(function (id) { var x = colX(d[id], maxD), y;
+      if (layout === 'lanes') y = laneY(lane[id]);
+      else { var col = byCol[d[id]].slice().sort(function (a, b) { return lane[a] - lane[b]; }), k = col.indexOf(id), gap = 64; y = Y_MID + (k - (col.length - 1) / 2) * gap; }
+      pos[id] = { x: x, y: y }; });
+    return pos; }
+  function maxDepth(model) { var m = 0; for (var c = 0; c < 4; c++) { var d = depthOf(edges(model, c)); for (var k in d) if (d[k] > m) m = d[k]; } return Math.max(1, m); }
+  /* parking: where a module sits when no shown or weighted corner wires it (just dropped, or SNAP's heard graph doesn't reach it) */
+  function park(id, layout, lane) { return { x: X_M0 - 4, y: layout === 'lanes' ? laneY(lane[id]) : laneY(lane[id]) }; }
+  /* TARGETS for the whole board at (c, W): { id: {x, y, a} }, a = presence in [0, 1] (drawn as opacity: 1 heard, low = grey). Pure. */
+  function targets(model, c, W, o) { var maxD = maxDepth(model), T = {};
+    SOURCES.forEach(function (s) { T[s.id] = { x: X_SRC, y: SRC_Y[s.id], a: 1 }; });
+    /* filters are pinned but grey by the same rule as modules: no wire where you are (shown corner, or under Glide the weight of the corners that wire it) */
+    FILTERS.forEach(function (f) { var a; if (c !== HEARD) a = wiredAt(model, f.id, c) ? 1 : .28;
+      else if (o.motion === 'snap') a = edges(model, HEARD, W, 'snap').some(function (e) { return e.w.u === f.id || e.w.v === f.id; }) ? 1 : .28;
+      else { var sw = 0; for (var k = 0; k < 4; k++) if (wiredAt(model, f.id, k)) sw += W[k]; a = .28 + .72 * Math.min(1, 3 * sw); }
+      T[f.id] = { x: X_FIL, y: FIL_Y[f.id], a: a }; });
+    T.out = { x: X_OUT, y: Y_MID, a: 1 };
+    var cornerPos = [0, 1, 2, 3].map(function (k) { return place(edges(model, k), o.layout, maxD, o.lane); });
+    var mods = MODULES.filter(function (m) { return o.onBoard(m.id); });
+    if (c !== HEARD) { var p = cornerPos[c];
+      mods.forEach(function (m) { T[m.id] = p[m.id] ? { x: p[m.id].x, y: p[m.id].y, a: 1 } : withA(o.prev && o.prev[m.id] || park(m.id, o.layout, o.lane), .28); }); separate(T, o.lane); }
+    else if (o.motion === 'snap') { var hp = place(edges(model, HEARD, W, 'snap'), o.layout, maxD, o.lane), dom = 0;
+      for (var i = 1; i < 4; i++) if (W[i] > W[dom]) dom = i;
+      mods.forEach(function (m) { if (hp[m.id]) T[m.id] = { x: hp[m.id].x, y: hp[m.id].y, a: 1 };
+        else { var best = -1, bw = -1; for (var k = 0; k < 4; k++) if (cornerPos[k][m.id] && W[k] > bw) { bw = W[k]; best = k; }
+          T[m.id] = withA(best >= 0 ? cornerPos[best][m.id] : park(m.id, o.layout, o.lane), .28); } }); separate(T, o.lane); }
+    /* GLIDE: the weighted mean of the module's place at each corner that wires it, pulled toward its HOME (the plain mean of those places) as its corners'
+       weight falls. Without the home term the mean is undefined where no wiring corner has weight, and a module wired at B and C jumped 120 px leaving
+       corner A (the self-check caught it): the limit depends on which way you leave. With it the position is continuous everywhere and exact at a corner. */
+    else mods.forEach(function (m) { var sx = 0, sy = 0, sw = 0, hx = 0, hy = 0, hn = 0;
+      for (var k = 0; k < 4; k++) if (cornerPos[k][m.id]) { var p = cornerPos[k][m.id]; sx += W[k] * p.x; sy += W[k] * p.y; sw += W[k]; hx += p.x; hy += p.y; hn++; }
+      if (!hn) { T[m.id] = withA(park(m.id, o.layout, o.lane), .28); return; }
+      /* presence rises 3x faster than the weight: a module carrying heard wires at a quarter weight reads live, not grey (the first build drew
+         live modules dashed mid-pad); it is grey only near the corners that don't wire it */
+      var h = .15 * (1 - sw); T[m.id] = { x: (sx + h * hx / hn) / (sw + h), y: (sy + h * hy / hn) / (sw + h), a: .28 + .72 * Math.min(1, 3 * sw) }; });
+    separate(T, o.lane);
+    return T; }
+  /* SEPARATION: modules never sit on each other. Overlapping pairs are pushed apart vertically, the one in the higher lane upward, a few passes;
+     the push is a continuous function of the positions, so Glide stays smooth. Bounded to the board. */
+  function separate(T, lane) { var ids = MODULES.map(function (m) { return m.id; }).filter(function (id) { return T[id]; });
+    for (var pass = 0; pass < 8; pass++) for (var i = 0; i < ids.length; i++) for (var j = i + 1; j < ids.length; j++) { var a = T[ids[i]], b = T[ids[j]];
+      var ox = NW + 6 - Math.abs(a.x - b.x), oy = NH + 10 - Math.abs(a.y - b.y); if (ox <= 0 || oy <= 0) continue;
+      var up = lane[ids[i]] < lane[ids[j]] ? a : b, dn = up === a ? b : a, push = Math.min(oy, ox) / 2;
+      up.y -= push; dn.y += push; }
+    ids.forEach(function (id) { T[id].y = Math.max(NH / 2 + 4, Math.min(H_ - NH / 2 - 14, T[id].y)); }); }
+  function withA(p, a) { return { x: p.x, y: p.y, a: a }; }
+
+  /* ---- VIEW ---- */
+  var board = $('board'), pad = $('pad'), anim = 0;
+  function cable(id) { var m = isModule[id]; if (m) return 'var(--fxs-' + m.style + '-cable, var(--t2))'; if (id === 'f1' || id === 'f2') return 'var(--fxs-filter-cable)'; return 'var(--t2)'; }
+  function W() { return wts(S.px, S.py); }
+  function opts() { return { layout: S.layout, lane: S.lane, motion: S.motion, onBoard: onBoard, prev: S.disp }; }
+  function step() { var T = targets(S.model, S.show, W(), opts()), moving = false;
+    Object.keys(S.disp).forEach(function (id) { if (!T[id]) delete S.disp[id]; });
+    Object.keys(T).forEach(function (id) { var d = S.disp[id], t = T[id];
+      if (!d) { S.disp[id] = { x: t.x, y: t.y, a: t.a }; return; }
+      if (S.drag && S.drag.kind === 'node' && S.drag.id === id) { d.a = t.a; d.x = t.x; return; }
+      ['x', 'y', 'a'].forEach(function (k) { var e = t[k] - d[k]; if (Math.abs(e) > (k === 'a' ? .004 : .3)) { d[k] += e * .22; moving = true; } else d[k] = t[k]; }); });
+    draw(); if (moving) anim = requestAnimationFrame(step); else anim = 0; }
+  function kick() { if (!anim) anim = requestAnimationFrame(step); }
+  function port(id, side) { var d = S.disp[id]; return { x: d.x + (side === 'out' ? NW / 2 : -NW / 2), y: d.y }; }
+  /* A NODE'S FACE. Pinned boxes (sources, filters, Out) are the house chassis. A module is a small screen: horde's chassis around the module's own glass
+     (G1: the frame is horde's, the glass is the module's), its name in the glass's ink and face, its subtitle in the glass's mid. */
+  var FACE = { pixel: "'Press Start 2P', Silkscreen, ui-monospace, monospace", crt: 'var(--font-mono)', lcd: 'var(--font-mono)', print: 'Georgia, "Times New Roman", serif', glass: 'var(--font-sans)' };
+  function face(g, id, n, pinned, a) { var m = isModule[id];
+    el('rect', { width: NW, height: NH, rx: 6, fill: 'var(--panel)', stroke: 'var(--ink)', 'stroke-width': pinned ? 1 : 1.5, 'stroke-dasharray': a < .5 ? '3 3' : '' }, g);
+    el('rect', { x: 0, y: 4, width: 4, height: NH - 8, rx: 2, fill: cable(id) }, g);
+    if (!m) { el('text', { x: NW / 2 + 2, y: NH / 2 + 4, 'text-anchor': 'middle', fill: 'var(--ink)' }, g).textContent = n.name; return; }
+    var gx = 7, gy = 4, gw = NW - 11, gh = NH - 8, v = function (k) { return 'var(--fxs-' + m.style + '-' + k + ')'; };
+    el('rect', { x: gx, y: gy, width: gw, height: gh, rx: 3, fill: v('ground') }, g);
+    if (m.face === 'crt') el('rect', { x: gx, y: gy, width: gw, height: gh, rx: 3, fill: 'url(#scan)' }, g);
+    var cx = gx + gw / 2, nameY = m.sub ? gy + gh / 2 + 1 : gy + gh / 2 + 4;
+    if (m.face === 'logo') { var im = el('image', { x: Math.round(cx - 48), y: gy + Math.round((gh - 24) / 2), width: 96, height: 24, style: 'image-rendering: pixelated' }, g); im.setAttributeNS('http://www.w3.org/1999/xlink', 'href', m.logo); im.setAttribute('href', m.logo); }
+    else { var t = el('text', { x: cx, y: nameY, 'text-anchor': 'middle', fill: v('ink'), style: 'font-family: ' + FACE[m.face] + '; font-size: ' + (m.face === 'pixel' ? 9 : m.face === 'print' ? 14 : 12) + 'px; font-weight: ' + (m.face === 'glass' ? 400 : 700) + (m.face === 'print' ? '; font-style: italic' : '') + '; letter-spacing: ' + (m.face === 'glass' ? 2 : m.face === 'pixel' ? 0 : 1) + 'px' }, g);
+      t.textContent = m.face === 'print' ? m.name : m.name.toUpperCase(); }
+    if (m.sub) el('text', { x: cx, y: gy + gh - 4, 'text-anchor': 'middle', fill: v('ink'), 'fill-opacity': .72, style: 'font: 600 8.5px var(--font-sans); letter-spacing: .5px' }, g).textContent = m.sub; }
+  function draw() { board.textContent = '';
+    var defs = el('defs', {}, board), pat = el('pattern', { id: 'scan', width: 4, height: 3, patternUnits: 'userSpaceOnUse' }, defs);
+    el('rect', { width: 4, height: 1, fill: '#000', 'fill-opacity': .28 }, pat); var es = edges(S.model, S.show, W(), S.motion);
+    el('line', { x1: (X_FIL + X_M0) / 2 - 6, y1: 16, x2: (X_FIL + X_M0) / 2 - 6, y2: H_ - 16, stroke: 'var(--div)', 'stroke-dasharray': '4 4' }, board);
+    el('text', { x: (X_FIL + X_M0) / 2 - 2, y: H_ - 10, fill: 'var(--hint)', 'font-size': 10 }, board).textContent = 'per voice | voices summed';
+    var gw = el('g', {}, board), gn = el('g', {}, board), LS = loopSet(S.model);
+    es.forEach(function (e) { var a = S.disp[e.w.u], b = S.disp[e.w.v]; if (!a || !b) return;
+      var p = port(e.w.u, 'out'), q = port(e.w.v, 'in'), dx = Math.max(40, Math.abs(q.x - p.x) * .45), path = 'M' + p.x + ',' + p.y + ' C' + (p.x + dx) + ',' + p.y + ' ' + (q.x - dx) + ',' + q.y + ' ' + q.x + ',' + q.y;
+      var op = Math.min(a.a, b.a) < .5 ? .35 : .9, sel = S.sel && S.sel.u === e.w.u && S.sel.v === e.w.v;
+      el('path', { d: path, fill: 'none', stroke: 'var(--ink)', 'stroke-width': 1.5 + 6 * e.L + (sel ? 3 : 0), 'stroke-opacity': sel ? .9 : .18 * op }, gw);
+      el('path', { d: path, fill: 'none', stroke: cable(e.w.u), 'stroke-width': .8 + 6 * e.L, 'stroke-opacity': op, 'stroke-linecap': isLoop(LS, e.w) ? 'butt' : 'round', 'stroke-dasharray': isLoop(LS, e.w) ? '9 5' : '' }, gw);
+      el('path', { d: path, fill: 'none', stroke: 'transparent', 'stroke-width': 14, class: 'wire', 'data-u': e.w.u, 'data-v': e.w.v }, gw);
+      if (sel || (S.hover && S.hover.u === e.w.u && S.hover.v === e.w.v)) { var mx = (p.x + q.x) / 2, my = (p.y + q.y) / 2;
+        el('rect', { x: mx - 22, y: my - 9, width: 44, height: 18, rx: 4, fill: 'var(--panel)', stroke: 'var(--ink)' }, gw);
+        el('text', { x: mx, y: my + 4, 'text-anchor': 'middle', class: 'chipL', fill: 'var(--ink)' }, gw).textContent = Math.round(e.L * 100) + ' %'; } });
+    Object.keys(S.disp).forEach(function (id) { var d = S.disp[id], n = S.model.node(id), pinned = !isModule[id];
+      /* an opaque backing, so a wire passing behind a grey (translucent) box doesn't read as entering it */
+      el('rect', { x: d.x - NW / 2, y: d.y - NH / 2, width: NW, height: NH, rx: 6, fill: 'var(--well)' }, gn);
+      var g = el('g', { class: pinned ? 'node pinned' : 'node', 'data-node': id, transform: 'translate(' + (d.x - NW / 2) + ',' + (d.y - NH / 2) + ')', opacity: (.25 + .75 * d.a).toFixed(3) }, gn);
+      /* grey keeps a trace of the glass (grayscale .7, not 1), and a logo face greys by fading only: Sluice's amber title and its Game Boy green have
+         nearly the same luminance, so any greyscale made the word vanish (seen in testing). A grey module must stay recognisable. */
+      if (d.a < .5 && !(isModule[id] && isModule[id].face === 'logo')) g.setAttribute('style', 'filter: grayscale(.7)');
+      face(g, id, n, pinned, d.a);
+      if (n.kind !== 'in') el('circle', { cx: 0, cy: NH / 2, r: 5, fill: 'var(--panel)', stroke: 'var(--ink)' }, g);
+      if (n.kind !== 'out') { el('circle', { cx: NW, cy: NH / 2, r: 6, fill: 'var(--ink)', 'pointer-events': 'none' }, g);
+        /* the hit target is wider than the dot: at the plug-in's scale a 6 px dot missed real mouse drags in testing */
+        el('circle', { cx: NW, cy: NH / 2, r: 14, fill: 'transparent', class: 'port', 'data-port': id }, g); } });
+    if (S.drag && S.drag.kind === 'wire') { var p0 = port(S.drag.u, 'out');
+      el('line', { x1: p0.x, y1: p0.y, x2: S.drag.x, y2: S.drag.y, stroke: 'var(--ink)', 'stroke-width': 2, 'stroke-dasharray': '5 4' }, board); }
+    drawPad(); drawBank(); }
+  function drawPad() { pad.textContent = ''; var s = 120, m = 12, inner = s - 2 * m;
+    el('rect', { x: m, y: m, width: inner, height: inner, rx: 6, fill: 'var(--well)', stroke: 'var(--div)' }, pad);
+    [[0, 0], [1, 0], [0, 1], [1, 1]].forEach(function (p, i) { el('text', { x: m + p[0] * inner + (p[0] ? -4 : 4), y: m + p[1] * inner + (p[1] ? -4 : 12), 'text-anchor': p[0] ? 'end' : 'start', 'font-size': 11, 'font-weight': 700, fill: S.show === i ? 'var(--value)' : 'var(--t2)' }, pad).textContent = LET[i]; });
+    el('circle', { cx: m + S.px * inner, cy: m + S.py * inner, r: 6, fill: S.show === HEARD ? 'var(--value)' : 'var(--hint)', stroke: 'var(--ink)' }, pad); }
+  function drawBank() { var b = $('bank'), off = MODULES.filter(function (m) { return !onBoard(m.id); });
+    b.innerHTML = '<span class="lbl">Bank</span>';
+    off.forEach(function (m) { var c = document.createElement('span'); c.className = 'chip'; c.dataset.mod = m.id; c.style.setProperty('--c', cable(m.id));
+      c.style.background = 'var(--fxs-' + m.style + '-ground)'; c.style.color = 'var(--fxs-' + m.style + '-ink)'; c.style.fontFamily = FACE[m.face] || ''; c.title = m.name + (m.sub ? ', ' + m.sub : '');
+      if (m.face === 'logo') { var im = document.createElement('img'); im.src = m.logo; im.width = 96; im.height = 24; im.alt = m.name; im.style.imageRendering = 'pixelated'; im.style.pointerEvents = 'none'; im.style.display = 'block'; c.appendChild(im); }
+      else c.textContent = m.face === 'print' ? m.name : m.name.toUpperCase();
+      if (m.sub) { var sb = document.createElement('small'); sb.textContent = m.sub; c.appendChild(sb); }
+      b.appendChild(c); });
+    if (!off.length) b.insertAdjacentHTML('beforeend', '<span class="empty">every module is on the board</span>'); }
+  function say(t, no) { var s = $('status'); s.textContent = t; s.className = no ? 'no' : ''; }
+  function syncSegs() { [['motion', S.motion], ['layout', S.layout], ['show', String(S.show)], ['patch', S.patch]].forEach(function (p) {
+      Array.prototype.forEach.call($(p[0]).querySelectorAll('button'), function (b) { b.setAttribute('aria-pressed', b.dataset.v === p[1] ? 'true' : 'false'); }); });
+    $('motionNote').textContent = S.motion === 'snap' ? 'Quantum: a seeded draw picks one corner’s whole routing by the pad’s weights, so the board jumps (tweened) where the pick flips.' : 'Blend: each wire is the pad’s mix of its corner levels (absent = 0), so wires fade and modules slide. A wire that makes a loop only with another corner’s wires (dashed) flips with the quantum pick, by a brief crossfade.';
+    $('redraw').style.visibility = S.motion === 'snap' ? 'visible' : 'hidden';
+    $('layoutNote').textContent = S.layout === 'cols' ? 'Modules stack by depth; they move up and down as well as across.' : 'Each module keeps its own row and only slides left and right.';
+  }
+
+  /* ---- GESTURES ---- */
+  function svgPt(e) { var r = board.getBoundingClientRect(); return { x: (e.clientX - r.left) * W_ / r.width, y: (e.clientY - r.top) * H_ / r.height }; }
+  function nodeAt(pt) { var hit = null; Object.keys(S.disp).forEach(function (id) { var d = S.disp[id]; if (Math.abs(pt.x - d.x) <= NW / 2 + 6 && Math.abs(pt.y - d.y) <= NH / 2 + 4) hit = id; }); return hit; }
+  function overBank(e) { var r = $('bank').getBoundingClientRect(); return e.clientX >= r.left && e.clientX <= r.right && e.clientY >= r.top - 4 && e.clientY <= r.bottom + 4; }
+  function needCorner() { if (S.show === HEARD) { say('Pick a corner (A to D) to edit. Heard is the pad’s blend and is never edited.', true); return true; } return false; }
+  /* THE WAY-OUT RULE (proposed, answering the human's "we need a rule that guarantees active paths lead to an output"): safety by construction, not a
+     check after the fact. At every corner, a node that is fed (a filter or a module with an incoming wire) always has an outgoing wire:
+       - a node's first input at a corner also wires it to Out at 100 % (the wire can be removed once it has another way out);
+       - removing a fed node's LAST way out at a corner is refused, in words;
+       - sending a module back to the bank re-wires to Out anything it was the only way out for.
+     Each corner's set is then dead-end-free, so a Quantum pick (one corner's whole set) and the Blend union (every corner's wires) both reach Out. */
+  function fedAt(model, n, c) { return model.wires.some(function (w) { return w.v === n && w.lv[c] !== null; }); }
+  /* a way out is a wire that isn't a loop wire (A2): a loop wire can flip away under the pick while the box's input still glides in, so only a gliding
+     way out guarantees the path. Loop status depends on every corner, so a write heals all four. */
+  function outsAt(model, n, c, ls) { ls = ls || loopSet(model); return model.wires.filter(function (w) { return w.u === n && w.lv[c] !== null && !isLoop(ls, w); }).length; }
+  function deadEnds(model, c) { var ls = loopSet(model); return model.nodes.filter(function (n) { return n.kind === 'mod' && fedAt(model, n.id, c) && !outsAt(model, n.id, c, ls); }).map(function (n) { return n.id; }); }
+  function heal(model, c) { var fixed = deadEnds(model, c); fixed.forEach(function (n) { model.setLevel(n, 'out', c, 1); }); return fixed; }
+  function healAll(model) { var all = []; for (var c = 0; c < 4; c++) heal(model, c).forEach(function (n) { if (all.indexOf(n) < 0) all.push(n); }); return all; }
+  function lastWayOut(model, u, v, c) { var ls = loopSet(model), w = model.find(u, v);
+    return model.node(u).kind === 'mod' && fedAt(model, u, c) && !!w && w.lv[c] !== null && !isLoop(ls, w) && outsAt(model, u, c, ls) === 1; }
+  function wayOutWhy(u, c) { return S.model.node(u).name + ' would have no way out at ' + LET[c] + ': wire it on somewhere first'; }
+  function tryWire(u, v) { if (needCorner()) return; var c = S.show, ex = S.model.find(u, v);
+    if (ex && ex.lv[c] !== null) { S.sel = { u: u, v: v }; say(S.model.node(u).name + ' → ' + S.model.node(v).name + ' at ' + LET[c] + ': ' + Math.round(ex.lv[c] * 100) + ' %'); return; }
+    var no = why(S.model, u, v, c, S.loop); if (no) { say('No wire: ' + no + '.', true); return; }
+    S.model.setLevel(u, v, c, 1); S.sel = { u: u, v: v }; var auto = healAll(S.model), flips = isLoop(loopSet(S.model), S.model.find(u, v));
+    say('Wire made at ' + LET[c] + ': ' + S.model.node(u).name + ' → ' + S.model.node(v).name + ', 100 %.' + (flips ? ' It makes a loop with another corner’s wires, so it flips with the quantum pick (dashed) rather than fading.' : '') + (auto.length ? ' ' + auto.map(function (n) { return S.model.node(n).name; }).join(', ') + ' → Out added, so it has a way out.' : '')); }
+  board.addEventListener('pointerdown', function (e) { var pt = svgPt(e), t = e.target;
+    if (t.dataset && t.dataset.port) { S.drag = { kind: 'wire', u: t.dataset.port, x: pt.x, y: pt.y }; }
+    else if (t.classList && t.classList.contains('wire')) { var w = S.model.find(t.dataset.u, t.dataset.v); S.sel = { u: t.dataset.u, v: t.dataset.v };
+      if (S.show !== HEARD) S.drag = { kind: 'level', w: w, y0: pt.y, L0: w.lv[S.show] }; else needCorner(); }
+    else { var id = nodeAt(pt); if (id && isModule[id]) S.drag = { kind: 'node', id: id, dy: pt.y - S.disp[id].y }; else { S.sel = null; } }
+    if (S.drag) board.setPointerCapture(e.pointerId); draw(); });
+  board.addEventListener('pointermove', function (e) { var pt = svgPt(e);
+    if (!S.drag) { var t = e.target, h = t.classList && t.classList.contains('wire') ? { u: t.dataset.u, v: t.dataset.v } : null;
+      if ((h && (!S.hover || S.hover.u !== h.u || S.hover.v !== h.v)) || (!h && S.hover)) { S.hover = h; draw(); } return; }
+    if (S.drag.kind === 'wire') { S.drag.x = pt.x; S.drag.y = pt.y; draw(); }
+    else if (S.drag.kind === 'level') { var L = Math.round(Math.min(1, S.drag.L0 + (S.drag.y0 - pt.y) / 150) * 100) / 100, w = S.drag.w, c = S.show;
+      if (!(L > 0) && lastWayOut(S.model, w.u, w.v, c)) { say('Not removed: ' + wayOutWhy(w.u, c) + '.', true); L = .01; }
+      S.model.setLevel(w.u, w.v, c, L > 0 ? L : null); if (L === .01) { kick(); draw(); return; } say(L > 0 ? S.model.node(w.u).name + ' → ' + S.model.node(w.v).name + ' at ' + LET[c] + ': ' + Math.round(L * 100) + ' %' : 'Removed at ' + LET[c] + ' (it reached 0).'); kick(); draw(); }
+    else if (S.drag.kind === 'node') { var d = S.disp[S.drag.id]; d.y = Math.max(20, Math.min(H_ - 20, pt.y - S.drag.dy)); $('bank').classList.toggle('drop', overBank(e)); draw(); } });
+  board.addEventListener('pointerup', function (e) { var pt = svgPt(e), dr = S.drag; S.drag = null; $('bank').classList.remove('drop');
+    if (!dr) return;
+    if (dr.kind === 'wire') { var v = nodeAt(pt); if (v && v !== dr.u) tryWire(dr.u, v); else say('No wire: drop on a module, a filter or Out.'); }
+    else if (dr.kind === 'node') { var id = dr.id;
+      if (overBank(e)) { var n = 0; S.model.wires.slice().forEach(function (w) { if (w.u === id || w.v === id) for (var c = 0; c < 4; c++) if (S.model.setLevel(w.u, w.v, c, null)) n++; });
+        var healed = healAll(S.model);
+        delete S.placed[id]; S.sel = null; say(S.model.node(id).name + ' went back to the bank; ' + n + ' corner wire' + (n === 1 ? '' : 's') + ' cleared.' + (healed.length ? ' ' + healed.map(function (x) { return S.model.node(x).name; }).join(', ') + ' → Out restored.' : '')); }
+      else { /* a vertical drop picks the lane nearest the drop, shifting the others (one stored value per patch, not per corner) */
+        var want = Math.round((S.disp[id].y - 40) / ((H_ - 80) / (MODULES.length - 1))), order = MODULES.map(function (m) { return m.id; }).sort(function (a, b) { return S.lane[a] - S.lane[b]; });
+        want = Math.max(0, Math.min(MODULES.length - 1, want)); order.splice(order.indexOf(id), 1); order.splice(want, 0, id); order.forEach(function (m, i) { S.lane[m] = i; }); } }
+    kick(); draw(); });
+  board.addEventListener('dblclick', function (e) { var t = e.target; if (!(t.classList && t.classList.contains('wire')) || needCorner()) return;
+    S.model.setLevel(t.dataset.u, t.dataset.v, S.show, 1); say('Set to 100 % at ' + LET[S.show] + '.'); kick(); draw(); });
+  document.addEventListener('keydown', function (e) { if ((e.key === 'Delete' || e.key === 'Backspace') && S.sel && !needCorner()) { if (lastWayOut(S.model, S.sel.u, S.sel.v, S.show)) { say('Not removed: ' + wayOutWhy(S.sel.u, S.show) + '.', true); e.preventDefault(); return; } S.model.setLevel(S.sel.u, S.sel.v, S.show, null); say('Removed at ' + LET[S.show] + '.'); S.sel = null; kick(); draw(); e.preventDefault(); } });
+  /* bank -> board */
+  $('bank').addEventListener('pointerdown', function (e) { var id = e.target.dataset && e.target.dataset.mod; if (!id) return; var g = $('ghost');
+    g.textContent = isModule[id].name; g.style.display = 'block'; g.style.left = e.clientX - 30 + 'px'; g.style.top = e.clientY - 14 + 'px';
+    function mv(ev) { g.style.left = ev.clientX - 30 + 'px'; g.style.top = ev.clientY - 14 + 'px'; }
+    function up(ev) { document.removeEventListener('pointermove', mv); document.removeEventListener('pointerup', up); g.style.display = 'none';
+      var r = board.getBoundingClientRect(); if (ev.clientX >= r.left && ev.clientX <= r.right && ev.clientY >= r.top && ev.clientY <= r.bottom) {
+        S.placed[id] = 1; var pt = svgPt(ev); S.disp[id] = { x: pt.x, y: pt.y, a: .28 };
+        say(isModule[id].name + ' is on the board. Drag from a port onto it, or from its port to another box, to wire it.'); kick(); draw(); } }
+    document.addEventListener('pointermove', mv); document.addEventListener('pointerup', up); e.preventDefault(); });
+  /* pad */
+  function padSet(e) { var r = pad.getBoundingClientRect(), m = 12, inner = 96; S.px = Math.max(0, Math.min(1, ((e.clientX - r.left) * 120 / r.width - m) / inner)); S.py = Math.max(0, Math.min(1, ((e.clientY - r.top) * 120 / r.height - m) / inner)); S.show = HEARD; syncSegs(); kick(); draw(); }
+  pad.addEventListener('pointerdown', function (e) { pad.setPointerCapture(e.pointerId); S.padDrag = true; padSet(e); });
+  pad.addEventListener('pointermove', function (e) { if (S.padDrag) padSet(e); });
+  pad.addEventListener('pointerup', function () { S.padDrag = false; });
+  $('redraw').addEventListener('click', function () { QU = RNG(); say('New quantum draw: threshold ' + QU.toFixed(3) + '.'); kick(); draw(); });
+  ['motion', 'layout', 'show', 'patch'].forEach(function (k) { $(k).addEventListener('click', function (e) { var v = e.target.dataset && e.target.dataset.v; if (v === undefined) return;
+    if (k === 'show') S.show = +v; else if (k === 'patch') { loadPatch(v); say(v === 'init' ? 'Init: every module in the bank, each source straight to Out.' : 'Morph demo: drag the pad.'); } else S[k] = v;
+    syncSegs(); kick(); draw(); }); });
+
+  /* ---- SELF-CHECK: the laws, each with a control that must read the other way ---- */
+  function selfCheck() { var bad = [], ok = [], m = new H.FxWires({ nodes: NODES, wires: PATCHES.demo }), lane = {};
+    MODULES.forEach(function (x, i) { lane[x.id] = i; });
+    function ob(id) { return !isModule[id] || wiredAny(m, id); }
+    function chk(name, pass, detail) { (pass ? ok : bad).push((pass ? 'ok   ' : 'FAIL ') + name + (detail ? ' (' + detail + ')' : '')); }
+    chk('the model is the bundle’s FxWires', typeof H.FxWires === 'function' && m instanceof H.FxWires);
+    // loop rule: plants that must be refused, and controls that must pass
+    chk('per corner refuses scape → echo at B (B has echo → scape)', !!why(m, 'scape', 'echo', 1, 'corner'));
+    chk('per corner refuses weir → echo at D (D has echo → weir)', !!why(m, 'weir', 'echo', 3, 'corner'));
+    chk('per corner allows echo → weir at B (control: only A has weir → echo)', !why(m, 'echo', 'weir', 1, 'corner'));
+    // A2: a cross-corner loop is allowed and flips. The demo has weir -> echo at A and echo -> weir at D
+    var mx = m, m0 = new H.FxWires({ nodes: NODES, wires: PATCHES.demo }); m0.setLevel('weir', 'echo', 0, null); var lsx = loopSet(mx);
+    chk('the loop wires are exactly weir → echo and echo → weir', Object.keys(lsx).sort().join() === 'echo>weir,weir>echo', Object.keys(lsx).join());
+    chk('without A’s weir → echo there is no loop wire (control)', !Object.keys(loopSet(m0)).length);
+    function cyclic(es) { var adj = {}, col = {}, hit = false; es.forEach(function (e) { (adj[e.w.u] = adj[e.w.u] || []).push(e.w.v); });
+      function dfs(v) { col[v] = 1; (adj[v] || []).forEach(function (u) { if (col[u] === 1) hit = true; else if (!col[u]) dfs(u); }); col[v] = 2; }
+      Object.keys(adj).forEach(function (v) { if (!col[v]) dfs(v); }); return hit; }
+    var flipLoops = 0, blendLoops = 0, wayOut = true;
+    for (var lx = 0; lx <= 4; lx++) for (var ly = 0; ly <= 4; ly++) { var Wl = wts(lx / 4, ly / 4), hf = edges(mx, HEARD, Wl, 'glide');
+      if (cyclic(hf)) flipLoops++; if (cyclic(edges(mx, HEARD, Wl, 'glide', true))) blendLoops++;
+      hf.forEach(function (e) { var n = e.w.v; if (mx.node(n).kind === 'mod' && !hf.some(function (f) { return f.w.u === n; })) wayOut = false; }); }
+    chk('Blend with loop wires flipping: no heard loop at any of 25 pad points', flipLoops === 0, flipLoops + ' looped');
+    chk('…while blending them through would loop mid-pad (control, must be > 0)', blendLoops > 0, blendLoops + ' of 25 looped');
+    chk('with a loop wire, every fed box still has a heard way out (25 pad points)', wayOut);
+    chk('the voice boundary still refuses echo → Filter 1', !!why(m, 'echo', 'f1', 0, 'all'));
+    // no two boxes overlap, at every corner and across a 5 x 5 pad grid, for both motions and layouts
+    var overlaps = 0, worst = '';
+    ['snap', 'glide'].forEach(function (mo) { ['cols', 'lanes'].forEach(function (la) {
+      var o = { layout: la, lane: lane, motion: mo, onBoard: ob, prev: null };
+      function test(T, tag) { var ids = Object.keys(T); for (var i = 0; i < ids.length; i++) for (var j = i + 1; j < ids.length; j++) { var a = T[ids[i]], b = T[ids[j]];
+        if (a.a > .5 && b.a > .5 && Math.abs(a.x - b.x) < NW && Math.abs(a.y - b.y) < NH) { overlaps++; worst = tag + ': ' + ids[i] + '/' + ids[j]; } } }
+      for (var c = 0; c < 4; c++) test(targets(m, c, [0, 0, 0, 0], o), mo + '/' + la + ' ' + LET[c]);
+      for (var gx = 0; gx <= 4; gx++) for (var gy = 0; gy <= 4; gy++) test(targets(m, HEARD, wts(gx / 4, gy / 4), o), mo + '/' + la + ' pad ' + gx / 4 + ',' + gy / 4); }); });
+    chk('no two heard boxes overlap (4 corners + 25 pad points × 4 variants)', overlaps === 0, overlaps ? overlaps + ', e.g. ' + worst : '');
+    // continuity: GLIDE's largest step along the diagonal stays small; SNAP (the control) must jump somewhere
+    function maxStep(mo) { var o = { layout: 'cols', lane: lane, motion: mo, onBoard: ob, prev: null }, big = 0, prev = null;
+      for (var i = 0; i <= 200; i++) { var t = i / 200, T = targets(m, HEARD, wts(t, t), o);
+        if (prev) MODULES.forEach(function (x) { if (T[x.id] && prev[x.id]) big = Math.max(big, Math.hypot(T[x.id].x - prev[x.id].x, T[x.id].y - prev[x.id].y)); }); prev = T; }
+      return big; }
+    var g = maxStep('glide'), s = maxStep('snap');
+    chk('Glide moves boxes smoothly along the A→D diagonal (largest step < 20 px per 0.5 %)', g < 20, g.toFixed(1) + ' px');
+    chk('Snap jumps somewhere on the same walk (control, must be > 40 px)', s > 40, s.toFixed(1) + ' px');
+    // grey law: at corner A exactly, a module wired only at B/C reads grey under both motions
+    var oA = { layout: 'cols', lane: lane, motion: 'glide', onBoard: ob, prev: null };
+    chk('Sluice (wired only at C) is grey at corner A, Glide', targets(m, HEARD, [1, 0, 0, 0], oA).sluice.a < .5);
+    oA.motion = 'snap'; chk('Sluice is grey at corner A, Snap', targets(m, HEARD, [1, 0, 0, 0], oA).sluice.a < .5);
+    chk('Weir (wired at A) is not grey at corner A (control)', targets(m, HEARD, [1, 0, 0, 0], oA).weir.a > .9);
+    // Init, as ruled: Osc 1 -> Filter 1 -> Out, the others straight to Out, no module
+    var mi = new H.FxWires({ nodes: NODES, wires: PATCHES.init });
+    chk('Init: no module is wired at any corner', MODULES.every(function (x) { return !wiredAny(mi, x.id); }));
+    chk('Init: Osc 1 → Filter 1 → Out; Osc 2, Sub, Noise → Out; at every corner', [0, 1, 2, 3].every(function (c) {
+      return ['osc1>f1', 'f1>out', 'osc2>out', 'sub>out', 'noise>out'].every(function (k) { var p = k.split('>'), w = mi.find(p[0], p[1]); return w && w.lv[c] === 1; }) && mi.wires.length === 5; }));
+    // the way-out rule: the demo is dead-end-free at every corner; a planted dead end is seen (control) and healed
+    chk('demo: no fed node without a way out, at any corner', [0, 1, 2, 3].every(function (c) { return !deadEnds(m, c).length; }));
+    var mp = new H.FxWires({ nodes: NODES, wires: [{ u: 'osc1', v: 'echo', lv: [1, null, null, null] }] });
+    chk('a planted dead end (Osc 1 → Echo, nothing out) is seen (control)', deadEnds(mp, 0).join() === 'echo');
+    heal(mp, 0); chk('…and healed: Echo → Out added at A only', !deadEnds(mp, 0).length && mp.find('echo', 'out').lv.join() === '1,,,');
+    chk('removing Weir’s last way out at A is refused', lastWayOut(m, 'weir', 'out', 0));
+    chk('removing Echo → Out at D is refused: its other way out, echo → weir, is a loop wire and can flip away', lastWayOut(m, 'echo', 'out', 3));
+    chk('removing Weir → Out at C is allowed (Weir → Scape still glides out; control)', !lastWayOut(m, 'weir', 'out', 2));
+    // Quantum: the heard routing is exactly one corner's whole set at every pad point; Blend: every fed node in the heard set has a heard way out
+    var qOK = true, bOK = true;
+    for (var qx = 0; qx <= 4; qx++) for (var qy = 0; qy <= 4; qy++) { var Wq = wts(qx / 4, qy / 4), k = pick(Wq, QU), hs = edges(m, HEARD, Wq, 'snap'), cs = edges(m, k);
+      if (hs.length !== cs.length || hs.some(function (e) { return e.w.lv[k] !== e.L; })) qOK = false;
+      var hb = edges(m, HEARD, Wq, 'glide'); hb.forEach(function (e) { var n = e.w.v; if (m.node(n).kind === 'mod' && !hb.some(function (f) { return f.w.u === n; })) bOK = false; }); }
+    chk('Quantum: the heard routing is one corner’s whole wire set (25 pad points)', qOK);
+    chk('Blend: every fed box has a heard way out (25 pad points)', bOK);
+    var sc = $('selfcheck'); sc.textContent = (bad.length ? bad.length + ' FAILED\n' : 'all ' + ok.length + ' green\n') + bad.concat(ok).join('\n');
+    sc.className = bad.length ? 'red' : 'green'; document.documentElement.dataset.selfcheck = bad.length ? 'red' : 'green'; }
+
+  if (!H || !H.FxWires) { $('selfcheck').textContent = 'FAIL: arp-face/bundle.js did not load (no Horde.FxWires)'; return; }
+  loadPatch('demo'); syncSegs(); say('Morph demo: drag the pad.'); step(); selfCheck();
+})();
+</script>
+</body>
+</html>
