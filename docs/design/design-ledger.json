@@ -330,6 +330,11 @@
    "status": "retired",
    "note": "Superseded by fx-design-lab.html (its lab-superseded-by tag). History, never a source."
   },
+  "fx-board-lab.html": {
+   "status": "ruled",
+   "adr": "GUI-80",
+   "note": "GB46: the FX routing as a board over FxWires (the human, 2026-12-10). Ruled: Blend glides and Quantum picks one corner's routing, Lanes, Init Osc 1 -> Filter 1 -> Out with the rest dry, the matrix on demand. Snap by the dominant corner, Columns and the per-corner loop rule stay in its self-check as the record of what was compared. Levels and patches are MOCK. Next: the master."
+  },
   "fx-routing-lab.html": {
    "status": "ruled",
    "adr": "GUI-75",
@@ -7735,6 +7740,21 @@
    "superseded_by": null,
    "state": "in-master",
    "master_version": "1795785582-38fb"
+  },
+  {
+   "id": "gui80-fx-board",
+   "adr": "GUI-80",
+   "clause": "the FX routing is a board: sources and filters pinned left, Out right, modules from a bank; wires dragged port to port, thickness is level; loops refused across corners; positions computed from the wires in Lanes; grey = no heard wire here; Blend glides, Quantum picks one corner's whole wire set; Init Osc 1 -> Filter 1 -> Out, the rest dry; the send matrix on demand, the ladder goes",
+   "port_tab": null,
+   "note": "Ruled from docs/design/fx-board-lab.html over the bundle's FxWires, unchanged (self-check 22 rows, each law with a control). Readings open to the human: the way-out rule (a fed box's first input also wires it to Out; its last way out can't be removed; a bank return re-wires orphans to Out) and the quantum draw picking whole corners. Open for the lead: ADR-411 r1's feedback has no gesture on the board. Supersedes GUI-75 r1 and the drawing parts of GUI-75 r2 and GUI-76 r6 once in the shell. Engine: GN-65. FX device: the same board from its audio input. Master: FxRouting is the component the board replaces (the ladder goes, the matrix stays on demand). A1 (2026-12-10): each node wears its module's glass and logo (fxs- tokens, Shriek's Press Start 2P word, Sluice's title still), with a subtitle for its kind where the name doesn't say it; Sluice has none (the human). A2 (2026-12-10): a loop is refused within a corner; across corners its loop wires follow the quantum pick with X122's brief crossfade under Blend (dashed), so the heard graph never loops; the way-out rule counts gliding wires.",
+   "component": "FxRouting",
+   "bundle": null,
+   "shell": null,
+   "lab": "docs/design/fx-board-lab.html",
+   "via": null,
+   "superseded_by": null,
+   "state": "ruled",
+   "master_version": null
   }
  ],
  "not_design": [
@@ -9213,7 +9233,10 @@
    "GN-63"
   ],
   "GUI-77": "none: a module reports its own live-when data and horde's DOM view reads it; no horde engine row changes",
-  "GUI-78": "none: the demo runs the wavetable lab's engine and the modules' own DSP in the browser; no horde engine row, spec or interface changes"
+  "GUI-78": "none: the demo runs the wavetable lab's engine and the modules' own DSP in the browser; no horde engine row, spec or interface changes",
+  "GUI-80": [
+   "GN-65"
+  ]
  },
  "audit_notes": [
   "[A] Counts: 33 design ADRs with 56 rows (ruled 31, of which 6 superseded and 7 legacy-only; wired 9; in-shell 7; vendored 4; in-master 4; unknown 1); 79 not_design. Every primary heading ADR-001..ADR-112 appears exactly once. Headings out of numeric order (ADR-052, ADR-053 before ADR-051; ADR-095, 094, 093, 092; ADR-091 A1-A4 after ADR-112 A3) were all covered. One non-ADR heading sits in range: 'NOTICE · Library standby (plugin-skeleton FOUNDATIONS)', line 661, not design and not listed.",
