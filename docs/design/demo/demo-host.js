@@ -285,11 +285,8 @@ registerProcessor('horde-fx', HordeFxProc);`;
   }
 
   /* ---------- presets: four corners into the shell, the rest into the engine ---------- */
-  // `still` (GUI-78 A2, the human: "Open with it still"): the routes that steer the morph start at depth 0, so the page
-  // opens with the pad where the preset puts it. Raising Route 1 or 2 on the Mod page sets it moving as the preset
-  // was voiced; choosing a preset from the menu loads it as authored.
-  function loadPreset(id, opts) {
-    const still = !!(opts && opts.still);
+  // GUI-78 A17: no preset moves the morph (ADR-425 R2, B737), so A2's "open still" handling is gone; the pad moves by hand.
+  function loadPreset(id) {
     const P = W.load(id);
     dev.setMorph({ on: true, x: P.puck[0], y: P.puck[1] });
     dev.begin('Preset: ' + P.name);
@@ -298,8 +295,6 @@ registerProcessor('horde-fx', HordeFxProc);`;
         const r = ROW[k]; if (!r) continue;
         for (let c = 0; c < 4; c++) dev.set(k, toV(r, P.cv[k][c]), { corner: c, label: 'Preset: ' + P.name });
       }
-      if (still) W.routes().forEach((rt, i) => { const k = `mod.r${i + 1}.depth`, r = ROW[k];
-        if (r && /^morph\./.test(rt.dst)) for (let c = 0; c < 4; c++) dev.set(k, toV(r, 0), { corner: c, label: 'Preset: ' + P.name }); });
       for (const o of SRC) {
         for (let c = 0; c < 4; c++) dev.set(o + '.mute', 0, { corner: c });
         if (o === 'osc1') for (let c = 0; c < 4; c++) dev.set('osc1.on', 1, { corner: c });
@@ -314,8 +309,7 @@ registerProcessor('horde-fx', HordeFxProc);`;
     } finally { dev.end(); }
     base = { x: P.puck[0], y: P.puck[1] }; lastSet = null;
     const d = W.bankList().find(b => b.id === id);
-    $('dmDesc').textContent = (d ? d.desc : '') + (still && W.routes().some(rt => /^morph\./.test(rt.dst))
-      ? ' The morph opens still: raise Route 1 and 2 on the Mod page to set it moving.' : '');
+    $('dmDesc').textContent = (d ? d.desc : '');
     showRoutes();
     for (const k in sent) delete sent[k];
   }
@@ -676,7 +670,7 @@ registerProcessor('horde-fx', HordeFxProc);`;
   window.GUI3_DEMO = { drawWt, start, loadPreset, tick, screenHost, watch, quantum: quantumNow, get running() { return running; }, get ctx() { return ctx; }, peak: () => peakShown };
   buildDock(); wireVol();
   W.build().then(() => {
-    loadPreset('opening', { still: true });
+    loadPreset('opening');
     $('dmPreset').value = 'opening';
     setStatus('Ready. Press Start audio, then play the keys below, or switch Play keys on and use A to ’ on your keyboard.');
     setInterval(tick, 30);
