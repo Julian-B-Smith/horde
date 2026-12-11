@@ -3,7 +3,7 @@
 
 Run as `python3 bulwark_build.py <OUT>`. It reads Bulwark's own glass sources from <OUT>/src/Bulwark and writes ONE
 file, <OUT>/screens/Bulwark.js: the module's renderer (docs/glass/glass-draw.js, docs/glass/logos.js) and the data
-live.html is generated with (layout.json, live-when.json, the compressor face of core/manifest.lock.json), then
+live.html is generated with (layout.json, live-when.json, the compressor face of core/manifest.lock.json, presets/bulwark-module-presets.json for the preset strip), then
 screens/bulwark.js (the adapter), all inside one IIFE so names like `clamp` and `mulberry32` never reach the page's
 global scope. The renderer is inlined as it is, minus its `'use strict'` line (it is a directive only at the top of a
 script, and a stray statement in the middle of the IIFE would be dead text). Nothing is fetched: tools/glass_mock_sync.mjs
@@ -34,6 +34,7 @@ def main(out):
         "'use strict';",
         "const KEYS = " + json.dumps(keys, separators=(",", ":")) + ";",
         "const LAYOUT = " + json.dumps(json.loads(read("docs/glass/layout.json")), separators=(",", ":")) + ";",
+        "const PRESETS = " + json.dumps(json.loads(read("presets/bulwark-module-presets.json"))["presets"], separators=(",", ":")) + ";",
         "const LW = " + json.dumps(json.loads(read("docs/glass/live-when.json")), separators=(",", ":")) + ";",
         STRICT.sub("", read("docs/glass/glass-draw.js")),
         STRICT.sub("", read("docs/glass/logos.js")),
