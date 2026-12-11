@@ -14636,6 +14636,74 @@ Stage 2 named it NOT RUN every run, so its verdict read PARTIAL. The human was p
 
 **FX-device consequence (ADR-254).** None: capture, the user library and the table preset belong to the oscillators. The user library is device-wide storage (WT-45), which the FX device does not read.
 
+### ADR-421 A7 — RULED by the human: the frame count is 64 and the memory cap rises to about 130 MiB per instance; a retired table slot is reused only after its fade ends; memory is measured without the shared pool, then asked again; goldens re-freeze in place (horde-wavetable; B746; 2026-12-10)
+
+**Context.** ADR-415 ruling 1 held the count: "The frame count stays 16 (WT-1) until the human hears S2's blended sweep, then is ruled." Checkpoint 1 heard S2 on 2026-12-06 (A3), so the ruling was owed. The request is the human's: S1's note on `s1-1` (the build repo's STAGES.md, "The human's notes"), then on 2026-12-10: "I do think the wavetables need more steps so we can get smooth automation of frames (or what is called position in most other wavetable synths)". The lead's frame-count design report (2026-12-10; neither repo edited; an independent checker re-derived it, and its §9 Corrections win) gives the measured basis:
+- The built table set takes 1,510,592 B per frame plus 346,064 B per oscillator, from the builder's S3 per-slot figures (REPORT.md S3 §2: 23.38 MiB per oscillator at 16 frames, which the formula reproduces exactly).
+- The audio thread's instruction count does not grow with the frame count (cells 1 and 2 at 54.0 % and 56.0 % of WT-BUDGET at S3's close). Building a table does: fm and fold measure about 5.7 and 5.4 ms a frame, so about 0.37 s each at 64 frames; a load that re-runs the generators is not established either way.
+- At 64 frames the blend between adjacent frames sits 12.5 to 24.9 dB closer to the generators' own in-between frames on the smooth tables, 12.0 dB on pulse in the C3 band and 5.0 dB on sync (engine-free; an energy distance, not a hearing threshold).
+- ADR-415 ruling 1's figures (about 26, 100 and 400 MiB per instance at 16, 64 and 256 frames) were CONTRACT §1.5's strategy (b), which the build did not take (it took (b)'s sound with (a)'s memory, W-1, P-54). They understate the built design about 2.7 times. Corrected, per instance, three oscillators, ρ = 2, in MiB (arithmetic from the measured per-frame figures):
+
+| frames | 16 | 32 | 64 | 256 |
+|---|---|---|---|---|
+| ADR-415 ruling 1 (§1.5's strategy (b)) | 26 | — | 100 | 400 |
+| as built (C0) | 70.1 | 139.3 | 277.6 | 1,107 |
+| C1 + C2, eight slots per oscillator | 44.6 | 88.2 | 175.5 | 699.1 |
+| C1 to C3, one staging pool per instance | 30.1 | 59.2 | 117.3 (125.4 if C1's shared silent level is not free, §9 C7) | 466.4 |
+
+The ruled option's memory figure assumed the design report's storage changes C1 to C3 (float32 slots and one shared silent level; compact low levels; one staging pool per instance); C3 is not ruled here (OPEN item 2).
+
+A listening page of engine-free renders (16, 32, 64 and 256 frames against a 4,096-frame reference, a slow sweep and a 2 Hz full-depth LFO per table, WT-16's loudness applied) was prepared with the report. Separately, the lead's S6 preparation found that CONTRACT §1.6 races WT-15: at a swap the corner's previous slot goes back for reuse at once while the swap's own 2R crossfade still reads it (its Q5, asked between checkpoints as a spec rule, CONTRACT §6.1).
+
+**Rulings** (the human, 2026-12-10, by poll):
+38. **Frame count: "64, raise the cap."** The option read: "About 120 MiB per instance worst case; the cap rises from 72 to about 130 MiB. No extra audio-thread work, but bass-note cache behaviour is unmeasured. FM and fold tables take about 0.37 s each to build. All goldens re-freeze; no closed stage reopens."
+39. **Slot reuse (the S6 preparation's Q5): "After the fade ends."** The option read: "Removes the race. A burst of five or more table changes within 5 ms waits up to 5 ms off the audio thread. One sentence of the contract changes."
+
+**Rulings** (the human, 2026-12-10, by a second poll):
+40. **The memory trade-off at 64 frames (OPEN item 2): "Build it, measure, ask again"**. The question read: "At 64 frames, which memory trade-off? A shared loading-slot pool fits your ~130 MiB cap, but after a preset change the three oscillators switch up to about 16 ms apart, briefly mixing old and new sound. Without the pool every oscillator switches at once, but memory is about 175 MiB per instance." The option read: "The builder implements 64 frames without the pool first and measures real memory, including the cheaper read that WT-6 already allows. I ask again with measured numbers; S4's memory gate waits until then."
+41. **The goldens at 64 frames (OPEN item 1): "Re-freeze in place"**. The question read: "The build's frozen reference sounds (goldens) all change at 64 frames. How are they updated?" The option read: "Goldens are re-frozen under their current names and generator versions (ADR-426 C9). Nothing saved at 16 frames exists yet, because the wavetable engine is not in the plugin, so no saved sound changes."
+
+**For the record:** the lead's first poll did not disclose the shared pool's staggered loads in its option text (ruling 38's "About 120 MiB per instance worst case" assumed the pool, C3). The human was told after ruling 38 and asked the second poll.
+
+**Rejected:** the polls' other options.
+
+**What follows** (from the rulings):
+- Ruling 38 settles ADR-415 ruling 1.
+- Ruling 41 overrules ADR-415 A1's reading (new generator versions and new goldens under WT-43).
+- `kFrames` = 64 in the build repo: `core/table/table.h`, the count's one definition (P-36), and the tests' own copy, `tests/s1/tables.h`, in the same change.
+- WT-8's cap is about 130 MiB per instance (it was 72 MiB for three; CONTRACT §7 C4 carries the amendment). S4's G7 (`tests/s4/memory.cpp`) is per oscillator, 24 MiB today; its new figure waits on OPEN item 2, which fixes the share per oscillator, and G7 has no ruled number at 64 frames until then.
+- Every golden and frozen reference re-freezes at 64 frames, in place under ADR-426 C9 (ruling 41): `goldens/factory/*` v1, `goldens/law/linear` and `goldens/law/spectral-log` v1, S3's `ref1`, `ref2`, `proof-ref1` and `proof-ref2`, S4's `proof-ref3`, and the residual click scenes whose positions stop being whole frames (64 does not nest 16: 63 is not a multiple of 15). S1 to S3 stay closed; their gates run again at every later close, at 64, against the re-frozen goldens.
+- The frame-literal scan retires as ADR-426 C12 rules ("retires when the frame count is ruled"): `tests/s2/frame_literals.sh`, `./verify`'s step 2c and the hook `s2.frames.core`.
+- S4's brief, not yet issued, is drafted and issued at 64 frames.
+- Lane 2's S6b generators run at 64 frames (they take the count as `kFrames`); Basic shapes' block-layout check (P-45, `tests/s6b/basic_refs.h`) is re-derived.
+- S6's M5, held for ruling 39 (G17 and its brief lines), is written to it.
+- Spec round (this PR). `specs/SPEC-WAVETABLE.md` writes the count as 64 (frames 0 to 63; WT-3's u = 63·p, i = min(62, ⌊u⌋)) in the glossary's table and frame, WT-1 (512 KiB per table), WT-3, WT-20, WT-22, WT-23, WT-44, WT-55, WT-F1, WT-F11, WT-F23 and WT-F42, WT-8's cap, and WT-43's pointer to ruling 41. `docs/wavetable/CONTRACT.md`: §1.5's tables at 64 frames, with a pointer to the figures here; §1.6's return sentence (ruling 39), its Exhaustion bullet's wait (ruling 39's option: "waits up to 5 ms off the audio thread") and "its frames' level sets"; §2.1's `wt.frame` display (1–64); §3.2's file sizes (about 684 KiB per table, the design report §7); §3.4 IC-4's counts; §7 C4's amendment, with ruling 40's clause. The build repo re-takes its spec copies from this PR's branch.
+- **For the human:** ruling 39's option said "One sentence of the contract changes". It took two: §1.6's return sentence, and its Exhaustion bullet, which named "the audio thread's next processing call" as the end of the wait.
+
+**The lead's readings** (open to overrule):
+- **The count is written as the literal 64** (63, 62 for 15, 14), as the spec wrote 16, not as a symbol: F is CONTRACT IC-2's frame size, N is WT-6's level length and IC-3's file frame count, and K is the oscillator count.
+- **§1.5's planning tables are recomputed at 64 frames** rather than left at 16 and labelled, with the contract's own model (8 slots × 64 frames × 144 KiB level sets; 3 × 64 for Linear's published sets; 64 × 12 KiB of spectra and log cache per slot). The model reproduces every 16-frame cell to rounding except the 2^⅛ row (259 / 103 MiB against the printed "about 262 / about 103").
+- **The outcome leg is rewritten, not retired.** `s2.frames.outcome` (`tests/s2/frames_outcome.sh`) looks for exactly `constexpr int kFrames = 16;` and reads RED at any other count. C12 names only the scan; the design report says the leg "must change or retire with it". Rewriting it to the new literal keeps the check; retiring it would remove one, a gate weakening, which is the human's.
+- **The scan runs once and retires in the same PR**: run on the tree that makes the change (it then sees no bare 14, 15 or 16 standing for the count), retired in that PR. This is the design report §7's recommendation; C12 says only "retires when the frame count is ruled".
+
+**OPEN — NOT RULED HERE** (each needs the human or a later reading; this text decides none of them, except as rulings 40 and 41 note):
+1. **The re-freeze route. CLOSED by ruling 41:** in place under ADR-426 C9, under the goldens' current names and generator versions.
+2. **The storage, and whether it shares a staging pool: measured, then asked again (ruling 40).** The builder measures memory per instance at 64 frames without the pool (the question's 175 MiB was the table's "C1 + C2" row), and with WT-6's 8-point read capped at 4,096 samples. S4's memory gate (G7) waits until the human rules again on the measured numbers. C1 and C2 are the builder's, held to tier 1, with no spec change. C3 (one pool of four staging slots per instance in place of four per oscillator) makes a whole-patch load of 12 corners stage in rounds of four, each waiting for Retired slots, which under ruling 39 return only when their 2R fade (5.3 ms) ends: the three oscillators switch at different processing calls, a preset change briefly plays a mix of old and new, and the load blocks the main thread across at least three processing calls (§9 C5). That is a behaviour change and needs a ruling. Without the pool the figure is C1 + C2 at eight slots per oscillator: **175.5 MiB per instance at 64 frames**, above the ruled cap. With it, 117.3 MiB, or 125.4 if C1's shared silent level is not free (its separate path in the fused read is unmeasured, §9 C7). Every figure is at ρ = 2; ρ is unruled (ADR-426 C13), and at 2^½ C1 to C3 at 64 frames is about 205 MiB. G7's per-oscillator figure waits on this item.
+3. **IC-4's short-file rule.** This PR changes IC-4's counts only, so a file of 2 ≤ N < 64 frames still repeats file frames, and a scan stalls on each repeat and then jumps. Lerping the file's spectra to the position f(N − 1)/63 is the design report's alternative, a reading not made here.
+4. **The cache measurement.** At 64 frames the read working set is about 12 MiB for three oscillators at N = 2,048 (arithmetic), two to four times that on bass notes, which read the 4,096- and 8,192-sample levels (§9 C13), against an M3 performance cluster's 16 MB L2. No timed night has run above 16 frames; the first one judges it.
+5. **Two code limits, build findings for the builder** (§9 C6). `core/api/blend_member.cpp:28` declares `std::array<RawFrame, kFrames>` on the stack: 1.05 MB at 64 frames, over macOS's 512 KB default for secondary threads. `core/api/factory_store.h`'s per-process factory set holds every frame's level set, on the order of 90 to 100 MB at 64 frames per process, which G7 does not count. core/level, core/blend and core/api have never run at a count other than 16 (P-41 built only core/table, at 17).
+
+**Not edited here, for the lead's later reading:**
+- **CONTRACT §7 J9** (answered by ADR-390, amended by ADR-406), BB-20 (a)'s mirror in the contract: k0 = ⌊(16 − U)/2⌋, `wt.frameSpread` = (U − 1)/15 and `wt.frame` = (k0 + (U − 1)/2)/15 mean the frame count, and they drive S6c's bake, still ahead. It is ruled text, so it is flagged, not rewritten; it needs a reading, or the human, before S6c. BLADE-BAKE BB-20 and BB-21 carry the same terms.
+- **§1.6's not-processing case.** The Exhaustion bullet's last sentence lets the shell apply posted swaps itself while not processing. Whether a slot Retired that way returns at once (nothing is heard) is not ruled here; the S6 plan reads it so (P-S6-49), and G17's draft wording ("`APPLIED` after the next `process(n)`") is re-derived at M5 against ruling 39.
+- WT-F1's and WT-F42's "frame 7" (the middle at 16 frames; 64 has no whole-frame middle).
+- The records that name 16 frames or frames 0, 7 and 15 as measured or heard: WT-16's evidence, WT-31, CONTRACT §5.6's S1 listening row (`s1-1-sine-saw-scan`, "through its 16 frames") and S0 items, §7 D2a, S0-RESULTS.
+- CONTRACT §5.6's `s6c-3` question (BB-21's 16 positions per turn).
+- The other wavetable documents' 16-frame terms: TEST-PLAN §4.2 (with Q-6), TP-9's "frame 15", §4.4's P-1 and P-4a frame positions (7/15, i/15) and §5's 16-frame rows; BLADE-BAKE BB-20 and BB-21 (lines 31, 67 and 68); FACTORY-TABLES lines 34, 70, 105, 162 and 228; INTEGRATION.md's 16-frame mentions (the handover's record).
+- GN-57's 16 frames, in CONTRACT §1.9's GN-57 row and the GUI session's own text (its per-oscillator picture: about four times the main-thread blends at 64), and the GUI's frame readout (1–64, CONTRACT §2.1): the GUI session's (ADR-336); B746 hands them over.
+
+**FX-device consequence (ADR-254).** None: the frame count, the table set's memory and its slots belong to the oscillators, which the FX device does not host.
+
 ## ADR-422 — RULED by the human: the clean room keeps its plan; its queue drops the blade-only items now and turns to what S7 needs; two questions owed to the human before S7 (B731; 2026-12-07)
 
 **Context.** The human, 2026-12-07: "most of the clean room build was about getting the scalpel engine up and running, and that has now been abandoned. Should we even still be using the cleanroom, or do we need to strip the parts and fit them around the wavetable engine?" The lead answered with a decision memo built from three read-only maps (engine code, test suite, work queue), each checked by a separate adversarial reader, at cleanroom-engine `39f8951`, cleanroom-tests `d176328` and horde `dfc62d82`. Nothing was built or run. Its findings, by reading: about 68 % of the engine's core (about 9,240 of 13,546 lines) is the synth the wavetable plugs into, and about 27 % (about 3,600) is blade-only; most of the queue (rounds 62 to 69, speed-up candidate 1) is not about blades; neither clean-room session has committed since 2026-11-06. The blade-only queue items are B-70, the DC-refresh stagger, 3.b's investigation (B-51, B-62), round 62's PA-4 blade destinations and round 63's clamp of B.1's `N`. Evidence: the lead's decision memo and its three maps, not kept in a tracked file; read at the commits above.
@@ -14967,6 +15035,70 @@ The lead routes these to the test author as a spec item, with no builder numbers
 - **Evidence:** a reload, then a real click on "Arp module" and a held C–E–G: before the fix, the notes went straight to the voices and the corners read 1/0/0/0; after it, the Arp cycled 48, 52, 55 at the Arp page's rate, the three modes read Exempt, and one undo turned the module off.
 - **Open, for GUI 3 itself:** the shell gives these switches the same Structural class, so the plug-in's Arp page may have the same trap. Asked, not changed.
 - **State:** a preset load now also sets those three keys' morph mode. **Engine impact:** none: the demo's own load. **FX device (ADR-254):** none.
+
+**A7 (2026-12-10, the human).** Two changes to the demo:
+- **The owner-corner rule is back; GUI-79 is withdrawn.** The human: "I think I want to renege on the ruling about mixing corner edits on parameters. My initial idea was whatever corner 'owns' the parameter (whatever color dominates the knob) is the corner that gets edited; if you want to move the knob all the way over, you need to go all the way to that corner or add a node on the morph page", then chose "Withdraw it" over keeping a switch. GUI-79 (#1557, never merged) is closed; its number, GB45 and GN-64 are not reused. In the demo, A4's landing and GUI-79's copied patches (`gui79_patches.json`) are removed: a knob, a module's screen and the phase ring write the owner corner, or the pinned corner when one is pinned, as GUI 3's knobs always have.
+- **The Quantum law holds in the sound.** The human: "a lot of things still blend for some reason when morph is set to quantum". The demo sent every row's heard value from the device's browser stand-in, which blends each Follow key under every law; in the plug-in the resolver applies the law instead (device.js heard, GUI-59). The corner tables also never got the law (`W.setMorph` without it). Now under the Quantum law (the default) a Follow key is sent at the corner that owns it, and the engine's table morph gets the law.
+  - **Evidence:** with osc1.detune's corners set to 0.10, 0.40, 0.70 and 0.90 and the pad at (0.3, 0.3), the engine received 0.10 under Quantum (corner A owns it) and 0.361 under Blend.
+  - **Not changed, asked:** the knobs still draw the stand-in's blend under Quantum, in the demo and in GUI 3's browser build. Stepped is sent as Blend: the engine has no stepped law.
+- **Double-click home stays on the owner corner** (the human, asked whether it should reset all four corners: "Owner corner only"). A double-click resets the owning corner, or the pinned one; the knob reads its default only when the other corners agree. Unchanged code.
+- **State:** none new. **Engine impact:** none: the demo's own sends. **FX device (ADR-254):** none.
+
+**A8 (2026-12-10, the human).** "Please add the wavetable menu so I can give corners different selections from their presets."
+- **The demo gets GUI-64's corner-table row.** Under each Osc page's viewer there is a row of tiles, A to D, each in its corner's colour, with its border as strong as that corner's weight in what you hear. With morph off, one tile shows: the audible corner's (GUI-63). A tile draws its table's frames with the read frame lit. A click opens the table menu: every factory table as a picture and a name, with the corner's own marked. A pick writes that corner's table, and "Put corner X's table in all four corners" copies it across. This replaces A5's four dropdowns.
+- **State (GUI-27).** The corner tables are the engine's state in the demo (wt-api.js setTable), not the shell's. A preset load replaces them, undo does not cover them, and they are not saved. In the plug-in they are `oscN.wt.table` per corner (GUI-64); nothing new.
+- **Not in it:** the lab's capture and random-table generator, and a user library. The menu lists the eight factory tables the demo's engine builds. The tiles draw 16 frames; they follow ADR-421 A7's 64 frames (horde#1562) when the demo is rebuilt after it lands.
+- **Engine impact:** none: the demo's own wiring; GN-57 already holds the corner tables' frames. **FX device (ADR-254):** none.
+- **Recorded for the lead (ADR-425 R2, B733 item 5):** ADR-425 R2 supersedes GUI-52 item 4's morph-position clause. The morph pad is no Mod page route destination and no drop target, there are no patch-wide routes, and X79 is moot. Item 4's other targets stand: FX module knobs and a modulator's own settings.
+
+**A9 (2026-12-10, the human).** "Let's also add the borders to the FX module glasses", answered "Around each glass screen" when asked which border.
+- **In the demo,** each module's glass screen gets a plain white border (`--ink`, 2 px, rounded), like every other border; the cards keep the shell's own. A first cut in each module's colour was replaced the same evening at the human's word: "I was thinking just plain white borders like everything else."
+- **State:** none. **Engine impact:** none: drawing only. **FX device (ADR-254):** none.
+
+**A10 (2026-12-10, the human: "I think the new FX routing is pretty much ready to wire in and test out").** The demo's FX routing card is now GUI-80's board.
+- **What it is:** the board lab's code moves into `docs/design/demo/fx-board.js` (`window.HordeFxBoard`: `mount`, `heard`, `selfCheck`). It edits the shell's live `fxModel` in place, and `routeGraph()` sends the board's heard wires to the rack every 50 ms, so the sound follows the board. The demo's morph pad and law drive it (Quantum picks one corner's routing; every other law reads as Blend); the lab's mini pad, law switch, patch picker and Columns layout are dropped, Lanes only.
+- **Loops:** the board refuses them, and the "Matrix" button's matrix now runs with prevent on too: a matrix edit that would close a loop is refused (a loop at 0.5 grew to +52.7 dBFS in 2 s, A5).
+- **Evidence:** the board's 26 self-checks are green on the demo's node set, both in node and in Chrome. Cutting the wire to Out took the output peak from 0.071 to 0, and restoring it brought the sound back.
+- **Not done (the lead's or later):** the presets keep the old serial chain, so the bank starts empty and GUI-80's Init routing and migration (GN-65) are not applied. Quantum's draw is the board's own seeded stream, not the engine's pick. Stepped plays as Blend.
+- **State (GUI-27):** the board's lane order and its "placed, not wired" set are page state, never saved. **Engine impact:** none new: GN-65 holds the board's engine side. **FX device (ADR-254):** the board is the FX device's routing, unchanged by the demo.
+
+**A11 (2026-12-11, the human).** "You're using an older version of the Bulwark GUI that doesn't have the preset browser in it so I can't access modes like ATM", then "Bulwark's newer screen".
+- **Finding:** the demo already drew Bulwark's latest glass (glass-draw.js, layout.json and live-when.json match Bulwark's main at ca67992). What it lacked was Bulwark's preset system, which lives in Bulwark's own live page, not in the renderer.
+- **In the demo,** Bulwark's screen now carries that system, ported from its live page onto the demo's host: the preset strip (arrows step, the name opens the PRESETS page), its 9 factory presets (Init, Glue, Punch, Squash, Leveler, Feedback Glue, Peak Catcher, M/S Wide, ATM), and the four macro bars writing through each preset's slot binds (drag, double-click home, Alt+wheel). A preset load is one undo step, and it sets Mix to 100 % as Bulwark's page does.
+- **ATM is multiband in the demo:** loading it sets `comp.bands` to 3 in the demo's own Bulwark wasm. A 100 Hz plus 4 kHz test signal gave 10.4 dB of gain reduction with one band and 23.2 dB with three.
+- **State (GUI-27):** the selected preset and the macro positions are the screen's page state, never saved. Undo restores the values but not the strip's name or the bars. The strip's `*` marks any edit since a load. Nothing loads when the screen mounts, so it reads "Init *" until a preset is picked. **Engine impact:** none: Bulwark's presets are its module's own (its notices to horde). **FX device (ADR-254):** none.
+- **Not wired:** the template's four round macro knobs (the demo has the bars), its Amount preview and its own Mix slider (the rack's Mix row stands in).
+
+**A12 (2026-12-11, the human).** "There needs to be a shortcut for 'send FX to corner x' so I don't have to copy all the settings for each corner."
+- **In the demo:** each FX card's title bar has a "Send ▾" menu offering Corner A, B, C, D or all four. It writes every one of that module's rows (its switch, its mix and every setting) into the chosen corners, as heard now, in one undo step ("Shriek → corner B").
+- A locked corner is skipped and named, by Edit All's rule 4 (GUI-81, to come). An Exempt row is left alone, since it holds one value for every corner.
+- **Checked:** Shriek's 87 rows were sent from A to B, and corner B's input gain went from 0.9 to A's 0.123 as one undo step.
+- **State (GUI-27):** it writes the same corner values that a knob writes. Nothing new is saved. **Engine:** none. **FX device (ADR-254):** the same menu on its cards.
+- **GUI 3:** a candidate for the shell's FX cards. When it is ported, it goes through the master as a ruling of its own.
+
+**A13 (2026-12-11, the human).** "I think there should be a master volume knob next to the preset selector at the top at all times." Asked whether it is a global volume or the sound's own output level, the human chose "Global volume".
+- **In the demo:** a Volume knob beside the Preset menu. It is a gain after the rack, from −60 dB (off) to +6 dB.
+- **Gestures:** drag up or down (Shift for fine), arrow keys step 1 dB, double-click returns it to 0 dB.
+- **State (GUI-27):** it is outside the sound. No preset sets it, the morph never moves it, and undo never touches it. The browser remembers it between visits (localStorage). The level meter reads the rack before it.
+- **Checked:** −12 dB on the knob gave 0.27× the output peak (expected 0.25), and double-click restored it.
+- **Engine:** none, since a host has its own volume. **FX device:** none.
+
+**A14 (2026-12-11, the human).** "There are some serious latency issues with the arp when traveling along the morph grid. The rhythm gets all messed up."
+- **Cause:** the Arp's notes fired from main-thread timers. A morph drag keeps the page busy redrawing, so each timer fired late by however long the page was busy.
+- **In the demo:** each Arp event now goes to the wavetable worklet ahead of time, with its audio-clock time. The worklet starts it in the 128-sample block it falls in. The queue is patched into the demo's copy of the worklet (`wt_sources.py`; the lab is unchanged): a fixed ring of 512 events, so `process()` allocates nothing. The look-ahead went from 60 to 120 ms.
+- **Checked** with 100 ms stalls every 250 ms: every note kept the exact 125 ms grid. 5 of 68 events posted during a stall still arrived late, by up to 48 ms. A longer look-ahead would close that, but would make the Arp answer a new key more slowly.
+- **State:** none. **Engine:** none, since a plug-in host already delivers sample-timed events. **FX device:** none.
+
+**A15 (2026-12-11, the human).** "Let's give the edit corners their proper colors so it's clear which is which; let's also add an ALL selection which lets you set routing for all corners at once."
+- **In the demo's FX board:** the tabs A to D are drawn in their corners' colours, filled when picked.
+- **All:** a new tab between D and Heard. Under All, a wire made, a level dragged, a double-click to 100 % and a removal land on all four corners as one undo step. The board draws the last corner picked, which gets an underline. A corner where a wire can't be made is named. The way-out rule holds at every corner.
+- **Checked:** the tab colours read A #ffd702, B #ff2e88, C #00d5c8, D #a6f219. A double-click under All set osc1 → Filter 1 to 100 % at all four corners. The board's self-check stays green.
+- **State:** the same corner wire levels a single-corner edit writes. **Engine:** none. **FX device:** the same board. **GUI 3:** a candidate amendment to GUI-80, asked when the board is ported.
+
+**A16 (2026-12-11, the human).** "Blend mode (linear/spectral log) should probably be a global setting instead of per-corner."
+- **In the demo:** each oscillator's Blend row (`osc1.wt.law`, `osc2.wt.law`) is made Exempt at every preset load, as A6 did for the Arp's switches. It holds one value at every corner: corner A's, MO-12. Each oscillator keeps its own Blend.
+- **Engine and spec:** GUI-83 records the request.
+
 ## GUI-80 — RULED by the human: the FX routing becomes a board; modules start in a bank; wires are dragged port to port; loops are refused; positions follow the wires; Blend glides, Quantum picks one corner's routing; Lanes; Init is Osc 1 through Filter 1 and the rest dry; the matrix stays on demand (GB46; GUI-75, GUI-76, ADR-411; 2026-12-10)
 
 **The human, 2026-12-10**, finding GUI-75/76's ladder and matrix "really overwhelming and unintuitive": "I realize we could use the same underlying math with different representations ... I think it would be better if all the modules defaulted to off, and the interface was basically a draggable graph where unused modules live in a bank and can be dragged into the environment, then edges could be dragged between inputs and outputs, blocking feedback. Any module that is used on any corner stays on the board but grays out when it's being passed through. Routings and positions update dynamically based on morph position."
@@ -15080,3 +15212,31 @@ GN-61 (the wire model on the bridge) and GN-63 (filter routing as wires) are unc
 **State (GUI-27):** none new. Loop status is computed from the wires and isn't stored.
 
 **Engine impact:** GN-65 is amended: loops are refused per corner when a wire is written, loop wires follow the pick with X122's crossfade under Blend, and the way-out rule counts gliding wires. **FX device:** the same.
+
+## GUI-82 — Blend fades a module or source that is on at some corners in, from 0
+
+The human, 2026-12-11: "when an FX module (or oscillator) is on one corner but not another and blend is on, it should fade the volume or dry/wet from 0 with the settings of the 'on' corner instead of just flipping on."
+
+1. **Sources.** Under the Blend law, an oscillator, the sub or the noise that is on at some corners and off at others fades its level by the on-corners' total weight, starting from silence. Its morphing settings blend over the on-corners only.
+   - This is already the engine's law: SPEC-ENGINE MO-26 (1) and (2), ADR-376 and ADR-377. The demo now follows it.
+2. **FX modules.** The same holds for a rack module with its switch. While any on-corner has weight, the module is on. Its dry/wet (Sluice's Dry/Wet, every other module's mix) is scaled by the on-corners' total weight, so it fades in from 0. Its Follow settings blend over the on-corners only, renormalised, so the off corners' settings are never heard.
+3. **Quantum** still flips: it plays one corner's whole state (ADR-411 Q20 (a)).
+
+**State (GUI-27):** a computed gain, never stored. No row, preset or undo entry changes; the switch's corner values are as written. **In the demo:** `heard()` and the rack send in `demo-host.js`.
+- **Checked** with osc 2 on at corner A only: its level was −9 dB at A, −21.04 dB at the pad's centre (A's −9 dB plus 20·log10(0.25), as expected), and silent at D. Under Quantum near A it was −9 dB.
+- **Engine impact:** GN-66, the FX-module half. The source half is MO-26, already in the spec.
+- **FX device (ADR-254):** the same law on its modules.
+- **Master:** none; it is a law, not a component.
+
+## GUI-83 — Each oscillator's Blend law is one setting, not per corner
+
+The human, 2026-12-11: "blend mode (linear/spectral log) should probably be a global setting instead of per-corner."
+
+1. Each oscillator's Blend law (`oscN.wt.law`: Linear or Spectral log) holds one value at every corner. Its mode is Exempt by default (MO-12), so the morph never flips it. Each oscillator keeps its own law.
+2. A user may still set the row to Follow by hand (MO-12's per-key mode), as with any Exempt row.
+
+**State (GUI-27):** the row's default mode changes. A saved sound stores the mode as it stores any key's mode. A load of a sound saved before this keeps its stored mode.
+- **Demo:** GUI-78 A16.
+- **Engine impact:** GN-67, since SPEC-WAVETABLE WT-54 has `wt.law` as a Structural row that follows its quantum boundaries.
+- **FX device:** none.
+- **Master:** none, since the shell's row mode carries it.
