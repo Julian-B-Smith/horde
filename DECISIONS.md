@@ -14967,6 +14967,70 @@ The lead routes these to the test author as a spec item, with no builder numbers
 - **Evidence:** a reload, then a real click on "Arp module" and a held C–E–G: before the fix, the notes went straight to the voices and the corners read 1/0/0/0; after it, the Arp cycled 48, 52, 55 at the Arp page's rate, the three modes read Exempt, and one undo turned the module off.
 - **Open, for GUI 3 itself:** the shell gives these switches the same Structural class, so the plug-in's Arp page may have the same trap. Asked, not changed.
 - **State:** a preset load now also sets those three keys' morph mode. **Engine impact:** none: the demo's own load. **FX device (ADR-254):** none.
+
+**A7 (2026-12-10, the human).** Two changes to the demo:
+- **The owner-corner rule is back; GUI-79 is withdrawn.** The human: "I think I want to renege on the ruling about mixing corner edits on parameters. My initial idea was whatever corner 'owns' the parameter (whatever color dominates the knob) is the corner that gets edited; if you want to move the knob all the way over, you need to go all the way to that corner or add a node on the morph page", then chose "Withdraw it" over keeping a switch. GUI-79 (#1557, never merged) is closed; its number, GB45 and GN-64 are not reused. In the demo, A4's landing and GUI-79's copied patches (`gui79_patches.json`) are removed: a knob, a module's screen and the phase ring write the owner corner, or the pinned corner when one is pinned, as GUI 3's knobs always have.
+- **The Quantum law holds in the sound.** The human: "a lot of things still blend for some reason when morph is set to quantum". The demo sent every row's heard value from the device's browser stand-in, which blends each Follow key under every law; in the plug-in the resolver applies the law instead (device.js heard, GUI-59). The corner tables also never got the law (`W.setMorph` without it). Now under the Quantum law (the default) a Follow key is sent at the corner that owns it, and the engine's table morph gets the law.
+  - **Evidence:** with osc1.detune's corners set to 0.10, 0.40, 0.70 and 0.90 and the pad at (0.3, 0.3), the engine received 0.10 under Quantum (corner A owns it) and 0.361 under Blend.
+  - **Not changed, asked:** the knobs still draw the stand-in's blend under Quantum, in the demo and in GUI 3's browser build. Stepped is sent as Blend: the engine has no stepped law.
+- **Double-click home stays on the owner corner** (the human, asked whether it should reset all four corners: "Owner corner only"). A double-click resets the owning corner, or the pinned one; the knob reads its default only when the other corners agree. Unchanged code.
+- **State:** none new. **Engine impact:** none: the demo's own sends. **FX device (ADR-254):** none.
+
+**A8 (2026-12-10, the human).** "Please add the wavetable menu so I can give corners different selections from their presets."
+- **The demo gets GUI-64's corner-table row.** Under each Osc page's viewer there is a row of tiles, A to D, each in its corner's colour, with its border as strong as that corner's weight in what you hear. With morph off, one tile shows: the audible corner's (GUI-63). A tile draws its table's frames with the read frame lit. A click opens the table menu: every factory table as a picture and a name, with the corner's own marked. A pick writes that corner's table, and "Put corner X's table in all four corners" copies it across. This replaces A5's four dropdowns.
+- **State (GUI-27).** The corner tables are the engine's state in the demo (wt-api.js setTable), not the shell's. A preset load replaces them, undo does not cover them, and they are not saved. In the plug-in they are `oscN.wt.table` per corner (GUI-64); nothing new.
+- **Not in it:** the lab's capture and random-table generator, and a user library. The menu lists the eight factory tables the demo's engine builds. The tiles draw 16 frames; they follow ADR-421 A7's 64 frames (horde#1562) when the demo is rebuilt after it lands.
+- **Engine impact:** none: the demo's own wiring; GN-57 already holds the corner tables' frames. **FX device (ADR-254):** none.
+- **Recorded for the lead (ADR-425 R2, B733 item 5):** ADR-425 R2 supersedes GUI-52 item 4's morph-position clause. The morph pad is no Mod page route destination and no drop target, there are no patch-wide routes, and X79 is moot. Item 4's other targets stand: FX module knobs and a modulator's own settings.
+
+**A9 (2026-12-10, the human).** "Let's also add the borders to the FX module glasses", answered "Around each glass screen" when asked which border.
+- **In the demo,** each module's glass screen gets a plain white border (`--ink`, 2 px, rounded), like every other border; the cards keep the shell's own. A first cut in each module's colour was replaced the same evening at the human's word: "I was thinking just plain white borders like everything else."
+- **State:** none. **Engine impact:** none: drawing only. **FX device (ADR-254):** none.
+
+**A10 (2026-12-10, the human: "I think the new FX routing is pretty much ready to wire in and test out").** The demo's FX routing card is now GUI-80's board.
+- **What it is:** the board lab's code moves into `docs/design/demo/fx-board.js` (`window.HordeFxBoard`: `mount`, `heard`, `selfCheck`). It edits the shell's live `fxModel` in place, and `routeGraph()` sends the board's heard wires to the rack every 50 ms, so the sound follows the board. The demo's morph pad and law drive it (Quantum picks one corner's routing; every other law reads as Blend); the lab's mini pad, law switch, patch picker and Columns layout are dropped, Lanes only.
+- **Loops:** the board refuses them, and the "Matrix" button's matrix now runs with prevent on too: a matrix edit that would close a loop is refused (a loop at 0.5 grew to +52.7 dBFS in 2 s, A5).
+- **Evidence:** the board's 26 self-checks are green on the demo's node set, both in node and in Chrome. Cutting the wire to Out took the output peak from 0.071 to 0, and restoring it brought the sound back.
+- **Not done (the lead's or later):** the presets keep the old serial chain, so the bank starts empty and GUI-80's Init routing and migration (GN-65) are not applied. Quantum's draw is the board's own seeded stream, not the engine's pick. Stepped plays as Blend.
+- **State (GUI-27):** the board's lane order and its "placed, not wired" set are page state, never saved. **Engine impact:** none new: GN-65 holds the board's engine side. **FX device (ADR-254):** the board is the FX device's routing, unchanged by the demo.
+
+**A11 (2026-12-11, the human).** "You're using an older version of the Bulwark GUI that doesn't have the preset browser in it so I can't access modes like ATM", then "Bulwark's newer screen".
+- **Finding:** the demo already drew Bulwark's latest glass (glass-draw.js, layout.json and live-when.json match Bulwark's main at ca67992). What it lacked was Bulwark's preset system, which lives in Bulwark's own live page, not in the renderer.
+- **In the demo,** Bulwark's screen now carries that system, ported from its live page onto the demo's host: the preset strip (arrows step, the name opens the PRESETS page), its 9 factory presets (Init, Glue, Punch, Squash, Leveler, Feedback Glue, Peak Catcher, M/S Wide, ATM), and the four macro bars writing through each preset's slot binds (drag, double-click home, Alt+wheel). A preset load is one undo step, and it sets Mix to 100 % as Bulwark's page does.
+- **ATM is multiband in the demo:** loading it sets `comp.bands` to 3 in the demo's own Bulwark wasm. A 100 Hz plus 4 kHz test signal gave 10.4 dB of gain reduction with one band and 23.2 dB with three.
+- **State (GUI-27):** the selected preset and the macro positions are the screen's page state, never saved. Undo restores the values but not the strip's name or the bars. The strip's `*` marks any edit since a load. Nothing loads when the screen mounts, so it reads "Init *" until a preset is picked. **Engine impact:** none: Bulwark's presets are its module's own (its notices to horde). **FX device (ADR-254):** none.
+- **Not wired:** the template's four round macro knobs (the demo has the bars), its Amount preview and its own Mix slider (the rack's Mix row stands in).
+
+**A12 (2026-12-11, the human).** "There needs to be a shortcut for 'send FX to corner x' so I don't have to copy all the settings for each corner."
+- **In the demo:** each FX card's title bar has a "Send ▾" menu offering Corner A, B, C, D or all four. It writes every one of that module's rows (its switch, its mix and every setting) into the chosen corners, as heard now, in one undo step ("Shriek → corner B").
+- A locked corner is skipped and named, by Edit All's rule 4 (GUI-81, to come). An Exempt row is left alone, since it holds one value for every corner.
+- **Checked:** Shriek's 87 rows were sent from A to B, and corner B's input gain went from 0.9 to A's 0.123 as one undo step.
+- **State (GUI-27):** it writes the same corner values that a knob writes. Nothing new is saved. **Engine:** none. **FX device (ADR-254):** the same menu on its cards.
+- **GUI 3:** a candidate for the shell's FX cards. When it is ported, it goes through the master as a ruling of its own.
+
+**A13 (2026-12-11, the human).** "I think there should be a master volume knob next to the preset selector at the top at all times." Asked whether it is a global volume or the sound's own output level, the human chose "Global volume".
+- **In the demo:** a Volume knob beside the Preset menu. It is a gain after the rack, from −60 dB (off) to +6 dB.
+- **Gestures:** drag up or down (Shift for fine), arrow keys step 1 dB, double-click returns it to 0 dB.
+- **State (GUI-27):** it is outside the sound. No preset sets it, the morph never moves it, and undo never touches it. The browser remembers it between visits (localStorage). The level meter reads the rack before it.
+- **Checked:** −12 dB on the knob gave 0.27× the output peak (expected 0.25), and double-click restored it.
+- **Engine:** none, since a host has its own volume. **FX device:** none.
+
+**A14 (2026-12-11, the human).** "There are some serious latency issues with the arp when traveling along the morph grid. The rhythm gets all messed up."
+- **Cause:** the Arp's notes fired from main-thread timers. A morph drag keeps the page busy redrawing, so each timer fired late by however long the page was busy.
+- **In the demo:** each Arp event now goes to the wavetable worklet ahead of time, with its audio-clock time. The worklet starts it in the 128-sample block it falls in. The queue is patched into the demo's copy of the worklet (`wt_sources.py`; the lab is unchanged): a fixed ring of 512 events, so `process()` allocates nothing. The look-ahead went from 60 to 120 ms.
+- **Checked** with 100 ms stalls every 250 ms: every note kept the exact 125 ms grid. 5 of 68 events posted during a stall still arrived late, by up to 48 ms. A longer look-ahead would close that, but would make the Arp answer a new key more slowly.
+- **State:** none. **Engine:** none, since a plug-in host already delivers sample-timed events. **FX device:** none.
+
+**A15 (2026-12-11, the human).** "Let's give the edit corners their proper colors so it's clear which is which; let's also add an ALL selection which lets you set routing for all corners at once."
+- **In the demo's FX board:** the tabs A to D are drawn in their corners' colours, filled when picked.
+- **All:** a new tab between D and Heard. Under All, a wire made, a level dragged, a double-click to 100 % and a removal land on all four corners as one undo step. The board draws the last corner picked, which gets an underline. A corner where a wire can't be made is named. The way-out rule holds at every corner.
+- **Checked:** the tab colours read A #ffd702, B #ff2e88, C #00d5c8, D #a6f219. A double-click under All set osc1 → Filter 1 to 100 % at all four corners. The board's self-check stays green.
+- **State:** the same corner wire levels a single-corner edit writes. **Engine:** none. **FX device:** the same board. **GUI 3:** a candidate amendment to GUI-80, asked when the board is ported.
+
+**A16 (2026-12-11, the human).** "Blend mode (linear/spectral log) should probably be a global setting instead of per-corner."
+- **In the demo:** each oscillator's Blend row (`osc1.wt.law`, `osc2.wt.law`) is made Exempt at every preset load, as A6 did for the Arp's switches. It holds one value at every corner: corner A's, MO-12. Each oscillator keeps its own Blend.
+- **Engine and spec:** GUI-83 records the request.
+
 ## GUI-80 — RULED by the human: the FX routing becomes a board; modules start in a bank; wires are dragged port to port; loops are refused; positions follow the wires; Blend glides, Quantum picks one corner's routing; Lanes; Init is Osc 1 through Filter 1 and the rest dry; the matrix stays on demand (GB46; GUI-75, GUI-76, ADR-411; 2026-12-10)
 
 **The human, 2026-12-10**, finding GUI-75/76's ladder and matrix "really overwhelming and unintuitive": "I realize we could use the same underlying math with different representations ... I think it would be better if all the modules defaulted to off, and the interface was basically a draggable graph where unused modules live in a bank and can be dragged into the environment, then edges could be dragged between inputs and outputs, blocking feedback. Any module that is used on any corner stays on the board but grays out when it's being passed through. Routings and positions update dynamically based on morph position."
@@ -15080,3 +15144,31 @@ GN-61 (the wire model on the bridge) and GN-63 (filter routing as wires) are unc
 **State (GUI-27):** none new. Loop status is computed from the wires and isn't stored.
 
 **Engine impact:** GN-65 is amended: loops are refused per corner when a wire is written, loop wires follow the pick with X122's crossfade under Blend, and the way-out rule counts gliding wires. **FX device:** the same.
+
+## GUI-82 — Blend fades a module or source that is on at some corners in, from 0
+
+The human, 2026-12-11: "when an FX module (or oscillator) is on one corner but not another and blend is on, it should fade the volume or dry/wet from 0 with the settings of the 'on' corner instead of just flipping on."
+
+1. **Sources.** Under the Blend law, an oscillator, the sub or the noise that is on at some corners and off at others fades its level by the on-corners' total weight, starting from silence. Its morphing settings blend over the on-corners only.
+   - This is already the engine's law: SPEC-ENGINE MO-26 (1) and (2), ADR-376 and ADR-377. The demo now follows it.
+2. **FX modules.** The same holds for a rack module with its switch. While any on-corner has weight, the module is on. Its dry/wet (Sluice's Dry/Wet, every other module's mix) is scaled by the on-corners' total weight, so it fades in from 0. Its Follow settings blend over the on-corners only, renormalised, so the off corners' settings are never heard.
+3. **Quantum** still flips: it plays one corner's whole state (ADR-411 Q20 (a)).
+
+**State (GUI-27):** a computed gain, never stored. No row, preset or undo entry changes; the switch's corner values are as written. **In the demo:** `heard()` and the rack send in `demo-host.js`.
+- **Checked** with osc 2 on at corner A only: its level was −9 dB at A, −21.04 dB at the pad's centre (A's −9 dB plus 20·log10(0.25), as expected), and silent at D. Under Quantum near A it was −9 dB.
+- **Engine impact:** GN-66, the FX-module half. The source half is MO-26, already in the spec.
+- **FX device (ADR-254):** the same law on its modules.
+- **Master:** none; it is a law, not a component.
+
+## GUI-83 — Each oscillator's Blend law is one setting, not per corner
+
+The human, 2026-12-11: "blend mode (linear/spectral log) should probably be a global setting instead of per-corner."
+
+1. Each oscillator's Blend law (`oscN.wt.law`: Linear or Spectral log) holds one value at every corner. Its mode is Exempt by default (MO-12), so the morph never flips it. Each oscillator keeps its own law.
+2. A user may still set the row to Follow by hand (MO-12's per-key mode), as with any Exempt row.
+
+**State (GUI-27):** the row's default mode changes. A saved sound stores the mode as it stores any key's mode. A load of a sound saved before this keeps its stored mode.
+- **Demo:** GUI-78 A16.
+- **Engine impact:** GN-67, since SPEC-WAVETABLE WT-54 has `wt.law` as a Structural row that follows its quantum boundaries.
+- **FX device:** none.
+- **Master:** none, since the shell's row mode carries it.
