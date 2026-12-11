@@ -308,6 +308,9 @@ registerProcessor('horde-fx', HordeFxProc);`;
       // follow the pad's owner corner, so a click wrote one corner while the morph heard another and the Arp stayed off.
       // A module's switch should not morph: each is made Exempt (MO-12), one value at every corner, in the preset's step.
       for (const k of ARP_SWITCHES) if (ROW[k] && dev.mode(k) !== 'exempt') dev.setMode(k, 'exempt');
+      // GUI-78 A16 (the human: "blend mode (linear/spectral log) should probably be a global setting instead of per-corner"):
+      // each oscillator's Blend (oscN.wt.law) is made Exempt the same way, one value at every corner (corner A's, MO-12).
+      for (const k of ['osc1.wt.law', 'osc2.wt.law']) if (ROW[k] && dev.mode(k) !== 'exempt') dev.setMode(k, 'exempt');
     } finally { dev.end(); }
     base = { x: P.puck[0], y: P.puck[1] }; lastSet = null;
     const d = W.bankList().find(b => b.id === id);
@@ -340,7 +343,7 @@ registerProcessor('horde-fx', HordeFxProc);`;
   /* ---------- the Arp: its own core (the Arp lab's ArpCore, cut at build time), driven ahead of the audio clock as the
      Arp lab drives it: 128-sample blocks up to 60 ms ahead, each event played at its own time on the wavetable engine.
      Its settings are the Arp page's rows, read as the shell shows them (so they morph with everything else). */
-  const AR = window.HordeArp, ARB = 128, AHEAD = 0.06, arpRefs = new Set(), arpVoices = new Set();
+  const AR = window.HordeArp, ARB = 128, AHEAD = 0.12, arpRefs = new Set(), arpVoices = new Set();
   const arp = { core: null, host: null, sr: 0, t0: 0, next: 0, q: [], on: false };
   const ARP_KEYS = AR.ARP_PARAMS.params;
   function arpSettings() {
@@ -359,11 +362,11 @@ registerProcessor('horde-fx', HordeFxProc);`;
   }
   const arpOn = () => !!(ROW['arp.enabled'] && optOf('arp.enabled') === 'on');
   function arpIn(ev) { if (ev.t === 'on') arpRefs.add(ev.ref); arp.q.push(ev); if (arp.q.length > 512) arp.q.splice(0, 256); }
-  function arpFire(e) {
+  function arpFire(e, when) {   // GUI-78 A14: `when` (audio-clock seconds) goes to the worklet's queue; without it, now
     const id = 'a' + e.ref.id;
-    if (e.t === 'on') { arpVoices.add(id); W.noteOn(id, e.key, e.vel / 127); }
-    else if (e.t === 'off') { arpVoices.delete(id); W.noteOff(id); }
-    else if (e.t === 'panic') { for (const v of arpVoices) W.noteOff(v); arpVoices.clear(); }
+    if (e.t === 'on') { arpVoices.add(id); when === undefined ? W.noteOn(id, e.key, e.vel / 127) : W.noteAt(id, e.key, e.vel / 127, when); }
+    else if (e.t === 'off') { arpVoices.delete(id); when === undefined ? W.noteOff(id) : W.noteOffAt(id, when); }
+    else if (e.t === 'panic') { W.clearTimed(); for (const v of arpVoices) W.noteOff(v); arpVoices.clear(); }
   }
   function arpPump() {
     if (!running) return;
@@ -371,7 +374,7 @@ registerProcessor('horde-fx', HordeFxProc);`;
     if (!arp.core) { arp.sr = Math.round(ctx.sampleRate); arp.core = new AR.ArpCore(); arp.core.prepare(arp.sr, ARB);
       arp.host = AR.simHost({ sr: arp.sr, bpm: 120, playing: false }); arp.t0 = ctx.currentTime + 0.05; arp.next = 0; }
     if (!on && arp.on) {   // the module switched off: every note it holds ends now (the Arp's T4)
-      for (const e of arp.core.reset()) arpFire(e);
+      W.clearTimed(); for (const e of arp.core.reset()) arpFire(e);
       for (const v of arpVoices) W.noteOff(v); arpVoices.clear(); arpRefs.clear(); arp.q.length = 0;
     }
     arp.on = on;
@@ -381,7 +384,7 @@ registerProcessor('horde-fx', HordeFxProc);`;
     let guard = 0;
     while (arp.t0 + arp.next / arp.sr < ctx.currentTime + AHEAD && guard++ < 64) {
       const at = arp.next, evs = arp.core.process({ n: ARB, transport: arp.host.at(at), settings: S, scale: { root: 0, mask: 0 }, in: arp.q.splice(0) });
-      for (const e of evs) { const when = arp.t0 + (at + e.s) / arp.sr; setTimeout(() => arpFire(e), Math.max(0, (when - ctx.currentTime) * 1000)); }
+      for (const e of evs) arpFire(e, arp.t0 + (at + e.s) / arp.sr);
       arp.next += ARB;
     }
   }

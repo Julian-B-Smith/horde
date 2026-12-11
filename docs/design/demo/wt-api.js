@@ -113,6 +113,10 @@ const API = {
   frameOf: o => clamp01(RES[`osc${o + 1}.wt.frame`]),
   noteOn(key, note, vel) { if (!node) return; noteOn(key, note, vel); },
   noteOff(key) { noteOff(key); },
+  // GUI-78 A14: a note at an audio-clock time, queued in the worklet (the Arp's events), so a busy page cannot smear the rhythm
+  noteAt(key, note, vel, at) { if (!node) return; if (!noteIds.has(key)) noteIds.set(key, noteSeq++); node.port.postMessage({ type: 'ton', id: noteIds.get(key), note, vel: vel || 0.85, at }); },
+  noteOffAt(key, at) { if (!node || !noteIds.has(key)) return; node.port.postMessage({ type: 'toff', id: noteIds.get(key), at }); noteIds.delete(key); },
+  clearTimed() { if (node) node.port.postMessage({ type: 'tclear' }); },
   /* The lab's tick: the position, the resolver at it, then the worklet's values, the LFO shapes and the workers. */
   tick() { const m = stepMotion(); resolve(m.dt); pushParams(); pushLfos(); pushWorkers(); },
   lfoValue,

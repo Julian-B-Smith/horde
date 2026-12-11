@@ -7770,6 +7770,21 @@
       "state": "ruled",
       "master_version": null,
       "note": "A law, not a component: the shell's morph seam carries it. Sources: SPEC-ENGINE MO-26 already. FX modules: GN-66. Played in the demo (GUI-78), demo-host.js heard()."
+    },
+    {
+      "id": "gui83-wt-law-global",
+      "adr": "GUI-83",
+      "clause": "each oscillator's Blend law (oscN.wt.law) is Exempt by default: one value at every corner; the morph never flips it",
+      "port_tab": null,
+      "component": null,
+      "bundle": null,
+      "shell": null,
+      "lab": null,
+      "via": null,
+      "superseded_by": null,
+      "state": "ruled",
+      "master_version": null,
+      "note": "A row's default mode, not a component. Engine: GN-67 (WT-54 has wt.law Structural). Played in the demo (GUI-78 A16)."
     }
   ],
   "not_design": [
@@ -9254,6 +9269,9 @@
     ],
     "GUI-82": [
       "GN-66"
+    ],
+    "GUI-83": [
+      "GN-67"
     ]
   },
   "audit_notes": [

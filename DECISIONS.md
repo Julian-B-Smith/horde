@@ -15015,6 +15015,22 @@ The lead routes these to the test author as a spec item, with no builder numbers
 - **Checked:** −12 dB on the knob gave 0.27× the output peak (expected 0.25), and double-click restored it.
 - **Engine:** none, since a host has its own volume. **FX device:** none.
 
+**A14 (2026-12-11, the human).** "There are some serious latency issues with the arp when traveling along the morph grid. The rhythm gets all messed up."
+- **Cause:** the Arp's notes fired from main-thread timers. A morph drag keeps the page busy redrawing, so each timer fired late by however long the page was busy.
+- **In the demo:** each Arp event now goes to the wavetable worklet ahead of time, with its audio-clock time. The worklet starts it in the 128-sample block it falls in. The queue is patched into the demo's copy of the worklet (`wt_sources.py`; the lab is unchanged): a fixed ring of 512 events, so `process()` allocates nothing. The look-ahead went from 60 to 120 ms.
+- **Checked** with 100 ms stalls every 250 ms: every note kept the exact 125 ms grid. 5 of 68 events posted during a stall still arrived late, by up to 48 ms. A longer look-ahead would close that, but would make the Arp answer a new key more slowly.
+- **State:** none. **Engine:** none, since a plug-in host already delivers sample-timed events. **FX device:** none.
+
+**A15 (2026-12-11, the human).** "Let's give the edit corners their proper colors so it's clear which is which; let's also add an ALL selection which lets you set routing for all corners at once."
+- **In the demo's FX board:** the tabs A to D are drawn in their corners' colours, filled when picked.
+- **All:** a new tab between D and Heard. Under All, a wire made, a level dragged, a double-click to 100 % and a removal land on all four corners as one undo step. The board draws the last corner picked, which gets an underline. A corner where a wire can't be made is named. The way-out rule holds at every corner.
+- **Checked:** the tab colours read A #ffd702, B #ff2e88, C #00d5c8, D #a6f219. A double-click under All set osc1 → Filter 1 to 100 % at all four corners. The board's self-check stays green.
+- **State:** the same corner wire levels a single-corner edit writes. **Engine:** none. **FX device:** the same board. **GUI 3:** a candidate amendment to GUI-80, asked when the board is ported.
+
+**A16 (2026-12-11, the human).** "Blend mode (linear/spectral log) should probably be a global setting instead of per-corner."
+- **In the demo:** each oscillator's Blend row (`osc1.wt.law`, `osc2.wt.law`) is made Exempt at every preset load, as A6 did for the Arp's switches. It holds one value at every corner: corner A's, MO-12. Each oscillator keeps its own Blend.
+- **Engine and spec:** GUI-83 records the request.
+
 ## GUI-80 — RULED by the human: the FX routing becomes a board; modules start in a bank; wires are dragged port to port; loops are refused; positions follow the wires; Blend glides, Quantum picks one corner's routing; Lanes; Init is Osc 1 through Filter 1 and the rest dry; the matrix stays on demand (GB46; GUI-75, GUI-76, ADR-411; 2026-12-10)
 
 **The human, 2026-12-10**, finding GUI-75/76's ladder and matrix "really overwhelming and unintuitive": "I realize we could use the same underlying math with different representations ... I think it would be better if all the modules defaulted to off, and the interface was basically a draggable graph where unused modules live in a bank and can be dragged into the environment, then edges could be dragged between inputs and outputs, blocking feedback. Any module that is used on any corner stays on the board but grays out when it's being passed through. Routings and positions update dynamically based on morph position."
@@ -15143,3 +15159,16 @@ The human, 2026-12-11: "when an FX module (or oscillator) is on one corner but n
 - **Engine impact:** GN-66, the FX-module half. The source half is MO-26, already in the spec.
 - **FX device (ADR-254):** the same law on its modules.
 - **Master:** none; it is a law, not a component.
+
+## GUI-83 — Each oscillator's Blend law is one setting, not per corner
+
+The human, 2026-12-11: "blend mode (linear/spectral log) should probably be a global setting instead of per-corner."
+
+1. Each oscillator's Blend law (`oscN.wt.law`: Linear or Spectral log) holds one value at every corner. Its mode is Exempt by default (MO-12), so the morph never flips it. Each oscillator keeps its own law.
+2. A user may still set the row to Follow by hand (MO-12's per-key mode), as with any Exempt row.
+
+**State (GUI-27):** the row's default mode changes. A saved sound stores the mode as it stores any key's mode. A load of a sound saved before this keeps its stored mode.
+- **Demo:** GUI-78 A16.
+- **Engine impact:** GN-67, since SPEC-WAVETABLE WT-54 has `wt.law` as a Structural row that follows its quantum boundaries.
+- **FX device:** none.
+- **Master:** none, since the shell's row mode carries it.

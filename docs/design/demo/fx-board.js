@@ -82,6 +82,11 @@
     + '.fb-seg button { font: 600 12px/1 var(--font-sans); padding: 6px 10px; border: 0; background: var(--panel); color: var(--t2); cursor: pointer }'
     + '.fb-seg button + button { border-left: 1px solid var(--div) }'
     + '.fb-seg button[aria-pressed="true"] { background: var(--ink); color: var(--panel) }'
+    /* GUI-78 A15 (the human): each corner tab in its corner's colour; All edits the four at once */
+    + '.fb-seg button[data-v="0"] { color: var(--cA) } .fb-seg button[data-v="1"] { color: var(--cB) } .fb-seg button[data-v="2"] { color: var(--cC) } .fb-seg button[data-v="3"] { color: var(--cD) }'
+    + '.fb-seg button[data-v="0"][aria-pressed="true"] { background: var(--cA); color: #000 } .fb-seg button[data-v="1"][aria-pressed="true"] { background: var(--cB); color: #000 }'
+    + '.fb-seg button[data-v="2"][aria-pressed="true"] { background: var(--cC); color: #000 } .fb-seg button[data-v="3"][aria-pressed="true"] { background: var(--cD); color: #000 }'
+    + '.fb-seg button[data-shown="true"] { box-shadow: inset 0 -3px 0 currentColor }'
     + '.fb-law { font: 12px/1.4 var(--font-sans); color: var(--t2) }'
     + '.fb-board { display: block; width: 100%; max-width: 980px; height: auto; background: var(--well); border: 1px solid var(--div); border-radius: 8px; touch-action: none; user-select: none }'
     + '.fb-bank { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; min-height: 44px; padding: 6px 10px; border: 1px dashed var(--div); border-radius: 8px; background: var(--well-alt); max-width: 958px }'
@@ -247,7 +252,7 @@
     host.innerHTML = ''; host.classList.add('fb-host');
     var root = document.createElement('div'); root.className = 'fb'; host.appendChild(root);
     var bar = document.createElement('div'); bar.className = 'fb-bar';
-    bar.innerHTML = '<b>Show / edit</b><span class="fb-seg" role="group" aria-label="Which corner’s wires to show and edit, or what you hear"><button data-v="0">A</button><button data-v="1">B</button><button data-v="2">C</button><button data-v="3">D</button><button data-v="4">Heard</button></span>'
+    bar.innerHTML = '<b>Show / edit</b><span class="fb-seg" role="group" aria-label="Which corner’s wires to show and edit, or what you hear"><button data-v="0">A</button><button data-v="1">B</button><button data-v="2">C</button><button data-v="3">D</button><button data-v="5" title="Edit all four corners at once (the board shows the last corner you picked)">All</button><button data-v="4">Heard</button></span>'
       + '<span class="fb-seg" data-redraw style="visibility:hidden"><button>Redraw the pick</button></span>'
       + '<span class="fb-seg"><button data-mx aria-pressed="false">Matrix</button></span><span class="fb-law"></span>';
     var board = el('svg', { viewBox: '0 0 ' + W_ + ' ' + H_, class: 'fb-board' }), bank = document.createElement('div'), status = document.createElement('div'), mxHost = document.createElement('div');
@@ -321,7 +326,8 @@
         if (m.sub) { var sb = document.createElement('small'); sb.textContent = m.sub; c.appendChild(sb); }
         bank.appendChild(c); });
       if (!off.length) bank.insertAdjacentHTML('beforeend', '<span class="empty">every module is on the board</span>'); }
-    function syncUi() { Array.prototype.forEach.call(bar.querySelectorAll('[data-v]'), function (b) { b.setAttribute('aria-pressed', b.dataset.v === String(S.show) ? 'true' : 'false'); });
+    function syncUi() { Array.prototype.forEach.call(bar.querySelectorAll('[data-v]'), function (b) { var v = +b.dataset.v;
+        b.setAttribute('aria-pressed', (S.all ? v === 5 : v === S.show) ? 'true' : 'false'); b.dataset.shown = S.all && v === S.show ? 'true' : 'false'; });
       var q = pad().quantum; redrawBtn.style.visibility = q ? 'visible' : 'hidden';
       lawNote.textContent = q ? 'Quantum (the Morph page’s law): a seeded draw picks one corner’s whole routing by the pad’s weights; the board jumps where the pick flips.'
         : 'Blend (the Morph page’s law): wires fade and modules slide with the pad. Dashed wires make a loop with another corner’s wires and flip with the quantum pick.'; }
@@ -330,9 +336,17 @@
     function svgPt(e) { var r = board.getBoundingClientRect(); return { x: (e.clientX - r.left) * W_ / r.width, y: (e.clientY - r.top) * H_ / r.height }; }
     function nodeAt(pt) { var hit = null; Object.keys(S.disp).forEach(function (id) { var d = S.disp[id]; if (Math.abs(pt.x - d.x) <= NW / 2 + 6 && Math.abs(pt.y - d.y) <= NH / 2 + 4) hit = id; }); return hit; }
     function overBank(e) { var r = bank.getBoundingClientRect(); return e.clientX >= r.left && e.clientX <= r.right && e.clientY >= r.top - 4 && e.clientY <= r.bottom + 4; }
+    /* All (GUI-78 A15): an edit lands on every corner, as one undo step; the board draws S.show, the last corner picked */
+    function cs() { return S.all ? [0, 1, 2, 3] : [S.show]; }
+    function at() { return S.all ? 'all four corners' : LET[S.show]; }
     function needCorner() { if (S.show === HEARD) { say('Pick a corner (A to D) to edit. Heard is the pad’s blend and is never edited.', true); return true; } return false; }
     function wayOutWhy(u, c) { return S.model.node(u).name + ' would have no way out at ' + LET[c] + ': wire it on somewhere first'; }
     function tryWire(u, v) { if (needCorner()) return; var c = S.show, ex = S.model.find(u, v);
+      if (S.all && !(ex && cs().every(function (k) { return ex.lv[k] !== null; }))) { var no0 = why(S.model, u, v); if (no0) { say('No wire: ' + no0 + '.', true); return; }
+        var bad = cs().filter(function (k) { return !(ex && ex.lv[k] !== null) && !S.model.setLevel(u, v, k, 1); });
+        S.sel = { u: u, v: v }; var h0 = healAll(S.model);
+        say('Wire made at ' + (bad.length ? 'every corner but ' + bad.map(function (k) { return LET[k]; }).join(', ') : 'all four corners') + ': ' + S.model.node(u).name + ' → ' + S.model.node(v).name + ', 100 %.' + (h0.length ? ' ' + h0.map(function (n) { return S.model.node(n).name; }).join(', ') + ' → Out restored.' : ''), bad.length > 0);
+        changed('FX wire ' + u + ' → ' + v + ' (all corners)'); return; }
       if (ex && ex.lv[c] !== null) { S.sel = { u: u, v: v }; say(S.model.node(u).name + ' → ' + S.model.node(v).name + ' at ' + LET[c] + ': ' + Math.round(ex.lv[c] * 100) + ' %'); return; }
       var no = why(S.model, u, v); if (no) { say('No wire: ' + no + '.', true); return; }
       if (!S.model.setLevel(u, v, c, 1)) { say('No wire: ' + (S.model.canAt(u, v, c) || 'it is not allowed') + '.', true); return; }
@@ -350,8 +364,9 @@
         if ((h && (!S.hover || S.hover.u !== h.u || S.hover.v !== h.v)) || (!h && S.hover)) { S.hover = h; draw(); } return; }
       if (S.drag.kind === 'wire') { S.drag.x = pt.x; S.drag.y = pt.y; draw(); }
       else if (S.drag.kind === 'level') { var L = Math.round(Math.min(1, S.drag.L0 + (S.drag.y0 - pt.y) / 150) * 100) / 100, w = S.drag.w, c = S.show;
-        if (!(L > 0) && lastWayOut(S.model, w.u, w.v, c)) { say('Not removed: ' + wayOutWhy(w.u, c) + '.', true); L = .01; }
-        S.model.setLevel(w.u, w.v, c, L > 0 ? L : null); S.drag.moved = true; if (L === .01) { kick(); draw(); return; } say(L > 0 ? S.model.node(w.u).name + ' → ' + S.model.node(w.v).name + ' at ' + LET[c] + ': ' + Math.round(L * 100) + ' %' : 'Removed at ' + LET[c] + ' (it reached 0).'); kick(); draw(); }
+        var held = !(L > 0) ? cs().filter(function (k) { return lastWayOut(S.model, w.u, w.v, k); }) : [];
+        if (held.length) { say('Not removed: ' + wayOutWhy(w.u, held[0]) + '.', true); L = .01; }
+        cs().forEach(function (k) { if (S.all && w.lv[k] === null && !(L > 0)) return; S.model.setLevel(w.u, w.v, k, L > 0 ? L : null); }); S.drag.moved = true; if (L === .01) { kick(); draw(); return; } say(L > 0 ? S.model.node(w.u).name + ' → ' + S.model.node(w.v).name + ' at ' + at() + ': ' + Math.round(L * 100) + ' %' : 'Removed at ' + at() + ' (it reached 0).'); kick(); draw(); }
       else if (S.drag.kind === 'node') { var d = S.disp[S.drag.id]; d.y = Math.max(20, Math.min(H_ - 20, pt.y - S.drag.dy)); bank.classList.toggle('drop', overBank(e)); draw(); } });
     board.addEventListener('pointerup', function (e) { var pt = svgPt(e), dr = S.drag; S.drag = null; bank.classList.remove('drop');
       if (!dr) return;
@@ -366,11 +381,12 @@
           want = Math.max(0, Math.min(MODULES.length - 1, want)); order.splice(order.indexOf(id), 1); order.splice(want, 0, id); order.forEach(function (m, i) { S.lane[m] = i; }); } }
       sync(); kick(); draw(); });
     board.addEventListener('dblclick', function (e) { var t = e.target; if (!(t.classList && t.classList.contains('wire')) || needCorner()) return;
-      S.model.setLevel(t.dataset.u, t.dataset.v, S.show, 1); say('Set to 100 % at ' + LET[S.show] + '.'); changed('FX wire level'); sync(); kick(); draw(); });
+      cs().forEach(function (k) { S.model.setLevel(t.dataset.u, t.dataset.v, k, 1); }); say('Set to 100 % at ' + at() + '.'); changed('FX wire level'); sync(); kick(); draw(); });
     function onKey(e) { if (!(e.key === 'Delete' || e.key === 'Backspace') || !S.sel || !visible()) return; var tg = e.target && e.target.tagName; if (tg === 'INPUT' || tg === 'TEXTAREA' || tg === 'SELECT') return;
       if (needCorner()) return;
-      if (lastWayOut(S.model, S.sel.u, S.sel.v, S.show)) { say('Not removed: ' + wayOutWhy(S.sel.u, S.show) + '.', true); e.preventDefault(); return; }
-      S.model.setLevel(S.sel.u, S.sel.v, S.show, null); say('Removed at ' + LET[S.show] + '.'); S.sel = null; changed('FX wire removed'); sync(); kick(); draw(); e.preventDefault(); }
+      var stuck = cs().filter(function (k) { return lastWayOut(S.model, S.sel.u, S.sel.v, k); });
+      if (stuck.length) { say('Not removed: ' + wayOutWhy(S.sel.u, stuck[0]) + '.', true); e.preventDefault(); return; }
+      cs().forEach(function (k) { S.model.setLevel(S.sel.u, S.sel.v, k, null); }); say('Removed at ' + at() + '.'); S.sel = null; changed('FX wire removed'); sync(); kick(); draw(); e.preventDefault(); }
     document.addEventListener('keydown', onKey);
     /* bank -> board */
     bank.addEventListener('pointerdown', function (e) { var id = e.target.dataset && e.target.dataset.mod; if (!id) return;
@@ -382,7 +398,9 @@
           say(isModule[id].name + ' is on the board. Drag from a port onto it, or from its port to another box, to wire it.'); kick(); draw(); } }
       document.addEventListener('pointermove', mv); document.addEventListener('pointerup', up); e.preventDefault(); });
     bar.addEventListener('click', function (e) { var t = e.target;
-      if (t.dataset && t.dataset.v !== undefined) { S.show = +t.dataset.v; syncUi(); sync(); kick(); draw(); }
+      if (t.dataset && t.dataset.v !== undefined) { var v = +t.dataset.v;
+        if (v === 5) { S.all = true; if (S.show === HEARD) { var w5 = Wt(); S.show = w5.indexOf(Math.max.apply(null, w5)); } } else { S.all = false; S.show = v; }
+        syncUi(); sync(); kick(); draw(); }
       else if (t.closest && t.closest('[data-redraw]')) { QU = RNG(); say('New quantum draw: threshold ' + QU.toFixed(3) + '.'); kick(); draw(); }
       else if (t.dataset && t.dataset.mx !== undefined) toggleMatrix(t); });
     /* THE MATRIX ON DEMAND (GUI-80 r9): GUI-75's send matrix, for exact percentages. FxRouting draws the ladder over it; the ladder is hidden
