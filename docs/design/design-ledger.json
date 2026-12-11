@@ -9032,6 +9032,10 @@
       "adr": "ADR-429",
       "reason": "The modularity contract (a check reads every new part's declaration on ingest; parameters first; docs/standards/MODULARITY.md; a FOUNDATIONS notice): engine-spec and process rulings with nothing in the design master."
     },
+  {
+   "adr": "ADR-430",
+   "reason": "Automatic gain staging across corners (the human's poll of 2026-12-11): WT-16's one gain for Linear in the wavetable lab and the level rulings are engine and lab rulings with nothing in the design master; the demo's items (drive auto-gain on as a demo default, the WT-16 counters, a per-corner loudness readout, the Match corners prototype) ride the GUI session's own GUI-n lines."
+  },
     {
       "adr": "GUI-78",
       "reason": "A browser prototype for job applications (docs/design/demo/): GUI 3 patched at build time, the wavetable lab's engine, the FX modules' own DSP and the Arp's core. No design element enters the master; gui3.html is unchanged."

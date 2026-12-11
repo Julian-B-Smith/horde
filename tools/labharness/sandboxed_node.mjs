@@ -103,6 +103,8 @@ const PROFILES = {
   'tools/labharness/gui3_seam_check.mjs': {},
   // GUI-75, GB41: the vendored bundle's FX routing block (docs/design/arp-face/bundle.js, under BASE_READ), evaluated alone. Reads only.
   'tools/labharness/fx_routing_check.mjs': {},
+  // B748: the wavetable lab's Linear gain self-check, sliced from docs/wavetable/lab (outside BASE_READ). Reads only.
+  'tools/labharness/wavetable_lab_check.mjs': { read: ['docs/wavetable/lab'] },
   // Both judge planted labs in a worker thread (a runaway lab is terminated).
   'tools/labharness/morph_editor_check.mjs': { worker: true },
   'tools/labharness/lab_wheel_scroll_check.mjs': { worker: true },

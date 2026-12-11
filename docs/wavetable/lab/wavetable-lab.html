@@ -449,6 +449,52 @@ function wtlib(){
     return {g, capped};
   }
   function logCache(re, im){ const lg = new Float32Array(re.length); for (let j = 0; j < re.length; j++) lg[j] = Math.log(Math.hypot(re[j], im[j]) + EPS); return lg; }
+  // ---- WT-16 under Linear: ONE gain for the blend at the frame position (ADR-421 A1 ruling 13; B748, ADR-430) ----
+  // Linear is linear in the frame position, so between integer frames i and i + 1 the blend C(f) = (1 − f)·C_i + f·C_{i+1} has
+  // the K-weighted energy E(f) = (1 − f)²·E_i + 2f(1 − f)·X_i + f²·E_{i+1}: E_i the blended frame's own energy, X_i the cross
+  // term Re⟨C_i, C_{i+1}⟩ under the K weights. Both come exactly from the corners' K-weighted Gram entries (same frame and next
+  // frame), so the one gain costs a quadratic and a sqrt per member read update, nothing per sample. The rejected rule (before
+  // B748): each published frame carries its own gain and the read interpolates between them, which cannot see two frames that
+  // thin each other halfway (ruling 13 measured it 1 to 2.5 dB low on Hard sync, 7.1 dB on synthetic tables).
+  // The gain at energy E and (pre-gain) peak pk: the +24 dB cap, then the 2.6 peak limit; ct counts [capped, limited].
+  function linGain(E, pk, ct){ let g = E > 0 ? Math.sqrt(Eref/E) : GCAP; if (g > GCAP){ g = GCAP; if (ct) ct[0]++; } if (g*pk > PEAK){ g = PEAK/pk; if (ct) ct[1]++; } return g; }
+  // K-weighted Gram entries Σ_n KW_n·Re(A_{f,n}·conj B_{f+d,n}) per frame f: d = 0 the same frame, d = 1 the next (f + d < 16).
+  function gramK(A, B, d){ const g = new Float64Array(NF);
+    for (let f = 0; f + d < NF; f++){ let s = 0; const ja = f*1025, jb = (f + d)*1025; for (let n = 1; n <= nK; n++) s += KW[n]*(A.re[ja + n]*B.re[jb + n] + A.im[ja + n]*B.im[jb + n]); g[f] = s; }
+    return g; }
+  // every level of every frame of one table (a corner level set: WT-23 (a)'s data, which (b) sums)
+  function levelSetOf(re, im, lay){ const lv = new Float32Array(NF*lay.stride), r = new Float64Array(1025), i = new Float64Array(1025);
+    for (let f = 0; f < NF; f++){ for (let n = 1; n <= NH; n++){ r[n] = re[f*1025 + n]; i[n] = im[f*1025 + n]; } synthLevels(r, i, lay, lv, f*lay.stride, 1); }
+    return lv; }
+  // Linear's published set, strategy (b) from corner level sets (WT-23): frame f is Σ_c w_c·(corner c's frame f) times WT-16's
+  // gain AT THE INTEGER FRAME, one fused pass per frame. K0[a][b], K1[a][b]: gramK of corners a, b at d = 0 and d = 1.
+  // q gets, per frame f at 4f: [E_f, X_f, pk_f (the top level's peak before gain), g_f (the gain baked in)], which the read needs
+  // to give the frames between their one gain (linFrac). ct counts [capped, limited] integer frames.
+  function linBuild(lvs, ws, K0, K1, lay, buf, gains, q, ct){
+    const T = lvs.length, S = lay.stride, top = lay.H.length - 1, tOff = lay.off[top] + G, tN = lay.N[top];
+    const a0 = lvs[0], a1 = lvs[1] || a0, a2 = lvs[2] || a0, a3 = lvs[3] || a0, w0 = ws[0], w1 = ws[1] || 0, w2 = ws[2] || 0, w3 = ws[3] || 0;
+    for (let f = 0; f < NF; f++){ let E = 0, X = 0;
+      for (let a = 0; a < T; a++) for (let b = 0; b < T; b++){ E += ws[a]*ws[b]*K0[a][b][f]; X += ws[a]*ws[b]*K1[a][b][f]; }
+      const fb = f*S; let pk = 0; for (let k = fb + tOff; k < fb + tOff + tN; k++){ const v = Math.abs(w0*a0[k] + w1*a1[k] + w2*a2[k] + w3*a3[k]); if (v > pk) pk = v; }
+      const g = linGain(E, pk, ct); gains[f] = g; q[4*f] = E; q[4*f + 1] = X; q[4*f + 2] = pk; q[4*f + 3] = g;
+      // one fused pass per frame, gain folded in (absent corners carry weight 0 on a duplicate array)
+      const c0 = g*w0, c1 = g*w1, c2 = g*w2, c3 = g*w3, e = fb + S;
+      if (T === 1) for (let k = fb; k < e; k++) buf[k] = c0*a0[k];
+      else if (T === 2) for (let k = fb; k < e; k++) buf[k] = c0*a0[k] + c1*a1[k];
+      else if (T === 3) for (let k = fb; k < e; k++) buf[k] = c0*a0[k] + c1*a1[k] + c2*a2[k];
+      else for (let k = fb; k < e; k++) buf[k] = c0*a0[k] + c1*a1[k] + c2*a2[k] + c3*a3[k]; }
+  }
+  // The read between published frames i and i + 1 at fraction f (i ≤ 14). The member reads s·(B_i + (B_{i+1} − B_i)·ff') with
+  // B = g·C published, which is g(f)·((1 − f)·C_i + f·C_{i+1}) when s = g(f)·((1 − f)/g_i + f/g_{i+1}) and ff' = (f·g(f)/g_{i+1})/s.
+  // So the published frames keep their integer-frame gains (and stay bit-identical to the set before B748) and the read takes the
+  // one gain. The peak limit at f uses the bound (1 − f)·pk_i + f·pk_{i+1}, which can only over-limit (WT-16's read-time rule).
+  // f = 0 returns s = 1, ff' = 0 exactly; f = 1 lands on s = 1, ff' = 1 exactly (E, pk and g are frame i + 1's own). out = [s, ff', g(f)].
+  function linFrac(q, i, f, out, ct){
+    if (f === 0){ out[0] = 1; out[1] = 0; out[2] = q[4*i + 3]; return; }
+    const a = 1 - f, j = 4*i, E = a*a*q[j] + 2*f*a*q[j + 1] + f*f*q[j + 4], pk = a*q[j + 2] + f*q[j + 6];
+    const g = linGain(E, pk, ct), ra = a*(g/q[j + 3]), rb = f*(g/q[j + 7]), s = ra + rb;
+    out[0] = s; out[1] = s > 0 ? rb/s : f; out[2] = g;
+  }
   // ---- one blended frame at position p (WT-3, WT-11, WT-12). tabs: pooled distinct corner tables {re,im,lg}; ws their weights.
   // law 0 Linear: complex lerp between frames, weighted sum. law 1 Spectral log: log-domain frame interpolation (C6 built),
   // |c| = max(0, exp(Σ w·L) − ε), phase arg(Σ w·c), else the heaviest corner's (the first on a tie).
@@ -503,7 +549,7 @@ function wtlib(){
   function shapeFlat(P, n, t){ if (n < 1) return 0; if (t <= P[0]) return P[1];
     for (let i = 0; i < n - 1; i++){ const a = 3*i, b = a + 3; if (t <= P[b]){ const sp = P[b] - P[a]; if (sp <= 1e-12) return P[b + 1]; return P[a + 1] + (P[b + 1] - P[a + 1])*segCurve((t - P[a])/sp, P[a + 2]); } }
     return P[3*(n - 1) + 1]; }
-  return {NH, NF, EPS, G, PEAK, GCAP, C3, nK, KW, Eref, mulberry32, plan, fft, makeLayout, loudGain, logCache, frameBlend, synthLevels, render, segCurve, shapeFlat};
+  return {NH, NF, EPS, G, PEAK, GCAP, C3, nK, KW, Eref, mulberry32, plan, fft, makeLayout, loudGain, logCache, linGain, gramK, levelSetOf, linBuild, linFrac, frameBlend, synthLevels, render, segCurve, shapeFlat};
 }
 const L = wtlib();
 
@@ -531,14 +577,13 @@ onmessage=e=>{const d=e.data;
 // the worklet answers from its port handler, never from process() (it posts nothing there)
 setInterval(()=>{if(port&&lazy())port.postMessage({type:"need"});},15);
 // corner level sets: every frame's levels for one table, kept while the spacing holds (strategy (a)'s data, used by (b))
-function levelSet(t){if(t.lv&&t.lvSp===lay.sp)return t.lv;const lv=new Float32Array(16*lay.stride);const r=new Float64Array(1025),i=new Float64Array(1025);
-  for(let f=0;f<16;f++){for(let n=1;n<=1024;n++){r[n]=t.re[f*1025+n];i[n]=t.im[f*1025+n];}L.synthLevels(r,i,lay,lv,f*lay.stride,1);}
-  t.lv=lv;t.lvSp=lay.sp;return lv;}
-// K-weighted Gram entries between two tables, per frame: the Linear blend's loudness comes from them exactly (WT-16)
-function gm(a,b){const k=a<b?a+"|"+b:b+"|"+a;let g=gram.get(k);if(g)return g;const A=tabs.get(a),B=tabs.get(b);g=new Float64Array(16);
-  for(let f=0;f<16;f++){let s=0;for(let n=1;n<=L.nK;n++){const j=f*1025+n;s+=L.KW[n]*(A.re[j]*B.re[j]+A.im[j]*B.im[j]);}g[f]=s;}gram.set(k,g);return g;}
+function levelSet(t){if(t.lv&&t.lvSp===lay.sp)return t.lv;t.lv=L.levelSetOf(t.re,t.im,lay);t.lvSp=lay.sp;return t.lv;}
+// K-weighted Gram entries between two tables, per frame: the Linear blend's loudness comes from them exactly (WT-16). d = 0 the
+// same frame (symmetric, one key per pair); d = 1 frame f of a against frame f + 1 of b (ordered), for the one gain between frames
+// (ruling 13, B748). Tables are immutable by id, so the cache never goes stale.
+function gm(a,b,d){const k=d?"x"+a+"|"+b:a<b?a+"|"+b:b+"|"+a;let g=gram.get(k);if(!g){g=L.gramK(tabs.get(a),tabs.get(b),d);gram.set(k,g);}return g;}
 // one Spectral-log frame at integer frame f: WT-12's blend of the corners' frame f (so WT-3's frame rule never runs), its levels, WT-16's gain
-let lim=0,cap=0;
+let lim=0,cap=0,limB=0,capB=0;   // integer frames capped or limited; B748: frame pairs whose one gain meets the cap or the limit between them
 function slFrame(tb,ws,f,out,base,gains){const S=lay.stride,top=lay.H.length-1,tOff=lay.off[top]+L.G,tN=lay.N[top];
   L.frameBlend(tb,ws,1,f/15,re,im);const r=L.loudGain(re,im);let g=r.g;if(r.capped)cap++;
   L.synthLevels(re,im,lay,out,base,1);let pk=0;for(let k=base+tOff;k<base+tOff+tN;k++){const v=Math.abs(out[k]);if(v>pk)pk=v;}
@@ -550,7 +595,7 @@ function build(){sched=false;const p=want;if(!p||!port)return;
   const mode=p.law===0?"lin":p.slmode===2?"shared":p.slmode===1?"lazy":"all16";
   const key=JSON.stringify([ids,ws,p.law,mode,mode==="shared"?p.frame:0,lay.sp]);
   const S=lay.stride,top=lay.H.length-1,tOff=lay.off[top]+L.G,tN=lay.N[top];
-  let buf,nF=16,nb=0,bm=null;const gains=new Float32Array(16);lim=0;cap=0;const t0=performance.now();
+  let buf,nF=16,nb=0,bm=null,q=null;const gains=new Float32Array(16);lim=0;cap=0;limB=0;capB=0;const t0=performance.now();
   if(mode==="lazy"){
     if(key!==cacheKey){cacheKey=key;built.fill(0);if(!cache||cache.length!==16*S)cache=new Float32Array(16*S);}
     let f0=Math.min(14,Math.floor(15*p.frame));const todo=(need|(3<<f0))&~mask(built)&0xffff;   // the voices' frames, plus the oscillator's own so a new note never waits
@@ -560,18 +605,10 @@ function build(){sched=false;const p=want;if(!p||!port)return;
     buf=take(16*S);buf.set(cache);gains.set(cacheGains);bm=built.slice();
   }else{
     if(key===lastKey){postMessage({type:"skip"});return;}lastKey=key;   // a static patch rebuilds zero times
-    if(mode==="lin"){buf=take(16*S);nb=16;const lvs=ids.map(id=>levelSet(tabs.get(id))),T=lvs.length;
-      const a0=lvs[0],a1=lvs[1]||a0,a2=lvs[2]||a0,a3=lvs[3]||a0,w0=ws[0],w1=ws[1]||0,w2=ws[2]||0,w3=ws[3]||0;
-      for(let f=0;f<16;f++){let E=0;for(let a=0;a<T;a++)for(let b=0;b<T;b++)E+=ws[a]*ws[b]*gm(ids[a],ids[b])[f];
-        let g=E>0?Math.sqrt(L.Eref/E):L.GCAP;if(g>L.GCAP){g=L.GCAP;cap++;}
-        const fb=f*S;let pk=0;for(let k=fb+tOff;k<fb+tOff+tN;k++){const v=Math.abs(w0*a0[k]+w1*a1[k]+w2*a2[k]+w3*a3[k]);if(v>pk)pk=v;}
-        if(g*pk>L.PEAK){g=L.PEAK/pk;lim++;}gains[f]=g;
-        // one fused pass per frame, gain folded in (absent corners carry weight 0 on a duplicate array)
-        const c0=g*w0,c1=g*w1,c2=g*w2,c3=g*w3,e=fb+S;
-        if(T===1)for(let k=fb;k<e;k++)buf[k]=c0*a0[k];
-        else if(T===2)for(let k=fb;k<e;k++)buf[k]=c0*a0[k]+c1*a1[k];
-        else if(T===3)for(let k=fb;k<e;k++)buf[k]=c0*a0[k]+c1*a1[k]+c2*a2[k];
-        else for(let k=fb;k<e;k++)buf[k]=c0*a0[k]+c1*a1[k]+c2*a2[k]+c3*a3[k];}
+    if(mode==="lin"){buf=take(16*S);nb=16;q=new Float64Array(64);const lvs=ids.map(id=>levelSet(tabs.get(id))),ct=[0,0];
+      L.linBuild(lvs,ws,ids.map(a=>ids.map(b=>gm(a,b,0))),ids.map(a=>ids.map(b=>gm(a,b,1))),lay,buf,gains,q,ct);cap=ct[0];lim=ct[1];
+      // B748: the pairs whose one gain (ruling 13) meets the cap or the limit somewhere between their frames, sampled at eighths
+      const o3=new Float64Array(3);for(let i=0;i<15;i++){const t=[0,0];for(let e=1;e<8;e++)L.linFrac(q,i,e/8,o3,t);if(t[0])capB++;if(t[1])limB++;}
     }else if(mode==="all16"){buf=take(16*S);const tb=ids.map(id=>tabs.get(id));for(let f=0;f<16;f++)slFrame(tb,ws,f,buf,f*S,gains);nb=16;
     }else{nF=1;nb=1;buf=take(S);const tb=ids.map(id=>tabs.get(id));
       L.frameBlend(tb,ws,1,p.frame,re,im);let r=L.loudGain(re,im),g=r.g;if(r.capped)cap++;
@@ -579,8 +616,8 @@ function build(){sched=false;const p=want;if(!p||!port)return;
       if(g*pk>L.PEAK){g=L.PEAK/pk;lim++;}for(let k=0;k<S;k++)buf[k]*=g;gains.fill(g);}
   }
   count++;frames+=nb;
-  port.postMessage({type:"set",buf,nF,sp:lay.sp,built:bm},[buf.buffer]);
-  postMessage({type:"built",ms:performance.now()-t0,count,frames,nb,mode,gains,built:bm,lim,cap,law:p.law,nIds:ids.length});
+  port.postMessage({type:"set",buf,nF,sp:lay.sp,built:bm,q},[buf.buffer]);   // q: Linear's per-frame loudness terms (ruling 13), else null
+  postMessage({type:"built",ms:performance.now()-t0,count,frames,nb,mode,gains,built:bm,lim,cap,limB,capB,q,law:p.law,nIds:ids.length});
 }`;
 
 /* The worklet's per-oscillator slots, and how a route moves each (law, lo, hi in the slot's own unit; the page sends
@@ -673,7 +710,7 @@ class WT extends AudioWorkletProcessor{
   this.vAge=new Float64Array(MAXV);this.vE2=new Float64Array(MAXV);this.vE2St=new Uint8Array(MAXV);
   this.pId=new Float64Array(MAXV).fill(-1);this.pNote=new Float64Array(MAXV);this.pVel=new Float64Array(MAXV);this.pGate=new Uint8Array(MAXV);
   this.ph=new Float64Array(2*MAXV*MAXM);this.prv=new Float32Array(2*MAXV*MAXM);this.age=0;
-  this.MI=new Float64Array(MAXM*28);this.edge=new Float64Array(MAXM);
+  this.MI=new Float64Array(MAXM*30);this.lf=new Float64Array(3);this.edge=new Float64Array(MAXM);   // B748: 30 slots a member (27, 28: the sets' read scales); lf: linFrac's out
   // B652: aL/aR and y2 hold up to 2× the block (the FM oversampling switch); o2 is the 2× voice sum, hL/hR the halfband's history
   this.envBuf=new Float32Array(BS);this.aL=new Float32Array(2*BS);this.aR=new Float32Array(2*BS);this.y2=new Float32Array(MAXM*2*BS);
   this.o2L=new Float64Array(2*BS);this.o2R=new Float64Array(2*BS);this.hL=new Float64Array(HT-1+2*BS);this.hR=new Float64Array(HT-1+2*BS);this.os=1;
@@ -728,7 +765,7 @@ class WT extends AudioWorkletProcessor{
    if(m.type!=="set")return;
    // near[f]: the nearest frame this set holds (a lazy set holds only the frames in use; reading another reads its nearest)
    const near=new Int8Array(16);for(let f=0;f<16;f++){near[f]=f;if(m.built&&!m.built[f]){let best=-1;for(let d=1;d<16&&best<0;d++){if(f-d>=0&&m.built[f-d])best=f-d;else if(f+d<16&&m.built[f+d])best=f+d;}if(best>=0)near[f]=best;}}
-   const s={buf:m.buf,nF:m.nF,lay:LAY[m.sp],near};
+   const s={buf:m.buf,nF:m.nF,lay:LAY[m.sp],near,q:m.q||null};   // q: a Linear set's loudness terms (B748)
    if(this.pend[o])this.retire(o,this.pend[o]);   // a set arriving while one waits replaces it (WT-15)
    this.pend[o]=s;this.flush();}
  retire(o,s){if(this.rqn[o]<4)this.rq[o][this.rqn[o]++]=s;}
@@ -765,17 +802,22 @@ class WT extends AudioWorkletProcessor{
      this.scLo[o]=1e9;this.scHi[o]=-1e9;}}
  // level choice for one set (WT-4, WT-5, WT-36): the brightest level whose top harmonic stays under c at this read rate,
  // and in the upper third of its range (log read rate) a raised-cosine mix toward its darker neighbour.
- levelFor(set,rr,c,pi,mi,k){const lay=set.lay,H=lay.H,nL=H.length;const hmax=c/rr;let kk=0;while(kk+1<nL&&H[kk+1]<=hmax)kk++;
+ // B748 (ruling 13): a Linear set (set.q) reads between frames at one gain: ks gets the read's scale s, and ff becomes ff' (L.linFrac).
+ // Every other set, and every integer frame, gets s = 1 and its own ff: bit for bit the read before B748.
+ levelFor(set,rr,c,pi,mi,k,ks){const lay=set.lay,H=lay.H,nL=H.length;const hmax=c/rr;let kk=0;while(kk+1<nL&&H[kk+1]<=hmax)kk++;
    let kb=kk,mix=0;if(kk>0&&H[kk]<=hmax){const hiH=kk+1<nL?H[kk+1]:H[kk]*2;const lo=c/hiH,hi=c/H[kk];const t=Math.log(rr/lo)/Math.log(hi/lo);
      if(t>2/3){const x=Math.min(1,(t-2/3)*3);mix=0.5-0.5*Math.cos(Math.PI*x);kb=kk-1;}}
-   let f0=0,f1=0,ff=0;if(set.nF===16){const u=15*pi;f0=Math.min(14,Math.floor(u));ff=u-f0;f1=set.near[f0+1];f0=set.near[f0];}
+   let f0=0,f1=0,ff=0,sc=1;if(set.nF===16){const u=15*pi;f0=Math.min(14,Math.floor(u));ff=u-f0;
+     if(set.q&&ff>0){const o=this.lf;L.linFrac(set.q,f0,ff,o,null);sc=o[0];ff=o[1];}
+     f1=set.near[f0+1];f0=set.near[f0];}
    const S=lay.stride,g=L.G;mi[k]=f0*S+lay.off[kk]+g;mi[k+1]=f1*S+lay.off[kk]+g;mi[k+2]=lay.N[kk];
-   mi[k+3]=f0*S+lay.off[kb]+g;mi[k+4]=f1*S+lay.off[kb]+g;mi[k+5]=lay.N[kb];mi[k+6]=mix;mi[k+7]=ff;mi[k+8]=H[kk];mi[k+9]=H[kb];}
+   mi[k+3]=f0*S+lay.off[kb]+g;mi[k+4]=f1*S+lay.off[kb]+g;mi[k+5]=lay.N[kb];mi[k+6]=mix;mi[k+7]=ff;mi[k+8]=H[kk];mi[k+9]=H[kb];mi[ks]=sc;}
  // the level a read rate picks, without the mix (the mip ladder's "without FM" marker)
  hOf(lay,rr,c){const H=lay.H;const hmax=c/rr;let kk=0;while(kk+1<H.length&&H[kk+1]<=hmax)kk++;return H[kk];}
- // one member read at phase p: the level and its darker neighbour (WT-5), then the published-set crossfade (WT-15) at gain g
- rdF(RD,cb,ob,mi,k,p,g){let y=RD(cb,mi[k],mi[k+1],mi[k+7],mi[k+2],p);const mx=mi[k+6];if(mx>0)y+=(RD(cb,mi[k+3],mi[k+4],mi[k+7],mi[k+5],p)-y)*mx;
-   if(ob!==null){let yo=RD(ob,mi[k+10],mi[k+11],mi[k+17],mi[k+12],p);const qx=mi[k+16];if(qx>0)yo+=(RD(ob,mi[k+13],mi[k+14],mi[k+17],mi[k+15],p)-yo)*qx;y=yo+(y-yo)*g;}return y;}
+ // one member read at phase p: the level and its darker neighbour (WT-5) at the set's read scale (1, or Linear's one gain between
+ // frames: B748), then the published-set crossfade (WT-15) at gain g
+ rdF(RD,cb,ob,mi,k,p,g){let y=RD(cb,mi[k],mi[k+1],mi[k+7],mi[k+2],p);const mx=mi[k+6];if(mx>0)y+=(RD(cb,mi[k+3],mi[k+4],mi[k+7],mi[k+5],p)-y)*mx;y*=mi[k+27];
+   if(ob!==null){let yo=RD(ob,mi[k+10],mi[k+11],mi[k+17],mi[k+12],p);const qx=mi[k+16];if(qx>0)yo+=(RD(ob,mi[k+13],mi[k+14],mi[k+17],mi[k+15],p)-yo)*qx;yo*=mi[k+28];y=yo+(y-yo)*g;}return y;}
  renderOsc(o,v,f0,n,on2,U2){
   const P=this.VP,b=o*NP,on=P[b+ON];const set=this.cur[o];if(!set)return false;
   if(on<1e-4&&!(o===1&&this.pmNeed))return false;
@@ -798,7 +840,7 @@ class WT extends AudioWorkletProcessor{
   const lg=P[b+LVL]*on/Math.sqrt(U);
   const pV=clamp01(P[b+FRAME]),det=P[b+DET],wid=P[b+WID],fsp=P[b+FSPR];
   const base=(o*MAXV+v)*MAXM,mi=this.MI,seat=SEAT[U],cb=set.buf,ob=old?old.buf:null;
-  for(let i=0;i<U;i++){const s=U>1?-1+2*i/(U-1):0,fi=fo*Math.pow(2,s*det*100/1200),k=i*28;
+  for(let i=0;i<U;i++){const s=U>1?-1+2*i/(U-1):0,fi=fo*Math.pow(2,s*det*100/1200),k=i*30;
     const pan=wid*seat[i],ang=(pan+1)*Math.PI/4;
     const r=syncIn===1?Math.max(1,P[b+SYNC]):syncIn===2?Math.max(1,P[b+SYNCHZ]/fi):1;
     // B661: the taper's depth fades in as the ratio leaves 1, so softness at ratio 1 notches nothing (K = 0: no fade, depth 1)
@@ -809,7 +851,7 @@ class WT extends AudioWorkletProcessor{
     const fmHz=src===0?(rmode===0?mR*(per?fi:fo):mHz):src===1?fo2:fi*r;
     let rr=rr0;if(fmOn){if(ftype===1)rr*=Math.exp(lnq*(src===1?y2pk*on2:1));else rr+=pmS*(src===0?SLOPE[msh]:src===1?TAU*y2pk*on2:TAU)*fmHz;}
     if(set.nF===16)this.need[o]|=3<<Math.min(14,Math.floor(15*pi));   // the adjacent pair this member reads
-    this.levelFor(set,rr,c,pi,mi,k);if(old)this.levelFor(old,rr,c,pi,mi,k+10);
+    this.levelFor(set,rr,c,pi,mi,k,k+27);if(old)this.levelFor(old,rr,c,pi,mi,k+10,k+28);
     mi[k+20]=fi;mi[k+21]=Math.cos(ang)*lg;mi[k+22]=Math.sin(ang)*lg;mi[k+23]=r;
     mi[k+24]=(rmode===0?mR*(per?fi:fo):mHz)/fsO;mi[k+25]=per?i*97:0;   // the modulator's increment per (sub)sample; SCALPEL's per-member noise seed i·97
     if(i===0){const vs=v*48;this.vst[vs+33+o]=this.hOf(set.lay,rr0,c);if(v===this.scV){this.scF[o]=fmOn&&src===0?fmHz:0;this.scH[o]=rr/rr0;}}
@@ -818,7 +860,7 @@ class WT extends AudioWorkletProcessor{
     // gE is the edge law's gain at the restart (θ = 0 and θ → 1): what is left of the step after the window or the taper.
     const gE=sLaw===1?1-winA*dep:(soft>0?1-dep:1);let pe=r-Math.floor(r);
     if(syncIn&&gE>0&&pe!==0){if(warpOn){pe+=KW*(bb*SIN(pe)+aa*(1-COS(pe)));pe-=Math.floor(pe);}
-      const vEnd=RD(cb,mi[k],mi[k+1],mi[k+7],mi[k+2],pe),vSt=RD(cb,mi[k],mi[k+1],mi[k+7],mi[k+2],0);this.edge[i]=gE*(vSt-vEnd);}else this.edge[i]=0;}
+      const vEnd=RD(cb,mi[k],mi[k+1],mi[k+7],mi[k+2],pe),vSt=RD(cb,mi[k],mi[k+1],mi[k+7],mi[k+2],0);this.edge[i]=gE*mi[k+27]*(vSt-vEnd);}else this.edge[i]=0;}
   const vs=v*48,so=o===0?3:5;this.vst[vs+so]=mi[8];this.vst[vs+so+1]=mi[6]>0?mi[6]:0;this.vst[vs+8+o]=pV;this.vst[vs+19+o*10]=U;
   const K=P[b+CPL],aL=this.aL,aR=this.aR,y2=this.y2,env=this.envBuf,ph=this.ph,prvA=this.prv;let R=0;
   const mX=this.mX,mAcc=this.mAcc,mIx=this.mIx,mA=this.mA,mB=this.mB,fb1=this.fb1,fb2=this.fb2;let ypk=0;
@@ -826,7 +868,7 @@ class WT extends AudioWorkletProcessor{
   for(let sb=0;sb<n;sb+=SUB){
    let psi=0;R=0;
    if(K!==0&&U>1){let zr=0,zi=0;for(let i=0;i<U;i++){const th=ph[base+i];zr+=COS(th);zi+=SIN(th);}zr/=U;zi/=U;R=Math.hypot(zr,zi);psi=Math.atan2(zi,zr)/TAU;}
-   for(let i=0;i<U;i++){const k=i*28,mb=base+i;let th=ph[mb];const fi=mi[k+20];
+   for(let i=0;i<U;i++){const k=i*30,mb=base+i;let th=ph[mb];const fi=mi[k+20];
     let dfi=0;if(K!==0&&U>1){let d=psi-th;d-=Math.floor(d);dfi=K*0.06*fo*R*SIN(d);}   // Kuramoto: dθ/dt = f + K·R·sin 2π(ψ − θ)
     const inc=(fi+dfi)/fsO,r=mi[k+23],edge=this.edge[i],gL=mi[k+21],gR=mi[k+22],aInc=inc*(syncIn?r:1),mInc=mi[k+24],sd=mi[k+25],dep=mi[k+26];
     let prv=prvA[mb],mx=mX[mb],acc=mAcc[mb],f1=fb1[mb],f2=fb2[mb];const ym=(i%U2)*BS2,sc0=scope&&i===0;
@@ -1083,6 +1125,94 @@ function buildCap(recipe){
   return {re, im, gate, depth};
 }
 function buildRecipe(recipe){ const b = recipe.kind === "cap" ? buildCap(recipe) : buildGen(recipe); return addTable(recipe, b.re, b.im, b.gate, b.depth); }
+
+/* ---------------- B748 (ADR-430; ADR-421 A1 rulings 13 and 18): Linear's one gain for the blend, checked ----------------
+   Engine-free, and the same code everywhere it runs: tools/labharness/wavetable_lab_check.mjs slices this section and wtlib out of
+   the page and runs it in ./verify fast; the Lab switches panel runs it in the page. Per case, the published Linear set is built
+   by the worker's own L.linBuild; each read is made as the worklet makes it (levelFor's L.linFrac, then rdF: s·(B_i + (B_{i+1} −
+   B_i)·ff')) on the top level at grid phases, where the 4- and 6-point reads return the stored sample; and the cycle's K-weighted
+   energy is MEASURED by an FFT of what was read, never taken from q. Judged: at f = ¼, ½, ¾ of every adjacent frame pair, the
+   loudness equals WT-16's gain applied to the blend within 10⁻³ relative (ruling 18: WT-F10's tolerance), and the read's peak
+   stays within the 2.6 limit.
+   THE EXPECTED GAIN IS COMPUTED HERE, NEVER BY THE CODE UNDER TEST (linExpect): E from the complex lerp of the weighted corner
+   spectra (WT-3, WT-11), the peak bound (1 − f)·pk_i + f·pk_{i+1} from the weighted corner level sets' top level (linPeaks), then
+   the +24 dB cap and the 2.6 limit. Positions where the cap or the limit engages are judged against that limited gain, not
+   skipped: an earlier version skipped wherever linFrac's own counter said it engaged, so a linFrac that over-limited between
+   frames turned the check down on itself and still read green (the review of 3bd61487, a detector sharing the assumption).
+   The plant: the same reads by the rule before B748 (each frame's own gain interpolated: s = 1, ff' = f) must fail; its misses
+   are the "before" numbers. The control: at f = 0 and f = 1 of every pair the two rules read the same samples, bit for bit, and
+   those integer frames meet the expected gain (the measurement's own calibration: a wrong scale or K weight would miss there too).
+   This read is an emulation of the worklet's; the harness adds a leg that runs the worklet's own source (levelFor, rdF) on a set
+   the worker's own source built.
+   Cases: the eight factory tables alone; a synthetic table whose frames alternate between the saw and the saw half a cycle on
+   (adjacent frames' odd harmonics in opposed phase: the old rule reads about 6 dB low halfway); a synthetic table alternating a
+   64-harmonic pulse with the saw, so the peak limit engages at integer frames and between them; two corner blends, so the
+   cross-table and cross-frame Gram terms are exercised. Spectral log is not checked here: ruling 13 is "under Linear". */
+// the top level's peak per frame of the weighted corner level sets (before any gain): WT-16's peak, for linExpect
+function linPeaks(lvs, ws, lay){ const S = lay.stride, top = lay.H.length - 1, tO = lay.off[top] + L.G, tN = lay.N[top], pks = new Float64Array(NF);
+  for (let fr = 0; fr < NF; fr++){ let pk = 0; for (let k = 0; k < tN; k++){ let v = 0; for (let c = 0; c < lvs.length; c++) v += ws[c]*lvs[c][fr*S + tO + k]; pk = Math.max(pk, Math.abs(v)); } pks[fr] = pk; }
+  return pks; }
+// WT-16's gain for the Linear blend at frame i + f, from the tables' spectra and linPeaks alone: r, the read's expected loudness
+// against the saw's (g²·E/Eref); g; and whether the cap or the limit engaged
+function linExpect(tabs, ws, pks, i, f){ let E = 0;
+  for (let n = 1; n <= L.nK; n++){ let sr = 0, si = 0; const ja = i*1025 + n, jb = ja + 1025;
+    for (let t = 0; t < tabs.length; t++){ const T = tabs[t], w = ws[t]; sr += w*((1 - f)*T.re[ja] + f*T.re[jb]); si += w*((1 - f)*T.im[ja] + f*T.im[jb]); }
+    E += L.KW[n]*(sr*sr + si*si); }
+  let g = E > 0 ? Math.sqrt(L.Eref/E) : L.GCAP, cap = false, lim = false; if (g > L.GCAP){ g = L.GCAP; cap = true; }
+  const pk = (1 - f)*pks[i] + f*pks[i + 1]; if (g*pk > L.PEAK){ g = L.PEAK/pk; lim = true; }
+  return {r: g*g*E/L.Eref, g, eng: cap || lim}; }
+async function linGainSelfCheck(opts){
+  opts = opts || {}; const yieldNow = opts.yieldNow || sleep0, progress = opts.progress || (() => {});
+  const TOL = 1e-3, FR = [0.25, 0.5, 0.75], lay = L.makeLayout(0), S = lay.stride, top = lay.H.length - 1, tO = lay.off[top] + L.G, tN = lay.N[top];
+  const fact = FACTORY.map((F, i) => { const t = FACT_IDS[i] && DICT.get(FACT_IDS[i]); if (t) return {name: F.name, re: t.re, im: t.im};
+    const b = buildGen({v: 1, kind: "gen", gen: F.gen, genV: 1, set: {}, seed: 0, name: F.name}); return {name: F.name, re: b.re, im: b.im}; });
+  const opp = (() => { const re = new Float32Array(SZ), im = new Float32Array(SZ);
+    for (let f = 0; f < NF; f++) for (let n = 1; n <= NH; n++) im[f*1025 + n] = -(f % 2 && n % 2 ? -1 : 1)/n;   // a half-cycle move flips the odd harmonics
+    finishTable(re, im, false); return {name: "synthetic: the saw, each frame half a cycle on (odd harmonics opposed)", re, im}; })();
+  // a cosine-phase pulse of 64 equal harmonics on odd frames, the saw on even ones: once peak-normalised, the pulse is quiet for
+  // its peak, so WT-16's gain would put it past 2.6 and the limit engages (at the pulse frames and on the bound between them)
+  const spk = (() => { const re = new Float32Array(SZ), im = new Float32Array(SZ);
+    for (let f = 0; f < NF; f++) for (let n = 1; n <= NH; n++){ if (f % 2){ if (n <= 64) re[f*1025 + n] = 1; } else im[f*1025 + n] = -1/n; }
+    finishTable(re, im, false); return {name: "synthetic: a 64-harmonic pulse and the saw on alternate frames (the peak limit engages)", re, im}; })();
+  const byName = nm => fact.find(t => t.name === nm), bw = bilinear(0.3, 0.6);
+  const cases = fact.map(t => ({name: t.name, tabs: [t], ws: [1]})).concat([
+    {name: opp.name, tabs: [opp], ws: [1]}, {name: spk.name, tabs: [spk], ws: [1]},
+    {name: "blend: Hard sync and the synthetic table, 0.5 each", tabs: [byName("Hard sync 1 → 6"), opp], ws: [0.5, 0.5]},
+    {name: "blend: Pulse, Vowel, FM, Comb at bilinear (0.3, 0.6)", tabs: ["Pulse width sweep", "Vowel ah → ee", "FM index 0 → 8", "Moving comb"].map(byName), ws: bw}]);
+  const P = L.plan(tN), o3 = new Float64Array(3), A = new Float64Array(tN), B = new Float64Array(tN);
+  // what the member reads on the top level at grid phases j/N (the stored samples), at scale s and frame weight ff, into out
+  const read = (buf, i, s, ff, out) => { const b0 = i*S + tO, b1 = b0 + S;
+    for (let j = 0; j < tN; j++){ let y = buf[b0 + j]; if (ff !== 0) y = y + (buf[b1 + j] - y)*ff; out[j] = y*s; } return out; };
+  // its K-weighted energy against the saw's: the read's own FFT, coefficients in wtlib's convention
+  const loud = x => { for (let j = 0; j < tN; j++){ P.re[j] = x[j]; P.im[j] = 0; } L.fft(P, -1); let E = 0;
+    for (let n = 1; n <= L.nK; n++){ const cr = 2*P.re[n]/tN, ci = 2*P.im[n]/tN; E += L.KW[n]*(cr*cr + ci*ci); } return E/L.Eref; };
+  const peak = x => { let m = 0; for (let j = 0; j < tN; j++) m = Math.max(m, Math.abs(x[j])); return m; };
+  const dB = r => 10*Math.log10(r), rel = r => Math.abs(Math.sqrt(r) - 1), PKTOL = L.PEAK*(1 + 1e-6);
+  const res = {tol: TOL, positions: FR, cases: [], judged: 0, fails: 0, peakFails: 0, plantJudged: 0, plantFails: 0, engaged: 0, controlReads: 0, controlMaxDiff: 0, controlFails: 0, intEngaged: 0};
+  for (const c of cases){ progress(c.name); await yieldNow();
+    const lvs = c.tabs.map(t => L.levelSetOf(t.re, t.im, lay)), K = d => c.tabs.map(a => c.tabs.map(b => L.gramK(a, b, d)));
+    const buf = new Float32Array(NF*S), gains = new Float64Array(NF), q = new Float64Array(64), ct = [0, 0], pks = linPeaks(lvs, c.ws, lay);
+    L.linBuild(lvs, c.ws, K(0), K(1), lay, buf, gains, q, ct);
+    // worstOld: the old rule's largest miss either way (|dB|); meanOldMid: its signed mean halfway (negative = under the target)
+    const cr = {name: c.name, intCapped: ct[0], intLimited: ct[1], mid: [], worstNew: 0, worstOld: 0, meanOldMid: 0, fails: 0, plantFails: 0, engaged: 0};
+    let sumOld = 0, nMid = 0;
+    for (let i = 0; i < 15; i++){
+      // the control: f = 0 and f = 1 of the pair read the same under both rules, and meet the expected gain (cap and limit included)
+      for (const f of [0, 1]){ L.linFrac(q, i, f, o3, null); read(buf, i, o3[0], o3[1], A); read(buf, i, 1, f, B);
+        let d = 0; for (let j = 0; j < tN; j++) d = Math.max(d, Math.abs(A[j] - B[j])); res.controlReads++; if (d > res.controlMaxDiff) res.controlMaxDiff = d;
+        const x = linExpect(c.tabs, c.ws, pks, i, f); if (x.eng) res.intEngaged++;
+        if (rel(loud(A)/x.r) > TOL || peak(A) > PKTOL) res.controlFails++; }
+      for (const f of FR){ L.linFrac(q, i, f, o3, null); const x = linExpect(c.tabs, c.ws, pks, i, f);
+        const rN = loud(read(buf, i, o3[0], o3[1], A))/x.r, rO = loud(read(buf, i, 1, f, B))/x.r;
+        if (x.eng){ res.engaged++; cr.engaged++; }
+        res.judged++; res.plantJudged++;
+        if (rel(rN) > TOL){ res.fails++; cr.fails++; } if (peak(A) > PKTOL) res.peakFails++; if (rel(rO) > TOL){ res.plantFails++; cr.plantFails++; }
+        cr.worstNew = Math.max(cr.worstNew, Math.abs(dB(rN))); cr.worstOld = Math.max(cr.worstOld, Math.abs(dB(rO)));
+        if (f === 0.5){ cr.mid.push({pair: i, newDb: +dB(rN).toFixed(4), oldDb: +dB(rO).toFixed(4), engaged: x.eng}); sumOld += dB(rO); nMid++; } } }
+    cr.meanOldMid = nMid ? sumOld/nMid : 0; res.cases.push(cr); }
+  res.pass = res.fails === 0 && res.peakFails === 0 && res.plantFails > 0 && res.controlMaxDiff === 0 && res.controlFails === 0 && res.judged > 0 && res.engaged > 0;
+  return res;
+}
 
 /* ---------------- the patch: every setting has a value in each corner (B651) ----------------
    As in horde (SPEC-ENGINE 5.1's classes, Appendix D): a Morphable row (M) blends over the corners at the morph
@@ -1765,6 +1895,11 @@ function buildLab(){
   const row = el("div", "formrow"), btn = el("button", "btn small", "Run sync self-checks"), stt = el("span", "hint", "offline renders of this page's own worklet: ratio 1 against the old sync-off path, with must-differ controls, then the cost of sync on the PF-3 chord at 9 members (about half a minute)");
   btn.type = "button"; row.append(btn, stt); P.append(row); const out = el("div", "checks"); P.append(out);
   btn.addEventListener("click", () => runSyncChecks(btn, stt, out));
+  // B748: Linear's one gain for the blend (ADR-421 A1 ruling 13), the same check ./verify fast runs headless
+  H3(P, "Linear's gain between frames (B748)");
+  const row2 = el("div", "formrow"), btn2 = el("button", "btn small", "Run the Linear gain self-check"), stt2 = el("span", "hint", "engine-free, a few seconds: the loudness read halfway (and at ¼, ¾) between every frame pair of the factory tables, a synthetic opposed table and two blends, against WT-16's target; the old rule (each frame's own gain) must fail");
+  btn2.type = "button"; row2.append(btn2, stt2); P.append(row2); const out2 = el("div", "checks"); P.append(out2);
+  btn2.addEventListener("click", () => runLinGainCheck(btn2, stt2, out2));
 }
 const RND = Object.assign({}, RND_DEF);
 function buildRnd(){
@@ -1946,13 +2081,13 @@ function weirPrepare(sr){ if (!WEIR.x || WEIR.sr === sr) return; WEIR.x.weir_pre
 function weirResponse(hz, cutoff, res, ring, mode){
   const x = WEIR.x, n = hz.length, base = x.weir_scratch(), mem = new Float64Array(x.memory.buffer, base, 3*n); mem.set(hz);
   x.weir_response(WEIR.h, base, n, base + 8*n, base + 16*n, cutoff, res, 0, ring, mode); return mem.slice(n, 2*n); }
-const workerInfo = [0, 1].map(() => ({count: 0, frames: 0, ms: 0, nb: 0, mode: "", gains: null, built: null, lim: 0, cap: 0, busy: false, law: 0, log: []}));
+const workerInfo = [0, 1].map(() => ({count: 0, frames: 0, ms: 0, nb: 0, mode: "", gains: null, built: null, lim: 0, cap: 0, limB: 0, capB: 0, q: null, busy: false, law: 0, log: []}));
 let noteSnap = [0, 0];   // each worker's set count at the last note-on: "rebuilds since the last note"
 function makeWorkers(){
   const url = URL.createObjectURL(new Blob([WORKER_SRC], {type: "application/javascript"}));
   for (let o = 0; o < 2; o++){ const w = new Worker(url); workers[o] = w;
     w.onmessage = e => { const d = e.data, wi = workerInfo[o];
-      if (d.type === "built"){ Object.assign(wi, {count: d.count, frames: d.frames, ms: d.ms, nb: d.nb, mode: d.mode, gains: d.gains, built: d.built, lim: d.lim, cap: d.cap, busy: false, law: d.law});
+      if (d.type === "built"){ Object.assign(wi, {count: d.count, frames: d.frames, ms: d.ms, nb: d.nb, mode: d.mode, gains: d.gains, built: d.built, lim: d.lim, cap: d.cap, limB: d.limB, capB: d.capB, q: d.q, busy: false, law: d.law});
         wi.log.push([d.ms, d.nb, d.mode]); if (wi.log.length > 400) wi.log.shift(); vizDirty = true; }
       else if (d.type === "skip") wi.busy = false; };
     w.onerror = e => showWarn("audioWarn", "A table worker failed: " + (e.message || e)); }
@@ -2167,6 +2302,12 @@ function drawOutput(){
   } else { L.frameBlend(tabs, ws, law, p, vRe, vIm); lg = L.loudGain(vRe, vIm); g = lg.g; }
   L.render(vRe, vIm, 0, 2048, NH, cyc); let pk = 0; for (let k = 0; k < 2048; k++) pk = Math.max(pk, Math.abs(cyc[k]));
   let limited = false; if (g*pk > L.PEAK){ g = L.PEAK/pk; limited = true; }
+  // B748: under Linear the audio takes the worker's gain (the published frame's at an integer frame, linFrac's between), whose
+  // peak limit uses the top level's bound, not this render's exact peak; so the readout shows that gain and its LIMITED/CAPPED
+  // (the review of 3bd61487: the exact peak said "not limited" where the audio's bound limited)
+  { const wi = workerInfo[o]; if (law === 0 && wi && wi.q && wi.mode === "lin"){ const u = 15*p, i = Math.min(14, Math.floor(u)), ff = u - i, ct = [0, 0], lo = new Float64Array(3);
+      if (ff > 0){ L.linFrac(wi.q, i, ff, lo, ct); g = lo[2]; } else { L.linGain(wi.q[4*i], wi.q[4*i + 2], ct); g = wi.q[4*i + 3]; }
+      limited = ct[1] > 0; lg = {g, capped: ct[0] > 0}; } }
   $("vizFrame").textContent = `frame ${(1 + 15*p).toFixed(2)} · ${law ? "Spectral log" + (ST.lab.slFrames === 2 ? " (shared frame)" : " (pre-blended frames, linear between)") : "Linear"}${o === 1 && !(RES["osc2.on"] > 1e-4) ? " · osc 2 is off" : ""}`;
   // cycle
   { const [c, W, H] = fit($("cyc")); c.clearRect(0, 0, W, H); const m = H/2, sc = (H/2 - 6)/2.6;
@@ -2257,13 +2398,15 @@ function drawPhase(){
   const last = vs[vs.length - 1]; $("phRead").textContent = `R ${(o === 0 ? last.R1 : last.R2).toFixed(2)} · 1 = locked`;
 }
 // loudness history: the published gain at the display frame, and the output's level
-const loudHist = []; let lastPeak = 0;
+const loudHist = []; let lastPeak = 0; const linOut = new Float64Array(3);
 function drawLoud(){
   const [c, W, H] = fit($("loud")); c.clearRect(0, 0, W, H);
   const o = ST.vizOsc, wi = workerInfo[o]; let gdb = null;
   if (wi.gains){ const p = displayFrame(o); let f = wi.mode === "shared" ? 0 : Math.round(15*p);
     if (wi.built && !wi.built[f]){ for (let d = 1; d < 16; d++){ if (f - d >= 0 && wi.built[f - d]){ f -= d; break; } if (f + d < 16 && wi.built[f + d]){ f += d; break; } } }
-    gdb = 20*Math.log10(wi.gains[f]); }
+    gdb = 20*Math.log10(wi.gains[f]);
+    // B748: under Linear the read between frames takes one gain for the blend (ruling 13); show that gain, not the nearest frame's
+    if (wi.q && wi.mode === "lin"){ const u = 15*p, i = Math.min(14, Math.floor(u)); L.linFrac(wi.q, i, u - i, linOut, null); gdb = 20*Math.log10(linOut[2]); } }
   let rms = -Infinity; if (analyser){ const a = anaBuf; analyser.getFloatTimeDomainData(a); let s = 0; for (let k = 0; k < a.length; k++) s += a[k]*a[k]; rms = 10*Math.log10(s/a.length + 1e-20); }
   loudHist.push([gdb, rms]); if (loudHist.length > 300) loudHist.shift();
   const yG = v => H/2 - v/24*(H/2 - 8), yR = v => 8 + (-v)/60*(H - 16);
@@ -2272,7 +2415,7 @@ function drawLoud(){
   line(0, yG, T["--physics"]); line(1, yR, T["--meter-ink"]);
   c.font = `400 9px ${T.mono || "monospace"}`; c.textAlign = "left"; c.fillStyle = T["--physics"]; c.fillText("normaliser gain (0 dB centre, ±24)", 4, 10);
   c.fillStyle = T["--meter-ink"]; c.fillText("output RMS dBFS (0 top, −60 bottom)", 4, H - 4);
-  $("loudRead").textContent = `osc ${o + 1}: gain ${gdb == null ? "— (start audio)" : fmtDb(gdb)} at this frame · ${wi.lim} frame(s) peak-limited · ${wi.cap} capped at +24 dB in the last set · output RMS ${isFinite(rms) ? rms.toFixed(1) + " dBFS" : "−∞"}`;
+  $("loudRead").textContent = `osc ${o + 1}: gain ${gdb == null ? "— (start audio)" : fmtDb(gdb)} at this frame · ${wi.lim} frame(s) peak-limited · ${wi.cap} capped at +24 dB in the last set${wi.mode === "lin" ? ` (between frames, one gain: ${wi.limB} pair(s) limited, ${wi.capB} capped)` : ""} · output RMS ${isFinite(rms) ? rms.toFixed(1) + " dBFS" : "−∞"}`;
 }
 const anaBuf = new Float32Array(2048);
 function drawMeter(){
@@ -2426,6 +2569,22 @@ async function runSyncChecks(btn, stt, out){
   checking = false; btn.disabled = false;
 }
 
+// B748: the Linear gain self-check in the page (linGainSelfCheck, beside the recipes); the result goes into the JSON export
+let LIN_CHECK = null, linChecking = false;
+async function runLinGainCheck(btn, stt, out){
+  if (linChecking) return; linChecking = true; btn.disabled = true; out.textContent = "";
+  const line = (t, cls) => out.append(el("div", cls || "hint", t));
+  try {
+    const r = await linGainSelfCheck({progress: nm => { stt.textContent = `Running: ${nm}…`; }});
+    LIN_CHECK = Object.assign({when: "the last run in this page"}, r);
+    line(`${r.judged} positions judged (f = ${r.positions.join(", ")} of every frame pair) within ${r.tol} relative of WT-16's gain, computed by the check from the spectra; ${r.engaged} of them with the cap or limit engaged, judged against the limited gain; ${r.peakFails} past the 2.6 peak. By the old rule:`, "hint");
+    r.cases.forEach(c => line(`${c.fails ? "FAIL" : "PASS"} · ${c.name}: one gain within ${c.worstNew.toExponential(1)} dB · the old rule off by ${c.worstOld.toFixed(2)} dB at worst, ${c.meanOldMid.toFixed(2)} dB on average halfway (negative = under; ${c.plantFails} positions out)`, c.fails ? "msg no" : "msg ok"));
+    line(`${r.controlFails || r.controlMaxDiff ? "FAIL" : "PASS"} · control: ${r.controlReads} integer-frame reads identical under both rules (max |Δ| ${r.controlMaxDiff}) and on target`, r.controlFails || r.controlMaxDiff ? "msg no" : "msg ok");
+    stt.textContent = r.pass ? "Done: every position on target; the old rule fails, as it must." : "Done: the check FAILED (see the red lines).";
+  } catch (e){ stt.textContent = "The self-check could not run here: " + (e && e.message || e); LIN_CHECK = {error: String(e && e.message || e)}; }
+  linChecking = false; btn.disabled = false;
+}
+
 /* ---------------- notes for the lead ---------------- */
 const NOTE_SECTIONS = [
   ["corners", "Corners & the factory tables"], ["pad", "The pad & morph position"], ["law", "Blend laws & frames"],
@@ -2445,7 +2604,7 @@ function exportJSON(){
     // B661 changed the sync rows: an export from before it has wt.syncIn = off | × pitch | Hz (0 | 1 | 2) and no wt.syncSoft
     version: {lab: "B661", sync: "always on: wt.syncIn = × pitch | Hz (0 | 1), no off; wt.sync defaults to 1, which is no sync; new lab row wt.syncSoft (Tukey taper, depth fade-in clamp((r − 1)/K, 0, 1))"},
     syncSwitches: {model: ["always on", "switchable (old)"][ST.lab.syncModel], edgeLaw: ["Tukey softness", "window crossfade (WT-33)"][ST.lab.edgeLaw], fadeIn: SYNC_FADE_NAMES[ST.lab.fade], fadeK: syncFadeK()},
-    syncChecks: SYNC_CHECKS,
+    syncChecks: SYNC_CHECKS, linGainCheck: LIN_CHECK,
     weir: {loaded: WEIR.ok, build: WEIR.build, kind: "svf12", file: "weir/weir_lab.wasm", provenance: "weir/PROVENANCE.md", error: WEIR.err || undefined},
     settings: ST, corners: "settings.cv[key] = [A, B, C, D]; settings.lfo[n].pts[j].c[corner] = {t, v, u, parked}", resolved, lfoResolved: LRES, heard, sampleRate: ctx ? ctx.sampleRate : null, read: ST.lab.interp + "-point", dictionary: recipes, library: LIBRARY,
     names: Object.fromEntries(Object.entries(recipes).map(([id, r]) => [id, r.name]))}, null, 2);
@@ -2490,7 +2649,7 @@ function frame(){
   if (rndDirty) rndPreview();
   const busy = workerInfo.some(w => w.busy) && node;
   const st = $("status"), stt = $("statusText");
-  if (checking){ st.className = "pill busy"; stt.textContent = "Running the sync self-checks (offline)…"; }   // B661
+  if (checking || linChecking){ st.className = "pill busy"; stt.textContent = checking ? "Running the sync self-checks (offline)…" : "Running the Linear gain self-check…"; }   // B661, B748
   else if (!WEIR.ok && !WEIR.err){ st.className = "pill busy"; stt.textContent = "Loading Weir's filter…"; }
   else if (!node){ st.className = "pill"; stt.textContent = "Ready · audio off"; }
   else if (busy){ st.className = "pill busy"; stt.textContent = "Rebuilding tables…"; }
@@ -2574,7 +2733,7 @@ function about(){
   const lay = L.makeLayout(0);
   $("aboutBody").innerHTML = `
   <p><b>What it is.</b> The wavetable member of horde's swarm (SPEC-WAVETABLE draft, B649, 279d253e): every member of an oscillator's swarm reads one band-limited cycle from a table set the oscillator shares. There is one engine (GUI-1); this lab never offers the table as an alternative to anything. Each oscillator has its own four corner tables; the corners are horde's morph corners and the pad is the morph position (ADR-384 #5). Blending different tables across the corners is the 1.0 design (ADR-385).</p>
-  <p><b>How it is built here.</b> Tables are 16 frames × 1,024 harmonics, stored as spectra and peak-normalised per frame at 8,192 points (WT-1, WT-2). Two workers (one per oscillator) rebuild the published set only when a corner, the weights, the law or (in the old shared-frame mode only) the shared frame changes (WT-14), building every level each time (WT-9): Linear sums the corners' level sets for all 16 frames (WT-23 (b), so the per-voice frame and frame spread are read-time), Spectral log blends each of the 16 frames in the log domain (WT-12) and inverse-FFTs its levels, or, in the old mode, one shared frame by WT-3's log rule. Levels: one per octave, H = 1…1,024, N = min(8192, max(2048, 16·H)) (${lay.stride} samples per level set, ${(lay.stride*4/1024).toFixed(0)} KiB). Loudness: K-weighted at C3 against the ±1 saw, peak limit 2.6, +24 dB cap (WT-16). The worklet crossfades each new set in over R = 4 control intervals (WT-15, scheme (ii): one fused read of both sets), picks each member's level for its read rate (sync ratio and warp slope included, WT-36) under c = min(20 kHz, 0.45·fs), and mixes toward the darker level in the upper third of each range (WT-5).</p>
+  <p><b>How it is built here.</b> Tables are 16 frames × 1,024 harmonics, stored as spectra and peak-normalised per frame at 8,192 points (WT-1, WT-2). Two workers (one per oscillator) rebuild the published set only when a corner, the weights, the law or (in the old shared-frame mode only) the shared frame changes (WT-14), building every level each time (WT-9): Linear sums the corners' level sets for all 16 frames (WT-23 (b), so the per-voice frame and frame spread are read-time), Spectral log blends each of the 16 frames in the log domain (WT-12) and inverse-FFTs its levels, or, in the old mode, one shared frame by WT-3's log rule. Levels: one per octave, H = 1…1,024, N = min(8192, max(2048, 16·H)) (${lay.stride} samples per level set, ${(lay.stride*4/1024).toFixed(0)} KiB). Loudness: K-weighted at C3 against the ±1 saw, peak limit 2.6, +24 dB cap (WT-16). <b>Under Linear the read between frames takes one gain for the blend</b> (ADR-421 A1 ruling 13, B748): the published frames keep their integer-frame gains, and each member's read between frames i and i + 1 is rescaled to g(f) = √(E_saw / E(f)), with E(f) = (1 − f)²E_i + 2f(1 − f)X_i + f²E_{i+1} from the corners' K-weighted Gram entries (same frame and next frame, cached per table pair); the peak limit there uses the bound (1 − f)·pk_i + f·pk_{i+1}. Cost: 64 numbers per published set, a quadratic and a square root per member per block, one multiply per read; integer frames read bit for bit what they read before. Until B748 the lab interpolated each frame's own gain, the rejected rule: up to 2.45 dB low halfway between frames of the Hard sync table (0.78 Pulse, 0.39 FM; 5.4 dB on a synthetic table whose adjacent frames oppose their odd harmonics). Spectral log keeps its per-frame gains: ruling 13 is "under Linear". The self-check is under Lab switches. The worklet crossfades each new set in over R = 4 control intervals (WT-15, scheme (ii): one fused read of both sets), picks each member's level for its read rate (sync ratio and warp slope included, WT-36) under c = min(20 kHz, 0.45·fs), and mixes toward the darker level in the upper third of each range (WT-5).</p>
   <p><b>Corners (B651).</b> As in horde, every setting has a value in each of the four corners (SPEC-ENGINE 5.1's classes, Appendix D). Morphable rows (class M: the frame, spread, sync ratio and Hz, window, asym, bend, PM, detune, coupling, width, fine, the levels, both envelopes, the LFO rates, the route depths) blend over the corners at the bilinear weights in their normalised form (MO-9), so time rows blend on their log taper. Structural rows (class S: <code>wt.law</code>, <code>wt.syncIn</code> (× pitch or Hz since B661), unison, octave, semitone) take one corner's value under every law (MO-13). osc 2's on switch fades as a level under Blend (MO-26 (1)). Device rows (polyphony, output level, the oscillator seeds, the morph's own settings, the lab switches) stay global. <b>Quantum</b>: every key picks its corner and Morphable values glide to it (morph glide); the tables take one corner (CONTRACT §4.2).</p>
   <p><b>The picks are a stand-in for MO-6 to MO-8</b>, simple but exact where it matters: each key's four draws are Gumbel draws from mulberry32 seeded by FNV-1a of <code>morph/key/&lt;key&gt;</code> and the morph seed; a corner scores ln(w)/T + (1 − cohesion)·g<sub>key</sub> + cohesion·g<sub>shared</sub>; Structural keys hold their corner until another beats it by ln(0.55/0.45)/T (the latch). Not in the lab: Stepped, Count Two, Exempt, waypoints, region locks, MO-26's restriction of blends to on corners, PA-5's crossfade on a Structural flip (a 12 ms parameter smoother instead).</p>
   <p><b>The drawn LFOs</b> follow ADR-349 and LF-8: one point list (up to 32) shared by the four corners, each corner its own time, level and bend per point. Under Blend each point's time (in cycles, linearly), level and bend blend over the corners and the list is re-sorted by time (id breaking a tie); under Quantum each point picks its corner by the draw <code>morph/lfoN/point/&lt;id&gt;</code> (cohesion 1 is the whole-shape flip), glided. Adding a point in one corner parks it in the others on their curves (C.12's exact split: bend u at fraction f becomes u·f and u·(1 − f)). The shape law and editing are ported from the design system's ShapeMorph (GUI-37). Both LFOs are <b>global and free-running</b> here (not per note), and none moves the morph (MS-29, ADR-425 R2); their phase is computed in closed form on the audio clock on the page and in the worklet alike.</p>

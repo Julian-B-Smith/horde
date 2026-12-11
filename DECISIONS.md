@@ -15274,3 +15274,43 @@ The human, 2026-12-11: "blend mode (linear/spectral log) should probably be a gl
 - **Engine impact:** GN-67, since SPEC-WAVETABLE WT-54 has `wt.law` as a Structural row that follows its quantum boundaries.
 - **FX device:** none.
 - **Master:** none, since the shell's row mode carries it.
+
+## ADR-430 — RULED by the human: automatic gain staging across corners. The lab's blend gain first (ruling 13); a Match-corners button prototyped in the demo, matched to the patch's median corner; drive auto-gain on in the demo only; the instrument feature only after the human hears it (B748; 2026-12-11)
+
+**Context.** The human, 2026-12-11, playing the job demo (GUI-78): "I'm running into a very common issue in the demo where there's no kind of automatic normalization across corners so they come through at vastly different levels when different FX are on (and often the interpolated wavetables are soft or muted ). I wonder if it would make any sense at all to incorporate some kind of automatic gain staging."
+
+**The diagnosis** (the lead's, each part cited):
+- **Every leveller horde has sits before the rack.** WT-16 levels each oscillator's blend to the base saw's K-weighted loudness before anything else (`specs/SPEC-WAVETABLE.md` WT-16, WT-13's order). OU-2 levels each bank preset once, measured at the engine's output, which ADR-231 item 2 equates with the rack's input (`specs/SPEC-ENGINE.md` OU-2; ADR-231).
+- **The on switches fade; they do not level.** MO-26 and MO-29 fade a source or a slot by its on-corners' weight (ADR-376, ADR-377, ADR-383; ADR-410 r1), and GUI-82 brought that law to the demo. That is a fade law, not a level match.
+- **Two dips are ruled and stay.** H11 accepts the 3 to 7 dB dip where settings decorrelate (ADR-324). ADR-421 A3 ruling 29 accepts Linear's centre dip between corners in opposed phase ("Linear dipping in the middle is fine, that's what Linear does").
+- **Nothing levels corners after the rack.** No clause of SPEC-ENGINE or SPEC-WAVETABLE matches the corners' loudness at the rack's output (the lead's search, 2026-12-11). A corner whose FX add gain stays louder by that gain.
+- **The drive modules' auto-gain is off in the demo.** Shriek's `auto` (id 4) declares default 0 (`docs/design/gui3/vendor/shriek.manifest.lock.json`), Kiln's `drive.autogain` declares default 0 (`integrations/kiln/manifest-drive.json`), and nothing in `docs/design/demo` sets either. Turning up drive makes a corner louder.
+- **The demo carried the lab's pre-ruling-13 Linear gain.** The demo cuts the wavetable lab's engine whole at build time (`docs/design/demo/build.py`, `extract_wt`). The lab gave each published frame its own WT-16 gain and the read interpolated between them, the rule ADR-421 A1 ruling 13 rejected. Measured in this PR, halfway between frames under Linear, the old rule read low by: Hard sync 2.45 dB at worst (2.21 dB on average); Pulse 0.78 dB; FM 0.39 dB; Triangle fold 0.32 dB; the 4-table blend 0.28 dB; Moving comb 0.16 dB; Vowel 0.12 dB; Sine → saw 0.08 dB; Drawbar 0.03 dB. A synthetic table whose adjacent frames oppose their odd harmonics read 5.43 dB low.
+- **The lead's reading, open to overrule:** "the interpolated wavetables are soft or muted" is three things. One is the between-frame miss, which this PR fixes. The second is Linear's centre dip between corners, which is ruled and stays (Spectral log is the blend that holds the level). The third is the on-switch fade above: a source that is on at only one corner has on-weight 0.25 at the pad's centre, so MO-26's morph level (g = W_on) puts it about 12 dB down there (GUI-82 in the demo). That is the ruled fade law, not a fault; Match-corners does not change it, since it levels corners, not the space between them.
+
+**Rulings** (the human, 2026-12-11, by poll, each the recommended option):
+1. **Corner levels after the FX.** Asked: "Corner levels after the FX: what should horde do? In every case I first fix the demo's blend-gain bug (ruling 13) and measure each corner's loudness." Answer: **"Match-corners button (Recommended)"**. The option read: "A button renders each corner through the FX and writes a visible, editable per-corner trim. Built in the demo first; it becomes an instrument feature (ADR, migration, saved key) only after you've heard it. Corners you made quiet stay quiet unless you press it."
+2. **Drive auto-gain in the demo.** Asked: "In the demo only, should the drive modules (Shriek, Kiln Drive) default to auto-gain on, so turning up drive stops making a corner much louder?" Answer: **"Yes, demo only (Recommended)"**.
+3. **The match target.** Asked: "If corners are matched, what level should they match to?" Answer: **"The patch's median corner (Recommended)"**.
+
+**Rejected:** the poll's other options.
+
+**What follows.**
+- **(a) The lab (this PR).** Ruling 13 is built in the wavetable lab. Under Linear, the read between frames takes one gain for the blend: g(f) from E(f) = (1 − f)²E_i + 2f(1 − f)X_i + f²E_{i+1}, from the corners' K-weighted Gram entries for the same frame and the next. The published frames keep their integer-frame gains, so integer frames read bit for bit what they read before. Spectral log is untouched, because ruling 13 is "under Linear". (SPEC-WAVETABLE WT-3 still marks Spectral log's frame rule OPEN while CONTRACT §7 C6 records it answered by ADR-390; that mismatch predates this ADR and is the wavetable lane's to reconcile.) `tools/labharness/wavetable_lab_check.mjs` gates this in `./verify fast`. The demo picks the fix up at its next build, since it cuts the lab whole.
+- **(b) The GUI session (routed 2026-12-11), all in the demo:**
+  - auto-gain on by default for Shriek and Kiln Drive, demo only, as a GUI-n line;
+  - the WT-16 counters surfaced (peak-limited and capped, at integer frames and between them);
+  - a per-corner loudness readout after the rack;
+  - a Match-corners prototype, matched to the patch's median corner.
+- **(c) The instrument feature, only after the human hears the prototype.** Then come an ADR amendment naming the key, a migration (old patches load at a 0 dB trim), its home (possibly the master's input stage, ADR-230 A1 item 2) and a GN row.
+- **(d) The question to Shriek.** The option the human chose said: "I'll ask Shriek separately why its default is off." Filed 2026-12-11 as a question, not a request: Shriek's mailbox, `integrations/hypersaw/question-auto-gain-default.md` (thread maw-fxc-consumer, seq 56; no change to Shriek asked, no date). Asking is not hosting, so the FX pause (ADR-421 ruling 3) does not hold it; any change it leads to waits for the human and for FX work to resume.
+- **(e) B503 stays queued (QUEUED, judged in B677), not pulled forward.** Its adaptive make-up sits before the rack, so it cannot address this complaint.
+
+**The lead's readings, open to overrule:**
+- **R1. What Match-corners measures.** It renders each corner alone (its weight 1), through the rack, on OU-2's reference chord and with OU-2's measure (ITU-R BS.1770-4 integrated loudness, 3 s, stereo, ungated). It measures at the rack's output, before the master's volume.
+- **R2. The target.** The median of the four corners is the mean of the middle two. A corner at the median gets a 0 dB trim.
+- **R3. The trims are one-shot.** They are written once per press, are visible and editable, and nothing follows the signal afterwards. So a corner the user turns down after pressing stays down until the next press (ruling 1's last sentence).
+- **R4. The trim morphs.** It is a Morphable per-corner value, so between corners the trims blend by the morph weights like any other level.
+- **R5. Silent corners.** A corner that is silent at the rack's output gets no trim and is left out of the median, so the button never makes a silent corner loud. The threshold is the GUI session's to propose with the prototype.
+
+**FX-device consequence (ADR-254).** A trim after the rack carries over to the FX device directly, because the device has the same rack and corners.

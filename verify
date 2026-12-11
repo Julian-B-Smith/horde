@@ -617,6 +617,19 @@ PY
     tail -1 /tmp/filtfid.$$   # the harness prints its own name; do not prefix it twice
     rm -f /tmp/filtfid.$$
 
+    # THE WAVETABLE LAB READS LINEAR'S FRAMES AT ONE GAIN (B748, ADR-430; ADR-421 A1
+    # ruling 13). docs/wavetable/lab/wavetable-lab.html's linGainSelfCheck measures the
+    # read's K-weighted loudness at 1/4, 1/2, 3/4 of every frame pair (factory tables, a
+    # synthetic opposed table, two blends) against WT-16's target within ruling 18's
+    # 1e-3; the old rule (each frame's own gain) must fail it, integer frames must read
+    # the same under both, and a leg runs the lab's real worker and worklet sources
+    # (process() included). Five planted faults must each turn it red. ~5 s. Added
+    # under ADR-180 §1.
+    node tools/labharness/wavetable_lab_check.mjs > /tmp/wtlab.$$ 2>&1 || {
+      echo "verify: wavetable lab Linear gain check FAILED" >&2; cat /tmp/wtlab.$$ >&2; ok=1; }
+    tail -1 /tmp/wtlab.$$
+    rm -f /tmp/wtlab.$$
+
     # THE MORPH EDITOR LAB'S FOUR IN-PAGE AUDITS ARE A GATE (B269). The lab
     # (docs/design/morph-editor-lab.html) checks itself at load — ownership
     # parity against the engine's morphOwnersJson (B211), the waypoint laws
