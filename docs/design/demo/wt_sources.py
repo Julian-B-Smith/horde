@@ -127,6 +127,16 @@ METHODS = r""" // ---- demo sources (wt_sources.py) ----
 MSG = r"""else if(d.type==="src"){for(let i=0;i<NSP;i++)this.SPT[i]=d.v[i];if(!this.sInit){this.SPS.set(this.SPT);this.sInit=true;}}
    """
 
+TQ_N = 512
+TQ_CTOR = f"this.tqAt=new Float64Array({TQ_N});this.tqId=new Int32Array({TQ_N});this.tqNote=new Float32Array({TQ_N});this.tqVel=new Float32Array({TQ_N});this.tqOn=new Uint8Array({TQ_N});this.tqH=0;this.tqT=0;"
+TQ_MSG = r"""else if(d.type==="ton"||d.type==="toff"){const N=TQ_N_;if(((this.tqT+1)%N)===this.tqH){if(d.type==="ton")this.noteOn(d.id,d.note,d.vel);else this.noteOff(d.id);}
+     else{const i=this.tqT;this.tqAt[i]=d.at;this.tqId[i]=d.id;this.tqNote[i]=d.note||0;this.tqVel[i]=d.vel||0;this.tqOn[i]=d.type==="ton"?1:0;this.tqT=(i+1)%N;}}
+   else if(d.type==="tclear")this.tqH=this.tqT;
+   """.replace("TQ_N_", str(TQ_N))
+TQ_METHODS = r""" tqRun(){const N=this.tqOn.length,due=currentTime+128/sampleRate;
+  while(this.tqH!==this.tqT&&this.tqAt[this.tqH]<due){const i=this.tqH;if(this.tqOn[i])this.noteOn(this.tqId[i],this.tqNote[i],this.tqVel[i]);else this.noteOff(this.tqId[i]);this.tqH=(i+1)%N;}}
+"""
+
 # (anchor, replacement builder): the anchor is replaced by the builder's text. Each must occur exactly once.
 EDITS = [
     ("class WT extends AudioWorkletProcessor{", lambda a: CONSTS + a),
@@ -140,6 +150,12 @@ EDITS = [
     ("Lb[s]=aL[s]*g;Rb[s]=aR[s]*g;}", lambda a: "Lb[s]=aL[s]*g;Rb[s]=aR[s]*g;if(this.sA){Lb[s]+=this.sL[s];Rb[s]+=this.sR[s];}}"),
     ("oL[s]+=this.aL[s]*g;oR[s]+=this.aR[s]*g;}", lambda a: "oL[s]+=this.aL[s]*g;oR[s]+=this.aR[s]*g;if(this.sA){oL[s]+=this.sL[s];oR[s]+=this.sR[s];}}"),
     ("a[s]+=this.aL[s]*g;b2[s]+=this.aR[s]*g;}", lambda a: "a[s]+=this.aL[s]*g;b2[s]+=this.aR[s]*g;if(this.sA){a[s]+=this.sL[s];b2[s]+=this.sR[s];}}"),
+    # GUI-78 A14: timed notes for the Arp. The Arp's events used to fire from main-thread timers, which a busy page (a morph
+    # drag redrawing everything) delays, so the rhythm smeared. Now the page posts each event ahead with its audio-clock
+    # time and the worklet starts it in the 128-sample block it falls in. A fixed ring, so process() allocates nothing.
+    ("this.dcx=[0,0];this.dcy=[0,0];this.clip=0;this.accMs=0;this.accN=0;this.outPk=0;", lambda a: a + "\n  " + TQ_CTOR),
+    ('else if(d.type==="clearclip")this.clip=0;', lambda a: TQ_MSG + a),
+    (" process(inputs,outputs){\n", lambda a: TQ_METHODS + a + "  this.tqRun();\n"),
 ]
 
 
@@ -150,6 +166,7 @@ def patch(text):
         if n != 1:
             raise SystemExit(f"wt_sources.py: the wavetable lab changed shape: {anchor[:60]!r} occurs {n} times, not once; update the patch")
         text = text.replace(anchor, build(anchor))
-    if "`" in METHODS + CONSTS + CTOR + MSG or "${" in METHODS + CONSTS + CTOR + MSG:
+    ALL = METHODS + CONSTS + CTOR + MSG + TQ_CTOR + TQ_MSG + TQ_METHODS
+    if "`" in ALL or "${" in ALL:
         raise SystemExit("wt_sources.py: the worklet is a template literal; no backtick or dollar-brace may enter it")
     return text

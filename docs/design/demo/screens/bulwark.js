@@ -5,9 +5,16 @@
 
    LIVE from host: every comp value (host.value), the meters (host.tap().meters, dB, the same block the template's
    onMeters reads), the spectrum (FFTs of tap.in and tap.out), the curve (bw_curve_gr of the demo's own bulwark wasm).
-   IDLE: the four macro knobs and the preset strip. They are Bulwark's preset system, which the demo does not carry, so
-   the macros draw with no label at 0 and no strip is drawn (the template draws these from a loaded preset).
-   NOT WIRED: macro bars, the preset strip and PRESETS page, Alt+wheel nudging. */
+   LIVE too, Bulwark's preset system (PRESETS, inlined by bulwark_build.py from presets/bulwark-module-presets.json): the
+   preset strip (arrows step, the name opens the PRESETS page), a load (internal_defaults, then each slot's bind at its
+   home, then Mix 100 %, A22) as ONE undo step, the macro bars (drag, double-click for home, Alt+wheel) writing through the
+   slot binds, and Alt+wheel on a row. The selected preset and the slot positions are this adapter's own state: Undo
+   puts the values back, not the strip's name or the bars.
+   The strip's * is set when you move a row, a macro or the wheel after a load (the template compares the whole state with
+   what the load set; here the morph can hold a value other than the one written, so the adapter marks the edit instead,
+   and it starts set because the rack was not loaded from a preset).
+   IDLE: the four round macro knobs (a hardware control of the template's chassis; the demo has the bars).
+   NOT WIRED: the template's Amount preview (not a core key) and its Mix slider (the rack's own @mix row is the demo's). */
 const BW_S = 4;                 // canvas pixels per glass unit: an integer, so the box's CSS scaling stays crisp
 const BW_COLS = 25;             // the spectrum's lamp columns, as the template's readSpectrum
 const BW_FFT = 1024;            // tap.in / tap.out length
@@ -56,9 +63,45 @@ HORDE_SCREENS.add('Bulwark', {
     // meters: the template's M (peaks since the last frame) and D (what is drawn)
     const M = { inPeak: -120, outPeak: -120, gr: 0, boost: 0, det: -120, ptDet: -120, ptGr: 0 };
     const D = { inPeak: -120, outPeak: -120, gr: 0, boost: 0, det: -120, ptDet: -120, ptGr: 0, spec: null };
-    const grWin = [], idleMacros = [['', 0], ['', 0], ['', 0], ['', 0]];
+    const grWin = [];
     const magIn = new Float64Array(BW_FFT / 2), magOut = new Float64Array(BW_FFT / 2), smIn = new Float64Array(BW_FFT / 2), smOut = new Float64Array(BW_FFT / 2);
-    const view = { gi: 0, pi: 0, f: 0, hits: [] };
+    const view = { gi: 0, pi: 0, f: 0, hits: [], presets: false };
+
+    // ---- the preset system (template: evalBind, applySlot, loadPreset, stepPreset) ----
+    let preset = PRESETS[0], slots = [0, 1, 2, 3].map(i => preset.slots[String(i + 1)]?.home ?? 0), dirty = true;
+    // SPEC-MODULE-MACROS: lin lo + (hi - lo)v; log lo (hi/lo)^v; exp lo + (hi - lo)v^2; exact endpoints
+    function evalBind([lo, hi, curveName], v) {
+      if (v <= 0) return lo; if (v >= 1) return hi;
+      if (curveName === 'log') return lo * Math.pow(hi / lo, v);
+      if (curveName === 'exp') return lo + (hi - lo) * v * v;
+      return lo + (hi - lo) * v;
+    }
+    const slotOf = i => preset.slots[String(i + 1)];
+    const refused = [];
+    const put = (k, v) => { if (!host.set(k, v)) refused.push(k); };   // a row the demo lacks (or a step value it cannot hold) is named, not skipped silently
+    function applySlot(i) { const s = slotOf(i); if (s) for (const [k, b] of Object.entries(s.bind)) put(k, evalBind(b, slots[i])); }
+    function loadPreset(p) {
+      refused.length = 0;
+      host.begin('Bulwark preset: ' + p.label);   // one undo step for the whole load
+      try {
+        preset = p;
+        for (const [k, v] of Object.entries(p.internal_defaults)) put(k, v);
+        slots = [0, 1, 2, 3].map(i => p.slots[String(i + 1)]?.home ?? 0);
+        for (let i = 0; i < 4; i++) applySlot(i);
+        put('@mix', 1);   // Mix is a preset key (A22 item 1); no factory preset sets it, so each loads at 100 %
+      } finally { host.end(); }
+      if (refused.length) console.warn('Bulwark preset ' + p.id + ': the demo refused ' + refused.join(', '));
+      dirty = false; view.gi = 0; view.pi = 0; view.presets = false;
+    }
+    const stepPreset = d => loadPreset(PRESETS[(PRESETS.indexOf(preset) + d + PRESETS.length) % PRESETS.length]);
+    function setSlot(j, v) { slots[j] = clamp(v, 0, 1); dirty = true; applySlot(j); }
+    // the foot's macro bars drag like the rows: left and right across a 32-unit bar
+    const F0 = LAYOUT.foot, MBAR_W = 32;
+    function macroAt([x, y]) {
+      if (y < F0.knob_legend_y - 1 || y >= F0.soft_key[0]) return -1;
+      const j = Math.floor((x - F0.x0) / F0.pitch); return j >= 0 && j < 4 && slotOf(j) ? j : -1;
+    }
+    const slotFromX = (j, x) => (x - (F0.x0 + j * F0.pitch)) / MBAR_W;
     let lastTap = -1, lastT = 0, playing = false, lastBands = state['comp.bands'], hasSpec = false;
     const reduced = (() => { try { return matchMedia('(prefers-reduced-motion: reduce)').matches; } catch (e) { return false; } })();
     const modeOf = () => LAYOUT.modes.find(m => m.bands === String(state['comp.bands']));
@@ -84,30 +127,55 @@ HORDE_SCREENS.add('Bulwark', {
 
     function press(j) {
       const n = modeOf().groups[j].pages.length;
-      if (view.gi === j) view.pi = (view.pi + 1) % n; else { view.gi = j; view.pi = 0; }
+      if (view.presets) { view.presets = false; view.gi = j; view.pi = 0; } else if (view.gi === j) view.pi = (view.pi + 1) % n; else { view.gi = j; view.pi = 0; }
     }
     const toGlass = ev => { const r = canvas.getBoundingClientRect(); return [(ev.clientX - r.left) / r.width * 160, (ev.clientY - r.top) / r.height * 144]; };
     const hitAt = ([x, y]) => view.hits.find(h => h.band && x >= h.band[0] && x <= h.band[0] + h.band[2] && y >= h.band[1] && y <= h.band[1] + h.band[3]);
     const inR = (p, [rx, ry, rw, rh]) => p[0] >= rx && p[0] <= rx + rw && p[1] >= ry && p[1] <= ry + rh;
     function setFromX(h, x) {
       const [tx, , tw] = h.track, u = (x - tx) / tw;
-      host.set(h.key, h.cells ? labelValue(h.key, clamp(Math.floor(u * h.cells), 0, h.cells - 1)) : denorm(h.key, u));
+      dirty = true; host.set(h.key, h.cells ? labelValue(h.key, clamp(Math.floor(u * h.cells), 0, h.cells - 1)) : denorm(h.key, u));
     }
     let drag = null;
     const endDrag = () => { if (drag) { drag = null; host.end(); } };
     canvas.addEventListener('pointerdown', ev => {
       const p = toGlass(ev), H = LAYOUT.head;
-      const home = modeOf().groups[view.gi].pages[view.pi].home;
+      const home = !view.presets && modeOf().groups[view.gi].pages[view.pi].home;
       // the logo (title slot) and the icon take you home, from any page
-      if (inR(p, H.other.icon_slot) || inR(p, H.home.icon_slot) || (home && inR(p, H.home.title_slot))) { view.gi = 0; view.pi = 0; return; }
+      if (inR(p, H.other.icon_slot) || inR(p, H.home.icon_slot) || (home && inR(p, H.home.title_slot))) { view.gi = 0; view.pi = 0; view.presets = false; return; }
+      // the preset strip: < and > step the list, the name opens (or closes) the PRESETS page
+      const S = home ? H.home.preset_strip : H.other.preset_strip;
+      if (inR(p, S)) { const u = p[0] - S[0]; if (u < 8) stepPreset(-1); else if (u > S[2] - 8) stepPreset(1); else view.presets = !view.presets; return; }
       const h = hitAt(p);
+      if (h && h.preset !== undefined) { loadPreset(PRESETS[h.preset]); return; }
+      const mj = h ? -1 : macroAt(p);
+      if (mj >= 0) {
+        host.begin('Bulwark macro: ' + slotOf(mj).label); drag = { macro: mj }; try { canvas.setPointerCapture(ev.pointerId); } catch (e) { /* synthetic pointer */ } setSlot(mj, slotFromX(mj, p[0])); return;
+      }
       if (h) {
         host.begin('Bulwark ' + KEYS[h.key][0]); drag = h; try { canvas.setPointerCapture(ev.pointerId); } catch (e) { /* a synthetic pointer has no capture; the drag still works */ } setFromX(h, p[0]); return;
       }
       const F = LAYOUT.foot;   // a click on a soft-key box presses it
       if (p[1] >= F.soft_key[0]) { const j = Math.floor((p[0] - F.x0) / F.pitch); if (j >= 0 && j < 4) press(j); }
     });
-    canvas.addEventListener('pointermove', ev => { if (drag && !drag.cells) setFromX(drag, toGlass(ev)[0]); });
+    canvas.addEventListener('pointermove', ev => {
+      if (!drag) return; const x = toGlass(ev)[0];
+      if (drag.macro !== undefined) setSlot(drag.macro, slotFromX(drag.macro, x)); else if (!drag.cells) setFromX(drag, x);
+    });
+    canvas.addEventListener('dblclick', ev => {   // a macro bar's double-click returns it to its home
+      const j = macroAt(toGlass(ev)); if (j < 0) return;
+      host.begin('Bulwark macro: ' + slotOf(j).label); setSlot(j, slotOf(j).home ?? 0); host.end();
+    });
+    canvas.addEventListener('wheel', ev => {   // G5: a plain wheel never moves a value; Option + wheel nudges one
+      if (!ev.altKey) return;
+      const p = toGlass(ev), mj = macroAt(p), dir = ev.deltaY < 0 ? 1 : -1;
+      if (mj >= 0) { ev.preventDefault(); host.begin('Bulwark macro: ' + slotOf(mj).label); setSlot(mj, slots[mj] + dir * 0.01); host.end(); return; }
+      const h = hitAt(p); if (!h || h.preset !== undefined) return; ev.preventDefault();
+      host.begin('Bulwark ' + KEYS[h.key][0]); dirty = true;
+      if (h.cells) host.set(h.key, labelValue(h.key, clamp(labelIndex(h.key, state[h.key]) + dir, 0, h.cells - 1)));
+      else host.set(h.key, denorm(h.key, norm(h.key, state[h.key]) + dir * 0.01));
+      host.end();
+    }, { passive: false });
     canvas.addEventListener('pointerup', endDrag);
     canvas.addEventListener('pointercancel', endDrag);
 
@@ -132,11 +200,14 @@ HORDE_SCREENS.add('Bulwark', {
         if (!playing) { D.inPeak = Math.max(D.inPeak - 1, -120); D.outPeak = Math.max(D.outPeak - 1, -120); D.det = -120; D.ptDet = -120; }
         if (state['comp.bands'] !== lastBands) { lastBands = state['comp.bands']; view.gi = 0; view.pi = 0; }  // the groups follow bands (G16)
         const mode = modeOf();
-        hasSpec = mode.groups[view.gi].pages[view.pi].pictures.some(p => p.id === 'spectrum');
+        hasSpec = !view.presets && mode.groups[view.gi].pages[view.pi].pictures.some(p => p.id === 'spectrum');
         const lt = { f: view.f, gr: D.gr, lvl: Math.max(0, (D.inPeak + 40) / 40), still: reduced };
         g.setTransform(BW_S, 0, 0, BW_S, 0, 0);
-        view.hits = drawPage(g, mode, view.gi, view.pi, state, idleMacros, D,
-          { curve, curveState: state, corners: false, logo: (g2, slot, kind) => LOGOS[0].draw(g2, slot, kind, lt) });
+        const macros = [0, 1, 2, 3].map(i => [slotOf(i)?.label ?? '', slots[i]]);
+        view.hits = drawPage(g, mode, view.gi, view.pi, state, macros, D,
+          { curve, curveState: state, corners: false, logo: (g2, slot, kind) => LOGOS[0].draw(g2, slot, kind, lt),
+            preset: { name: preset.label, dirty },
+            presetPage: view.presets ? { list: PRESETS.map(q => ({ name: q.label, bands: q.internal_defaults['comp.bands'] ?? KEYS['comp.bands'][4] })), cur: PRESETS.indexOf(preset) } : null });
       },
       destroy() { endDrag(); dead = true; },
     };

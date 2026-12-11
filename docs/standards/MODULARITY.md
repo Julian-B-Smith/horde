@@ -1,7 +1,7 @@
 # MODULARITY: what a new part must declare on ingest
 
-**Status: ADOPTED 2026-12-08 (ADR-429). Last verified 2026-12-08.** Section 1 is enforced. Sections 2 to 5 state
-their rules; each is a visible HOLE until the check named under it lands (B742 to B745).
+**Status: ADOPTED 2026-12-08 (ADR-429). Last verified 2026-12-10.** Sections 1 and 2 are enforced. Sections 3 to 5
+state their rules; each is a visible HOLE until the check named under it lands (B743 to B745).
 
 **Origin: horde lead session, 2026-12-08, the human's request.** "Part of the modularity contract must be that
 every new parameter plays well with the mod matrix and the morph, and that should be enforced automatically and
@@ -76,21 +76,66 @@ An absent clean-room clone prints as a HOLE.
 until their rules are written here and in the check. A third oscillator and any growth of PA-4 trip `sources` and
 `pa4-reading`.
 
-## 2. Modulation sources: HOLE (B742)
+## 2. Modulation sources and modulator settings: ENFORCED
 
-**Rule.** A source declares:
-- its key;
-- its rate (per tick or per sample);
-- its scope (global or per voice);
-- its range (unipolar or bipolar);
-- whether it may be a route source at all.
+**What a source declares.** A row of MS-8's table (SPEC-ENGINE E.1). MS-8 "lists every routable source in 1.0", so
+membership in it is what makes a source routable. Its columns:
+- **source id:** the name a route keeps (MS-13, MS-16; routes are saved, MS-36);
+- **scope:** `global` or `per-note`, or set by a modulator's key (`lfoN.voice`). The page reads it (MS-46, MS-47).
+  "Per voice" is MS-12's word for a destination's scope, not a source's;
+- **s:** its value in [0, 1] (MS-35);
+- **new route starts:** `unipolar` or `bipolar`, the polarity a new route from it starts with (MS-13).
 
-A check reads each declared source against the matrix's source list (MS-10, MS-25, MS-27, MS-40). Where it
-applies, ADR-425 R2 also binds a source: no source moves the morph position, and B737's plant routes an LFO to
-`morph.x` and expects a refusal.
+No clause gives a source a rate. Whether it is per-note and engine-local decides the path, together with PA-4: the
+engine path or the outside path (MS-41).
 
-**Check:** not yet built. B742 inventories the coverage that exists, `tools/mod_check.cpp` and
-`tools/measure_modsources.cpp` among it, then builds the declaration check.
+**What a modulator setting declares.** A row of E.5 to E.8's key tables: its key, its range and its class, M or S,
+optionally marked host. The settings join the morph (MS-27), the matrix (M rows, MS-12 (b)) and the host table
+(E.5's host rows and MS-40's list), so section 2 covers them as well as the sources.
+
+**The check.** `tools/modsource_contract_check.py`, wired in `./verify fast`, BLOCK. It has one tag per rule. Its
+header lists every rule with the clause it rests on, the lead's readings, and the plant that must turn each red:
+
+| Tag | Rule | Rests on |
+|---|---|---|
+| `src-structure` | Every table line under E.1 is an MS-8 row or a clause-table line. Each row has id, scope, s and new-route cells. No other `source id` table exists, except PM-8's (after 1.0). | MS-8, PM-8 |
+| `src-ids` | Every id cell expands through a closed expander, and the ids are unique. | MS-13, MS-16, MS-36 |
+| `src-scope` | The scope is `per-note`, `global`, or set by a key whose options are Global and Per note. | MS-8, MS-46, MS-47, LF-2 |
+| `src-polarity` | The new-route cell is `unipolar` or `bipolar`. | MS-13, MS-8 |
+| `src-path` | MS-41's engine-local sources resolve in MS-8 with the scope the engine path needs. | MS-41, MS-3, MS-4 |
+| `src-lists` | LF-1, MK-5, MB-9 (bodies and count) and MR-1 agree with MS-8. | LF-1, MK-5, MB-9, MR-1 |
+| `src-default-route` | MS-11's default route names MS-8 ids and real keys. | MS-11, X21 |
+| `dest-morph` | No source moves the morph position: MS-12's and MS-29's text still says so, and no modulator key is a morph key. | ADR-425 R2, MS-12, MS-27, MS-29, IF-11 |
+| `dest-scope` | Every modulator's settings table has a destination scope in MS-12. | MS-12, MS-46, MS-47 |
+| `mod-structure` | E.5 to E.8 each hold one key table, every line is read, and the keys are unique. | MS-27, MS-12 (b) |
+| `mod-class` | The class is M or S, optionally host. | MS-27, MS-40 |
+| `mod-continuity` | An M row's range is a numeric span. | MS-12 (b) |
+| `mod-host` | MS-40's keys exist; E.5's host rows collide with no engine key; E.6 to E.8 mark host only what MS-40 names. | MS-40, IF-11 |
+
+**REPORT legs** (printed, never in the exit code):
+- `src-delivery`: horde's MS-8 and E.5 to E.8 against the clean room's spec copy. An absent clone prints as a HOLE.
+- `lab-morph`: the wavetable lab's routes to the morph position, against ADR-425 R2. It reads 0 when B737 lands.
+  B737's own refusal plant is that row's gate.
+
+**Not gated; printed as NOTE every run.** Two questions are the human's and are not decided here:
+- how the macros, X and Y are named as route sources (MS-10 makes them sources; MS-8 has no row for them);
+- the key names of ORBITAL's per-body settings, and whether home and initial velocity are keys or preset data
+  (E.7, MB-10). E.7's per-body row is a named exclusion until then.
+
+No clause states these as a rule, so they are printed and not gated: MS-6's maxima against MS-8's counts;
+continuous implies M; rest values; per-source cost (MS-39); the modulators' host ids; the GUI's Mod lab sources;
+per-source availability on the FX device (MS-38).
+
+Spec defects the check can see print as FINDING lines. They never set the exit code.
+
+**FX device (ADR-254).** The FX device hosts the same matrix and modulators (MS-38), so its sources are MS-8's
+rows and the check covers them as built.
+
+**Known future trips, by design.** When E.10 (the path modulator, after 1.0) is built, its `pathN.voice` scope, its
+class `patch` and PM-8's table turn the check red until they are read here.
+
+**Other coverage.** `tools/mod_check.cpp` (`./verify full`) is the legacy shell's ModCore oracle, and
+`tools/measure_modsources.cpp` is unwired timing. Neither reads MS-8.
 
 ## 3. FX module parameters: HOLE (B743)
 
