@@ -15103,6 +15103,14 @@ The lead routes these to the test author as a spec item, with no builder numbers
 - The new demo presets are built to the same rule.
 - **State:** none. **Engine:** none, since ADR-425 R2 is the lead's and already in the lab. **FX device:** none.
 
+**A18 (2026-12-11, the human).** "Getting the full Bulwark interface running and incorporating ATM along with Shriek distortion will help in anything bassy."
+- **In the demo:** Bulwark's screen gets the rest of its live page's chassis. There are four round macro knobs on the same slot binds as the bars (drag, double-click home, arrow keys). MIX is bound to the rack's own Bulwark mix row, so there is one mix and no second key. AMOUNT works with the template's modes A (a threshold push of −12 to +24 dB) and B (a gain-change scale of 0 to 100 %). Each gesture is one undo step.
+- **Not ported:** the page chrome that the rack supplies (play, source, audio load, bypass, the logo picker), and the corner marks, which belong to horde's morph.
+- **State (GUI-27):** Amount is not a core key. The adapter holds a base value per threshold, ratio and `upCap`, and writes the pushed values through the host, so they show on the rack's knobs and in undo. An outside change (undo, a load) retires Amount and leaves the values as they are. A preset load resets Amount to 0. Redoing a push leaves the values pushed with Amount at 0.
+- **Checked:** a node driver on the real `bulwark.wasm` passed 32 of 32 checks, every control one undo step. ATM on a 100 Hz plus 4 kHz signal gave 21.15 dB of gain reduction with three bands, against 8.10 dB with one.
+- **Not checked:** the layout in a browser.
+- **Engine:** none, since Amount and the knobs write Bulwark's own keys. **FX device (ADR-254):** the same screen.
+
 ## GUI-80 — RULED by the human: the FX routing becomes a board; modules start in a bank; wires are dragged port to port; loops are refused; positions follow the wires; Blend glides, Quantum picks one corner's routing; Lanes; Init is Osc 1 through Filter 1 and the rest dry; the matrix stays on demand (GB46; GUI-75, GUI-76, ADR-411; 2026-12-10)
 
 **The human, 2026-12-10**, finding GUI-75/76's ladder and matrix "really overwhelming and unintuitive": "I realize we could use the same underlying math with different representations ... I think it would be better if all the modules defaulted to off, and the interface was basically a draggable graph where unused modules live in a bank and can be dragged into the environment, then edges could be dragged between inputs and outputs, blocking feedback. Any module that is used on any corner stays on the board but grays out when it's being passed through. Routings and positions update dynamically based on morph position."
