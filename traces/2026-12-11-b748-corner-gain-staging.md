@@ -78,7 +78,30 @@
   `wavetable_lab_check` included, except `design_chain_check`: "[coverage] ADR-430: no ledger row and no not_design
   entry". The fix is an ADR-430 entry in `docs/design/design-ledger.json`, which this brief may not touch (the GUI
   session's tree); it is handed to the lead.
+- **Review round (two reviews of 3bd61487; the fixes in the next commit):**
+  - **The check's skips were decided by the code under test.** Both the page's check and the worklet leg skipped any
+    position where linFrac's own counter said the cap or the limit engaged, so a linFrac that over-limited between
+    frames turned the check down on itself (the reviewer's plant: 271 of 495 positions skipped, still green). Now the
+    check computes the expected gain itself (`linExpect`, `linPeaks`: E from the complex lerp of the weighted corner
+    spectra, the peak bound from the corner level sets' top level, then the cap and the limit) and judges every
+    position against it, engaged ones at the limited gain, plus the read's peak against 2.6. A new synthetic case (a
+    64-harmonic pulse alternating with the saw) engages the limit at 8 integer frames and 15 judged positions, and the
+    harness is red if nothing engages. The over-limit fault is now plant (d).
+  - **Plant (e) was caught for the wrong reason.** Removing `this.lf` threw in `levelFor` before `process()` ran, and
+    any throw counted as caught. The process plant is now the B748 slip itself (`this.edge` never allocated), it is
+    caught only by `process()`'s own throw, and any exception outside a plant's assertion is a MISS. Proven by a
+    temporary swap (not committed): the old plant (e) and a slice that no longer parses both report MISSED, red.
+  - The report's old-rule worst is now |dB| (either way) and its mean is signed; the eleven earlier cases read the
+    same numbers (the old rule only ever read low on them). The header's plant (c) now says what the plant does.
+  - The page's Linear cycle readout takes the audio's gain and its LIMITED/CAPPED from the published set (linFrac
+    between frames, the frame's own gain at one), not from the rendered cycle's exact peak.
+  - ADR-430: (a) cites ruling 13's "under Linear" for leaving Spectral log, and records the WT-3 / C6 mismatch;
+    (d) is labelled the lead's reading, quoting the option the human chose; (e) says B503 stays queued; the
+    "soft or muted" reading names the on-switch fade as its third part.
+  - **The harness after the fixes:** 540 positions judged (15 engaged, judged at the limited gain), 0 fail, 0 past
+    the peak; the old rule fails 495; control 360 reads at 0; worklet leg 60 of 60 judged, 0 fail; six plants caught.
 - **Open questions:**
-  - Spectral log's between-frame gain waits on CONTRACT §7 C6.
+  - Spectral log's between-frame gain is outside ruling 13 ("under Linear"); WT-3 and CONTRACT §7 C6 disagree on
+    whether its frame rule is open.
   - The demo items and the instrument feature are owed (ADR-430 (b), (c)).
   - Readings R1 to R5 are open to overrule.
