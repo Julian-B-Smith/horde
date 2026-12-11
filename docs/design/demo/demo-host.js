@@ -207,20 +207,7 @@ registerProcessor('horde-fx', HordeFxProc);`;
     const on = optOf(o + '.on') === 'on' && optOf(o + '.mute') !== 'on' && (!solo || optOf(o + '.solo') === 'on');
     return on ? labX(ROW['mix.' + o], heard('mix.' + o)) : -Infinity;
   }
-  /* GUI-78 A9 (the human: "Let's also add the borders to the FX module glasses"): each FX card and the glass screen inside it
-     wear the module's own colour, its screen's cable token (--fxs-<style>-cable, the colours the routing graph draws). A5's
-     card border came out one pale colour for every card, because the shell's fold sets no per-module colour. Kiln Drive and
-     Mangle share the drive token, as they do in the routing graph; the slot is read from the card's "SLOT n" title. */
-  const BEZEL = [null, 'shriek', 'drive', 'drive', 'filter', 'eq', 'bulwark', 'echo', 'sluice', 'scape'];
-  function bezels() {
-    document.querySelectorAll('#page-fx .dm-screen:not([data-bz])').forEach(sc => {
-      const f = sc.closest('.hd-fold'), hd = f && f.querySelector('.fd-head'), m = hd && /SLOT (\d)/.exec(hd.textContent);
-      sc.dataset.bz = '1'; if (!m || !BEZEL[+m[1]]) return;
-      f.style.setProperty('--gc', 'var(--fxs-' + BEZEL[+m[1]] + '-cable)'); f.classList.add('dm-bz');
-    });
-  }
   function tick() {
-    bezels();
     if (!running) return;
     for (const k of LAB) {
       let x;

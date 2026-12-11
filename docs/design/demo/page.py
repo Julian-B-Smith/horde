@@ -42,8 +42,7 @@ CSS = """
 #page-fx .pv-secs { grid-template-columns: minmax(0, 1fr) !important; }   /* GUI-78 A5 (the human: "set up the FX modules in one column so they can be full size") */
 #page-fx .pv-secs > .hd-fold { border-style: solid; border-width: 3px 1px 1px; border-radius: 4px; padding-left: 8px; padding-right: 8px; }   /* "And they need borders": the card's own colour, as its top stripe */
 #page-fx .dm-screen > canvas, #page-fx .dm-screen > iframe { max-width: 960px; margin: 0 auto; display: block; }
-#page-fx .pv-secs > .hd-fold.dm-bz { border-color: var(--gc); }   /* GUI-78 A9: the module's own colour */
-#page-fx .dm-bz .dm-screen > canvas, #page-fx .dm-bz .dm-screen > iframe { box-sizing: border-box; border: 3px solid var(--gc); border-radius: 6px; box-shadow: 0 0 0 1px rgba(0,0,0,.5), 0 0 12px color-mix(in srgb, var(--gc) 40%, transparent); }
+#page-fx .dm-screen > canvas, #page-fx .dm-screen > iframe { box-sizing: border-box; border: 2px solid var(--ink); border-radius: 6px; }   /* GUI-78 A9: plain white, like every other border */
 .dm-screen > canvas { display: block; width: 100%; height: auto; image-rendering: pixelated; }
 .dm-screen > .hd-hint { display: block; padding: 10px; }
 .dm-dock { margin: 0 0 8px; padding: 8px 10px; border: 1px solid var(--div); border-radius: 8px; background: var(--bg); }
