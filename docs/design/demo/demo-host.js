@@ -151,7 +151,7 @@ registerProcessor('horde-fx', HordeFxProc);`;
         .catch(() => ctx.audioWorklet.addModule('data:application/javascript;charset=utf-8,' + encodeURIComponent(FX_WORKLET())));
       fxNode = new AudioWorkletNode(ctx, 'horde-fx', { numberOfInputs: 1, numberOfOutputs: 1, outputChannelCount: [2],
         channelCount: 2, channelCountMode: 'explicit', processorOptions: { mods } });
-      master = ctx.createGain(); master.gain.value = Math.pow(10, volDb / 20); fxNode.connect(master); master.connect(ctx.destination);   // GUI-84
+      master = ctx.createGain(); master.gain.value = Math.pow(10, volDb / 20); fxNode.connect(master); master.connect(ctx.destination);   // GUI-78 A13
       fxNode.port.onmessage = e => onFx(e.data);
       if (watched.length) fxNode.port.postMessage({ type: 'watch', ids: watched });
       graphSent = ''; setInterval(routeGraph, 50);
@@ -245,7 +245,10 @@ registerProcessor('horde-fx', HordeFxProc);`;
     W.setSources(['mix.sub', 'sub.wave', 'sub.octave', 'sub.pulseWidth', 'sub.softness', 'sub.bumpHarmonic', 'sub.bumpAmount',
       'sub.bumpPhase', 'sub.bump2Harmonic', 'sub.bump2Amount', 'sub.bump2Phase', 'sub.pan', 'sub.env', 'mix.noise',
       'noise.type', 'noise.density', 'noise.rate', 'noise.length', 'noise.lfsrKeytrack', 'noise.colour', 'noise.pitch',
-      'noise.pan', 'noise.env'].map(k => k === 'mix.sub' || k === 'mix.noise' ? Math.pow(10, levelOf(k.slice(4)) / 20)
+      'noise.pan', 'noise.env', 'sub.order', 'sub.semitones', 'sub.pitch', 'sub.fine', 'sub.startPhase', 'sub.keytrack',
+      'sub.erode', 'sub.drive', 'sub.crunch', 'sub.character', 'sub.tone', 'noise.resonator', 'noise.feedback', 'noise.whisper',
+      'noise.vowel', 'noise.wind', 'noise.gust', 'noise.filter', 'noise.cutoff', 'noise.resonance', 'noise.keytrack',
+      'noise.spread'].map(k => k === 'mix.sub' || k === 'mix.noise' ? Math.pow(10, levelOf(k.slice(4)) / 20)
         : labX(ROW[k], heard(k))));
     W.setDevice('poly', Math.min(8, labX(ROW['voice.polyphony'], heard('voice.polyphony')) + 1));
     W.setDevice('out', labX(ROW['out.level'], heard('out.level')));
@@ -582,7 +585,7 @@ registerProcessor('horde-fx', HordeFxProc);`;
     }
   }
   function keyLit(note, on) { const k = document.querySelector(`.dm-key[data-note="${note}"]`); if (k) k.classList.toggle('lit', on); }
-  /* GUI-84 (the human, 2026-12-11: "a master volume knob next to the preset selector at the top at all times"; asked, "Global
+  /* GUI-78 A13 (the human, 2026-12-11: "a master volume knob next to the preset selector at the top at all times"; asked, "Global
      volume"): a gain after the rack, outside the sound. No preset sets it, the morph never moves it, undo never touches it;
      the browser remembers it (localStorage). Drag up or down, arrow keys step 1 dB, double-click is 0 dB. -60 dB reads as
      off. The meter reads the rack before it. */
@@ -601,7 +604,7 @@ registerProcessor('horde-fx', HordeFxProc);`;
     k.addEventListener('dblclick', () => setVol(0));
     k.addEventListener('keydown', e => { const s = { ArrowUp: 1, ArrowRight: 1, ArrowDown: -1, ArrowLeft: -1 }[e.key]; if (s) { setVol(volDb + s); e.preventDefault(); } });
   }
-  /* GUI-83 (the human, 2026-12-11: "there needs to be a shortcut for 'send FX to corner x' so I don't have to copy all the
+  /* GUI-78 A12 (the human, 2026-12-11: "there needs to be a shortcut for 'send FX to corner x' so I don't have to copy all the
      settings for each corner"): each FX card's title bar gets "Send ▾": corner A, B, C, D or all four. It writes every one of
      that module's rows (its switch, its mix, every setting) as heard now into the chosen corners, as one undo step. A locked
      corner is skipped and named (the human's Edit All rule 4); an Exempt row holds one value for every corner, so it is left. */
