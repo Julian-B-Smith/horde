@@ -1,7 +1,7 @@
 # MODULARITY: what a new part must declare on ingest
 
-**Status: ADOPTED 2026-12-08 (ADR-429). Last verified 2026-12-08.** Section 1 is enforced. Sections 2 to 5 state
-their rules; each is a visible HOLE until the check named under it lands (B742 to B745).
+**Status: ADOPTED 2026-12-08 (ADR-429). Last verified 2026-12-10.** Sections 1 and 5 are enforced. Sections 2 to 4
+state their rules; each is a visible HOLE until the check named under it lands (B742 to B744).
 
 **Origin: horde lead session, 2026-12-08, the human's request.** "Part of the modularity contract must be that
 every new parameter plays well with the mod matrix and the morph, and that should be enforced automatically and
@@ -121,18 +121,72 @@ A check confirms two things:
 **Check:** not yet built. The chart exists today only as an Artifact. B744 commits its declaration to the repo and
 writes the check.
 
-## 5. Presets and saved state: HOLE (B745)
+## 5. Presets and saved state: ENFORCED (B745)
 
-**Rule.** Every field a patch or the host state saves is declared with:
-- its owner;
-- its scope: patch, device or session;
-- its behaviour on load (ADR-418: hosts save the working sound itself);
-- its migration when a default changes (ADR-197: every default change carries a migration).
+**What a saved field declares.** Every field a patch or the host state saves is an entry of `tools/state_fields.json`,
+keyed by its writer and the token the writer emits, with:
+- **owner:** the system whose state it is (engine, morph, modulation, rack, intent, shell, page, legacy-shell; each
+  cites its clause, SPEC-ENGINE 4.3 and RC-11.1);
+- **scope:** patch (per corner, or once per patch), device, session (never saved), machine, provenance or chunk-header;
+- **load:** what a host load, a patch load and an absent value each do (ADR-418: hosts save the working sound itself);
+- **migration:** how a default change reaches old saves: absolute, a difference from a named base, frozen, versioned,
+  or none needed and why (ADR-197);
+- **status:** built, unbuilt, known-hole, reader-only or never-saved; with the clauses it rests on and the code and
+  tests that are its evidence.
 
-A field no declaration names is a failure.
+A field's `family` names an expansion over a table that is already mechanical: section 5's rows (read by
+`gen_gui3_controls.read_spec`), the preview's D.2 rows (`kRows`), the slot table's module manifests, and the legacy
+shell's `kParams`, twins and engine blocks. The defaults those families carry, and every base a field is written as a
+difference from, are held by `tools/state_defaults.lock.json`.
 
-**Check:** partial. `tools/patch_check.py`, `tools/state_budget_check.py` and the C++ state, statefix and
-presetstore checks exist. B745 maps them to the declaration and fills the gaps.
+**The check.** `tools/state_contract_check.py`, wired in `./verify fast`, BLOCK (save, state and migration is
+TEST-STANDARD section 2's severe class). `./verify full` adds its runtime leg. It reads each writer's function by its
+declared signature and attributes every statement that writes to a field. Its header lists every rule and the plant that
+must turn it red:
+
+| Tag | Rule | Rests on |
+|---|---|---|
+| `structure` | Each writer is found once, and every statement that writes is attributed to a field, a declared form or a pure value literal. An unattributed write is red, and so is a declared form that matches nothing. | (completeness) |
+| `undeclared` | Every token a writer emits is a built field of that writer. A token declared never saved or unbuilt is red. Every module key has a class the rack saves. | this section; IF-4; RC-11.1 |
+| `unwritten` | Every built field is emitted by its writer. An unbuilt field prints a HOLE instead. | this section |
+| `attributes` | Every attribute is in the closed vocabulary, every citation resolves, and every evidence text is in its file. | this section |
+| `family` | Members agree with the column they come from: section 5's class gives the scope (any other Device row needs an override), `kRows` equals D.2's settings, morph and flip keys are saved per corner as `fx.key`, and Device keys once per patch as `fx.device`. | 5.1, D.2, MO-31, RS-4.5 |
+| `defaults` | Every default and diff base equals the lock, or carries an approval naming an ADR and a migration. `pre-release` is accepted until the first release. A frozen legacy default admits no approval. The lock is append-only. | ADR-197, ADR-186, OU-3 |
+| `census` | Every persistence surface in the shell and store sources belongs to a declared writer, and a page storage key that looks like patch state is red. | IF-14, GN-44, ADR-147 |
+| `clause-reading` | The clauses the declaration rests on still read as pinned: IF-4, IF-12, IF-14, OU-3, RC-9.3, RC-11.1, MS-36, MO-11, MO-21, MO-24, MO-29, MO-31, D.2, RS-4.5 and X103. | (re-read on change) |
+| `runtime` | Every token of a real save is a declared, built field that the static reading also finds. In fast it reads the legacy corpus. In full it reads every chunk the preview's bridge_test and smoke saved (`HORDE_STATE_DUMP_DIR`). | IF-14 |
+
+**REPORT leg** (printed, never in the exit code; ADR-247): `cleanroom`, the clean room's IF-4 writer against the IF-4
+members declared here. An absent clone prints as a HOLE.
+
+**HOLE, printed every run.**
+- Unbuilt documents: the engine's IF-4 document (the clean room writes it); the B398 shell's patch document (`mod`, the
+  rack's blobs, wires, modes and counts, macro tier state and parity classes, macro values, intents, corner presets, the
+  wavetable recipe and name); the FX device's document.
+- Known holes: the audible corner's `ratios` texts while the morph is off (F1), and reserved rows the preview drops (F3).
+  Both are stage B (B719).
+- RS-4.5 while FX is paused (ADR-421): the rack's `fx` lines are enforced now, and module keys expand from the in-tree
+  test module. A sibling module's keys expand only where its tree is present; elsewhere they print a HOLE. MO-31's
+  unbuilt parts are HOLEs under the B398 document.
+- The runtime leg when no corpus exists, and each built field no real save exercised.
+
+**Not gated yet; printed as NOTE every run.** The human rules these first:
+- Q1: the scope vocabulary. Applied provisionally: patch, device and session as above, plus machine.
+- Q2: whether the engine's Device rows other than `quality` (`voice.polyphony`, `mute`, `solo`) are patch or device
+  scope, and what a patch load does with them. Declared patch and applied, as the preview does.
+- Q3: whether the legacy shell stays in, declared and frozen (applied), or goes out with a note citing ADR-186.
+- Q4: whether every new page storage key is red, or only one that looks like patch state (applied).
+- A lead reading: a default change always needs an ADR, and its migration may read `pre-release` until the first
+  release.
+- Also printed: the fields still written as differences from a base, which IF-14 (a) forbids (F2, stage B); and the
+  bases fixed by code constants.
+
+**Known future trips, by design.**
+- When the B398 shell and an in-tree IF-4 writer land, their persistence surfaces turn `census` red until they are
+  declared, and their unbuilt fields become built.
+- New section-5 rows from the wavetable's S8 flow in through `spec5-rows`, and `defaults` asks for `--append`.
+- Stage B's absolute saves turn the `diff:` migrations into `absolute` and close F1 to F3.
+- Any edit to a pinned clause turns `clause-reading` red until the lead re-reads and re-pins.
 
 ## What FOUNDATIONS gets
 
