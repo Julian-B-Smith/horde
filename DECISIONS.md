@@ -15273,7 +15273,7 @@ The human, 2026-12-11: "blend mode (linear/spectral log) should probably be a gl
   - a per-corner loudness readout after the rack;
   - a Match-corners prototype, matched to the patch's median corner.
 - **(c) The instrument feature, only after the human hears the prototype.** Then come an ADR amendment naming the key, a migration (old patches load at a 0 dB trim), its home (possibly the master's input stage, ADR-230 A1 item 2) and a GN row.
-- **(d) The question to Shriek (the lead's reading, open to overrule).** The option the human chose said: "I'll ask Shriek separately why its default is off." The lead holds that question with B730's items under the FX pause (ADR-421 ruling 3). Ruling 3 pauses hosting new FX modules; it does not itself direct holding new questions, so holding this one departs from the option's words, and the human is told so. If overruled, the brief goes to Shriek's mailbox as the option promised.
+- **(d) The question to Shriek.** The option the human chose said: "I'll ask Shriek separately why its default is off." Filed 2026-12-11 as a question, not a request: Shriek's mailbox, `integrations/hypersaw/question-auto-gain-default.md` (thread maw-fxc-consumer, seq 56; no change to Shriek asked, no date). Asking is not hosting, so the FX pause (ADR-421 ruling 3) does not hold it; any change it leads to waits for the human and for FX work to resume.
 - **(e) B503 stays queued (QUEUED, judged in B677), not pulled forward.** Its adaptive make-up sits before the rack, so it cannot address this complaint.
 
 **The lead's readings, open to overrule:**
