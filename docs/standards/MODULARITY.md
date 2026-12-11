@@ -178,6 +178,8 @@ members declared here. An absent clone prints as a HOLE.
 - Q4: whether every new page storage key is red, or only one that looks like patch state (applied).
 - A lead reading: a default change always needs an ADR, and its migration may read `pre-release` until the first
   release.
+- Whether the defaults lock is an owned ledger (code-owner review on every change, `tools/ledger_owner_check.py`
+  LEDGERS) or the ADR alone suffices. It is listed in KNOWN_UNLISTED meanwhile, which prints the question every run.
 - Also printed: the fields still written as differences from a base, which IF-14 (a) forbids (F2, stage B); and the
   bases fixed by code constants.
 

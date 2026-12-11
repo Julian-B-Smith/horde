@@ -89,8 +89,8 @@ import sys
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "tools"))
-import gen_gui3_controls as g3                       # noqa: E402  the one reader of section 5
-from param_contract_check import read_rows, edit_cell   # noqa: E402  section 5 with its raw class cells
+import gen_gui3_controls as g3                         # after the path insert: the one reader of section 5
+from param_contract_check import read_rows, edit_cell   # section 5 with its raw class cells
 
 DECL = ROOT / "tools/state_fields.json"
 LOCK = ROOT / "tools/state_defaults.lock.json"
