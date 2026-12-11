@@ -55,6 +55,7 @@ LEDGERS = [
     "docs/armor/engines.json",
     "tools/param_id_lock.json",
     "tools/engine-preview/host_ids.lock.json",
+    "tools/state_defaults.lock.json",   # B745: the saved-state defaults and their approvals (ADR-197; ADR-209 item 3)
     "tools/build_flags_pin.json",
     "tools/license_allowlist.json",
     "h2/engine/selfdigest.*",
@@ -70,6 +71,7 @@ GUARDS = [
     "tools/tolerance_registry_check.py",
     "tools/param_id_lock_check.py",
     "tools/host_id_ledger_check.py",
+    "tools/state_contract_check.py",
     "tools/build_flags_check.py",
     "tools/license_audit_check.py",
 ]
@@ -79,7 +81,6 @@ GUARDS = [
 KNOWN_UNLISTED = {
     "docs/port/divergences.json": "ratified-divergence record; whether it is an approval ledger is the human's ruling",
     "h2/cores/swarm/lift-ledger.json": "lift record; whether it is an approval ledger is the human's ruling",
-    "tools/state_defaults.lock.json": "the saved-state defaults lock (B745, MODULARITY section 5 rule R4, ADR-197): append-only, its approvals name an ADR and a migration; whether a default change needs the human's code-owner review (LEDGERS) or the ADR alone is the human's ruling",
     "docs/design/design-ledger.json": "the design chain's record (ADR-336, B595), updated by the GUI session with each hop; its vendoring.known_drift entries pin a drift for the human to rule on, so whether it needs code-owner review is the human's ruling",
 }
 

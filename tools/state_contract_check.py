@@ -1,73 +1,91 @@
 #!/usr/bin/env python3
 """state_contract_check -- every field a save writes is declared: owner, scope, load behaviour, default-change migration.
 
-WIRED: ./verify fast (static rules, the legacy corpus); ./verify full adds --runtime (the preview's real saves).
+WIRED: ./verify fast (the static rules); ./verify full adds --runtime (the preview's real saves), through `gate`.
 
 WHY. MODULARITY.md section 5 (ADR-429 M1, B745): "Every field a patch or the host state saves is declared with its owner;
 its scope; its behaviour on load (ADR-418: hosts save the working sound itself); its migration when a default changes
 (ADR-197: every default change carries a migration). A field no declaration names is a failure." Save, state and
-migration is TEST-STANDARD section 2's severe class, so every rule here is BLOCK. Load behaviour as CODE behaviour is held
-by the round trips that already exist (state_check, statefix_check, bridge_test, smoke, rack_test, the AU and VST3
-restore-order checks); this check holds the DECLARATION and that it matches what the writers emit.
+migration is TEST-STANDARD section 2's severe class, so every rule here is BLOCK. This check holds the DECLARATION and
+that it matches what the writers emit. Load behaviour as CODE behaviour is not gated here: the `load` attribute is read
+against the vocabulary only, and the round trips (bridge_test, smoke, rack_test) exercise the preview's load paths; the
+run prints how many built fields name a test in their evidence.
+
+SCOPE. horde 2's writers: the engine preview's host chunk (B624), its morph lines and the rack's fx section, the plug-in's
+state_save that hands them to the host, and the unbuilt documents (the engine's IF-4, the B398 shell's patch, the FX
+device's). NOT the legacy shell (src/): ADR-209 item 1, RULED, "Legacy gets no new gates"; ADR-186 froze it and ADR-197
+lets legacy sessions "stay on the old system". Its saves stay held by its existing checks (MODULARITY section 5's map).
 
 THE DECLARATION. tools/state_fields.json: a closed vocabulary, every writer of saved state (and the non-state writers the
 census meets), and every field, keyed by (writer, token). A field's `family` names an expansion rule over a table that is
 already mechanical (SPEC-ENGINE section 5 through gen_gui3_controls.read_spec; preview morph_core.cpp's kRows; the slot
-table's module manifests; the legacy shell's kParams, kGlobalIds and kEngineBlocks), never a hand list of members.
+table's module manifests), never a hand list of members. A field whose ruling is still the lead's reading carries
+`open`, printed every run.
 THE DEFAULTS LOCK. tools/state_defaults.lock.json: every default and every diff base a saved field depends on, plus
-append-only approvals (--approve-default). Modelled on tools/param_id_lock.json.
+append-only approvals (--approve-default). Modelled on tools/param_id_lock.json and, like it, an owned ledger
+(tools/ledger_owner_check.py LEDGERS, .github/CODEOWNERS; ADR-209 item 3: only the human approves a ratchet ledger).
 
 HOW THE WRITERS ARE READ (static, no build). Each built writer's function is found by its declared signature in its
 source (comments stripped, string and char literals respected), and its body is split into statements at depth-0 `;`,
-`{` and `}`. An EMISSION is a statement that appends to, initialises, or passes as an argument one of the writer's
-declared sinks (or returns a concatenation of one). Each emission must be attributed: a token read from its first
-key-bearing string literal (`lines`: the leading words before a space, `=` or newline, each line of a multi-line literal;
-`json`: every `\\"member\\":` in its literals), or a declared form (`has` substring -> a family token, a continuation of
-the previous line, or a delegate writer), or a pure append of value-only literals (`"]"`, `'\\n'`). Anything else is red
-(structure). Every declared form must still match a statement, so a writer that changes shape is re-read here, never
-believed.
+`{` and `}`. A statement WRITES a sink when it appends to it (`+=`, `.append(`), assigns it, returns a concatenation of
+it, formats into it (snprintf), or passes it to a function. Any other member call on a sink (`.insert(`, `.push_back(`,
+`.assign(`, `.replace(`, ...), an indexed write or a `<<` is a shape this check does not read: red unless a form names
+it. What a write appends is RENDERED: every string and char literal's text in order (adjacent literals joined), every
+other expression a gap; snprintf renders its format with each conversion a gap. Each line the rendered text starts
+gives a token, its leading words (`words`), cut at a space, `=` or a gap. A line whose key-bearing text starts with a
+gap or a conversion (a computed key) is red unless a token form names the statement's own line. So a field added in
+any of those shapes, in any literal of a statement, is read; the plants below write fields in each shape, so they do
+not share the reader's assumption (LIBRARY: detector-shares-assumption). A declared form (`has` substring) attributes a
+statement to a token, a continuation of the previous line, or a delegate writer, and every form must still match a
+statement, so a writer that changes shape is re-read here, never believed.
 
 WHAT EACH TAG GATES (BLOCK; the rule's MODULARITY section-5 number in brackets):
-  structure  [R5] a declared writer's function is found exactly once; every emission in it is attributed; every declared
+  structure  [R5] a declared writer's function is found exactly once; every write in it is attributed; every declared
              form matches a statement; every delegate is a declared writer.
-  undeclared [R1] every token a built writer emits (static) is a declared field of that writer (or a delegate), built;
-             a token declared never-saved, or unbuilt, that a writer emits is red; every module manifest key has a class
-             the slot table routes to a saved line (morph and flip to fx.key, device to fx.device).
-  unwritten  [R2] every declared field of status built is emitted by its writer (static). An `unbuilt` field prints a
-             HOLE and is not red.
+  undeclared [R1] every token a built writer emits is a declared field of that writer (or a delegate), built; a token
+             declared never-saved, or unbuilt, that a writer emits is red; every module manifest key has a class the
+             slot table routes to a saved line (morph and flip to fx.key, device to fx.device).
+  unwritten  [R2] every declared field of status built is emitted by its writer. An `unbuilt` field prints a HOLE.
   attributes [R3] each writer and field has every attribute from the closed vocabulary; every rests_on resolves (a
-             `## ADR-n` or `## GUI-n` heading in DECISIONS.md, a `| Bn |` row in ROADMAP.md, a clause id in SPEC-ENGINE
-             or the rack-slot contract); every evidence `path::text` names a file holding that text.
+             `## ADR-n` or `## GUI-n` heading in DECISIONS.md, a `| Bn |` row in ROADMAP.md, a clause id in SPEC-ENGINE,
+             SPEC-WAVETABLE (WT-) or the rack-slot contract (RS-)); every evidence `path::text` names a file holding it.
   family     [R7] each family's members agree with the column they derive from: section 5's class cell -> scope (M and S,
              and "D, saved with the patch", are patch; any other D row needs an override naming its scope and open
              question); kRows' keys are D.2's settings (morph.x and morph.y travel as `morph position`); module keys of
              class device are declared under fx.device, patch-once, and morph and flip keys under fx.key, per corner
              (RS-4.5); every override names a real member.
-  defaults   [R4] every tree default and diff base equals the lock, or carries an approval naming an existing ADR and a
-             migration (`pre-release` accepted while the lock's first_release is null: TEST-STANDARD section 4 item 6,
-             ADR-426; ADR-186's pre-release period); a field whose migration is `frozen` admits no approval at all; a
-             tree default the lock lacks is red until --append records it; the lock is append-only against origin/main.
-  census     [R6] every persistence surface in the shell and store sources (a clap_plugin_state_t table, std::ofstream,
-             an fopen for writing, a stream->write) is a declared census entry of a writer or a non-state writer, and
-             every declared entry still matches one; a page localStorage key that looks like patch state is red (Q4).
+  defaults   [R4] every tree default and diff base equals the lock, or carries an approval naming an existing ADR whose
+             text names the changed member, and a migration (`pre-release` accepted while the lock's first_release is
+             null: the R4 reading, printed); a tree default the lock lacks is red until --append records it; the lock
+             is append-only against origin/main.
+  census     [R6] every persistence surface in the preview's and the rack's sources (a clap_plugin_state_t table however
+             initialised, std::ofstream or std::fstream, an fopen or open for writing, a stream->write, NSUserDefaults,
+             writeToFile: or writeToURL:, CFPreferencesSet) is a declared census entry of a writer or a non-state
+             writer, and every declared entry still matches one; a page localStorage key that looks like patch state is
+             red (Q4).
   clause-reading [R9] the sha256 of each clause the declaration rests on equals the pinned one, so a spec edit makes the
              lead re-read the declaration (param_contract_check's pa4-reading pattern). --pin-clauses prints new pins.
-  runtime    [R8] real saves, tokenised: their tokens are declared, built, and among the static extraction's. In fast:
-             the legacy corpus (tests/state_fixtures/chunk-*.txt, the legacy shell's host chunks, and
-             docs/presets/factory/**/*.json, its preset JSON). With --runtime <dir> (./verify full): every chunk the
-             preview's bridge_test and smoke wrote there (HORDE_STATE_DUMP_DIR, tools/engine-preview/state_dump.h).
-             A built field no save exercised prints a HOLE line, never red; an absent corpus prints a HOLE.
+  runtime    [R8] real saves, tokenised: their tokens are declared, built, and among the static extraction's, and each
+             engine-row id is a host parameter of the build that saved it (a reserved row is none: F3 reversed). Only
+             with --runtime <dir> (./verify full): every chunk the preview's bridge_test and smoke wrote there
+             (HORDE_STATE_DUMP_DIR, tools/engine-preview/state_dump.h), each named by the build that saved it, with
+             that build's host parameter table. A must-fail plant build's saves are excluded and counted; bridge_test's
+             ids are synthetic, so only its tokens are read. No chunk: the run prints `KIT-GATE skipped:` and PARTIAL,
+             never GREEN. A built field no save exercised prints a HOLE line, never red.
   cleanroom  REPORT, never in the exit code (ADR-247: horde reads, never writes): the clean-room engine's IF-4 writer
-             (engine2/core/state/document.cpp at origin/main, $HORDE_CLEANROOM_ENGINE_DIR) against the IF-4 members
-             declared here. An absent clone is a HOLE.
+             (engine2/core/state/document.cpp at origin/main, in $HORDE_ENGINE2_REPO, the repo rack_check and
+             build.sh read) against the IF-4 members declared here. An absent clone is a HOLE.
 
-NOT GATED, printed every run: the four open questions (Q1 scope vocabulary, Q2 engine Device rows, Q3 the legacy shell,
-Q4 page storage) as NOTE lines; load behaviour as code behaviour (held by the round trips each field's evidence names);
-RC-11.1 completeness (known-hole fields print as HOLE); the opaque inner grammars; the diff bases fixed by code constants.
+NOT GATED, printed every run: the open questions (Q1 scope vocabulary, Q2 engine Device rows, Q4 page storage, the R4
+reading) and every field's `open` as NOTE lines; load behaviour as code behaviour; RC-11.1 completeness (known-hole fields
+print as HOLE); the diff bases fixed by code constants.
 
 MUST-FAIL PLANTS AND MUST-READ-ZERO CONTROLS, every run, on in-memory copies (they test this file, which is horde's):
-one or more plants per rule, each of which must come back red under its own tag with its own reason; the real tree is the
-control for every rule and must read zero findings; an `unbuilt` twin of the `unwritten` plant must read zero.
+one or more plants per rule, each of which must add a finding under its own tag and with its own reason to what the real
+tree reads; the real tree is every rule's control, and twins built to read zero (a declared token in a new statement
+shape, an unbuilt `unwritten` field, an approval whose ADR names its member, a well-formed save) must add nothing to it.
+A plant whose anchor text is gone (compared with whitespace ignored) is red and named as vacuous, as in
+param_contract_check (whether it should print a HOLE instead is the lead's ruling, TEST-STANDARD's "Did not run").
 
 Usage:
   python3 tools/state_contract_check.py                       gate; exit 0 green, 1 red
@@ -77,6 +95,7 @@ Usage:
   python3 tools/state_contract_check.py --pin-clauses         print the clause pins to paste into state_fields.json
 """
 import copy
+import fnmatch
 import functools
 import glob
 import hashlib
@@ -89,22 +108,21 @@ import sys
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "tools"))
-import gen_gui3_controls as g3                         # after the path insert: the one reader of section 5
-from param_contract_check import read_rows, edit_cell   # section 5 with its raw class cells
+from param_contract_check import read_rows, edit_cell   # after the path insert: section 5 with its raw class cells
 
 DECL = ROOT / "tools/state_fields.json"
 LOCK = ROOT / "tools/state_defaults.lock.json"
 SPEC = "specs/SPEC-ENGINE.md"
+WAVETABLE = "specs/SPEC-WAVETABLE.md"
 CONTRACT = "docs/proposals/rack-slot-contract.md"
 MODULES = "tools/rack/modules.json"
-GOLDENS = "tools/engine-preview/fixtures/migration-goldens.json"
 MORPH_CORE = "tools/engine-preview/morph_core.cpp"
-LEGACY = "src/hypersaw_clap.cpp"
-SWARMFX = "src/swarmfx_clap.cpp"
 PAGE_FILES = ("docs/design/gui3.html", "docs/design-system/master/components/bundle.js")   # read only (ADR-336)
-CLEANROOM = {"env": "HORDE_CLEANROOM_ENGINE_DIR", "default": "~/Documents/Claude/cleanroom-engine",
+# The repo rack_check.py and engine-preview/build.sh already read: one variable for one repo.
+CLEANROOM = {"env": "HORDE_ENGINE2_REPO", "default": "~/Documents/Claude/cleanroom-engine",
              "ref": "origin/main", "path": "engine2/core/state/document.cpp"}
 TAGS = ("structure", "undeclared", "unwritten", "attributes", "family", "defaults", "census", "clause-reading", "runtime")
+GAP = "\x00"   # a computed value in rendered text: never a key, never value-only literal text
 
 
 # ---------------------------------------------------------------- reading C++ without a compiler
@@ -180,95 +198,126 @@ def statements(body):
 
 
 _STR = re.compile(r'"(?:\\.|[^"\\])*"')
-_CHR = re.compile(r"'(?:\\.|[^'\\])+'")
+_LIT = re.compile(r'"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])+\'')
+_WRAP = re.compile(r"std::string(?:_view)?\b")
 
 
-def literals(stmt):
-    return [m.group(0)[1:-1] for m in _STR.finditer(stmt)]
+def render(expr):
+    """The text `expr` appends, as the writer would produce it: each string or char literal's text in order, any other
+    expression a GAP. `+`, parentheses, braces and the std::string wrappers between literals are nothing, so adjacent
+    literals and `std::string("a ") + "b"` join. A ternary's two literals both render: conservative, never a miss."""
+    out, at = [], 0
+    for m in _LIT.finditer(expr):
+        if re.sub(r"[\s+(){};]", "", _WRAP.sub("", expr[at:m.start()])):
+            out.append(GAP)
+        out.append(m.group(0)[1:-1])
+        at = m.end()
+    if re.sub(r"[\s+(){};]", "", _WRAP.sub("", expr[at:])):
+        out.append(GAP)
+    return "".join(out)
+
+
+def printf_render(stmt):
+    """snprintf into a sink writes its format, each conversion a value: the first string literal, conversions GAPs."""
+    m = _STR.search(stmt)
+    return _SPEC_FMT.sub(GAP, m.group(0)[1:-1]) if m else GAP
+
+
+# Member calls on a sink. `append` is read like `+=`; every other one writes in a shape this check does not read.
+_MEMBER = r"\s*(?:\.|->)\s*(append|insert|push_back|emplace_back|assign|replace|swap|resize|operator\s*\+=)\s*\("
+
+
+def emission(stmt, sinks):
+    """(shape, rendered text) when `stmt` writes one of `sinks`, else None. Shapes: `append` (+=, .append, =, a return
+    concatenation: the rendered text is read), `printf` (snprintf into the sink: its format is read), `call` (the sink
+    passed to a function: rendered whole, so only a form attributes it), `opaque` (any other member call, an indexed
+    write, `<<`: red unless a form names it)."""
+    for x in sinks:
+        s = re.escape(x)
+        m = re.search(r"(?<![\w.>])%s\s*\+=(.*)$" % s, stmt)
+        if m:
+            return "append", render(m.group(1))
+        m = re.search(r"(?<![\w.>])%s%s" % (s, _MEMBER), stmt)
+        if m:
+            return ("append", render(stmt[m.end():])) if m.group(1) == "append" else ("opaque", "")
+        if re.search(r"(?<![\w.>])%s\s*\[[^\]]*\]\s*=(?!=)" % s, stmt) or re.search(r"(?<![\w.>])%s\s*<<" % s, stmt):
+            return "opaque", ""
+        m = re.search(r"(?<![\w.>:])%s\s*=(?!=)(.*)$" % s, stmt)
+        if m:
+            return "append", render(m.group(1))
+        if re.search(r"\b(?:std::)?v?s?n?printf\s*\(\s*%s\b" % s, stmt):
+            return "printf", printf_render(stmt)
+        if re.search(r"[(,]\s*%s\s*[,)]" % s, stmt):
+            return "call", render(stmt)
+        m = re.search(r"\breturn\b(.*)$", stmt)
+        if m and "+" in m.group(1) and re.search(r"(?<![\w.>])%s\b" % s, m.group(1)):
+            return "append", render(m.group(1))
+    return None
 
 
 def value_only(lit):
-    """A literal that carries no key: only value formatting and JSON punctuation after formats and escapes go."""
+    """Text that carries no key: only value formatting and JSON punctuation after formats and escapes go."""
     rest = re.sub(r"\\.", "", _SPEC_FMT.sub("", lit))
     return re.fullmatch(r"[\s,\[\]{}]*", rest) is not None
 
 
-def is_emission(stmt, sinks):
-    for x in sinks:
-        if re.search(r"(?<![\w.>])%s\s*\+=" % x, stmt) or re.search(r"(?<![\w.>:])%s\s*=(?!=)" % x, stmt) \
-                or re.search(r"[(,]\s*%s\s*[,)]" % x, stmt) or re.match(r"return\b.*\b%s\b\s*\+" % x, stmt):
-            return True
-    return False
+def line_key(seg, words):
+    """The key a rendered line starts with: its leading `words` identifiers, cut at a space, `=` or a GAP. None when it
+    starts with none, or its first word holds a conversion or a GAP (a computed key: `o%u.%s=`)."""
+    head = re.match(r"([A-Za-z_][\w.\-]*)((?: [A-Za-z_][\w.\-]*)*)", seg)
+    first = re.split(r"[ =]", seg, maxsplit=1)[0]
+    if not head or "%" in first or GAP in first:
+        return None
+    return " ".join((head.group(1) + head.group(2)).split(" ")[:words]).split("=")[0]
 
 
-def pure_literal_append(stmt, sinks):
-    lit = r'(?:"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])+\')'
-    return any(re.fullmatch(r"%s \+= %s(?: \+ %s)*" % (x, lit, lit), stmt) for x in sinks)
-
-
-def line_tokens(lit, words):
-    """`lines` extractor: each line of the literal gives its leading `words` identifiers, cut at '=' or a space."""
-    out = []
-    for ln in lit.split("\\n"):
-        if not ln:
+def read_lines(text, words):
+    """(tokens, unread): each line of the rendered `text` gives its key; `unread` holds the index of each line that has
+    key-bearing text but starts with no key (0 is the line the statement continues or starts)."""
+    toks, unread = [], []
+    for i, seg in enumerate(text.split("\\n")):
+        if not seg:
             continue
-        head = re.match(r"([A-Za-z_][\w.\-]*)((?: [A-Za-z_][\w.\-]*)*)", ln)
-        if not head or "%" in ln.split("=")[0].split(" ")[0]:
-            return None                                      # a formatted key: a form must attribute it
-        ws = (head.group(1) + head.group(2)).split(" ")[:words]
-        out.append(" ".join(ws).split("=")[0])
-    return out
-
-
-def json_tokens(lits):
-    out = []
-    for lit in lits:
-        for name in re.findall(r'\\"([^"\\]*)\\":', lit):
-            if "%" in name:
-                return None
-            out.append(name)
-    return out
+        key = line_key(seg, words)
+        if key is not None:
+            toks.append(key)
+        elif not value_only(seg.replace(GAP, "")):
+            unread.append(i)
+    return toks, unread
 
 
 def extract(src, w):
-    """(tokens, findings) for one built writer: {token: count}, [(tag, msg)]."""
-    find = []
-    tokens = {}
-    if w["extractor"] == "literals":
-        body, why = function_body(src, w["function"])
-        if body is None:
-            return tokens, [("structure", f"writer {w['id']}: {why}")]
-        for lit in literals(body):
-            tokens[lit] = tokens.get(lit, 0) + 1
-        return tokens, find
+    """(tokens, findings) for one built `lines` writer: {token: count}, [(tag, msg)]."""
+    find, tokens = [], {}
     body, why = function_body(src, w["function"])
     if body is None:
         return tokens, [("structure", f"writer {w['id']}: {why}")]
     forms = w.get("forms", [])
     used = [0] * len(forms)
     for st in statements(body):
-        if not is_emission(st, w["sinks"]):
+        e = emission(st, w["sinks"])
+        if e is None:
             continue
-        got, by_form, by_token_form = [], False, False
-        for i, f in enumerate(forms):
-            if norm(f["has"]) in st:
-                used[i] += 1
-                by_form = True
-                if "token" in f:
-                    got.append(f["token"])
-                    by_token_form = True
-        lits = literals(st)
-        keyed = [l for l in lits if not value_only(l)]
-        read = None
-        if keyed:
-            read = line_tokens(keyed[0], w.get("words", 1)) if w["extractor"] == "lines" else json_tokens(keyed)
-            if read is None and not by_token_form:
-                find.append(("structure", f"writer {w['id']}: unattributed emission (a formatted key no form "
-                                          f"names): `{st[:110]}`"))
-                continue
-            got += read or []
-        attributed = bool(got) or by_form or (pure_literal_append(st, w["sinks"]) and not keyed)
-        if not attributed:
+        shape, text = e
+        matched = [i for i, f in enumerate(forms) if norm(f["has"]) in st]
+        for i in matched:
+            used[i] += 1
+        token_forms = [forms[i]["token"] for i in matched if "token" in forms[i]]
+        if shape == "opaque":
+            if not matched:
+                find.append(("structure", f"writer {w['id']}: writes a sink in a shape this check does not read "
+                                          f"(`.insert(`, `.push_back(`, an indexed write, `<<`, ...): `{st[:110]}`; "
+                                          "write it with += or .append, or declare a form"))
+            continue
+        toks, unread = read_lines(text, w.get("words", 1))
+        if token_forms:
+            unread = [i for i in unread if i != 0]   # a token form names the key of the statement's own line
+        if unread:
+            find.append(("structure", f"writer {w['id']}: unattributed emission (a line whose key is computed or "
+                                      f"formatted, and no form names it): `{st[:110]}`"))
+            continue
+        got = toks + token_forms
+        if not (got or matched or (shape == "append" and GAP not in text)):
             find.append(("structure", f"writer {w['id']}: unattributed emission `{st[:110]}` (no key-bearing "
                                       "literal and no declared form: declare it, or it saves a field nobody names)"))
             continue
@@ -320,14 +369,6 @@ def load_world():
     r = subprocess.run(["git", "-C", str(ROOT), "show", f"origin/main:{LOCK.relative_to(ROOT)}"],
                        capture_output=True, text=True)
     w["origin_lock"] = json.loads(r.stdout) if r.returncode == 0 else None
-    corpus = []
-    for p in sorted(glob.glob(str(ROOT / "tests/state_fixtures/chunk-*.txt"))):
-        corpus.append(("legacy.chunk", os.path.relpath(p, ROOT), pathlib.Path(p).read_text(encoding="utf-8")))
-    for p in sorted(glob.glob(str(ROOT / "docs/presets/factory/**/*.json"), recursive=True)):
-        text = pathlib.Path(p).read_text(encoding="utf-8")
-        kind = "legacy.corner-json" if '"cornerPreset"' in text else "legacy.json"   # a corner preset, cornerJson's
-        corpus.append((kind, os.path.relpath(p, ROOT), text))
-    w["legacy_corpus"] = corpus
     return w
 
 
@@ -413,46 +454,15 @@ def module_keys(w):
     return keys, holes
 
 
-def legacy_tables(w, path=LEGACY):
-    """{'kparams': [(id, coreKey, default)], 'globals': set, 'nosc': n, 'blocks': [(prefix, [(id, coreKey, default)])]}"""
-    return _legacy_tables(file_text(w, path))
-
-
-@functools.lru_cache(maxsize=16)
-def _legacy_tables(src):
-    code = lexed(src)[0]
-    row = re.compile(r'\{\s*(\d+)\s*,\s*"([^"]*)"\s*,\s*"[^"]*"\s*,\s*[-+0-9.eE]+\s*,\s*[-+0-9.eE]+\s*,\s*([-+0-9.eE]+)\s*,')
-
-    def rows(name):
-        m = re.search(r"%s\[\]\s*=\s*\{(.*?)\n\};" % re.escape(name), code, re.S)
-        return [(int(i), k, float(d)) for i, k, d in row.findall(m.group(1))] if m else []
-    g = re.search(r"constexpr clap_id kGlobalIds\[\]\s*=\s*\{(.*?)\};", code, re.S)
-    nosc = re.search(r"\bkNumOsc\s*=\s*(\d+)", code)
-    blocks = []
-    b = re.search(r"constexpr EngineBlock kEngineBlocks\[\]\s*=\s*\{(.*?)\n\};", code, re.S)
-    for defs, prefix in re.findall(r"\{\s*\w+\s*,\s*\w+\s*,\s*(\w+)\s*,\s*\w+\s*,\s*\"[^\"]*\"\s*,\s*\"([^\"]*)\"\s*\}",
-                                   b.group(1) if b else ""):
-        blocks.append((prefix, rows(f"static constexpr ParamDef {defs}")))
-    return {"kparams": rows("static const ParamDef kParams"),
-            "globals": {int(x) for x in re.findall(r"\b\d+\b", g.group(1))} if g else set(),
-            "nosc": int(nosc.group(1)) if nosc else 0, "blocks": blocks}
-
-
-def swarmfx_ids(w):
-    code = lexed(file_text(w, SWARMFX))[0]
-    m = re.search(r"static const ParamDef kParams\[\]\s*=\s*\{(.*?)\n\};", code, re.S)
-    return [int(i) for i in re.findall(r"\{\s*(\d+)\s*,\s*\"", m.group(1))] if m else []
-
-
 # ---------------------------------------------------------------- the rules
 
 def resolvers(w):
     return _resolvers(file_text(w, "DECISIONS.md"), file_text(w, "ROADMAP.md"), file_text(w, SPEC),
-                      file_text(w, CONTRACT) or "")
+                      file_text(w, CONTRACT) or "", file_text(w, WAVETABLE) or "")
 
 
 @functools.lru_cache(maxsize=16)
-def _resolvers(dec, road, spec, contract):
+def _resolvers(dec, road, spec, contract, wavetable):
     heads = set(re.findall(r"^## ((?:ADR|GUI)-\d+)\b", dec, re.M))
     rows = set(re.findall(r"^\| ((?:B|GB)\d+) \|", road, re.M))
 
@@ -467,8 +477,23 @@ def _resolvers(dec, road, spec, contract):
         pat = r"(?<![\w.-])%s(?![\w])" % re.escape(ref)
         if ref.startswith("RS-"):
             return re.search(pat, contract) is not None
+        if ref.startswith("WT-"):
+            return re.search(r"^\| %s \|" % re.escape(ref), wavetable, re.M) is not None
         return re.search(pat, spec) is not None
     return ok
+
+
+@functools.lru_cache(maxsize=64)
+def _adr_text(dec, adr):
+    m = re.search(r"^## %s\b.*?(?=^## |\Z)" % re.escape(adr), dec, re.M | re.S)
+    return m.group(0) if m else ""
+
+
+def adr_names(w, adr, lock_key):
+    """Does `adr`'s section of DECISIONS.md name the member `lock_key` locks? (the key after its prefix, or a base's
+    file name), so an approval cannot borrow any ADR that happens to exist."""
+    member = lock_key.split("#")[0].rsplit("/", 1)[-1] if lock_key.startswith("base:") else lock_key.rsplit(":", 1)[-1]
+    return member in _adr_text(file_text(w, "DECISIONS.md"), adr)
 
 
 def vocab_ok(vocab, kind, value):
@@ -492,6 +517,8 @@ def attribute_findings(w, ok):
             out.append(("attributes", f"writer {x['id']}: owner `{x.get('owner')}` is not in the vocabulary"))
         if x.get("status") not in voc["writer_status"]:
             out.append(("attributes", f"writer {x['id']}: status `{x.get('status')}` is not in the vocabulary"))
+        if x.get("extractor") not in voc["extractor"]:
+            out.append(("attributes", f"writer {x['id']}: extractor `{x.get('extractor')}` is not in the vocabulary"))
         if x.get("status") == "built" and x.get("source") and file_text(w, x["source"]) is None:
             out.append(("attributes", f"writer {x['id']}: its source {x['source']} does not exist"))
         for r in x.get("rests_on", []):
@@ -544,7 +571,7 @@ def static_findings(w):
     emitted = {}
     never = {f["token"] for f in d["fields"] if f["status"] == "never-saved"}
     for x in d["writers"]:
-        if x["status"] != "built" or x["extractor"] in ("opaque", "census-only"):
+        if x["status"] != "built" or x["extractor"] != "lines":
             continue
         src = file_text(w, x["source"])
         if src is None:
@@ -635,40 +662,19 @@ def family_findings(w):
         if f["token"] != rule["token"] or f["scope"] != rule["scope"]:
             out.append(("family", f"family `{fname}` must be `{rule['token']}` with scope `{rule['scope']}` "
                                   f"({rule['rests']}); declared `{f['token']}` with scope `{f['scope']}`"))
-    lt = legacy_tables(w)
-    for fname, members in (("legacy-kparams", {k for _, k, _ in lt["kparams"]}),
-                           ("legacy-twins", {k for i, k, _ in lt["kparams"] if i not in lt["globals"]}),
-                           ("legacy-engine-blocks", {p + k for p, rs in lt["blocks"] for _, k, _ in rs})):
-        f = fam.get(fname)
-        if f is None:
-            continue
-        if not members:
-            out.append(("family", f"family `{fname}` expands to nothing (the legacy table moved: re-read it here)"))
-        for k in f.get("overrides", {}):
-            if k not in members:
-                out.append(("family", f"`{fname}` override `{k}` names no member"))
     return out
 
 
 def tree_defaults(w):
-    """({lock key: tree value}, holes, {lock key: frozen?})"""
-    out, frozen, holes = {}, {}, []
+    """({lock key: tree value}, holes)"""
+    out = {}
     for r in spec_rows(w):
         out[f"spec5:{r['key']}"] = r["default_v"]
-    kr = d2_rows(w) or []
-    for k, v in kr:
+    for k, v in d2_rows(w) or []:
         out[f"d2:{k}"] = v
     keys, holes = module_keys(w)
     for (mod, addr), (_, dv) in keys.items():
         out[f"module:{mod}:{addr}"] = dv
-    lt = legacy_tables(w)
-    for _, k, dv in lt["kparams"]:
-        out[f"legacy:{k}"] = dv
-        frozen[f"legacy:{k}"] = True
-    for p, rs in lt["blocks"]:
-        for _, k, dv in rs:
-            out[f"legacy:{p}{k}"] = dv
-            frozen[f"legacy:{p}{k}"] = True
     for base in w["decl"]["vocabulary"]["diff_base"].values():
         for src in base.get("lock", []):
             if src.startswith("file:"):
@@ -680,21 +686,25 @@ def tree_defaults(w):
                 text = file_text(w, path)
                 if text is not None:
                     out[f"base:{path}#{key}"] = json.loads(text).get(key)
-    return out, holes, frozen
+    return out, holes
 
 
 def default_findings(w, ok):
     out = []
-    tree, _, frozen = tree_defaults(w)
+    tree, _ = tree_defaults(w)
     lock = w["lock"]
     locked = lock.get("defaults", {})
     released = lock.get("first_release") is not None
     approvals = {}
     for a in lock.get("approvals", []):
-        good = ok(a.get("adr", "")) and a.get("adr", "").startswith("ADR-") and a.get("migration")
-        if not good:
-            out.append(("defaults", f"approval for `{a.get('field')}` names `{a.get('adr')}` and migration "
+        adr = a.get("adr", "")
+        if not (ok(adr) and adr.startswith("ADR-") and a.get("migration")):
+            out.append(("defaults", f"approval for `{a.get('field')}` names `{adr}` and migration "
                                     f"`{a.get('migration')}`: an existing ADR and a migration are both required"))
+            continue
+        if not adr_names(w, adr, a.get("field", "")):
+            out.append(("defaults", f"approval for `{a['field']}` names {adr}, whose text does not name the member it "
+                                    "changes (an approval cannot borrow any ADR that exists)"))
             continue
         if a["migration"] == "pre-release" and released:
             out.append(("defaults", f"approval for `{a['field']}`: `pre-release` after the first release "
@@ -711,11 +721,7 @@ def default_findings(w, ok):
             continue
         if locked[k] == v:
             continue
-        good = [a for a in approvals.get(k, []) if a.get("to") == v]
-        if frozen.get(k):
-            out.append(("defaults", f"`{k}` is frozen (ADR-186): {locked[k]!r} -> {v!r}; a frozen default admits no "
-                                    "approval"))
-        elif not good:
+        if not [a for a in approvals.get(k, []) if a.get("to") == v]:
             out.append(("defaults", f"`{k}` changed {locked[k]!r} -> {v!r} with no approval (ADR-197: an ADR and a "
                                     "migration; --approve-default records one)"))
     if missing:
@@ -734,7 +740,9 @@ def default_findings(w, ok):
     return out
 
 
-_SURFACE = re.compile(r"clap_plugin_state_t\s+\w+\s*=|std::ofstream\b|\bfopen\s*\([^;]*\"[wa]b?\+?\"|stream->write\s*\(")
+_SURFACE = re.compile(r"clap_plugin_state_t\s+\w+\s*[={]|std::(?:ofstream|fstream)\b|"
+                      r"\bfopen\s*\([^;]*\"(?:[wa][b+]*|rb?\+b?)\"|\bopen\s*\([^;]*\bO_(?:WRONLY|RDWR|CREAT)\b|"
+                      r"stream->write\s*\(|\bNSUserDefaults\b|\bwriteTo(?:File|URL)\s*:|\bCFPreferencesSet")
 
 
 @functools.lru_cache(maxsize=64)
@@ -749,12 +757,25 @@ def surfaces(text):
     return out
 
 
+def page_keys(w):
+    """[(file, key)]: every page localStorage.setItem key, a constant's name resolved to its string."""
+    out = []
+    for path in PAGE_FILES:
+        text = file_text(w, path) or ""
+        for key in re.findall(r"localStorage\.setItem\(\s*([^,]+),", text):
+            k = key.strip()
+            const = re.search(r"\b%s\s*=\s*['\"]([^'\"]+)['\"]" % re.escape(k), text) if re.fullmatch(r"\w+", k) else None
+            out.append((path, const.group(1) if const else k.strip("'\"")))
+    return out
+
+
 def census_findings(w):
     d, out = w["decl"], []
     c = d["census"]
     files = set()
     for pat in c["include"]:
         files |= {os.path.relpath(p, ROOT) for p in glob.glob(str(ROOT / pat), recursive=True)}
+    files |= {p for p in w["files"] if any(fnmatch.fnmatch(p, pat) for pat in c["include"])}   # a plant's file
     files -= set(c["exclude"])   # a dict: path -> why it is no shell (a test, render or probe executable)
     entries = [(x["id"], e) for x in d["writers"] for e in x.get("census", [])]
     hit = [0] * len(entries)
@@ -771,27 +792,11 @@ def census_findings(w):
     for i, (wid, e) in enumerate(entries):
         if not hit[i]:
             out.append(("census", f"writer {wid}: census entry `{e['file']}` `{e['has']}` matches no surface"))
-    for path in PAGE_FILES:
-        text = file_text(w, path) or ""
-        for key in re.findall(r"localStorage\.setItem\(\s*([^,]+),", text):
-            k = key.strip()
-            const = re.search(r"\b%s\s*=\s*['\"]([^'\"]+)['\"]" % re.escape(k), text) if re.fullmatch(r"\w+", k) else None
-            name = const.group(1) if const else k.strip("'\"")
-            if re.search(r"patch|preset|state", name, re.I):
-                out.append(("census", f"{path}: localStorage key `{name}` looks like patch state; no save of the "
-                                      "machine's page storage may hold it (Q4, GN-44, ADR-147)"))
+    for path, name in page_keys(w):
+        if re.search(r"patch|preset|state", name, re.I):
+            out.append(("census", f"{path}: localStorage key `{name}` looks like patch state; no save of the "
+                                  "machine's page storage may hold it (Q4, GN-44, ADR-147)"))
     return out
-
-
-def page_note(w):
-    keys = []
-    for path in PAGE_FILES:
-        text = file_text(w, path) or ""
-        for key in re.findall(r"localStorage\.setItem\(\s*([^,]+),", text):
-            k = key.strip()
-            const = re.search(r"\b%s\s*=\s*['\"]([^'\"]+)['\"]" % re.escape(k), text) if re.fullmatch(r"\w+", k) else None
-            keys.append(const.group(1) if const else k)
-    return keys
 
 
 def clause_text(w, cid):
@@ -827,98 +832,50 @@ def clause_findings(w):
 
 # ---------------------------------------------------------------- the runtime leg: real saves, tokenised
 
-def legacy_normaliser(w):
-    lt = legacy_tables(w)
-    core = {k for _, k, _ in lt["kparams"]}
-    twins = {k for i, k, _ in lt["kparams"] if i not in lt["globals"]}
-    blocks = {p + k for p, rs in lt["blocks"] for _, k, _ in rs}
-
-    def tok(key):
-        if key in ("ens",):
-            return key
-        if re.fullmatch(r"o\d+\.ens", key):
-            return "o<k>.ens"
-        if key in core:
-            return "<coreKey>"
-        m = re.fullmatch(r"o\d+\.(.+)", key)
-        if m and m.group(1) in twins:
-            return "o<k>.<coreKey>"
-        if key in blocks:
-            return "<prefix><coreKey>"
-        return key
-    return tok
-
-
-def tokenise(w, kind, text):
-    """The tokens one real save holds, in the declaration's names."""
-    toks = []
-    if kind == "legacy.chunk":
-        tok = legacy_normaliser(w)
-        lines = text.split("\n")
-        toks.append(lines[0].split(" ")[0])
-        for ln in lines[1:]:
-            if ln:
-                toks.append(tok(ln.split("=", 1)[0]))
-    elif kind in ("legacy.json", "legacy.corner-json"):
-        tok = legacy_normaliser(w)
-        doc = json.loads(text)
-        for k, v in doc.items():
-            toks.append(k)
-            if k == "params" and isinstance(v, dict):
-                toks += [tok(p) for p in v]
-    elif kind == "preview":
-        lines = text.split("\n")
-        toks.append(lines[0].rsplit(" ", 1)[0])
-        for ln in lines[1:]:
-            if not ln:
-                continue
-            if re.match(r"\d+ ", ln):
-                toks.append("<id>")
-            elif ln.startswith("morph "):
-                toks.append(" ".join(ln.split(" ")[:2]))
-            else:
-                toks.append(ln.split(" ")[0])
+def tokenise(text):
+    """[(token, engine-row id or None)] of one preview chunk, in the declaration's names."""
+    lines = text.split("\n")
+    toks = [(lines[0].rsplit(" ", 1)[0], None)]
+    for ln in lines[1:]:
+        if not ln:
+            continue
+        m = re.match(r"(\d+) ", ln)
+        if m:
+            toks.append(("<id>", int(m.group(1))))
+        elif ln.startswith("morph "):
+            toks.append((" ".join(ln.split(" ")[:2]), None))
+        else:
+            toks.append((ln.split(" ")[0], None))
     return toks
 
 
-def declared_tokens(w, wid):
-    d = w["decl"]
-    writers = {x["id"]: x for x in d["writers"]}
-    seen, todo, out = set(), [wid], {}
+def reach(w, wid):
+    """`wid` and every writer it delegates to, transitively."""
+    writers = {x["id"]: x for x in w["decl"]["writers"]}
+    seen, todo = [], [wid]
     while todo:
         x = todo.pop()
         if x in seen or x not in writers:
             continue
-        seen.add(x)
-        for f in d["fields"]:
-            if f["writer"] == x:
-                out[f["token"]] = f
+        seen.append(x)
         todo += [f["delegate"] for f in writers[x].get("forms", []) if "delegate" in f]
-    return out
+    return seen
 
 
-def runtime_findings(w, corpus, static):
-    """(findings, observed {writer: set}) for corpus [(kind, name, text)]: every token declared, built and static."""
-    out, seen = [], {}
-    kinds = {"legacy.chunk": "legacy.chunk", "legacy.json": "legacy.json", "legacy.corner-json": "legacy.corner-json",
-             "preview": "preview.chunk"}
-    for kind, name, text in corpus:
-        wid = kinds[kind]
-        dec = declared_tokens(w, wid)
-        stat = set()
-        for x in [wid] + [f["delegate"] for f in {y["id"]: y for y in w["decl"]["writers"]}[wid].get("forms", [])
-                          if "delegate" in f]:
-            stat |= set(static.get(x, {}))
-            for f in {y["id"]: y for y in w["decl"]["writers"]}.get(x, {}).get("forms", []):
-                if "delegate" in f:
-                    stat |= set(static.get(f["delegate"], {}))
+def runtime_findings(w, corpus, static, wid="preview.chunk"):
+    """(findings, observed tokens) for corpus [(name, text, host ids or None)]: every token declared, built and static;
+    every engine-row id a host parameter of the build that saved it, where that build's table is known."""
+    out, seen = [], set()
+    dec = {f["token"]: f for x in reach(w, wid) for f in w["decl"]["fields"] if f["writer"] == x}
+    stat = set().union(*[set(static.get(x, {})) for x in reach(w, wid)])
+    for name, text, ids in corpus:
         try:
-            toks = tokenise(w, kind, text)
+            toks = tokenise(text)
         except (ValueError, IndexError) as e:
             out.append(("runtime", f"{name}: does not tokenise ({e})"))
             continue
-        for t in toks:
-            seen.setdefault(wid, set()).add(t)
+        for t, i in toks:
+            seen.add(t)
             f = dec.get(t)
             if f is None:
                 out.append(("runtime", f"{name}: a real save holds `{t}`, which no field of {wid} declares"))
@@ -927,16 +884,35 @@ def runtime_findings(w, corpus, static):
             elif f["status"] == "built" and t not in stat:
                 out.append(("runtime", f"{name}: a real save holds `{t}`, which the static reading of {wid} does not "
                                        "find (the static extractor is behind the writer)"))
-    # one finding per (file, token) is plenty
-    uniq = list(dict.fromkeys(out))
-    return uniq, seen
+            if i is not None and ids is not None and i not in ids:
+                out.append(("runtime", f"{name}: a real save holds engine-row id {i}, which no host parameter of the "
+                                       "build that saved it has (a reserved row, F3 reversed, or no row at all)"))
+    return list(dict.fromkeys(out)), seen
+
+
+_DUMP = re.compile(r"chunk-(\d+)-(\d+)-(.+)\.txt$")
 
 
 def dump_corpus(path):
-    out = []
-    for p in sorted(pathlib.Path(path).glob("*.txt")):
-        out.append(("preview", p.name, p.read_text(encoding="utf-8", errors="replace")))
-    return out
+    """(corpus, plant chunks excluded, origins whose ids are not mapped). Each chunk file is named by the process and
+    the build that saved it (state_dump.h); that build's host parameter table is params-<pid>-<origin>.tsv beside it."""
+    corpus, plants, unmapped = [], 0, set()
+    for p in sorted(pathlib.Path(path).glob("chunk-*.txt")):
+        m = _DUMP.match(p.name)
+        origin = m.group(3) if m else "?"
+        if "plant" in origin:   # a must-fail build's save: built to be wrong, never evidence about the writer
+            plants += 1
+            continue
+        ids = None
+        table = p.with_name(f"params-{m.group(1)}-{origin}.tsv") if m else None
+        if origin == "bridge_test":
+            pass   # synthetic ids by design: its tokens are read, its ids are not
+        elif table is not None and table.exists():
+            ids = {int(ln.split("\t")[0]) for ln in table.read_text(encoding="utf-8").splitlines() if ln}
+        else:
+            unmapped.add(origin)
+        corpus.append((p.name, p.read_text(encoding="utf-8", errors="replace"), ids))
+    return corpus, plants, unmapped
 
 
 # ---------------------------------------------------------------- the REPORT leg: the clean room's IF-4 writer
@@ -944,7 +920,7 @@ def dump_corpus(path):
 def cleanroom_report(w):
     tree = pathlib.Path(os.environ.get(CLEANROOM["env"]) or os.path.expanduser(CLEANROOM["default"]))
     if not tree.is_dir():
-        return None, f"HOLE: no clone at {tree} (set ${CLEANROOM['env']}); the IF-4 members were not compared, NOT a pass"
+        return None, f"HOLE: no clone at ${CLEANROOM['env']} or its default; the IF-4 members were not compared, NOT a pass"
     r = git(tree, "show", f"{CLEANROOM['ref']}:{CLEANROOM['path']}")
     if r.returncode != 0:
         return None, f"HOLE: {CLEANROOM['path']} is not at {CLEANROOM['ref']} (re-point this check); NOT a pass"
@@ -974,62 +950,111 @@ def check(w, corpus=None):
     return out, emitted
 
 
-def plants(w):
-    """Each planted fault must come back red with its own tag; the real tree is every rule's must-read-zero control."""
+def plants(w, control):
+    """Each planted fault must ADD a finding under its own tag to `control` (the real tree's findings, the control for
+    every rule), so a red real tree can neither make a plant look fired nor a twin look broken. Each twin, built to
+    read zero, must add nothing."""
     bad, n = [], 0
+    control = set(control)
     ROW = "tools/engine-preview/bridge_core.cpp"
     FX = "tools/rack/chunk.cpp"
     PP = "tools/engine-preview/preview_plugin.cpp"
+    GUI = "tools/engine-preview/preview_gui.mm"
+
+    def added(world, corpus=None):
+        got, _ = check(world, corpus)
+        return [x for x in got if x not in control]
 
     def expect(name, tag, world, need=None, corpus=None):
         nonlocal n
         n += 1
+        if world is None:
+            return   # its anchor or declaration is gone: already reported as vacuous
         try:
-            got, _ = check(world, corpus)
+            got = added(world, corpus)
         except Exception as e:   # a plant that breaks the reader tests nothing
             bad.append(f"{name}: the check raised {type(e).__name__}: {e}")
             return
         if not any(t == tag and (need is None or need in m) for t, m in got):
-            bad.append(f"{name}: expected [{tag}]{' with ' + repr(need) if need else ''}, got "
-                       f"{sorted({t for t, _ in got}) or 'GREEN'}")
+            bad.append(f"{name}: expected [{tag}]{' with ' + repr(need) if need else ''}, added "
+                       f"{sorted({t for t, _ in got}) or 'nothing'}")
+
+    def zero(name, world, corpus=None):
+        nonlocal n
+        n += 1
+        if world is None:
+            return
+        got = added(world, corpus)
+        if got:
+            bad.append(f"{name} must add nothing to the real tree's reading, added: "
+                       + "; ".join(f"[{t}] {m[:90]}" for t, m in got[:3]))
 
     def edit(path, old, new):
+        """The file with `old` replaced by `new`, `old` found with whitespace ignored (a reformatting moves no plant)."""
         text = file_text(w, path)
-        if text is None or old not in text:
-            bad.append(f"plant anchor {old!r} is gone from {path} (the plant would test nothing)")
+        pat = r"\s*".join(re.escape(p) for p in re.findall(r"\w+|\S", old))
+        m = re.search(pat, text) if text is not None else None
+        if not m:
+            bad.append(f"plant anchor {old!r} is gone from {path}, whitespace ignored (the plant would test nothing)")
             return None
-        return with_file(w, path, text.replace(old, new, 1))
+        return with_file(w, path, text[:m.start()] + new + text[m.end():])
+
+    def appended(path, extra):
+        return with_file(w, path, (file_text(w, path) or "") + extra)
+
+    def decl(name, fn):
+        """A copy of the declaration with `fn` applied; None, reported as vacuous, when a field it names is gone."""
+        try:
+            return with_decl(w, fn)
+        except LookupError as e:
+            bad.append(f"{name}: the plant would test nothing: {e}")
+            return None
 
     def field(d, writer, token):
-        return next(f for f in d["fields"] if f["writer"] == writer and f["token"] == token)
+        f = next((f for f in d["fields"] if f["writer"] == writer and f["token"] == token), None)
+        if f is None:
+            raise LookupError(f"the declaration has no field {writer}/{token}")
+        return f
 
+    WRITE = "  morph::write_lines(s.morph, text);"
     # structure [R5]
-    x = edit(ROW, "  morph::write_lines(s.morph, text);", "  text += kExtra;\n  morph::write_lines(s.morph, text);")
-    if x:
-        expect("write_state appends a non-literal (`text += kExtra;`)", "structure", x, "kExtra")
-    x = edit(ROW, "    put_num(text, v);", "    text += num_of(v);")
-    if x:
-        expect("write_state loses the statement a form names", "structure", x, "put_num")
-    # undeclared [R1]
-    x = edit(ROW, "  morph::write_lines(s.morph, text);",
-             "  text += \"tempo \" + std::to_string(s.preset) + '\\n';\n  morph::write_lines(s.morph, text);")
-    if x:
-        expect("write_state writes a `tempo` line", "undeclared", x, "`tempo`")
-    x = edit(MORPH_CORE, "void write_lines(const State& s, std::string& text) {",
-             "void write_lines(const State& s, std::string& text) {\n  text += \"morph spin 1\\n\";")
-    if x:
-        expect("write_lines writes `morph spin`", "undeclared", x, "`morph spin`")
-    x = edit(FX, '  text += "fx.end\\nprefs 1\\nprefs.end\\n";', '  text += "fx.wire 1 2\\n";\n  text += "fx.end\\nprefs 1\\nprefs.end\\n";')
-    if x:
-        expect("write_fx writes `fx.wire`", "undeclared", x, "`fx.wire`")
-    x = edit(LEGACY, '  blob += "morph=" + self(p)->morphJson() + "\\n";',
-             '  blob += "theme=dark\\n";\n  blob += "morph=" + self(p)->morphJson() + "\\n";')
-    if x:
-        expect("the legacy state_save writes `theme=`", "undeclared", x, "`theme`")
-    x = edit(LEGACY, '    if (!intent.empty()) tail += ",\\"intent\\":\\"" + intent + "\\"";',
-             '    if (!intent.empty()) tail += ",\\"intent\\":\\"" + intent + "\\"";\n    tail += ",\\"theme\\":1";')
-    if x:
-        expect("the legacy stateJson writes a `theme` member", "undeclared", x, "`theme`")
+    expect("write_state appends a non-literal (`text += kExtra;`)", "structure",
+           edit(ROW, WRITE, "  text += kExtra;\n" + WRITE), "kExtra")
+    expect("write_state loses the statement a form names", "structure", edit(ROW, "    put_num(text, v);",
+                                                                             "    text += num_of(v);"), "put_num")
+    expect("write_state appends a non-literal through .append", "structure",
+           edit(ROW, WRITE, "  text.append(extra);\n" + WRITE), "text.append(extra)")
+    expect("write_state writes through .insert", "structure",
+           edit(ROW, WRITE, "  text.insert(text.size(), \"tempo 120\\n\");\n" + WRITE), "does not read")
+    expect("write_state writes through .push_back", "structure",
+           edit(ROW, WRITE, "  text.push_back('t');\n" + WRITE), "does not read")
+    expect("state_save adds a line after write_state returns", "structure",
+           edit(PP, "const std::string text = preview::bridge::write_state(saved);",
+                "const std::string text = preview::bridge::write_state(saved) + \"tempo 120\\n\";"), "tempo 120")
+    # undeclared [R1]: a new field in every shape the reader reads, in a first and in a later literal
+    expect("write_state writes a `tempo` line", "undeclared",
+           edit(ROW, WRITE, "  text += \"tempo \" + std::to_string(s.preset) + '\\n';\n" + WRITE), "`tempo`")
+    expect("write_state appends `tempo` with .append", "undeclared",
+           edit(ROW, WRITE, "  text.append(\"tempo 120\\n\");\n" + WRITE), "`tempo`")
+    expect("write_state's preset line carries a second line in a later literal", "undeclared",
+           edit(ROW, 'text += "preset " + std::to_string(s.preset) + "\\n";',
+                'text += "preset " + std::to_string(s.preset) + "\\ntempo 120\\n";'), "`tempo`")
+    expect("write_lines writes `morph spin`", "undeclared",
+           edit(MORPH_CORE, "void write_lines(const State& s, std::string& text) {",
+                "void write_lines(const State& s, std::string& text) {\n  text += \"morph spin 1\\n\";"), "`morph spin`")
+    expect("write_lines appends `morph spin` with .append", "undeclared",
+           edit(MORPH_CORE, "void write_lines(const State& s, std::string& text) {",
+                "void write_lines(const State& s, std::string& text) {\n  text.append(\"morph spin 1\\n\");"),
+           "`morph spin`")
+    expect("write_fx writes `fx.wire`", "undeclared",
+           edit(FX, '  text += "fx.end\\nprefs 1\\nprefs.end\\n";',
+                '  text += "fx.wire 1 2\\n";\n  text += "fx.end\\nprefs 1\\nprefs.end\\n";'), "`fx.wire`")
+    expect("write_fx writes `fx.wire` in an adjacent literal", "undeclared",
+           edit(FX, '  text += "fx 1\\n";', '  text += "fx 1\\n" "fx.wire 1 2\\n";'), "`fx.wire`")
+    expect("write_fx formats a `fx.wire` line", "undeclared",
+           edit(FX, '  text += "fx.end\\nprefs 1\\nprefs.end\\n";',
+                '  std::snprintf(line, sizeof line, "fx.wire %d %d\\n", 1, 2);\n  text += line;\n'
+                '  text += "fx.end\\nprefs 1\\nprefs.end\\n";'), "`fx.wire`")
     pt = copy.deepcopy(w["manifests"]["passthrough"][0]) if w["manifests"].get("passthrough", (None,))[0] else None
     if pt:
         pt["params"].append(dict(pt["params"][0], address="pass.global", **{"class": "global"}))
@@ -1039,17 +1064,16 @@ def plants(w):
     else:
         bad.append("the passthrough manifest is missing (the manifest plant would test nothing)")
     expect("a field declared never saved that write_fx emits (`prefs`)", "undeclared",
-           with_decl(w, lambda d: field(d, "rack.fx", "prefs").update(status="never-saved")), "never saved")
+           decl("prefs never saved", lambda d: field(d, "rack.fx", "prefs").update(status="never-saved")), "never saved")
+    zero("the same `fx` line written with .append (a declared token in a new shape)",
+         edit(FX, '  text += "fx 1\\n";', '  text.append("fx 1\\n");'))
     # unwritten [R2], and its must-read-zero twin
     tilt = {"writer": "preview.morph", "token": "morph tilt", "owner": "morph", "scope": "patch",
             "load": {"host": "apply-clamped", "patch": "n/a", "absent": "default"}, "migration": "absolute",
             "status": "built", "rests_on": ["RC-11.1"], "evidence": [f"{MORPH_CORE}::write_lines"]}
     expect("a built `morph tilt` no writer emits", "unwritten", with_decl(w, lambda d: d["fields"].append(dict(tilt))),
            "morph tilt")
-    n += 1
-    got, _ = check(with_decl(w, lambda d: d["fields"].append(dict(tilt, status="unbuilt"))))
-    if got:
-        bad.append(f"the same `morph tilt` declared unbuilt must read zero, got {sorted({t for t, _ in got})}")
+    zero("the same `morph tilt` declared unbuilt", with_decl(w, lambda d: d["fields"].append(dict(tilt, status="unbuilt"))))
     # attributes [R3]
     for name, fn, need in (
             ("an owner left blank", lambda d: field(d, "preview.chunk", "preset").update(owner=""), "owner"),
@@ -1062,32 +1086,33 @@ def plants(w):
             ("an evidence text gone", lambda d: field(d, "preview.chunk", "preset")["evidence"].append(
                 f"{ROW}::no such text in this file"), "evidence"),
             ("status `maybe`", lambda d: field(d, "preview.chunk", "preset").update(status="maybe"), "status")):
-        expect(name, "attributes", with_decl(w, fn), need)
+        expect(name, "attributes", decl(name, fn), need)
     # family [R7]
     expect("fx.device declared per corner", "family",
-           with_decl(w, lambda d: field(d, "rack.fx", "fx.device").update(scope="patch-per-corner")), "fx.device")
+           decl("fx.device per corner", lambda d: field(d, "rack.fx", "fx.device").update(scope="patch-per-corner")),
+           "fx.device")
     spec = file_text(w, SPEC)
     expect("a section-5 class cell spec5-rows does not map", "family",
            with_file(w, SPEC, edit_cell(spec, "voice.gravity", "class", "M, global")), "voice.gravity")
     expect("a Device row with no override", "family",
            with_file(w, SPEC, edit_cell(spec, "voice.gravity", "class", "D")), "voice.gravity")
-    x = edit(MORPH_CORE, '    row("morph.glide", 0, 5, 0.008, Law::Pow),',
-             '    row("morph.glide", 0, 5, 0.008, Law::Pow),\n    row("morph.spin", 0, 1, 0, Law::Lin),')
-    if x:
-        expect("kRows gains a key D.2 does not have", "family", x, "morph.spin")
+    expect("kRows gains a key D.2 does not have", "family",
+           edit(MORPH_CORE, '    row("morph.glide", 0, 5, 0.008, Law::Pow),',
+                '    row("morph.glide", 0, 5, 0.008, Law::Pow),\n    row("morph.spin", 0, 1, 0, Law::Lin),'), "morph.spin")
     # defaults [R4]
     x = edit(MORPH_CORE, 'row("morph.temperature", 0.02, 4, 1, Law::Log)', 'row("morph.temperature", 0.02, 4, 2, Law::Log)')
+    expect("kRows temperature 1 -> 2", "defaults", x, "d2:morph.temperature")
     if x:
-        expect("kRows temperature 1 -> 2", "defaults", x, "d2:morph.temperature")
-        expect("the same with an approval naming ADR-9999", "defaults",
-               with_lock(x, lambda l: l.setdefault("approvals", []).append(
-                   {"field": "d2:morph.temperature", "to": 2.0, "adr": "ADR-9999", "migration": "pre-release"})),
-               "ADR-9999")
-        n += 1
-        got, _ = check(with_lock(x, lambda l: l.setdefault("approvals", []).append(
-            {"field": "d2:morph.temperature", "to": 2.0, "adr": "ADR-429", "migration": "pre-release"})))
-        if [m for t, m in got if t == "defaults" and "morph.temperature" in m]:
-            bad.append("an approved change (ADR-429, pre-release) must read zero on its field")
+        def approved(adr):
+            return with_lock(x, lambda l: l.setdefault("approvals", []).append(
+                {"field": "d2:morph.temperature", "to": 2.0, "adr": adr, "migration": "pre-release"}))
+        expect("the same with an approval naming ADR-9999", "defaults", approved("ADR-9999"), "ADR-9999")
+        expect("the same approved under ADR-429, which does not name morph.temperature", "defaults",
+               approved("ADR-429"), "does not name")
+        dec = file_text(w, "DECISIONS.md")
+        zero("the same approved under an ADR that names morph.temperature",
+             with_file(approved("ADR-9998"), "DECISIONS.md",
+                       dec + "\n## ADR-9998 — plant: morph.temperature's default 1 -> 2, pre-release\n"))
     expect("a section-5 default changed", "defaults",
            with_file(w, SPEC, edit_cell(spec, "voice.gravity", "default", "0.5")), "spec5:voice.gravity")
     if pt:
@@ -1097,44 +1122,44 @@ def plants(w):
         c["manifests"] = dict(w["manifests"], passthrough=(pg, "plant"))
         expect("a manifest default pass.gain 0 -> 1", "defaults", c, "pass.gain")
     bank = "tools/engine-preview/demo_bank.json"
-    expect("a diff-base bank file changed", "defaults", with_file(w, bank, (file_text(w, bank) or "") + " "), bank)
-    x = edit(LEGACY, '{3, "seed", "Seed", 0, 999999, 1234, true, nullptr}', '{3, "seed", "Seed", 0, 999999, 1235, true, nullptr}')
-    if x:
-        expect("a frozen legacy default changed, with an approval", "defaults",
-               with_lock(x, lambda l: l.setdefault("approvals", []).append(
-                   {"field": "legacy:seed", "to": 1235.0, "adr": "ADR-429", "migration": "pre-release"})), "frozen")
+    expect("a diff-base bank file changed", "defaults", appended(bank, " "), bank)
     # Append-only, against the lock itself standing in for origin/main's (so it runs before the lock is on main too).
     k0 = next(iter(w["lock"]["defaults"]))
     c = with_lock(w, lambda l: l["defaults"].pop(k0, None))
     c["origin_lock"] = w["lock"]
     expect("the lock drops an entry origin/main has", "defaults", c, "append-only")
-    # census [R6]
-    x = edit(PP, "const clap_plugin_state_t kState = {state_save, state_load};",
-             "const clap_plugin_state_t kState = {state_save, state_load};\nconst clap_plugin_state_t kState2 = {state_save, state_load};")
-    if x:
-        expect("a second clap_plugin_state_t in preview_plugin.cpp", "census", x, "kState2")
-    x = edit(PP, "void write_stats(Plugin& s) {", "void write_stats(Plugin& s) {\n  std::ofstream patch_file(\"patch.horde\");")
-    if x:
-        expect("an std::ofstream to a patch file", "census", x, "patch_file")
+    # census [R6]: every surface shape, appended so no anchor can move
+    expect("a second clap_plugin_state_t in preview_plugin.cpp", "census",
+           appended(PP, "\nconst clap_plugin_state_t kState2 = {state_save, state_load};\n"), "kState2")
+    expect("a second clap_plugin_state_t, brace-initialised", "census",
+           appended(PP, "\nconst clap_plugin_state_t kState3{state_save, state_load};\n"), "kState3")
+    expect("an std::ofstream to a patch file", "census",
+           appended(PP, "\nvoid plant() { std::ofstream patch_file(\"patch.horde\"); }\n"), "patch_file")
+    expect("an std::fstream opened for output", "census",
+           appended(PP, "\nvoid plant() { std::fstream pf(\"patch.horde\", std::ios::out); }\n"), "pf(")
+    expect("NSUserDefaults in the window's source", "census",
+           appended(GUI, "\nstatic void plant() { [[NSUserDefaults standardUserDefaults] setObject:@\"x\" "
+                         "forKey:@\"horde.patch\"]; }\n"), "NSUserDefaults")
     page = PAGE_FILES[0]
     expect("a page localStorage key holding the patch", "census",
-           with_file(w, page, (file_text(w, page) or "") + "\nlocalStorage.setItem('horde.patch', s);\n"), "horde.patch")
+           appended(page, "\nlocalStorage.setItem('horde.patch', s);\n"), "horde.patch")
     # clause-reading [R9]
-    x = edit(SPEC, "| MO-31 | **The patch's `fx` member**", "| MO-31 | **The patch's `fx` record**")
-    if x:
-        expect("one word of MO-31 changed", "clause-reading", x, "MO-31")
-    # runtime [R8]
+    expect("one word of MO-31 changed", "clause-reading",
+           edit(SPEC, "| MO-31 | **The patch's `fx` member**", "| MO-31 | **The patch's `fx` record**"), "MO-31")
+    # runtime [R8], and a well-formed save that must read zero
+    good = "horde-engine-preview 7\npreset 0\n3 0.5\nmorph setting morph.glide 0.1\nfx 1\nfx.end\nprefs 1\nprefs.end\n"
     expect("a preview save holding `tempo 120`", "runtime", w, "`tempo`",
-           corpus=[("preview", "plant.txt", "horde-engine-preview 7\npreset 0\ntempo 120\nfx 1\nfx.end\nprefs 1\nprefs.end\n")])
-    expect("a legacy chunk holding `theme=dark`", "runtime", w, "`theme`",
-           corpus=[("legacy.chunk", "plant.txt", "hypersaw-state 2\nengine_revision=2\ntheme=dark\n")])
+           corpus=[("plant.txt", good.replace("preset 0\n", "preset 0\ntempo 120\n"), {3})])
+    expect("a preview save holding an id no host parameter has", "runtime", w, "id 999999",
+           corpus=[("plant.txt", good.replace("3 0.5\n", "3 0.5\n999999 0.5\n"), {3})])
+    zero("a well-formed save holding only declared tokens and known ids", w, corpus=[("zero.txt", good, {3})])
     return bad, n
 
 
 # ---------------------------------------------------------------- the lock's writers
 
 def append(w):
-    tree, holes, _ = tree_defaults(w)
+    tree, holes = tree_defaults(w)
     lock = w["lock"]
     lock.setdefault("defaults", {})
     new = {k: v for k, v in tree.items() if k not in lock["defaults"]}
@@ -1145,11 +1170,12 @@ def append(w):
 
 
 def approve(w, field, adr, migration):
-    tree, _, frozen = tree_defaults(w)
+    tree, _ = tree_defaults(w)
     if field not in tree:
         sys.exit(f"state_contract_check: no tree default `{field}`")
-    if frozen.get(field):
-        sys.exit(f"state_contract_check: `{field}` is frozen (ADR-186): it admits no approval")
+    if not adr_names(w, adr, field):
+        sys.exit(f"state_contract_check: {adr}'s text does not name `{field}`'s member: an approval needs the ADR "
+                 "that rules this change")
     w["lock"].setdefault("approvals", []).append({"field": field, "from": w["lock"]["defaults"].get(field),
                                                   "to": tree[field], "adr": adr, "migration": migration})
     LOCK.write_text(json.dumps(w["lock"], indent=1) + "\n", encoding="utf-8")
@@ -1175,64 +1201,65 @@ def main(argv):
         return 2
 
     found, emitted = check(w)
-    legacy_found, legacy_seen = runtime_findings(w, w["legacy_corpus"], emitted)
-    found += legacy_found
+    corpus, n_plant_chunks, unmapped = dump_corpus(runtime_dir) if runtime_dir else ([], 0, set())
     preview_seen = None
-    if runtime_dir:
-        corpus = dump_corpus(runtime_dir)
-        if corpus:
-            f2, preview_seen = runtime_findings(w, corpus, emitted)
-            found += f2
-    bad, n_plants = plants(w)
+    if corpus:
+        f2, preview_seen = runtime_findings(w, corpus, emitted)
+        found += f2
+    bad, n_plants = plants(w, found)
     d = w["decl"]
     P = "state_contract_check:"
 
     for q in d["questions"]:
         print(f"{P} NOTE [{q['id']}] {q['text']}")
+    for f in d["fields"]:
+        if f.get("open"):
+            print(f"{P} NOTE [open] {f['writer']}/{f['token']}: {f['open']}")
     for nline in d["notes"]:
         print(f"{P} NOTE {nline}")
+    built = [f for f in d["fields"] if f["status"] == "built"]
+    tested = [f for f in built if any(re.search(r"(_test|smoke|_check)\.(cpp|py)::", e) for e in f.get("evidence", []))]
+    print(f"{P} NOTE load behaviour is not gated: the `load` attribute is read against the vocabulary only; "
+          f"{len(tested)} of {len(built)} built fields name a test in their evidence, the rest point at code (the round "
+          "trips bridge_test, smoke and rack_test exercise the preview's load paths, not field by field)")
     diffs = [f for f in d["fields"] if f["migration"].startswith("diff:")]
     print(f"{P} NOTE {len(diffs)} saved fields are written as differences from a base "
           f"({', '.join(sorted({f['migration'] for f in diffs}))}); IF-14 (a) wants absolute values (stage B, B719): "
           "until then the defaults lock below holds every base")
     unlocked = [k for k, b in d["vocabulary"]["diff_base"].items() if not b.get("lock")]
     print(f"{P} NOTE diff bases fixed by code constants, not locked: {', '.join(unlocked)}")
-    keys = page_note(w)
+    keys = [k for _, k in page_keys(w)]
     print(f"{P} NOTE page localStorage: {len(keys)} setItem sites ({', '.join(keys)}), machine storage, never in a save "
           "(GN-44, ADR-147; the GUI session's, ADR-336): printed, not gated, but a patch-state key is red (Q4)")
 
-    holes = []
+    by = {}
     for f in d["fields"]:
         if f["status"] in ("unbuilt", "known-hole"):
-            holes.append(f)
-    by = {}
-    for f in holes:
-        by.setdefault((f["status"], f["writer"]), []).append(f["token"])
+            by.setdefault((f["status"], f["writer"]), []).append(f["token"])
     for (st, wid), toks in sorted(by.items()):
         print(f"{P} HOLE {st} ({wid}): {len(toks)} fields: {', '.join(toks)}")
     if w.get("origin_lock") is None:
         print(f"{P} NOTE the defaults lock is not on origin/main yet: append-only is checked against it from the next "
               "PR on (its plant runs every run)")
-    _, mholes, _ = tree_defaults(w)
+    _, mholes = tree_defaults(w)
     for h in mholes:
         print(f"{P} HOLE module keys: {h}; NOT a pass for them")
-    for wid in ("legacy.chunk", "legacy.json", "legacy.corner-json"):
-        seen = legacy_seen.get(wid, set())
-        dec = declared_tokens(w, wid)
-        never = sorted(t for t, f in dec.items() if f["status"] == "built" and t not in seen)
-        if never:
-            print(f"{P} HOLE runtime ({wid}, the legacy corpus): {len(never)} built fields no corpus save exercises: "
-                  f"{', '.join(never)}")
+    runtime_ran = False
     if runtime_dir is None:
-        print(f"{P} HOLE runtime (preview): no --runtime corpus in this run (./verify full supplies it); the preview's "
-              "real saves were not read, NOT a pass")
-    elif preview_seen is None:
-        print(f"{P} HOLE runtime (preview): {runtime_dir} holds no chunk (did bridge_test and smoke run?); NOT a pass")
+        print(f"{P} HOLE runtime: not run in fast (./verify full reads the preview's real saves); NOT a pass")
+    elif not corpus:
+        print(f"{P} HOLE runtime: {runtime_dir} holds no chunk of a non-plant build (did rack_check's part C run?); "
+              "NOT a pass")
+        print(f"KIT-GATE skipped: state_contract_check runtime: no real save to read ({n_plant_chunks} plant-build "
+              "chunks excluded)")
     else:
-        dec = declared_tokens(w, "preview.chunk")
-        never = sorted(t for t, f in dec.items() if f["status"] == "built" and t not in preview_seen.get("preview.chunk", set()))
-        print(f"{P} runtime (preview): {len(dump_corpus(runtime_dir))} real chunks read"
+        runtime_ran = True
+        dec = {f["token"]: f for x in reach(w, "preview.chunk") for f in d["fields"] if f["writer"] == x}
+        never = sorted(t for t, f in dec.items() if f["status"] == "built" and t not in preview_seen)
+        print(f"{P} runtime (preview): {len(corpus)} real chunks read, {n_plant_chunks} plant-build chunks excluded"
               + (f"; HOLE: {len(never)} built fields no save exercised: {', '.join(never)}" if never else ""))
+        for origin in sorted(unmapped):
+            print(f"{P} HOLE runtime ids: no host parameter table for `{origin}`: its engine-row ids were not mapped")
     diffs_cr, label = cleanroom_report(w)
     if diffs_cr is None:
         print(f"{P} cleanroom {label}")
@@ -1246,19 +1273,23 @@ def main(argv):
     for tag, msg in found:
         print(f"{P} [{tag}] {msg}", file=sys.stderr)
     if bad:
-        print(f"{P} RED, a must-fail plant did not fail:\n  " + "\n  ".join(bad), file=sys.stderr)
+        print(f"{P} RED, a must-fail plant or a must-read-zero twin misbehaved:\n  " + "\n  ".join(bad), file=sys.stderr)
     if found or bad:
         tags = sorted({t for t, _ in found})
-        print(f"{P} RED, {len(found)} findings [{', '.join(tags)}]; {n_plants - len(bad)} of {n_plants} must-fail "
-              "plants fired", file=sys.stderr)
+        print(f"{P} RED, {len(found)} findings [{', '.join(tags)}]; {n_plants - len(bad)} of {n_plants} plants and twins "
+              "behaved", file=sys.stderr)
         return 1
-    built = sum(1 for f in d["fields"] if f["status"] == "built")
-    tree, _, _ = tree_defaults(w)
-    print(f"{P} GREEN, {len(d['writers'])} writers ({sum(1 for x in d['writers'] if x['status'] == 'built')} built), "
-          f"{len(d['fields'])} declared fields ({built} built), {sum(len(t) for t in emitted.values())} emitted tokens "
-          f"attributed and declared, {len(tree)} defaults held by the lock, {len(d['clauses'])} clauses pinned, "
-          f"{len(w['legacy_corpus'])} legacy saves read with zero undeclared tokens; {n_plants} must-fail plants fired "
-          f"under their own tags ({len(TAGS)} rules)")
+    tree, _ = tree_defaults(w)
+    summary = (f"{len(d['writers'])} writers ({sum(1 for x in d['writers'] if x['status'] == 'built')} built), "
+               f"{len(d['fields'])} declared fields ({len(built)} built), {sum(len(t) for t in emitted.values())} "
+               f"emitted tokens attributed and declared, {len(tree)} defaults held by the lock, {len(d['clauses'])} "
+               f"clauses pinned; {n_plants} plants fired and twins read zero under their own tags ({len(TAGS)} rules)")
+    if runtime_ran:
+        print(f"{P} GREEN, {summary}; runtime: {len(corpus)} real saves read with zero findings")
+    elif runtime_dir is None:
+        print(f"{P} GREEN (static rules), {summary}; runtime: HOLE in fast, ./verify full reads the real saves")
+    else:
+        print(f"{P} PARTIAL, static rules green: {summary}; runtime NOT RUN (no real save), NOT a pass")
     return 0
 
 

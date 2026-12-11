@@ -436,21 +436,21 @@
   },
   {
    "path": "tools/state_fields.json",
-   "pins": "the declaration of every saved field (MODULARITY section 5): 18 writers and 93 fields with owner, scope, load behaviour and default-change migration, the families' expansion rules, and the sha256 of the 15 clauses it rests on",
+   "pins": "the declaration of every saved field of horde 2 (MODULARITY section 5; the legacy shell is out, ADR-209 item 1): 9 writers and 53 fields with owner, scope, load behaviour and default-change migration, the families' expansion rules, and the sha256 of the 15 clauses it rests on",
    "check": "state_contract_check",
    "kind": "prototype_parity_at_pin",
-   "evidence": "B745 (ROADMAP.md); ADR-429; tools/state_contract_check.py:30-58",
+   "evidence": "B745 (ROADMAP.md); ADR-429; tools/state_contract_check.py:42-79",
    "independent": false,
    "note": "Not credited: a declaration written against the code and specs of 2026-12-10, held to the writers by extraction, not an expected result. Closer to an input than a golden; whether it belongs in the check's EXCLUDED list instead is the human's ruling (an exclusion is a gate edit, ADR-180 section 1)."
   },
   {
    "path": "tools/state_defaults.lock.json",
-   "pins": "every default a saved field depends on (section 5, kRows, the slot table's module keys, the frozen legacy tables) and each diff base (the demo bank's sha256, the pinned engine commit), append-only, with ADR-backed approvals",
+   "pins": "every default a saved field depends on (section 5, kRows, the slot table's module keys) and each diff base (the demo bank's sha256, the pinned engine commit), append-only, with approvals each naming an ADR whose text names the changed member",
    "check": "state_contract_check",
    "kind": "prototype_parity_at_pin",
-   "evidence": "B745 (ROADMAP.md); ADR-197; tools/state_contract_check.py:46-49",
+   "evidence": "B745 (ROADMAP.md); ADR-197; tools/state_contract_check.py:24-27, 57-60",
    "independent": false,
-   "note": "Not credited: the tree's defaults on the day they were locked, nothing more; it records that a default moved, not what it should be. An approval ledger in shape (param_id_lock's kind); its ownership is listed in tools/ledger_owner_check.py KNOWN_UNLISTED for the human to rule."
+   "note": "Not credited: the tree's defaults on the day they were locked, nothing more; it records that a default moved, not what it should be. An approval ledger (param_id_lock's kind), owned as one: tools/ledger_owner_check.py LEDGERS and .github/CODEOWNERS (ADR-209 item 3)."
   }
  ]
 }

@@ -33,7 +33,7 @@ bool has(const std::string& text, const std::string& part) { return text.find(pa
 // runtime leg; the test itself sees exactly what write_state returned.
 std::string saved_chunk(const preview::bridge::SavedState& s) {
   std::string text = preview::bridge::write_state(s);
-  dump_state(text);
+  dump_state(text, "bridge_test");   // its ids are synthetic: the check reads its tokens only
   return text;
 }
 

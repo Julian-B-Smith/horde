@@ -160,7 +160,9 @@ struct Loaded {
   const clap_plugin_params_t* params = nullptr;
   const clap_plugin_state_t* state = nullptr;
   // `activate` false (S2 round 8): the instance is only initialised, so a test can drive it before its FIRST activation.
+  std::string origin;   // B745: the build's name, which every chunk it saves is labelled with (state_dump.h)
   bool open(const char* path, bool activate = true) {
+    origin = state_dump_origin(path);
     // On macOS a built .clap is a bundle directory, and dlopen wants the binary inside it. The plant is a bare file.
     std::string binary = path;
     struct stat info;
@@ -178,6 +180,14 @@ struct Loaded {
     if (!plugin || !plugin->init(plugin)) return false;
     params = static_cast<const clap_plugin_params_t*>(plugin->get_extension(plugin, CLAP_EXT_PARAMS));
     state = static_cast<const clap_plugin_state_t*>(plugin->get_extension(plugin, CLAP_EXT_STATE));
+    if (params && state_dump_dir()) {   // B745: this build's host parameters, so the check can map a chunk's row ids
+      std::vector<std::pair<std::uint32_t, std::string>> table;
+      for (std::uint32_t i = 0, count = params->count(plugin); i < count; ++i) {
+        clap_param_info_t info{};
+        if (params->get_info(plugin, i, &info)) table.emplace_back(info.id, info.name);
+      }
+      dump_params(origin, table);
+    }
     return params && state && (!activate || (plugin->activate(plugin, 44100, 1, 512) && plugin->start_processing(plugin)));
   }
 };
@@ -876,7 +886,7 @@ bool save_to(Loaded& p, std::string& text) {
     return std::int64_t(size);
   }};
   const bool saved = p.state->save(p.plugin, &os);
-  if (saved) dump_state(text);   // B745: the real plug-in's chunk, for state_contract_check's runtime leg (state_dump.h)
+  if (saved) dump_state(text, p.origin);   // B745: the real plug-in's chunk, for state_contract_check's runtime leg (state_dump.h)
   return saved;
 }
 bool load_from(Loaded& p, const std::string& text) {
@@ -5840,7 +5850,7 @@ int main(int argc, char** argv) {
       return std::int64_t(size);
     }};
     check(p.state->save(p.plugin, &os), "state saves");
-    dump_state(buffer.text);   // B745: as save_to's (state_dump.h)
+    dump_state(buffer.text, p.origin);   // B745: as save_to's (state_dump.h)
     std::printf("     state chunk %zu bytes\n", buffer.text.size());
     check(buffer.text.size() < 8192, "the state chunk stays small");
     (void)play(p, presets[0], {128});

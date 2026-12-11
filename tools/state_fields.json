@@ -1,5 +1,5 @@
 {
- "_about": "MODULARITY.md section 5 (ADR-429 M1, B745): every field a save writes, declared with its owner, scope, load behaviour and default-change migration. Read by tools/state_contract_check.py on every ./verify fast; a field no declaration names fails. Families name expansion rules over mechanical tables, never member lists. Evidence is `path::text that must occur there`. Origin: horde lead session, 2026-12-10, B745.",
+ "_about": "MODULARITY.md section 5 (ADR-429 M1, B745): every field a save writes, declared with its owner, scope, load behaviour and default-change migration. Read by tools/state_contract_check.py on every ./verify fast; a field no declaration names fails. Families name expansion rules over mechanical tables, never member lists. Evidence is `path::text that must occur there`. Origin: horde lead session, 2026-12-10, B745; review fixes 2026-12-11.",
  "version": 1,
  "vocabulary": {
   "owner": {
@@ -28,9 +28,6 @@
    "page": [
     "ADR-336",
     "ADR-147"
-   ],
-   "legacy-shell": [
-    "ADR-186"
    ]
   },
   "scope": {
@@ -78,7 +75,6 @@
   "migration": {
    "absolute": "the value itself, so a default change moves nothing saved (IF-14 (a))",
    "diff:<base>": "a difference from a base: a change of the base moves every save (F2); the base is in diff_base",
-   "frozen": "ADR-186: no default may change at all",
    "versioned": "old versions are read and migrated by version",
    "none-needed:<reason>": "no default to migrate"
   },
@@ -130,6 +126,10 @@
    "built": "",
    "unbuilt": "",
    "nonstate": "writes no state (diagnostics) or no writer at all"
+  },
+  "extractor": {
+   "lines": "the writer's function is read statement by statement; each line it writes gives its leading words",
+   "census-only": "no function is read: the writer is a census entry, an unbuilt document or a list of never-saved tokens"
   }
  },
  "families": {
@@ -164,25 +164,10 @@
    "token": "fx.device",
    "scope": "patch-once",
    "rests": "RS-4.5 as amended by Q21, MO-31"
-  },
-  "legacy-kparams": {
-   "about": "the legacy kParams coreKeys"
-  },
-  "legacy-twins": {
-   "about": "o<k>. twins of every kParams row not in kGlobalIds"
-  },
-  "legacy-engine-blocks": {
-   "about": "kEngineBlocks' keyPrefix + each block's coreKeys"
-  },
-  "swarmfx-params": {
-   "about": "SWARM-FX's kParams ids"
   }
  },
  "census": {
   "include": [
-   "src/**/*.cpp",
-   "src/**/*.h",
-   "src/**/*.mm",
    "tools/engine-preview/*.cpp",
    "tools/engine-preview/*.h",
    "tools/engine-preview/*.mm",
@@ -221,15 +206,11 @@
  "questions": [
   {
    "id": "Q1",
-   "text": "the scope vocabulary: MODULARITY section 5 names patch, device and session without defining them. Applied provisionally: patch travels in the patch document (presets, corner presets, the host save); device is in this instance's host save but outside the patch (prefs); session is never written by any save; and a fourth, machine, for what every instance on the computer shares (the user library, page storage, the store). Accept, or give other definitions?"
+   "text": "the scope vocabulary. B745 names patch, device and session and defines none; this declaration adds five words of its own: patch-per-corner and patch-once (patch scope, per morph corner or once outside every corner, RS-4.5), machine (shared by every instance on the computer: the user library, page storage), provenance (written for diagnosis, never read back) and chunk-header (a document's own framing). Applied provisionally: patch travels in the patch document; device is in this instance's host save but outside the patch (the rack's prefs); session is never written. Note SPEC-WAVETABLE WT-45 already says \"device-wide storage\" for the user library, which this declaration calls machine. Accept each word, or give other definitions?"
   },
   {
    "id": "Q2",
    "text": "engine Device rows other than quality (voice.polyphony, and mute and solo per source): patch or device scope, and does a patch load apply them, keep the running ones, or ask (as module Device keys do, MO-31)? Declared patch and applied today, as the preview does, each with an override marked Q2"
-  },
-  {
-   "id": "Q3",
-   "text": "the legacy shell: declared here as a frozen section (R1, R2 and R5 run on it; R4 reads frozen: any default change is red, with no approval), as the lead recommends; or out of scope with a NOTE citing ADR-186 and the statefix corpus?"
   },
   {
    "id": "Q4",
@@ -237,21 +218,53 @@
   },
   {
    "id": "R4-reading",
-   "text": "a lead reading, open to overrule: a default change always needs an ADR (blind-spot-armor.md); its migration may read pre-release until the lock's first_release is set (TEST-STANDARD section 4 item 6, ADR-426; ADR-186's pre-release period); from the first release on a real migration reference is required"
+   "text": "a lead reading, open to overrule: a default change always needs an ADR (blind-spot-armor.md) that names the changed member; its migration may read pre-release until the lock's first_release is set (TEST-STANDARD section 4 item 6, ADR-426; ADR-209 item 6: no migration is owed while no horde 2 state has been saved). It relaxes OU-3, pinned here, which says without condition \"Every later change of a default carries a migration\". While F2 stands (the preview writes differences from a base, against IF-14 (a)'s absolute values) a pre-release default change silently moves every preview save, which ADR-418 r5 says must never happen once saves are absolute; IF-14 (a) names no limit for the preview's bank-diff chunks. From the first release on a real migration reference is required"
   }
  ],
  "notes": [
+  "the legacy shell is out of this check: ADR-209 item 1 (RULED: \"Legacy gets no new gates. It still gets fixes (ADR-207)\"), ADR-186 (frozen) and ADR-197 (the human: \"They can stay on the old system\"). Its saves stay held by its existing checks (MODULARITY section 5's map); src/ is outside the census",
+  "the defaults lock is an owned ledger (ADR-209 item 3: only the human approves a ratchet ledger): tools/ledger_owner_check.py LEDGERS and .github/CODEOWNERS name it, as tools/param_id_lock.json",
   "F1 (known-hole): while the morph is off, the audible corner's ratios texts are held but no save writes them; RC-11.1 and IF-14 (a), stage B (B719)",
   "F2: the preview writes engine rows, morph corners and settings, and FX keys as differences from the bank, D.2 and module defaults; IF-14 (a) forbids differences (stage B, B719); a change of any base changes what every preview save loads, so the lock holds them",
   "F3 (known-hole): the preview drops reserved rows from its save; IF-4 and 5.1 say a state carries their value",
   "F4: chunk.h reserves prefs for the slot pick, but IF-12 says the slot pick is never saved [X103, unruled]",
-  "F5: the legacy routing= is in the host chunk but not in preset JSON (B193); frozen by ADR-186",
-  "F6: the legacy oscillator preset format (src/osc_preset.h) has no writer caller, yet tools/preset_check.cpp tests it; it saves nothing, so it is not declared",
-  "load behaviour as code behaviour is not gated here: each field's evidence names the code and the round trips (state_check, statefix_check, bridge_test, smoke, rack_test, the AU and VST3 restore-order checks) hold it",
-  "inner grammars are opaque: the legacy modroutes, routing, intent, ens and lfo blobs and the store's page-authored JSON",
+  "inner grammars are opaque here: a `morph ratios` line's escaped text and a version 5 or 6 module line (reader-only, migrated by the rack)",
   "the preview's diff base is the pinned clean-room engine's bank (migration-goldens.json's engine) through gen_bank, plus demo_bank.json; horde's own engine2/data/bank/presets.json is not read by the preview (a correction to the B745 design)"
  ],
  "writers": [
+  {
+   "id": "preview.host",
+   "owner": "shell",
+   "status": "built",
+   "source": "tools/engine-preview/preview_plugin.cpp",
+   "function": "bool state_save(const clap_plugin_t* p, const clap_ostream_t* stream)",
+   "sinks": [
+    "text"
+   ],
+   "extractor": "lines",
+   "words": 1,
+   "rests_on": [
+    "ADR-418",
+    "IF-14"
+   ],
+   "forms": [
+    {
+     "has": "preview::bridge::write_state(saved)",
+     "delegate": "preview.chunk"
+    }
+   ],
+   "census": [
+    {
+     "file": "tools/engine-preview/preview_plugin.cpp",
+     "has": "const clap_plugin_state_t kState = {state_save, state_load}"
+    },
+    {
+     "file": "tools/engine-preview/preview_plugin.cpp",
+     "has": "stream->write(stream, text.data() + done"
+    }
+   ],
+   "about": "the plug-in's state_save, whose `text` is what the host receives: its only write is the delegation to write_state, so any other write to `text` here is unattributed (structure) or undeclared"
+  },
   {
    "id": "preview.chunk",
    "owner": "shell",
@@ -291,16 +304,6 @@
     {
      "has": "rack::write_fx(",
      "delegate": "rack.fx"
-    }
-   ],
-   "census": [
-    {
-     "file": "tools/engine-preview/preview_plugin.cpp",
-     "has": "const clap_plugin_state_t kState = {state_save, state_load}"
-    },
-    {
-     "file": "tools/engine-preview/preview_plugin.cpp",
-     "has": "stream->write(stream, text.data() + done"
     }
    ],
    "about": "the engine preview's host chunk (B624, throwaway): preview_plugin.cpp's state_save builds a SavedState and writes it here"
@@ -350,282 +353,6 @@
     }
    ],
    "about": "the rack's part of the chunk (MO-31, the rack-slot contract's section 6.2); the library S8's shell will also link"
-  },
-  {
-   "id": "legacy.chunk",
-   "owner": "legacy-shell",
-   "status": "built",
-   "source": "src/hypersaw_clap.cpp",
-   "function": "bool state_save(const clap_plugin_t *p, const clap_ostream_t *stream)",
-   "sinks": [
-    "blob",
-    "line"
-   ],
-   "extractor": "lines",
-   "words": 1,
-   "rests_on": [
-    "ADR-186"
-   ],
-   "forms": [
-    {
-     "has": "blob += line",
-     "continuation": true
-    },
-    {
-     "has": "\"%s=%.17g\\n\", d.coreKey",
-     "token": "<coreKey>"
-    },
-    {
-     "has": "\"o%u.%s=%.17g\\n\"",
-     "token": "o<k>.<coreKey>"
-    },
-    {
-     "has": "\"%s%s=%.17g\\n\", b.keyPrefix",
-     "token": "<prefix><coreKey>"
-    },
-    {
-     "has": "\".ens=\"",
-     "token": "o<k>.ens"
-    }
-   ],
-   "census": [
-    {
-     "file": "src/hypersaw_clap.cpp",
-     "has": "const clap_plugin_state_t s_state = {state_save, state_load}"
-    },
-    {
-     "file": "src/hypersaw_clap.cpp",
-     "has": "stream->write(stream, blob.data() + written"
-    }
-   ],
-   "about": "the legacy shell's host chunk, frozen (ADR-186; legacy sessions stay on the old system, blind-spot-armor.md)"
-  },
-  {
-   "id": "legacy.json",
-   "owner": "legacy-shell",
-   "status": "built",
-   "source": "src/hypersaw_clap.cpp",
-   "function": "std::string stateJson(bool lossless = false)",
-   "sinks": [
-    "out",
-    "tail",
-    "buf"
-   ],
-   "extractor": "json",
-   "rests_on": [
-    "ADR-186",
-    "B100"
-   ],
-   "forms": [
-    {
-     "has": "out += buf",
-     "continuation": true
-    },
-    {
-     "has": "d.coreKey, readParam(d.id))",
-     "token": "<coreKey>"
-    },
-    {
-     "has": "readParam(d.id + k * 1000)",
-     "token": "o<k>.<coreKey>"
-    },
-    {
-     "has": "b.keyPrefix, b.defs[i].coreKey",
-     "token": "<prefix><coreKey>"
-    },
-    {
-     "has": "morphJson(lossless)",
-     "delegate": "legacy.morph-json"
-    },
-    {
-     "has": "return out + tail",
-     "continuation": true
-    }
-   ],
-   "about": "the legacy preset JSON (the factory bank, the store's presets, the page's debug dump)"
-  },
-  {
-   "id": "legacy.morph-json",
-   "owner": "legacy-shell",
-   "status": "built",
-   "source": "src/hypersaw_clap.cpp",
-   "function": "std::string morphJson(bool lossless = false)",
-   "sinks": [
-    "out",
-    "buf"
-   ],
-   "extractor": "json",
-   "rests_on": [
-    "ADR-112",
-    "ADR-159"
-   ],
-   "forms": [
-    {
-     "has": "out += k ? \",[\" : \"[\"",
-     "continuation": true
-    },
-    {
-     "has": "i ? rest : first",
-     "continuation": true
-    },
-    {
-     "has": "out += buf",
-     "continuation": true
-    },
-    {
-     "has": "(int)morphExempt[i]",
-     "continuation": true
-    }
-   ]
-  },
-  {
-   "id": "legacy.corner-json",
-   "owner": "legacy-shell",
-   "status": "built",
-   "source": "src/hypersaw_clap.cpp",
-   "function": "std::string cornerJson(int k)",
-   "sinks": [
-    "out",
-    "buf"
-   ],
-   "extractor": "json",
-   "rests_on": [
-    "ADR-105",
-    "ADR-159"
-   ],
-   "forms": [
-    {
-     "has": "morphCorner[k][i])",
-     "continuation": true
-    },
-    {
-     "has": "out += buf",
-     "continuation": true
-    },
-    {
-     "has": "return out +",
-     "continuation": true
-    }
-   ],
-   "about": "a captured corner as a corner preset; the page saves it under the store's corners kind"
-  },
-  {
-   "id": "legacy.live-corner-json",
-   "owner": "legacy-shell",
-   "status": "built",
-   "source": "src/hypersaw_clap.cpp",
-   "function": "std::string liveCornerJson()",
-   "sinks": [
-    "out",
-    "buf"
-   ],
-   "extractor": "json",
-   "rests_on": [
-    "ADR-105"
-   ],
-   "forms": [
-    {
-     "has": "readParam(morphIds[i]))",
-     "continuation": true
-    },
-    {
-     "has": "out += buf",
-     "continuation": true
-    },
-    {
-     "has": "return out +",
-     "continuation": true
-    }
-   ],
-   "about": "the sounding values as a corner preset (ADR-105 A3)"
-  },
-  {
-   "id": "legacy.store",
-   "owner": "page",
-   "status": "built",
-   "source": "src/gui/preset_store.h",
-   "function": "inline bool isUserKind(const std::string &kind)",
-   "extractor": "literals",
-   "rests_on": [
-    "B129",
-    "ADR-105"
-   ],
-   "census": [
-    {
-     "file": "src/gui/hypersaw_gui_common.h",
-     "has": "std::ofstream f(fp, std::ios::trunc)"
-    }
-   ],
-   "about": "hzPresetSave: the page's JSON written verbatim under a user kind"
-  },
-  {
-   "id": "legacy.store-factory",
-   "owner": "page",
-   "status": "built",
-   "source": "src/gui/preset_store.h",
-   "function": "inline bool isFactoryKind(const std::string &kind)",
-   "extractor": "literals",
-   "rests_on": [
-    "B129"
-   ]
-  },
-  {
-   "id": "legacy.factory-install",
-   "owner": "page",
-   "status": "built",
-   "source": "src/gui/preset_store.h",
-   "extractor": "census-only",
-   "rests_on": [
-    "B129"
-   ],
-   "census": [
-    {
-     "file": "src/gui/preset_store.h",
-     "has": "std::ofstream out(dest, std::ios::binary | std::ios::trunc)"
-    },
-    {
-     "file": "src/gui/preset_store.h",
-     "has": "std::ofstream s(stamp, std::ios::trunc)"
-    }
-   ],
-   "about": "copies the embedded factory bank once per machine and stamps it; the files are the factory presets, opaque here"
-  },
-  {
-   "id": "swarmfx.chunk",
-   "owner": "legacy-shell",
-   "status": "built",
-   "source": "src/swarmfx_clap.cpp",
-   "function": "bool state_save(const clap_plugin_t *p, const clap_ostream_t *stream)",
-   "sinks": [
-    "blob",
-    "line"
-   ],
-   "extractor": "lines",
-   "words": 1,
-   "rests_on": [
-    "ADR-179"
-   ],
-   "forms": [
-    {
-     "has": "blob += line",
-     "continuation": true
-    },
-    {
-     "has": "(unsigned)kParams[i].id",
-     "token": "<swarmfx-id>"
-    }
-   ],
-   "census": [
-    {
-     "file": "src/swarmfx_clap.cpp",
-     "has": "const clap_plugin_state_t s_state = {state_save, state_load}"
-    },
-    {
-     "file": "src/swarmfx_clap.cpp",
-     "has": "stream->write(stream, blob.data() + off"
-    }
-   ],
-   "about": "SWARM-FX, parked (docs/PARKED.md 21, ADR-179): compiled, tested by nothing, deleted when E1 folds into the rack"
   },
   {
    "id": "engine.if4",
@@ -687,22 +414,6 @@
     }
    ],
    "about": "the session log (write_stats), diagnostics: not state"
-  },
-  {
-   "id": "legacy.panic",
-   "owner": "legacy-shell",
-   "status": "nonstate",
-   "extractor": "census-only",
-   "rests_on": [
-    "ADR-186"
-   ],
-   "census": [
-    {
-     "file": "src/hypersaw_clap.cpp",
-     "has": "std::FILE *f = std::fopen(out.string().c_str(), \"w\")"
-    }
-   ],
-   "about": "the forensic panic dump, diagnostics: not state"
   }
  ],
  "fields": [
@@ -1157,7 +868,8 @@
     "tools/rack/chunk.cpp::A restore applies the chunk's Device values"
    ],
    "family": "module-keys:device",
-   "note": "RS-4.5 as amended by Q21: once per patch, outside every corner; a patch load keeps the running values until S4's approval screen"
+   "note": "RS-4.5 as amended by Q21: once per patch, outside every corner; a patch load keeps the running values until S4's approval screen",
+   "open": "X126 and ADR-418's lead readings: a host load applies Device values with no approval, a patch load keeps the running ones until approved; whether a host-browser preset or a paste (host loads now) should ask is put to the human"
   },
   {
    "writer": "rack.fx",
@@ -1237,850 +949,6 @@
    "evidence": [
     "tools/rack/chunk.h::A version 5 or 6 chunk's module line"
    ]
-  },
-  {
-   "writer": "legacy.chunk",
-   "token": "hypersaw-state",
-   "owner": "legacy-shell",
-   "scope": "chunk-header",
-   "load": {
-    "host": "versioned",
-    "patch": "n/a",
-    "absent": "refused"
-   },
-   "migration": "frozen",
-   "status": "built",
-   "rests_on": [
-    "ADR-186",
-    "ADR-082"
-   ],
-   "evidence": [
-    "src/hypersaw_clap.cpp::\"hypersaw-state 2\\n\""
-   ]
-  },
-  {
-   "writer": "legacy.chunk",
-   "token": "engine_revision",
-   "owner": "legacy-shell",
-   "scope": "patch",
-   "load": {
-    "host": "apply-clamped",
-    "patch": "n/a",
-    "absent": "default"
-   },
-   "migration": "frozen",
-   "status": "built",
-   "rests_on": [
-    "ADR-186",
-    "B100",
-    "ADR-183"
-   ],
-   "evidence": [
-    "src/hypersaw_clap.cpp::static int clampRevision(long rev)"
-   ]
-  },
-  {
-   "writer": "legacy.chunk",
-   "token": "build",
-   "owner": "legacy-shell",
-   "scope": "provenance",
-   "load": {
-    "host": "not-read",
-    "patch": "n/a",
-    "absent": "n/a"
-   },
-   "migration": "none-needed:provenance, never read",
-   "status": "built",
-   "rests_on": [
-    "ADR-186",
-    "B100"
-   ],
-   "evidence": [
-    "src/hypersaw_clap.cpp::`build` is provenance only (written,"
-   ]
-  },
-  {
-   "writer": "legacy.chunk",
-   "token": "<coreKey>",
-   "owner": "legacy-shell",
-   "scope": "patch",
-   "load": {
-    "host": "reset-then-apply",
-    "patch": "n/a",
-    "absent": "default"
-   },
-   "migration": "frozen",
-   "status": "built",
-   "rests_on": [
-    "ADR-186",
-    "ADR-082",
-    "B192"
-   ],
-   "evidence": [
-    "src/hypersaw_clap.cpp::\"%s=%.17g\\n\", d.coreKey"
-   ],
-   "family": "legacy-kparams",
-   "overrides": {
-    "specimen": {
-     "scope": "machine",
-     "load": "written, never read (ADR-147)"
-    }
-   }
-  },
-  {
-   "writer": "legacy.chunk",
-   "token": "o<k>.<coreKey>",
-   "owner": "legacy-shell",
-   "scope": "patch",
-   "load": {
-    "host": "reset-then-apply",
-    "patch": "n/a",
-    "absent": "default"
-   },
-   "migration": "frozen",
-   "status": "built",
-   "rests_on": [
-    "ADR-186",
-    "ADR-082"
-   ],
-   "evidence": [
-    "src/hypersaw_clap.cpp::\"o%u.%s=%.17g\\n\""
-   ],
-   "family": "legacy-twins"
-  },
-  {
-   "writer": "legacy.chunk",
-   "token": "<prefix><coreKey>",
-   "owner": "legacy-shell",
-   "scope": "patch",
-   "load": {
-    "host": "reset-then-apply",
-    "patch": "n/a",
-    "absent": "default"
-   },
-   "migration": "frozen",
-   "status": "built",
-   "rests_on": [
-    "ADR-186",
-    "B172"
-   ],
-   "evidence": [
-    "src/hypersaw_clap.cpp::\"%s%s=%.17g\\n\", b.keyPrefix"
-   ],
-   "family": "legacy-engine-blocks"
-  },
-  {
-   "writer": "legacy.chunk",
-   "token": "morph",
-   "owner": "legacy-shell",
-   "scope": "patch",
-   "load": {
-    "host": "reset-then-apply",
-    "patch": "n/a",
-    "absent": "default"
-   },
-   "migration": "frozen",
-   "status": "built",
-   "rests_on": [
-    "ADR-186",
-    "ADR-112",
-    "ADR-159"
-   ],
-   "evidence": [
-    "src/hypersaw_clap.cpp::blob += \"morph=\""
-   ]
-  },
-  {
-   "writer": "legacy.chunk",
-   "token": "presetname",
-   "owner": "legacy-shell",
-   "scope": "patch",
-   "load": {
-    "host": "reset-then-apply",
-    "patch": "n/a",
-    "absent": "default"
-   },
-   "migration": "frozen",
-   "status": "built",
-   "rests_on": [
-    "ADR-186",
-    "B174"
-   ],
-   "evidence": [
-    "src/hypersaw_clap.cpp::\"presetname=\""
-   ]
-  },
-  {
-   "writer": "legacy.chunk",
-   "token": "modroutes",
-   "owner": "legacy-shell",
-   "scope": "patch",
-   "load": {
-    "host": "reset-then-apply",
-    "patch": "n/a",
-    "absent": "default"
-   },
-   "migration": "frozen",
-   "status": "built",
-   "rests_on": [
-    "ADR-186",
-    "ADR-138"
-   ],
-   "evidence": [
-    "src/hypersaw_clap.cpp::\"modroutes=\""
-   ],
-   "note": "opaque: modRoutesChunk's grammar"
-  },
-  {
-   "writer": "legacy.chunk",
-   "token": "routing",
-   "owner": "legacy-shell",
-   "scope": "patch",
-   "load": {
-    "host": "reset-then-apply",
-    "patch": "n/a",
-    "absent": "default"
-   },
-   "migration": "frozen",
-   "status": "built",
-   "rests_on": [
-    "ADR-186",
-    "ADR-088",
-    "B193"
-   ],
-   "evidence": [
-    "src/hypersaw_clap.cpp::\"routing=\""
-   ],
-   "note": "F5: in the host chunk but not in preset JSON (B193); frozen by ADR-186; opaque: routingChunk's grammar"
-  },
-  {
-   "writer": "legacy.chunk",
-   "token": "intent",
-   "owner": "legacy-shell",
-   "scope": "patch",
-   "load": {
-    "host": "reset-then-apply",
-    "patch": "n/a",
-    "absent": "default"
-   },
-   "migration": "frozen",
-   "status": "built",
-   "rests_on": [
-    "ADR-186",
-    "ADR-176"
-   ],
-   "evidence": [
-    "src/hypersaw_clap.cpp::\"intent=\""
-   ],
-   "note": "opaque: intentChunk's grammar"
-  },
-  {
-   "writer": "legacy.chunk",
-   "token": "ens",
-   "owner": "legacy-shell",
-   "scope": "patch",
-   "load": {
-    "host": "apply",
-    "patch": "n/a",
-    "absent": "running-value"
-   },
-   "migration": "frozen",
-   "status": "built",
-   "rests_on": [
-    "ADR-186",
-    "B149"
-   ],
-   "evidence": [
-    "src/hypersaw_clap.cpp::std::string(\"ens=\")"
-   ],
-   "note": "a stream continuation, opaque"
-  },
-  {
-   "writer": "legacy.chunk",
-   "token": "o<k>.ens",
-   "owner": "legacy-shell",
-   "scope": "patch",
-   "load": {
-    "host": "apply",
-    "patch": "n/a",
-    "absent": "running-value"
-   },
-   "migration": "frozen",
-   "status": "built",
-   "rests_on": [
-    "ADR-186",
-    "B149"
-   ],
-   "evidence": [
-    "src/hypersaw_clap.cpp::\".ens=\""
-   ],
-   "note": "a stream continuation, opaque"
-  },
-  {
-   "writer": "legacy.chunk",
-   "token": "lfo",
-   "owner": "legacy-shell",
-   "scope": "patch",
-   "load": {
-    "host": "apply",
-    "patch": "n/a",
-    "absent": "running-value"
-   },
-   "migration": "frozen",
-   "status": "built",
-   "rests_on": [
-    "ADR-186",
-    "B171"
-   ],
-   "evidence": [
-    "src/hypersaw_clap.cpp::\"lfo=\""
-   ],
-   "note": "a stream continuation, opaque"
-  },
-  {
-   "writer": "legacy.json",
-   "token": "plugin",
-   "owner": "legacy-shell",
-   "scope": "chunk-header",
-   "load": {
-    "host": "n/a",
-    "patch": "page-defined",
-    "absent": "n/a"
-   },
-   "migration": "frozen",
-   "status": "built",
-   "rests_on": [
-    "ADR-186",
-    "B100"
-   ],
-   "evidence": [
-    "src/hypersaw_clap.cpp::{\\\"plugin\\\":\\\"HYPERSAW\\\""
-   ]
-  },
-  {
-   "writer": "legacy.json",
-   "token": "schema",
-   "owner": "legacy-shell",
-   "scope": "chunk-header",
-   "load": {
-    "host": "n/a",
-    "patch": "versioned",
-    "absent": "n/a"
-   },
-   "migration": "frozen",
-   "status": "built",
-   "rests_on": [
-    "ADR-186",
-    "B100",
-    "ADR-138"
-   ],
-   "evidence": [
-    "src/hypersaw_clap.cpp::\\\"schema\\\":3"
-   ]
-  },
-  {
-   "writer": "legacy.json",
-   "token": "engine_revision",
-   "owner": "legacy-shell",
-   "scope": "patch",
-   "load": {
-    "host": "n/a",
-    "patch": "reset-then-apply",
-    "absent": "default"
-   },
-   "migration": "frozen",
-   "status": "built",
-   "rests_on": [
-    "ADR-186",
-    "B100",
-    "ADR-183"
-   ],
-   "evidence": [
-    "src/hypersaw_clap.cpp::\\\"engine_revision\\\":%d"
-   ]
-  },
-  {
-   "writer": "legacy.json",
-   "token": "build",
-   "owner": "legacy-shell",
-   "scope": "provenance",
-   "load": {
-    "host": "n/a",
-    "patch": "n/a",
-    "absent": "n/a"
-   },
-   "migration": "none-needed:provenance, never read",
-   "status": "built",
-   "rests_on": [
-    "ADR-186",
-    "B100"
-   ],
-   "evidence": [
-    "src/hypersaw_clap.cpp::\\\"build\\\":\\\"%s\\\""
-   ]
-  },
-  {
-   "writer": "legacy.json",
-   "token": "params",
-   "owner": "legacy-shell",
-   "scope": "patch",
-   "load": {
-    "host": "n/a",
-    "patch": "reset-then-apply",
-    "absent": "default"
-   },
-   "migration": "frozen",
-   "status": "built",
-   "rests_on": [
-    "ADR-186",
-    "B192"
-   ],
-   "evidence": [
-    "src/hypersaw_clap.cpp::\\\"params\\\":{"
-   ]
-  },
-  {
-   "writer": "legacy.json",
-   "token": "<coreKey>",
-   "owner": "legacy-shell",
-   "scope": "patch",
-   "load": {
-    "host": "n/a",
-    "patch": "reset-then-apply",
-    "absent": "default"
-   },
-   "migration": "frozen",
-   "status": "built",
-   "rests_on": [
-    "ADR-186",
-    "ADR-082",
-    "B192"
-   ],
-   "evidence": [
-    "src/hypersaw_clap.cpp::readParam(d.id));"
-   ],
-   "family": "legacy-kparams",
-   "overrides": {
-    "specimen": {
-     "scope": "machine",
-     "load": "written, never read (ADR-147)"
-    }
-   }
-  },
-  {
-   "writer": "legacy.json",
-   "token": "o<k>.<coreKey>",
-   "owner": "legacy-shell",
-   "scope": "patch",
-   "load": {
-    "host": "n/a",
-    "patch": "reset-then-apply",
-    "absent": "default"
-   },
-   "migration": "frozen",
-   "status": "built",
-   "rests_on": [
-    "ADR-186",
-    "ADR-082"
-   ],
-   "evidence": [
-    "src/hypersaw_clap.cpp::readParam(d.id + k * 1000)"
-   ],
-   "family": "legacy-twins"
-  },
-  {
-   "writer": "legacy.json",
-   "token": "<prefix><coreKey>",
-   "owner": "legacy-shell",
-   "scope": "patch",
-   "load": {
-    "host": "n/a",
-    "patch": "reset-then-apply",
-    "absent": "default"
-   },
-   "migration": "frozen",
-   "status": "built",
-   "rests_on": [
-    "ADR-186",
-    "B172"
-   ],
-   "evidence": [
-    "src/hypersaw_clap.cpp::b.keyPrefix, b.defs[i].coreKey"
-   ],
-   "family": "legacy-engine-blocks"
-  },
-  {
-   "writer": "legacy.json",
-   "token": "modRoutes",
-   "owner": "legacy-shell",
-   "scope": "patch",
-   "load": {
-    "host": "n/a",
-    "patch": "reset-then-apply",
-    "absent": "default"
-   },
-   "migration": "frozen",
-   "status": "built",
-   "rests_on": [
-    "ADR-186",
-    "ADR-138"
-   ],
-   "evidence": [
-    "src/hypersaw_clap.cpp::\\\"modRoutes\\\":"
-   ]
-  },
-  {
-   "writer": "legacy.json",
-   "token": "intent",
-   "owner": "legacy-shell",
-   "scope": "patch",
-   "load": {
-    "host": "n/a",
-    "patch": "reset-then-apply",
-    "absent": "default"
-   },
-   "migration": "frozen",
-   "status": "built",
-   "rests_on": [
-    "ADR-186",
-    "ADR-176"
-   ],
-   "evidence": [
-    "src/hypersaw_clap.cpp::\\\"intent\\\":"
-   ]
-  },
-  {
-   "writer": "legacy.json",
-   "token": "presetName",
-   "owner": "legacy-shell",
-   "scope": "patch",
-   "load": {
-    "host": "n/a",
-    "patch": "reset-then-apply",
-    "absent": "default"
-   },
-   "migration": "frozen",
-   "status": "built",
-   "rests_on": [
-    "ADR-186",
-    "B174"
-   ],
-   "evidence": [
-    "src/hypersaw_clap.cpp::\\\"presetName\\\":"
-   ]
-  },
-  {
-   "writer": "legacy.morph-json",
-   "token": "morphLayout",
-   "owner": "legacy-shell",
-   "scope": "chunk-header",
-   "load": {
-    "host": "versioned",
-    "patch": "versioned",
-    "absent": "n/a"
-   },
-   "migration": "frozen",
-   "status": "built",
-   "rests_on": [
-    "ADR-186",
-    "ADR-159"
-   ],
-   "evidence": [
-    "src/hypersaw_clap.cpp::\\\"morphLayout\\\":9"
-   ]
-  },
-  {
-   "writer": "legacy.morph-json",
-   "token": "cornerNames",
-   "owner": "legacy-shell",
-   "scope": "patch-per-corner",
-   "load": {
-    "host": "reset-then-apply",
-    "patch": "n/a",
-    "absent": "default"
-   },
-   "migration": "frozen",
-   "status": "built",
-   "rests_on": [
-    "ADR-186",
-    "ADR-112"
-   ],
-   "evidence": [
-    "src/hypersaw_clap.cpp::\\\"cornerNames\\\":"
-   ]
-  },
-  {
-   "writer": "legacy.morph-json",
-   "token": "morphCorners",
-   "owner": "legacy-shell",
-   "scope": "patch-per-corner",
-   "load": {
-    "host": "reset-then-apply",
-    "patch": "n/a",
-    "absent": "default"
-   },
-   "migration": "frozen",
-   "status": "built",
-   "rests_on": [
-    "ADR-186",
-    "ADR-112",
-    "ADR-159"
-   ],
-   "evidence": [
-    "src/hypersaw_clap.cpp::\\\"morphCorners\\\":["
-   ]
-  },
-  {
-   "writer": "legacy.morph-json",
-   "token": "morphExempt",
-   "owner": "legacy-shell",
-   "scope": "patch",
-   "load": {
-    "host": "reset-then-apply",
-    "patch": "n/a",
-    "absent": "default"
-   },
-   "migration": "frozen",
-   "status": "built",
-   "rests_on": [
-    "ADR-186",
-    "ADR-109"
-   ],
-   "evidence": [
-    "src/hypersaw_clap.cpp::\\\"morphExempt\\\":["
-   ]
-  },
-  {
-   "writer": "legacy.corner-json",
-   "token": "morphLayout",
-   "owner": "legacy-shell",
-   "scope": "chunk-header",
-   "load": {
-    "host": "n/a",
-    "patch": "versioned",
-    "absent": "n/a"
-   },
-   "migration": "frozen",
-   "status": "built",
-   "rests_on": [
-    "ADR-186",
-    "ADR-159",
-    "ADR-105"
-   ],
-   "evidence": [
-    "src/hypersaw_clap.cpp::std::string cornerJson("
-   ]
-  },
-  {
-   "writer": "legacy.corner-json",
-   "token": "cornerPreset",
-   "owner": "legacy-shell",
-   "scope": "machine",
-   "load": {
-    "host": "n/a",
-    "patch": "page-defined",
-    "absent": "n/a"
-   },
-   "migration": "frozen",
-   "status": "built",
-   "rests_on": [
-    "ADR-186",
-    "ADR-105"
-   ],
-   "evidence": [
-    "src/hypersaw_clap.cpp::std::string cornerJson("
-   ],
-   "note": "one corner's values in morphIds order; the page saves it under the store's corners kind"
-  },
-  {
-   "writer": "legacy.live-corner-json",
-   "token": "morphLayout",
-   "owner": "legacy-shell",
-   "scope": "chunk-header",
-   "load": {
-    "host": "n/a",
-    "patch": "versioned",
-    "absent": "n/a"
-   },
-   "migration": "frozen",
-   "status": "built",
-   "rests_on": [
-    "ADR-186",
-    "ADR-159",
-    "ADR-105"
-   ],
-   "evidence": [
-    "src/hypersaw_clap.cpp::std::string liveCornerJson("
-   ]
-  },
-  {
-   "writer": "legacy.live-corner-json",
-   "token": "cornerPreset",
-   "owner": "legacy-shell",
-   "scope": "machine",
-   "load": {
-    "host": "n/a",
-    "patch": "page-defined",
-    "absent": "n/a"
-   },
-   "migration": "frozen",
-   "status": "built",
-   "rests_on": [
-    "ADR-186",
-    "ADR-105"
-   ],
-   "evidence": [
-    "src/hypersaw_clap.cpp::std::string liveCornerJson("
-   ],
-   "note": "one corner's values in morphIds order; the page saves it under the store's corners kind"
-  },
-  {
-   "writer": "legacy.store",
-   "token": "presets",
-   "owner": "page",
-   "scope": "machine",
-   "load": {
-    "host": "page-defined",
-    "patch": "page-defined",
-    "absent": "empty"
-   },
-   "migration": "frozen",
-   "status": "built",
-   "rests_on": [
-    "ADR-186",
-    "B129",
-    "ADR-105"
-   ],
-   "evidence": [
-    "src/gui/preset_store.h::return kind == \"presets\" || kind == \"corners\" || kind == \"prefs\";"
-   ],
-   "note": "a store kind: its inner JSON is page-authored and opaque"
-  },
-  {
-   "writer": "legacy.store",
-   "token": "corners",
-   "owner": "page",
-   "scope": "machine",
-   "load": {
-    "host": "page-defined",
-    "patch": "page-defined",
-    "absent": "empty"
-   },
-   "migration": "frozen",
-   "status": "built",
-   "rests_on": [
-    "ADR-186",
-    "B129",
-    "ADR-105"
-   ],
-   "evidence": [
-    "src/gui/preset_store.h::return kind == \"presets\" || kind == \"corners\" || kind == \"prefs\";"
-   ],
-   "note": "a store kind: its inner JSON is page-authored and opaque"
-  },
-  {
-   "writer": "legacy.store",
-   "token": "prefs",
-   "owner": "page",
-   "scope": "machine",
-   "load": {
-    "host": "page-defined",
-    "patch": "page-defined",
-    "absent": "empty"
-   },
-   "migration": "frozen",
-   "status": "built",
-   "rests_on": [
-    "ADR-186",
-    "B129",
-    "ADR-105"
-   ],
-   "evidence": [
-    "src/gui/preset_store.h::return kind == \"presets\" || kind == \"corners\" || kind == \"prefs\";"
-   ],
-   "note": "a store kind: its inner JSON is page-authored and opaque"
-  },
-  {
-   "writer": "legacy.store-factory",
-   "token": "factory",
-   "owner": "page",
-   "scope": "machine",
-   "load": {
-    "host": "page-defined",
-    "patch": "page-defined",
-    "absent": "empty"
-   },
-   "migration": "frozen",
-   "status": "built",
-   "rests_on": [
-    "ADR-186",
-    "B129"
-   ],
-   "evidence": [
-    "src/gui/preset_store.h::isFactoryKind"
-   ],
-   "note": "the shipped bank, read only; installed once per machine"
-  },
-  {
-   "writer": "legacy.factory-install",
-   "token": "factory.version",
-   "owner": "page",
-   "scope": "machine",
-   "load": {
-    "host": "n/a",
-    "patch": "n/a",
-    "absent": "empty"
-   },
-   "migration": "frozen",
-   "status": "built",
-   "rests_on": [
-    "ADR-186",
-    "B129"
-   ],
-   "evidence": [
-    "src/gui/preset_store.h::factory.version"
-   ],
-   "note": "the install stamp: which bank was installed"
-  },
-  {
-   "writer": "swarmfx.chunk",
-   "token": "swarmfx-state",
-   "owner": "legacy-shell",
-   "scope": "chunk-header",
-   "load": {
-    "host": "versioned",
-    "patch": "n/a",
-    "absent": "refused"
-   },
-   "migration": "frozen",
-   "status": "built",
-   "rests_on": [
-    "ADR-179"
-   ],
-   "evidence": [
-    "src/swarmfx_clap.cpp::swarmfx-state 1"
-   ],
-   "note": "SWARM-FX, parked (docs/PARKED.md 21)"
-  },
-  {
-   "writer": "swarmfx.chunk",
-   "token": "<swarmfx-id>",
-   "owner": "legacy-shell",
-   "scope": "patch",
-   "load": {
-    "host": "apply",
-    "patch": "n/a",
-    "absent": "default"
-   },
-   "migration": "frozen",
-   "status": "built",
-   "rests_on": [
-    "ADR-179"
-   ],
-   "evidence": [
-    "src/swarmfx_clap.cpp::(unsigned)kParams[i].id"
-   ],
-   "family": "swarmfx-params"
   },
   {
    "writer": "engine.if4",
@@ -2213,9 +1081,9 @@
   },
   {
    "writer": "shell.patch",
-   "token": "mod",
+   "token": "mod (per corner)",
    "owner": "modulation",
-   "scope": "patch",
+   "scope": "patch-per-corner",
    "load": {
     "host": "apply",
     "patch": "apply",
@@ -2227,7 +1095,27 @@
     "MS-36",
     "RC-11.1"
    ],
-   "evidence": []
+   "evidence": [],
+   "note": "MS-36: each corner's routes, each modulator setting's corner values and each LFO's points"
+  },
+  {
+   "writer": "shell.patch",
+   "token": "mod (per patch)",
+   "owner": "modulation",
+   "scope": "patch-once",
+   "load": {
+    "host": "apply",
+    "patch": "apply",
+    "absent": "default"
+   },
+   "migration": "absolute",
+   "status": "unbuilt",
+   "rests_on": [
+    "MS-36",
+    "RC-11.1"
+   ],
+   "evidence": [],
+   "note": "MS-36: the modulators that exist, mod.loops and the seeds (no patch-wide routes, ADR-425 R2)"
   },
   {
    "writer": "shell.patch",
@@ -2302,24 +1190,6 @@
   },
   {
    "writer": "shell.patch",
-   "token": "fx parity classes",
-   "owner": "rack",
-   "scope": "patch-per-corner",
-   "load": {
-    "host": "apply",
-    "patch": "staged",
-    "absent": "default"
-   },
-   "migration": "absolute",
-   "status": "unbuilt",
-   "rests_on": [
-    "MO-31",
-    "MO-28"
-   ],
-   "evidence": []
-  },
-  {
-   "writer": "shell.patch",
    "token": "macro values",
    "owner": "intent",
    "scope": "patch",
@@ -2372,7 +1242,7 @@
   },
   {
    "writer": "shell.patch",
-   "token": "wavetable import recipe",
+   "token": "wavetable recipe",
    "owner": "shell",
    "scope": "patch-per-corner",
    "load": {
@@ -2384,9 +1254,12 @@
    "status": "unbuilt",
    "rests_on": [
     "IF-14",
+    "WT-42",
+    "WT-45",
     "ADR-421"
    ],
-   "evidence": []
+   "evidence": [],
+   "note": "WT-42: a table a patch references is stored as a recipe (a generator, a capture or an import), never as table data; IF-14 (a)'s exception is the import's recipe. WT-45 also names spectra a patch may embed: whether they are a field of their own is the B398 shell's schema to say"
   },
   {
    "writer": "shell.patch",
@@ -2402,6 +1275,7 @@
    "status": "unbuilt",
    "rests_on": [
     "IF-14",
+    "WT-42",
     "ADR-421"
    ],
    "evidence": []
