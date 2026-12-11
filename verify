@@ -333,6 +333,19 @@ fast() {
   # every run, and an emitted transcription that must read back with zero differences. Python only, under 1 s.
   python3 tools/param_contract_check.py || ok=1
 
+  # EVERY SAVED FIELD IS DECLARED (MODULARITY.md section 5, ADR-429 M1, B745; added under ADR-180 §1).
+  # tools/state_contract_check.py reads every writer of saved state (the preview's chunk, the morph's lines, the rack's
+  # fx section, the legacy shell's chunk, preset and corner JSON, the store) by its declared signature and attributes
+  # every emission to a field of tools/state_fields.json, each with owner, scope, load behaviour and default-change
+  # migration from a closed vocabulary; families expand over section 5, kRows, the slot table's manifests and the legacy
+  # tables. Red on an undeclared, unwritten or unattributed field, a bad attribute or citation, a family member whose
+  # class disagrees with its saved line (RS-4.5), a default or diff base changed without an ADR and a migration
+  # (tools/state_defaults.lock.json, append-only; frozen legacy defaults admit none), a persistence surface no writer
+  # declares, a pinned clause that changed, or a legacy corpus save holding an undeclared token. Its open questions
+  # print as NOTE; unbuilt and known-hole fields as HOLE; the clean room's IF-4 writer as REPORT. One must-fail plant
+  # per rule, every run. Python only, a few seconds.
+  python3 tools/state_contract_check.py || ok=1
+
   # THE DESIGN CHAIN OF CUSTODY HOLDS (ADR-336, B595; added under ADR-180 §1). ruling → design master
   # (docs/design-system/master/, held to its VERSION hashes) → vendored bundle (docs/design/arp-face/,
   # == tools/design_vendor.py's vendor(master) or a drift the ledger records, pinned, for the human) →
@@ -1599,7 +1612,18 @@ full() {
   # plug-in's own smoke and bridge test through tools/engine-preview/build.sh. HERE, not in fast: sibling trees and
   # FOUNDATIONS that CI does not have, and minutes of builds. A part that cannot run is SKIPPED with its reason and
   # named in the receipt, never GREEN. Added under ADR-180 §1.
+  # B745: the preview's bridge_test and smoke (part C below) also write every chunk they save into this directory
+  # (tools/engine-preview/state_dump.h), for state_contract_check's runtime leg right after. Additive: nothing
+  # rack_check judges changes.
+  state_dumps="$build_dir/state-dumps"
+  rm -rf "$state_dumps" && mkdir -p "$state_dumps"
+  export HORDE_STATE_DUMP_DIR="$state_dumps"
   gate rack_check python3 tools/rack_check.py || return 1
+  unset HORDE_STATE_DUMP_DIR
+  # EVERY FIELD A REAL PREVIEW SAVE HOLDS IS DECLARED (B745, MODULARITY.md section 5; added under ADR-180 §1): the
+  # chunks above, tokenised; red on a token no field declares or the static reading does not find; a HOLE when part C
+  # did not run (no chunk), never a pass.
+  python3 tools/state_contract_check.py --runtime "$state_dumps" || return 1
   # The preview tree rack_check's part C just built compiled the PATCHED clap-wrapper
   # (B714 S2, ADR-418 r7); SKIPPED when part C had no engine to build. Added under ADR-180 §1.
   python3 tools/clap_wrapper_patch_check.py --built-preview || return 1

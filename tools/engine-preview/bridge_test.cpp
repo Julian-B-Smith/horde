@@ -18,6 +18,7 @@
 #include "horde_engine.h"
 #include "rack/descriptor.h"
 #include "rack/slot_table.h"
+#include "state_dump.h"
 #include "choc/text/choc_JSON.h"
 
 namespace {
@@ -28,6 +29,13 @@ void check(bool ok, const std::string& what) {
   if (!ok) ++failures;
 }
 bool has(const std::string& text, const std::string& part) { return text.find(part) != std::string::npos; }
+// B745: every chunk this test writes, also to $HORDE_STATE_DUMP_DIR when set (state_dump.h), for state_contract_check's
+// runtime leg; the test itself sees exactly what write_state returned.
+std::string saved_chunk(const preview::bridge::SavedState& s) {
+  std::string text = preview::bridge::write_state(s);
+  dump_state(text);
+  return text;
+}
 
 using horde::Law;
 using horde::ParamClass;
@@ -288,7 +296,7 @@ int main() {
     s.preset = 12;
     s.values = differences(ids, {0.5, 0.1 + 0.2, 0.7}, loaded);
     check(s.values.size() == 1 && s.values[0].first == 3, "only the row that differs from the preset is kept");
-    const std::string text = write_state(s);
+    const std::string text = saved_chunk(s);
     SavedState back;
     check(!has(text, "voices") && read_state(text, back) && back.preset == 12 && back.values.size() == 1 && back.values[0].first == 3 &&
               back.values[0].second == 0.1 + 0.2,
@@ -296,7 +304,7 @@ int main() {
     SavedState defaults;
     defaults.preset = 12;
     defaults.values = differences(ids, loaded, loaded);
-    const std::string small = write_state(defaults);
+    const std::string small = saved_chunk(defaults);
     std::printf("     a defaults-only state is %zu bytes\n", small.size());
     check(defaults.values.empty() && small.size() < 64, "a state holding only the preset's own values stays small");
     SavedState old;
@@ -316,7 +324,7 @@ int main() {
     morphed.morph.corners = {{1, 3, 0.25}, {3, 8, 0.1 + 0.7}};
     morphed.morph.texts = {{2, 1, "1, 3/2 \"odd\" \\ \x01"}};
     morphed.morph.modes = {{3, {horde::KeyMode::Quantum, horde::KeyCount::Two}}, {horde::kRatiosKeyId[1], {horde::KeyMode::Exempt, horde::KeyCount::AsMorph}}};
-    const std::string mtext = write_state(morphed);
+    const std::string mtext = saved_chunk(morphed);
     SavedState mback;
     const bool read = read_state(mtext, mback);
     const auto& mb = mback.morph;
@@ -330,7 +338,7 @@ int main() {
     pinned.morph.law = horde::WaypointLaw::Tin;
     pinned.morph.clamp = false;
     pinned.morph.locks = {{3, {0.5, -0.25, 1e-3 + 0.5}}, {horde::kRatiosKeyId[0], {0, 0, 0}}};
-    const std::string ptext = write_state(pinned);
+    const std::string ptext = saved_chunk(pinned);
     SavedState pback;
     const auto& pb = pback.morph;
     check(read_state(ptext, pback) && pb.waypoints.size() == 2 && pb.waypoints[0].points.size() == 2 && pb.waypoints[0].points[0].v == 0.1 + 0.2 &&
@@ -359,7 +367,7 @@ int main() {
     for (int c = 0; c < 4; ++c)
       for (std::uint32_t r = 0; r < 40; ++r) four.morph.corners.push_back({c, 4096 + r * 7, 0.123456789012345 + 0.01 * r});
     for (std::uint32_t r = 0; r < 6; ++r) four.morph.modes.push_back({4096 + r, {horde::KeyMode::Quantum, horde::KeyCount::AsMorph}});
-    const std::string four_text = write_state(four);
+    const std::string four_text = saved_chunk(four);
     std::printf("     a four-corner chunk (160 corner rows, 6 modes) is %zu bytes\n", four_text.size());
     check(four_text.size() < 16384, "a four-corner chunk stays well under the size a host drops silently");
   }
@@ -387,7 +395,7 @@ int main() {
     check(table.refused.empty() && !table.slots.empty(), "the rack's table builds (" + std::to_string(table.slots.size()) + " slots)");
     SavedState plain;
     plain.preset = 3;
-    const std::string before = write_state(plain);
+    const std::string before = saved_chunk(plain);
     check(!has(before, "\nfx") && has(before, kStateMagic2), "control: a dry rack writes no fx section and no new version: the chunk it always was");
     SavedState on = plain;
     rack::FxRecord r;
@@ -399,14 +407,14 @@ int main() {
       r.keys[c] = {{table.slots[0].keys[0].address, 0.1 + 0.2, 0.25}};
     }
     on.fx.slots.push_back(r);
-    const std::string text = write_state(on);
+    const std::string text = saved_chunk(on);
     SavedState back;
     LoadReport report;
     check(has(text, kStateMagic7) && has(text, "\nfx 1\n") && has(text, "\nfx.end\nprefs 1\nprefs.end\n") && read_state(text, back, &table, &report) &&
               back.fx.slots.size() == 1 && back.fx.slots[0].keys[2].size() == 1 && back.fx.slots[0].keys[2][0].units == 0.1 + 0.2 && back.fx.slots[0].keys[2][0].v == 0.25 && back.fx.slots[0].on[3] &&
               report.version == 7 && !report.migrated && report.refused.empty(),
           "the fx section round trips in version 7, four corners and the device preferences' (empty) section, its units exactly");
-    check(write_state(back) == text, "save, load, save is byte-identical");
+    check(saved_chunk(back) == text, "save, load, save is byte-identical");
     SavedState old;
     old.fx = on.fx;   // a stale state a load must not keep
     check(read_state(before, old, &table) && old.fx.empty(), "a chunk with no fx section loads dry");

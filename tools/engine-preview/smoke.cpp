@@ -38,6 +38,7 @@
 #include "flush_to_zero.h"
 #include "horde_engine.h"
 #include "morph_core.h"
+#include "state_dump.h"
 #include "choc/text/choc_JSON.h"
 
 namespace {
@@ -874,7 +875,9 @@ bool save_to(Loaded& p, std::string& text) {
     static_cast<Buffer*>(s->ctx)->text->append(static_cast<const char*>(data), size);
     return std::int64_t(size);
   }};
-  return p.state->save(p.plugin, &os);
+  const bool saved = p.state->save(p.plugin, &os);
+  if (saved) dump_state(text);   // B745: the real plug-in's chunk, for state_contract_check's runtime leg (state_dump.h)
+  return saved;
 }
 bool load_from(Loaded& p, const std::string& text) {
   struct Buffer { const std::string* text; std::size_t read = 0; } b{&text};
@@ -5837,6 +5840,7 @@ int main(int argc, char** argv) {
       return std::int64_t(size);
     }};
     check(p.state->save(p.plugin, &os), "state saves");
+    dump_state(buffer.text);   // B745: as save_to's (state_dump.h)
     std::printf("     state chunk %zu bytes\n", buffer.text.size());
     check(buffer.text.size() < 8192, "the state chunk stays small");
     (void)play(p, presets[0], {128});
