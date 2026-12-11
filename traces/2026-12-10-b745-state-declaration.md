@@ -119,3 +119,63 @@ tree and the rulings before it was applied. Code commit dc68854e.
   fields (19 built), 19 emitted tokens attributed and declared, 385 defaults held by the lock, 15 clauses pinned; 48
   plants fired and twins read zero under their own tags (9 rules); runtime: HOLE in fast, ./verify full reads the real
   saves". `./verify full` NOT run.
+
+## Review round 2, 2026-12-11 (supersedes the parts above it contradicts)
+
+Origin: horde lead session, 2026-12-11, B745 round 2 (ADR-429 M1): the first real run of the runtime leg at e6722faa and
+two reviews of it (NOT READY; NOT READY), each finding checked against the tree, the corpus and the rulings first.
+
+- **Runtime leg, first real run (e6722faa): GREEN.** rack_check exit 0, then `--runtime` over 1,413 real saves (781
+  horde-engine-preview, 605 preview-testmods, 12 preview-testfx-default, 8 bridge_test, 4 preview-rtsan, 3
+  preview-testfx), 360 plant-build saves excluded, zero findings. Weir and Scape are off their pins on this machine
+  (Weir 011c0267 against 92ff8af8, Scape 985bfa4b against 8350fb8a), so rack_check ran with HORDE_WEIR_DIR and
+  HORDE_SCAPE_DIR on clones at the pins. `./verify full` here is red at rack_check until they are.
+- **Must-fix, all confirmed and fixed:**
+  - A form matched a statement by substring, so `text += line2`, `text += '\n' + tempo_line(s)`, a computed key on the
+    id statement, `put_num(text, v), text += k` and `text += kTilt + num(w.x)` read green. A form is now `is`: one
+    statement exactly (whitespace outside literals aside), and `times` statements (a copied id loop is red). A line that
+    starts with a computed value is unread, so red.
+  - The runtime id rule read only `<id>` lines. Fields now name their id word (`id_at`): morph corner, mode, waypoints
+    and lock lines are held to the build's host table too. The real corpus: 9,534 corner, 542 mode, 7 waypoints and 7
+    lock ids, none outside their tables.
+  - A value added to an existing line was invisible. Each built line field declares `values`; a line a statement writes
+    whole is counted statically, every real line at runtime; the header's version constants must spell the declared
+    `versions` (2, 4, 7) and a real header must carry one; each real fx.key and fx.device address must be a key of its
+    slot's module, of the class that line saves, in the manifest at its pin. The docstring and this trace's "every write
+    shape read" overclaimed; both now name the blind spots (helper bodies; a literal FX address, statically).
+  - The census missed `clap_plugin_state` without `_t`, through `auto`, the context extension, files in
+    subdirectories and outside *.cpp/*.h/*.mm, and tools/rack/test/passthrough_adapter.cpp. It now reads every C, C++
+    and Objective-C file git would track under tools/engine-preview and tools/rack, by one pattern matcher for the tree
+    and the plants; the two rack test executables are excluded with their reason.
+  - R4 contradicted ADR-418 r5 (DECISIONS.md, ADR-418 item 5: "so re-voicing the bank or changing a default never
+    changes a saved Set"). `pre-release` is now refused everywhere; the question R4 asks only whether an absolute field
+    may take it after stage B. The lock holds no approval, so nothing in the tree moves.
+- **Should-fix, applied:** a reference, pointer or `#define` that writes a sink is red; every newline escape splits a
+  line; preprocessor lines are blanked; an unmapped build or module makes the runtime PARTIAL with `KIT-GATE skipped:`;
+  plant builds are those with `plant` as a hyphen-separated word (build.sh's names); plants for the two unplanted runtime
+  branches; `createFileAtPath:` and an fopen with a variable mode; WT-51 (`table dictionary` patch-once,
+  `oscN.wt.table` per corner; `wavetable name` removed, since no WT clause rules a saved name); the B398 fields' load
+  legs n/a; nine unused vocabulary entries removed (Q1 now asks about three); page localStorage a NOTE, not red (the GUI
+  session's file, ADR-336; its plant goes with the rule); F2 and the code-constant bases print as HOLE; Q1, Q4 and R4
+  are one line each with a recommendation, X126 and X103 referenced, not asked again; MODULARITY §5's map gains
+  host_id_ledger_check (horde 2) and param_id_lock_check (legacy: it reads src/hypersaw_clap.cpp); state_dump.h's
+  comment; MODULARITY's date.
+- **Rejected or narrowed, with evidence:** the migration goldens are not "chunk versions 1 to 7":
+  fixtures/migration-goldens.json holds two renders, v5-filter-alone and v6-scape-alone, and smoke's migration checks
+  load the pre-B714 version 5 and 6 chunks; the map says that. Whether the two data files move to golden_registry_check's
+  EXCLUDED (as tools/param_id_lock.json is) is an exclusion, a gate edit (ADR-180 section 1), so it stays the lead's;
+  `prototype_parity_at_pin` is the only non-independent kind KINDS allows (tools/golden_registry_check.py:74).
+- **Correction to round 1's text:** "Both edited files are code-owned: the PR needs the human's review" overstated it.
+  Ownership is recorded (CODEOWNERS, LEDGERS), not enforced: ADR-211 "Unchanged" keeps "require code-owner review" off
+  until agent PRs come from the machine account.
+- **Plants:** 78 (was 48), each adding a finding under its own tag and reason to the real tree's reading, the twins
+  adding none (instrumented run). On copies of the real chunk-30677-691 with its params table: the unedited copy GREEN;
+  a reserved id 4864 on a corner line, on a lock line, `fx.device 1 nosuch.key 0 0` and header version 9 each RED with
+  exit 1; the params table removed with `4864 0.5` added: PARTIAL, `KIT-GATE skipped:`, exit 0.
+- **Verify:** `nice -n 10 ./verify fast` on the round-2 tree: exit 0; "verify timings: total 279 s; slowest: gui3_seam
+  204 s, build_flags 122 s, gui3_browser 106 s" and "verify: 7 gates recorded, 3 skipped: sluice_hold, license_audit,
+  choc_patch". The check's own line in fast: "GREEN (static rules), 9 writers (4 built), 53 declared fields (19 built),
+  19 emitted tokens attributed and declared, 385 defaults held by the lock, 15 clauses pinned; 78 plants fired and twins
+  read zero under their own tags (9 rules)". Its runtime leg over the same 1,413 real saves (state_dump.h changed only in
+  a comment, so the corpus stands): GREEN, "runtime: 1413 real saves read with zero findings", stderr empty.
+  `./verify full` NOT run: B745 stays IN PROGRESS until it is green.

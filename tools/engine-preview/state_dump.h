@@ -5,8 +5,9 @@
 // save is also written there, one file per save, chunk-<pid>-<n>-<origin>.txt: no clock (the charter bans wall-clock
 // reads in the core, and a counter sorts). <origin> names the build that saved it (the .clap's file name, or
 // bridge_test), so the check can leave out a must-fail plant build's saves, which are wrong by design. Beside them,
-// params-<pid>-<origin>.tsv holds that build's host parameters (id, tab, name), once per build per process, so the check
-// can tell an engine-row id no host parameter has (a reserved row, or no row). Unset or empty, it does nothing. Test
+// params-<pid>-<origin>.tsv holds that build's host parameters, one `id<TAB>name` line each, once per build per
+// process, so the check can tell an engine-row id no host parameter has (a reserved row, or no row). Unset or empty, it
+// does nothing. Test
 // code only, never linked into a plug-in, which is why state_fields.json's census excludes this file.
 #include <unistd.h>
 

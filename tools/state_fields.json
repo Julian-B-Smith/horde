@@ -24,10 +24,6 @@
    ],
    "shell": [
     "IF-14"
-   ],
-   "page": [
-    "ADR-336",
-    "ADR-147"
    ]
   },
   "scope": {
@@ -36,30 +32,23 @@
    "patch-once": "patch scope, once per patch outside every corner (RS-4.5)",
    "device": "in this instance's host save but outside the patch (Q1)",
    "session": "never written by any save: live state (Q1)",
-   "machine": "shared by every instance on the computer: the user library, page storage, the store (Q1)",
-   "provenance": "written for diagnosis, never read back",
    "chunk-header": "a document's own framing: version, section markers"
   },
   "load_host": {
    "apply": "",
    "apply-clamped": "",
    "apply-no-approval": "",
-   "reset-then-apply": "B192",
    "versioned": "",
    "migrated": "",
    "ignored": "read and dropped",
-   "not-read": "",
    "base": "the base other values differ from",
-   "page-defined": "",
    "n/a": ""
   },
   "load_patch": {
    "n/a": "no separate patch-load path reads it",
    "staged": "RS-6.15",
    "kept-until-approval": "MO-31, RS-4.5",
-   "reset-then-apply": "B192",
    "versioned": "",
-   "page-defined": "",
    "apply": ""
   },
   "load_absent": {
@@ -68,7 +57,6 @@
    "dry": "MO-31",
    "empty": "",
    "zero": "",
-   "running-value": "left as it runs",
    "refused": "",
    "n/a": ""
   },
@@ -168,11 +156,8 @@
  },
  "census": {
   "include": [
-   "tools/engine-preview/*.cpp",
-   "tools/engine-preview/*.h",
-   "tools/engine-preview/*.mm",
-   "tools/rack/*.cpp",
-   "tools/rack/*.h"
+   "tools/engine-preview/**/*.{cpp,cc,cxx,c,h,hh,hpp,hxx,inl,ipp,mm,m}",
+   "tools/rack/**/*.{cpp,cc,cxx,c,h,hh,hpp,hxx,inl,ipp,mm,m}"
   ],
   "exclude": {
    "tools/engine-preview/bridge_test.cpp": "a test, render or probe executable, not linked into a plug-in",
@@ -183,7 +168,9 @@
    "tools/engine-preview/morph_probe.cpp": "a test, render or probe executable, not linked into a plug-in",
    "tools/engine-preview/morph_hole.cpp": "a test, render or probe executable, not linked into a plug-in",
    "tools/engine-preview/gui_shot.mm": "a test, render or probe executable, not linked into a plug-in",
-   "tools/engine-preview/state_dump.h": "a test, render or probe executable, not linked into a plug-in"
+   "tools/engine-preview/state_dump.h": "a test, render or probe executable, not linked into a plug-in",
+   "tools/rack/tests/rack_test.cpp": "a test, render or probe executable, not linked into a plug-in",
+   "tools/rack/tests/rack_rtsan_probe.cpp": "a test, render or probe executable, not linked into a plug-in"
   }
  },
  "clauses": {
@@ -206,7 +193,7 @@
  "questions": [
   {
    "id": "Q1",
-   "text": "the scope vocabulary. B745 names patch, device and session and defines none; this declaration adds five words of its own: patch-per-corner and patch-once (patch scope, per morph corner or once outside every corner, RS-4.5), machine (shared by every instance on the computer: the user library, page storage), provenance (written for diagnosis, never read back) and chunk-header (a document's own framing). Applied provisionally: patch travels in the patch document; device is in this instance's host save but outside the patch (the rack's prefs); session is never written. Note SPEC-WAVETABLE WT-45 already says \"device-wide storage\" for the user library, which this declaration calls machine. Accept each word, or give other definitions?"
+   "text": "scope words. B745 names patch, device and session without defining them; read here as: patch travels in the patch document, device is in this instance's host save but outside the patch (the rack's prefs), session is never saved. Added: patch-per-corner and patch-once (RS-4.5's split), chunk-header (a document's own framing). Recommended: accept as read (note WT-45 says \"device-wide\" for the user library, which no save here holds)"
   },
   {
    "id": "Q2",
@@ -214,18 +201,17 @@
   },
   {
    "id": "Q4",
-   "text": "page storage (GUI 3's localStorage, the GUI session's, ADR-336): red only for a key that looks like patch state, every other key printed with its count (applied provisionally, os_default_check's T5 precedent); or every new key red until the GUI session declares it in the same PR?"
+   "text": "page storage (GUI 3's localStorage, the GUI session's file, ADR-336; GN-44: never in a save): printed with the keys whose names hold patch, preset or state, gated by nothing. Recommended: keep it so; the GUI session declares a key here only if one ever enters a save"
   },
   {
    "id": "R4-reading",
-   "text": "a lead reading, open to overrule: a default change always needs an ADR (blind-spot-armor.md) that names the changed member; its migration may read pre-release until the lock's first_release is set (TEST-STANDARD section 4 item 6, ADR-426; ADR-209 item 6: no migration is owed while no horde 2 state has been saved). It relaxes OU-3, pinned here, which says without condition \"Every later change of a default carries a migration\". While F2 stands (the preview writes differences from a base, against IF-14 (a)'s absolute values) a pre-release default change silently moves every preview save, which ADR-418 r5 says must never happen once saves are absolute; IF-14 (a) names no limit for the preview's bank-diff chunks. From the first release on a real migration reference is required"
+   "text": "default changes: each needs an ADR naming the member and a real migration; `pre-release` is refused, since ADR-418 r5 rules that \"re-voicing the bank or changing a default never changes a saved Set\" and F2's diff fields would move every saved Set. Recommended: keep it refused; once B719 stage B makes saves absolute, may an absolute field's default change before the first release name `pre-release` (OU-3 says every later change carries a migration)?"
   }
  ],
  "notes": [
   "the legacy shell is out of this check: ADR-209 item 1 (RULED: \"Legacy gets no new gates. It still gets fixes (ADR-207)\"), ADR-186 (frozen) and ADR-197 (the human: \"They can stay on the old system\"). Its saves stay held by its existing checks (MODULARITY section 5's map); src/ is outside the census",
   "the defaults lock is an owned ledger (ADR-209 item 3: only the human approves a ratchet ledger): tools/ledger_owner_check.py LEDGERS and .github/CODEOWNERS name it, as tools/param_id_lock.json",
   "F1 (known-hole): while the morph is off, the audible corner's ratios texts are held but no save writes them; RC-11.1 and IF-14 (a), stage B (B719)",
-  "F2: the preview writes engine rows, morph corners and settings, and FX keys as differences from the bank, D.2 and module defaults; IF-14 (a) forbids differences (stage B, B719); a change of any base changes what every preview save loads, so the lock holds them",
   "F3 (known-hole): the preview drops reserved rows from its save; IF-4 and 5.1 say a state carries their value",
   "F4: chunk.h reserves prefs for the slot pick, but IF-12 says the slot pick is never saved [X103, unruled]",
   "inner grammars are opaque here: a `morph ratios` line's escaped text and a version 5 or 6 module line (reader-only, migrated by the rack)",
@@ -249,7 +235,7 @@
    ],
    "forms": [
     {
-     "has": "preview::bridge::write_state(saved)",
+     "is": "const std::string text = preview::bridge::write_state(saved)",
      "delegate": "preview.chunk"
     }
    ],
@@ -261,6 +247,10 @@
     {
      "file": "tools/engine-preview/preview_plugin.cpp",
      "has": "stream->write(stream, text.data() + done"
+    },
+    {
+     "file": "tools/engine-preview/preview_plugin.cpp",
+     "has": "if (!std::strcmp(id, CLAP_EXT_STATE)) return &kState;"
     }
    ],
    "about": "the plug-in's state_save, whose `text` is what the host receives: its only write is the delegation to write_state, so any other write to `text` here is unattributed (structure) or undeclared"
@@ -282,27 +272,27 @@
    ],
    "forms": [
     {
-     "has": "kStateMagic",
+     "is": "std::string text = std::string(!s.fx.empty() ? kStateMagic7 : s.morph.empty() ? kStateMagic2 : kStateMagic4) + \"\\n\"",
      "token": "horde-engine-preview"
     },
     {
-     "has": "std::to_string(id) + ' '",
+     "is": "text += std::to_string(id) + ' '",
      "token": "<id>"
     },
     {
-     "has": "put_num(text, v)",
+     "is": "put_num(text, v)",
      "token": "<id>"
     },
     {
-     "has": "text += '\\n'",
+     "is": "text += '\\n'",
      "continuation": true
     },
     {
-     "has": "morph::write_lines(",
+     "is": "morph::write_lines(s.morph, text)",
      "delegate": "preview.morph"
     },
     {
-     "has": "rack::write_fx(",
+     "is": "rack::write_fx(s.fx, text)",
      "delegate": "rack.fx"
     }
    ],
@@ -325,7 +315,7 @@
    ],
    "forms": [
     {
-     "has": "num(w.x)",
+     "is": "for (const auto& w : p.points) text += ' ' + num(w.x) + ' ' + num(w.y) + ' ' + num(w.v)",
      "continuation": true
     }
    ]
@@ -348,8 +338,9 @@
    ],
    "forms": [
     {
-     "has": "text += line",
-     "continuation": true
+     "is": "text += line",
+     "continuation": true,
+     "times": 4
     }
    ],
    "about": "the rack's part of the chunk (MO-31, the rack-slot contract's section 6.2); the library S8's shell will also link"
@@ -428,6 +419,12 @@
     "absent": "refused"
    },
    "migration": "versioned",
+   "values": 1,
+   "versions": [
+    2,
+    4,
+    7
+   ],
    "status": "built",
    "rests_on": [
     "IF-14",
@@ -450,6 +447,7 @@
     "absent": "zero"
    },
    "migration": "diff:bank-preset",
+   "values": 1,
    "status": "built",
    "rests_on": [
     "IF-14",
@@ -472,6 +470,8 @@
     "absent": "preset-value"
    },
    "migration": "diff:bank-preset",
+   "values": 1,
+   "id_at": 0,
    "status": "built",
    "rests_on": [
     "IF-4",
@@ -583,6 +583,7 @@
     "absent": "default"
    },
    "migration": "diff:d2-default",
+   "values": 2,
    "status": "built",
    "rests_on": [
     "D.2",
@@ -606,6 +607,7 @@
     "absent": "zero"
    },
    "migration": "diff:zero",
+   "values": 2,
    "status": "built",
    "rests_on": [
     "D.2",
@@ -627,6 +629,8 @@
     "absent": "preset-value"
    },
    "migration": "diff:bank-preset",
+   "values": 3,
+   "id_at": 3,
    "status": "built",
    "rests_on": [
     "RC-11.1",
@@ -647,6 +651,7 @@
     "absent": "preset-value"
    },
    "migration": "diff:bank-preset",
+   "values": "3+",
    "status": "built",
    "rests_on": [
     "IF-4",
@@ -691,6 +696,8 @@
     "absent": "default"
    },
    "migration": "diff:follow",
+   "values": 3,
+   "id_at": 2,
    "status": "built",
    "rests_on": [
     "MO-11",
@@ -711,6 +718,8 @@
     "absent": "empty"
    },
    "migration": "absolute",
+   "values": "2+3n",
+   "id_at": 2,
    "status": "built",
    "rests_on": [
     "MO-21",
@@ -731,6 +740,7 @@
     "absent": "default"
    },
    "migration": "diff:tps-clamp",
+   "values": 2,
    "status": "built",
    "rests_on": [
     "MO-21",
@@ -751,6 +761,8 @@
     "absent": "empty"
    },
    "migration": "absolute",
+   "values": 4,
+   "id_at": 2,
    "status": "built",
    "rests_on": [
     "MO-24",
@@ -771,6 +783,7 @@
     "absent": "dry"
    },
    "migration": "versioned",
+   "values": 1,
    "status": "built",
    "rests_on": [
     "MO-31",
@@ -791,6 +804,11 @@
     "absent": "dry"
    },
    "migration": "none-needed:identity (module, manifest sha, origin); an unknown or over-budget record is refused and said",
+   "values": 4,
+   "names_module": [
+    1,
+    2
+   ],
    "status": "built",
    "rests_on": [
     "MO-31",
@@ -811,6 +829,7 @@
     "absent": "dry"
    },
    "migration": "diff:dry",
+   "values": 3,
    "status": "built",
    "rests_on": [
     "MO-29",
@@ -832,6 +851,11 @@
     "absent": "default"
    },
    "migration": "diff:module-default",
+   "values": 5,
+   "address": [
+    1,
+    3
+   ],
    "status": "built",
    "rests_on": [
     "MO-28",
@@ -856,6 +880,11 @@
     "absent": "default"
    },
    "migration": "diff:module-default",
+   "values": 4,
+   "address": [
+    1,
+    2
+   ],
    "status": "built",
    "rests_on": [
     "MO-31",
@@ -882,6 +911,7 @@
     "absent": "n/a"
    },
    "migration": "none-needed:terminator",
+   "values": 0,
    "status": "built",
    "rests_on": [
     "MO-31"
@@ -901,6 +931,7 @@
     "absent": "empty"
    },
    "migration": "none-needed:reserved and empty",
+   "values": 1,
    "status": "built",
    "rests_on": [
     "MO-31",
@@ -922,6 +953,7 @@
     "absent": "n/a"
    },
    "migration": "none-needed:terminator",
+   "values": 0,
    "status": "built",
    "rests_on": [
     "MO-31"
@@ -1085,9 +1117,9 @@
    "owner": "modulation",
    "scope": "patch-per-corner",
    "load": {
-    "host": "apply",
-    "patch": "apply",
-    "absent": "default"
+    "host": "n/a",
+    "patch": "n/a",
+    "absent": "n/a"
    },
    "migration": "absolute",
    "status": "unbuilt",
@@ -1104,9 +1136,9 @@
    "owner": "modulation",
    "scope": "patch-once",
    "load": {
-    "host": "apply",
-    "patch": "apply",
-    "absent": "default"
+    "host": "n/a",
+    "patch": "n/a",
+    "absent": "n/a"
    },
    "migration": "absolute",
    "status": "unbuilt",
@@ -1123,9 +1155,9 @@
    "owner": "rack",
    "scope": "patch-per-corner",
    "load": {
-    "host": "apply",
-    "patch": "staged",
-    "absent": "default"
+    "host": "n/a",
+    "patch": "n/a",
+    "absent": "n/a"
    },
    "migration": "absolute",
    "status": "unbuilt",
@@ -1141,9 +1173,9 @@
    "owner": "rack",
    "scope": "patch-per-corner",
    "load": {
-    "host": "apply",
-    "patch": "staged",
-    "absent": "default"
+    "host": "n/a",
+    "patch": "n/a",
+    "absent": "n/a"
    },
    "migration": "absolute",
    "status": "unbuilt",
@@ -1159,9 +1191,9 @@
    "owner": "rack",
    "scope": "patch",
    "load": {
-    "host": "apply",
-    "patch": "staged",
-    "absent": "default"
+    "host": "n/a",
+    "patch": "n/a",
+    "absent": "n/a"
    },
    "migration": "absolute",
    "status": "unbuilt",
@@ -1177,9 +1209,9 @@
    "owner": "rack",
    "scope": "patch",
    "load": {
-    "host": "apply",
-    "patch": "staged",
-    "absent": "default"
+    "host": "n/a",
+    "patch": "n/a",
+    "absent": "n/a"
    },
    "migration": "absolute",
    "status": "unbuilt",
@@ -1194,9 +1226,9 @@
    "owner": "intent",
    "scope": "patch",
    "load": {
-    "host": "apply",
-    "patch": "apply",
-    "absent": "default"
+    "host": "n/a",
+    "patch": "n/a",
+    "absent": "n/a"
    },
    "migration": "absolute",
    "status": "unbuilt",
@@ -1211,9 +1243,9 @@
    "owner": "intent",
    "scope": "patch",
    "load": {
-    "host": "apply",
-    "patch": "apply",
-    "absent": "default"
+    "host": "n/a",
+    "patch": "n/a",
+    "absent": "n/a"
    },
    "migration": "absolute",
    "status": "unbuilt",
@@ -1228,9 +1260,9 @@
    "owner": "morph",
    "scope": "patch",
    "load": {
-    "host": "apply",
-    "patch": "apply",
-    "absent": "empty"
+    "host": "n/a",
+    "patch": "n/a",
+    "absent": "n/a"
    },
    "migration": "absolute",
    "status": "unbuilt",
@@ -1242,43 +1274,44 @@
   },
   {
    "writer": "shell.patch",
-   "token": "wavetable recipe",
+   "token": "table dictionary",
    "owner": "shell",
-   "scope": "patch-per-corner",
+   "scope": "patch-once",
    "load": {
-    "host": "apply",
-    "patch": "apply",
-    "absent": "default"
+    "host": "n/a",
+    "patch": "n/a",
+    "absent": "n/a"
    },
    "migration": "absolute",
    "status": "unbuilt",
    "rests_on": [
     "IF-14",
     "WT-42",
-    "WT-45",
+    "WT-51",
     "ADR-421"
    ],
    "evidence": [],
-   "note": "WT-42: a table a patch references is stored as a recipe (a generator, a capture or an import), never as table data; IF-14 (a)'s exception is the import's recipe. WT-45 also names spectra a patch may embed: whether they are a field of their own is the B398 shell's schema to say"
+   "note": "WT-51: the recipe text lives in the patch's one table dictionary (CONTRACT section 3.2), once per patch; WT-42: a referenced table is stored as a recipe (a generator, a capture or an import), never as table data. Whether embedded spectra (WT-45) are a field of their own is the B398 shell's schema to say"
   },
   {
    "writer": "shell.patch",
-   "token": "wavetable name",
-   "owner": "shell",
+   "token": "oscN.wt.table",
+   "owner": "morph",
    "scope": "patch-per-corner",
    "load": {
-    "host": "apply",
-    "patch": "apply",
-    "absent": "default"
+    "host": "n/a",
+    "patch": "n/a",
+    "absent": "n/a"
    },
    "migration": "absolute",
    "status": "unbuilt",
    "rests_on": [
-    "IF-14",
-    "WT-42",
-    "ADR-421"
+    "WT-51",
+    "WT-53",
+    "RC-11.1"
    ],
-   "evidence": []
+   "evidence": [],
+   "note": "WT-51: a corner value held in the morph system's corner state, as oscN.ratios is: a recipe id (WT-42), not a host parameter"
   },
   {
    "writer": "shell.patch",
@@ -1286,9 +1319,9 @@
    "owner": "shell",
    "scope": "chunk-header",
    "load": {
-    "host": "versioned",
-    "patch": "versioned",
-    "absent": "refused"
+    "host": "n/a",
+    "patch": "n/a",
+    "absent": "n/a"
    },
    "migration": "versioned",
    "status": "unbuilt",
