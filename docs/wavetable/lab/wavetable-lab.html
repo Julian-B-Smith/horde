@@ -250,6 +250,7 @@ details summary{cursor:pointer;font:800 11px var(--sans);letter-spacing:.1em;tex
   <div class="banner" id="audioWarn" hidden></div>
   <div class="banner" id="loadWarn" hidden></div>
   <div class="banner" id="weirWarn" hidden></div>
+  <div class="banner" id="routeWarn" hidden></div>
 
   <section class="stage" aria-label="The four morph corners and the pad">
     <div class="col">
@@ -258,14 +259,13 @@ details summary{cursor:pointer;font:800 11px var(--sans);letter-spacing:.1em;tex
     </div>
     <div class="card padbox">
       <h2>Morph pad <span class="hint">the pad IS the morph position (WT-50)</span></h2>
-      <canvas id="pad" tabindex="0" aria-label="Morph position. Drag to move; arrow keys nudge." title="morph.x, morph.y · 0..1 each · A top-left, B top-right, C bottom-left, D bottom-right; y = 0 at the top. Only the pad, the host, the global LFOs and the 2-D random move it (MS-29)."></canvas>
+      <canvas id="pad" tabindex="0" aria-label="Morph position. Drag to move; arrow keys nudge." title="morph.x, morph.y · 0..1 each · A top-left, B top-right, C bottom-left, D bottom-right; y = 0 at the top. Only the pad and the host move it; no modulation source does (MS-29, ADR-425 R2)."></canvas>
       <div class="padfoot">
         <span class="num" id="xyRead">x 0.30 · y 0.30</span>
-        <span class="hint" id="heardRead"></span>
       </div>
       <div class="csel" id="cornerSel" aria-label="The corner every control edits"><span class="hint">Edit corner</span></div>
       <div class="csel" id="lawSel" aria-label="The morph's law"><span class="hint">Morph law</span></div>
-      <div class="hint">Every control shows and edits the selected corner's value; its ticks are the four corners' values (A, B above, C, D below) and the pink line is the value resolved here. Click near a pad corner to select it (the puck goes there). Ring: the puck. Dot: where the morph sits after the LFO routes and the 2-D random (global, MS-29).</div>
+      <div class="hint">Every control shows and edits the selected corner's value; its ticks are the four corners' values (A, B above, C, D below) and the pink line is the value resolved here. Click near a pad corner to select it (the puck goes there). The puck is where the morph sits; no modulation moves it (ADR-425 R2).</div>
     </div>
     <div class="col">
       <div class="card corner" id="cornerB"></div>
@@ -1159,7 +1159,7 @@ const FILTER_ROWS = {
   velocity:  {cls: "M", label: "Velocity", law: "lin", lo: -4, hi: 4, def: 0, fmt: fmtOct, range: "−4..+4 octaves at velocity 1", doc: "Velocity → cutoff: + amount × velocity octaves. The PF-3 chord plays at 0.85; the keys play at Key velocity (Envelopes & voice)."},
 };
 for (const [nm, r] of Object.entries(FILTER_ROWS)) reg(`filter.${nm}`, Object.assign({}, r, {nm}));
-for (let r = 1; r <= NR; r++) reg(`mod.r${r}.depth`, {cls: "M", label: "Depth", law: "lin", lo: -1, hi: 1, def: 0, fmt: fmtSgn, range: "−1..1", doc: "The route's depth, a corner value (it blends). Added in the destination's normalised form: 1 sweeps the whole range (morph.x / morph.y: ±0.5 of the pad)."});
+for (let r = 1; r <= NR; r++) reg(`mod.r${r}.depth`, {cls: "M", label: "Depth", law: "lin", lo: -1, hi: 1, def: 0, fmt: fmtSgn, range: "−1..1", doc: "The route's depth, a corner value (it blends). Added in the destination's normalised form: 1 sweeps the whole range (the morph pad is no destination, ADR-425 R2)."});
 
 // the drawn LFO model (ADR-349, LF-7, LF-8): one point list shared by the four corners, each corner its own t, v, u per point
 const lfoFrom = lists => ({nextId: lists[0].length, pts: lists[0].map((_, j) => ({id: j, c: lists.map(L4 => ({t: L4[j][0], v: L4[j][1], u: L4[j][2], parked: false}))}))});
@@ -1169,7 +1169,7 @@ const LFO_OPEN = [
   [[[0, 0, 0], [.25, 1, 0], [.5, 0, 0], [.75, -1, 0], [1, 0, 0]], [[0, .8, 0], [.45, .8, 2.5], [.5, -.8, 0], [.95, -.8, 2.5], [1, .8, 0]], [[0, 1, 0], [.25, .5, 0], [.5, 0, 0], [.75, -.5, 0], [1, -1, 0]], [[0, -1, 1.5], [.25, .2, 0], [.5, 1, -1.5], [.75, .2, 0], [1, -1, 0]]]];
 // route sources: 0 none, 1 LFO 1, 2 LFO 2, 3 ENV 2 (per voice)
 const SRC_NAMES = ["—", "LFO 1", "LFO 2", "ENV 2"];
-const DESTS = [];   // {code, label, key (the row whose value it moves), slot (worklet index, −1 for the pad)}
+const DESTS = [];   // {code, label, key (the row whose value it moves), slot (worklet index)}
 [["wt.frame", "FRAME", "Frame"], ["wt.frameSpread", "FSPR", "Frame spread"], ["wt.sync", "SYNC", "Sync ratio"], ["wt.syncHz", "SYNCHZ", "Sync Hz"], ["wt.syncSoft", "SOFT", "Sync softness"], ["wt.window", "WIN", "Window"],
  ["wt.asym", "ASYM", "Asym"], ["wt.bend", "BEND", "Bend"], ["fm.index", "FMI", "FM index"], ["fm.ratio", "FMR", "FM ratio"], ["fm.hz", "FMHZ", "FM Hz"], ["fm.mix", "FMMIX", "FM mix"],
  ["detune", "DET", "Detune"], ["coupling", "CPL", "Coupling"], ["width", "WID", "Width"], ["fine", "TR", "Pitch (±2 st)"], ["level", "LVL", "Level"]]
@@ -1180,7 +1180,22 @@ DESTS.sort((a, b) => a.osc - b.osc);
 // resonance, Ring and Env amount per 128-sample block.
 [["cutoff", "FCUT", "Cutoff (per sample)"], ["resonance", "FRES", "Resonance"], ["ring", "FRING", "Ring"], ["envAmt", "FENV", "Env amount"]]
   .forEach(([k, sl, lab]) => DESTS.push({code: `filter.${k}`, label: `Filter · ${lab}`, key: `filter.${k}`, slot: 2*NPS + FSLOT[sl], osc: 2, group: "Filter (Weir SVF 12)"}));
-DESTS.push({code: "morph.x", label: "Morph x (global LFOs only)", key: null, slot: -1}, {code: "morph.y", label: "Morph y (global LFOs only)", key: null, slot: -1});
+// ADR-425 R2 (B737): morph.x and morph.y are no route destination; routeTo and the preset's R refuse them by name
+const isMorphDst = code => code === "morph.x" || code === "morph.y";
+const REFUSED_ROUTES = [];   // every refused morph route, newest last: the plant's outcome check reads ST.routes, this is the trail
+function refuseMorphRoute(r, dst, via){
+  if (!isMorphDst(dst)) return false;
+  const msg = `refused route ${r + 1} → ${dst} (${via}): the morph position is no modulation target (ADR-425 R2, MS-29)`;
+  REFUSED_ROUTES.push(msg); console.warn(msg); return true; }
+// the invariant that replaced morphRouted (ADR-425 R2): no route targets the pad; checked after every preset load
+function assertNoMorphRoute(where){
+  const bad = ST.routes.map((R, r) => isMorphDst(R.dst) ? r + 1 : 0).filter(Boolean);
+  if (bad.length){ const m = `INVARIANT BROKEN after ${where}: routes ${bad.join(", ")} targeted the morph pad (ADR-425 R2); repaired to source 0 on osc1.wt.frame`; console.error(m); showWarn("routeWarn", m); ST.routes.forEach(R => { if (isMorphDst(R.dst)) { R.src = 0; R.dst = "osc1.wt.frame"; } }); }
+  return !bad.length; }
+// one path for a route change from the editor or the plant
+function routeTo(r, src, dst, via){
+  if (refuseMorphRoute(r, dst, via)) return false;
+  ST.routes[r].src = src; ST.routes[r].dst = dst; return true; }
 const destOf = code => DESTS.find(d => d.code === code);
 
 const blankCV = () => { const cv = {}; for (const [k, d] of PDEF) if (d.cls !== "D") cv[k] = [d.def, d.def, d.def, d.def]; return cv; };
@@ -1199,7 +1214,7 @@ const ALL = t => [t, t, t, t];
 // smooth-noise and S&H options in the FM shape menu
 const SMOOTH = 5, SH = 6;
 const BANK = [
- {id: "opening", group: "Start", name: "Opening · horde morph", desc: "LFO 1 and 2 move the morph by themselves. A: a wide saw swarm · B: a sync lead at ×3.2, soft-edged, 3 locked members · C: a Spectral-log vowel pad with smooth-noise jitter, 9 members · D: the FM table phase-modulated by a silent osc 2, locked. Unison and the law flip as it crosses; the sync ratio sweeps from 1 (no sync) to 3.2 (B661: sync is always on).",
+ {id: "opening", group: "Start", name: "Opening · horde morph", desc: "A: a wide saw swarm · B: a sync lead at ×3.2, soft-edged, 3 locked members · C: a Spectral-log vowel pad with smooth-noise jitter, 9 members · D: the FM table phase-modulated by a silent osc 2, locked. Unison and the law flip as it crosses; the sync ratio sweeps from 1 (no sync) to 3.2 (B661: sync is always on).",
   build(set, st, R){
    st.tables = [[TB.SS, TB.SY, TB.VO, TB.FM], [TB.SS, TB.FO, TB.VO, TB.OR]]; st.puck = [.5, .5];
    set("osc1.wt.law", [0, 0, 1, 0]); set("osc1.wt.frame", [1, .45, .3, .35]); set("osc1.wt.frameSpread", [0, .2, .5, -.3]);
@@ -1210,7 +1225,7 @@ const BANK = [
    set("env1.attack", [.01, .003, .3, .004]); set("env1.decay", [.6, .3, 1.2, .9]); set("env1.sustain", [.85, .7, .9, .6]); set("env1.release", [.4, .25, 1.2, .6]);
    set("env2.attack", .001); set("env2.decay", [.5, .25, 1.5, .6]); set("env2.sustain", 0); set("env2.release", .3);
    st.lfo = LFO_OPEN.map(lfoFrom); set("lfo1.rate", [.13, .2, .08, .15]); set("lfo2.rate", [.09, .11, .17, .07]);
-   R(1, 1, "morph.x", .9); R(2, 2, "morph.y", .8); R(3, 3, "osc1.wt.frame", [0, .25, 0, .2]); R(4, 1, "osc1.wt.asym", [0, .3, 0, 0]); R(5, 2, "osc1.fm.index", [0, 0, .1, .15]); }},
+   R(3, 3, "osc1.wt.frame", [0, .25, 0, .2]); R(4, 1, "osc1.wt.asym", [0, .3, 0, 0]); R(5, 2, "osc1.fm.index", [0, 0, .1, .15]); }},
  {id: "init", group: "Start", name: "Init · four equal corners", desc: "All four corners equal: one 5-member saw swarm, osc 2 off, nothing routed. A blank start.",
   build(set, st){ st.tables = [ALL(TB.SS), ALL(TB.SS)]; st.puck = [.5, .5]; set("osc1.wt.frame", 1); set("osc1.unison", 5); set("osc1.detune", .18); st.lfo = [L4(SINE5), L4(SINE5)]; }},
 
@@ -1321,12 +1336,12 @@ const BANK = [
   fdesc: "B659: a plucked saw (B the comb, D the vowel) through a resonant low-pass that ENV 2 snaps shut on each note (Env amount 4.5–6 octaves, keytrack 0.7), the analog pluck · B more resonant · C a fast harp with the octave from osc 2 · D the vowel, most resonant. The A/B button plays the old version (ENV 2 scans the frame).",
   filt(set, st, R, X){ X(1); set("osc1.wt.law", 0); set("osc1.wt.frame", [1, .6, 1, .6]);
    set("filter.mode", 1); set("filter.cutoff", [220, 320, 300, 260]); set("filter.resonance", [.4, .55, .3, .6]); set("filter.envAmt", [5.5, 5, 6, 4.5]); set("filter.keytrack", .7); }},
- {id: "choir", group: "Classic sounds", name: "Choir and vowel pad", desc: "The vowel table from ah (A) to ee (C), spread across 5–9 members, with a little smooth-noise pitch jitter for breath; LFO 2 drifts the morph across x by itself · B an octave down in osc 2 · D osc 2 on a different vowel.",
+ {id: "choir", group: "Classic sounds", name: "Choir and vowel pad", desc: "The vowel table from ah (A) to ee (C), spread across 5–9 members, with a little smooth-noise pitch jitter for breath · B an octave down in osc 2 · D osc 2 on a different vowel.",
   build(set, st, R){ st.tables = [ALL(TB.VO), ALL(TB.VO)]; st.puck = [.3, .5];
    set("osc1.wt.law", 1); set("osc1.wt.frame", [0, .5, 1, .25]); set("osc1.wt.frameSpread", [.2, .4, .3, .6]); set("osc1.unison", [5, 7, 9, 7]); set("osc1.detune", [.1, .14, .2, .12]); set("osc1.coupling", .2); set("mix.osc1", -2);
    set("osc1.fm.type", 1); set("osc1.fm.shape", SMOOTH); set("osc1.fm.ratio", 2); set("osc1.fm.index", .05);
    set("osc2.on", [1, 1, 0, 1]); set("osc2.wt.frame", [.8, .2, .5, .9]); set("osc2.octave", [0, -1, 0, 0]); set("osc2.unison", 5); set("mix.osc2", -9);
-   st.lfo = [L4(SINE5), L4(SINE5, TRI5, SINE5, HUMP5)]; set("lfo1.rate", .2); set("lfo2.rate", .05); R(1, 1, "osc1.wt.frame", .12); R(2, 2, "morph.x", .6);
+   st.lfo = [L4(SINE5), L4(SINE5, TRI5, SINE5, HUMP5)]; set("lfo1.rate", .2); set("lfo2.rate", .05); R(1, 1, "osc1.wt.frame", .12);
    set("env1.attack", [.8, 1, .6, 1.5]); set("env1.decay", 1); set("env1.sustain", .9); set("env1.release", [1.5, 2, 1.2, 2.5]); }},
  {id: "flute", group: "Classic sounds", name: "Breathy flute lead", desc: "The lab has no noise source, so it cannot make true breath: smooth-noise PM at 3 kHz, mixed in at 30 %, puts a noisy halo around a near-sine · B cleaner · C more breath, S&H · D brighter, with an octave-up whistle from osc 2. LFO 1 adds vibrato.",
   build(set, st, R){ st.tables = [ALL(TB.SS), ALL(TB.SS)]; st.puck = [0, 0];
@@ -1341,16 +1356,16 @@ const BANK = [
    set("osc2.on", 1); set("osc2.wt.frame", 1); set("osc2.unison", 9); set("osc2.detune", [.3, .4, .5, .2]); set("osc2.octave", [-1, -1, -1, 1]); set("mix.osc2", [-9, -9, -9, -13]);
    set("env1.attack", .01); set("env1.decay", .6); set("env1.sustain", .85); set("env1.release", .5); }},
 
- {id: "formants", group: "Motion and transforms", name: "Fixed formants", desc: "Sync at fixed Hz with soft edges (softness, or the window under its law): formants that stay put as you play (A 700 Hz, B 1.1 kHz, C 400 Hz, D 2.4 kHz) · LFO 1 wanders them, LFO 2 moves the morph up and down by itself · osc 2 adds a second formant at B and C.",
+ {id: "formants", group: "Motion and transforms", name: "Fixed formants", desc: "Sync at fixed Hz with soft edges (softness, or the window under its law): formants that stay put as you play (A 700 Hz, B 1.1 kHz, C 400 Hz, D 2.4 kHz) · LFO 1 wanders them · osc 2 adds a second formant at B and C.",
   build(set, st, R){ st.tables = [ALL(TB.SS), ALL(TB.VO)]; st.puck = [.4, .5];
    set("osc1.wt.frame", [1, 1, .6, 1]); set("osc1.wt.syncIn", 1); set("osc1.wt.syncHz", [700, 1100, 400, 2400]); set("osc1.wt.window", [.7, .8, .9, .6]); set("osc1.wt.syncSoft", [.7, .8, .9, .6]); set("osc1.unison", [3, 5, 3, 5]); set("osc1.detune", .08);
    set("osc2.on", [0, 1, 1, 0]); set("osc2.wt.syncIn", 1); set("osc2.wt.syncHz", [800, 2500, 1200, 900]); set("osc2.wt.window", .8); set("osc2.wt.syncSoft", .8); set("osc2.unison", 3); set("mix.osc2", -6);
-   st.lfo = [L4(SINE5, HUMP5, TRI5, SINE5), L4(TRI5)]; set("lfo1.rate", [.3, .5, .2, .4]); set("lfo2.rate", .07); R(1, 1, "osc1.wt.syncHz", [.08, .1, .12, .06]); R(2, 2, "morph.y", .7);
+   st.lfo = [L4(SINE5, HUMP5, TRI5, SINE5), L4(TRI5)]; set("lfo1.rate", [.3, .5, .2, .4]); set("lfo2.rate", .07); R(1, 1, "osc1.wt.syncHz", [.08, .1, .12, .06]);
    set("env1.attack", [.02, .01, .3, .005]); set("env1.decay", .8); set("env1.sustain", .8); set("env1.release", .5); }},
- {id: "comb", group: "Motion and transforms", name: "Comb scanner", desc: "The moving comb scanned by LFO 1, frame spread across the members so each sits at its own comb · the law flips to Spectral log on the lower row · D a saw against the combs · LFO 2 moves the morph across by itself.",
+ {id: "comb", group: "Motion and transforms", name: "Comb scanner", desc: "The moving comb scanned by LFO 1, frame spread across the members so each sits at its own comb · the law flips to Spectral log on the lower row · D a saw against the combs.",
   build(set, st, R){ st.tables = [[TB.CO, TB.CO, TB.CO, TB.SS], ALL(TB.CO)]; st.puck = [.5, .3];
    set("osc1.wt.law", [0, 0, 1, 1]); set("osc1.wt.frame", [.3, .6, .5, .9]); set("osc1.wt.frameSpread", [.3, .6, -.5, .2]); set("osc1.unison", [5, 9, 7, 3]); set("osc1.detune", [.1, .2, .15, .08]); set("mix.osc1", -2);
-   st.lfo = [L4(RUP5, SINE5, STEP5, TRI5), L4(SINE5)]; set("lfo1.rate", [.2, .35, .5, .12]); set("lfo2.rate", .06); R(1, 1, "osc1.wt.frame", [.5, .5, .3, .3]); R(2, 2, "morph.x", .7);
+   st.lfo = [L4(RUP5, SINE5, STEP5, TRI5), L4(SINE5)]; set("lfo1.rate", [.2, .35, .5, .12]); set("lfo2.rate", .06); R(1, 1, "osc1.wt.frame", [.5, .5, .3, .3]);
    set("osc2.on", [1, 0, 1, 0]); set("osc2.octave", -1); set("osc2.unison", 3); set("mix.osc2", -10);
    set("env1.attack", .05); set("env1.decay", 1); set("env1.sustain", .85); set("env1.release", .8); }},
  {id: "fold", group: "Motion and transforms", name: "Fold machine", desc: "Fold, FM and sync tables bent by asym and bend under both drawn LFOs; the envelopes differ by corner · A a pad · B a pluck · C a stab an octave down · D a slow swell · coupling runs from loose to locked.",
@@ -1361,11 +1376,11 @@ const BANK = [
    R(1, 1, "osc1.wt.asym", [.3, .2, .4, .3]); R(2, 2, "osc1.wt.bend", .3); R(3, 3, "osc1.wt.frame", [0, .3, .2, 0]);
    set("env1.attack", [.3, .002, .003, .8]); set("env1.decay", [1, .3, .15, 1.5]); set("env1.sustain", [.9, 0, .2, .9]); set("env1.release", [1, .4, .1, 1.5]);
    set("env2.attack", .001); set("env2.decay", .3); set("env2.sustain", 0); set("env2.release", .2); }},
- {id: "captures", group: "Motion and transforms", name: "Capture morph", desc: "Three captured tables built on load from their recipes (WT-44): A a Linear blend of four factory tables, B a Spectral-log blend of four others, C a capture of A and B (depth 2), D the vowel table · LFO 1 scans the frame, LFO 2 drifts the morph.",
+ {id: "captures", group: "Motion and transforms", name: "Capture morph", desc: "Three captured tables built on load from their recipes (WT-44): A a Linear blend of four factory tables, B a Spectral-log blend of four others, C a capture of A and B (depth 2), D the vowel table · LFO 1 scans the frame.",
   build(set, st, R){ const a = cap([TB.SS, TB.VO, TB.PU, TB.CO], .5, .5, "linear", "Preset capture: four-way blend"), b = cap([TB.FO, TB.FM, TB.SY, TB.OR], .3, .7, "spectral-log", "Preset capture: log blend");
    st.tables = [[a, b, cap([a, b, a, b], .5, 0, "spectral-log", "Preset capture: of captures"), TB.VO], ALL(TB.SS)]; st.puck = [.3, .3];
    set("osc1.wt.frame", [.3, .5, .4, .2]); set("osc1.unison", [5, 3, 7, 5]); set("osc1.detune", .15); set("osc1.coupling", .3); set("mix.osc1", -2);
-   st.lfo = [L4(SINE5, TRI5, HUMP5, SINE5), L4(SINE5)]; set("lfo1.rate", [.15, .25, .1, .2]); set("lfo2.rate", .05); R(1, 1, "osc1.wt.frame", .35); R(2, 2, "morph.y", .5);
+   st.lfo = [L4(SINE5, TRI5, HUMP5, SINE5), L4(SINE5)]; set("lfo1.rate", [.15, .25, .1, .2]); set("lfo2.rate", .05); R(1, 1, "osc1.wt.frame", .35);
    set("env1.attack", .2); set("env1.decay", 1); set("env1.sustain", .85); set("env1.release", 1); }},
 
  // B659: filter-first patches. They need Weir's filter; there is no old version.
@@ -1389,39 +1404,40 @@ const BANK = [
    set("filter.mode", 1); set("filter.cutoff", [300, 420, 260, 500]); set("filter.keytrack", [1, 1, .5, 0]); set("filter.resonance", [.45, .55, .35, .5]); set("filter.envAmt", [2.5, 3, 2, 3]); set("filter.velocity", 1);
    set("env2.attack", .001); set("env2.decay", [.2, .15, .3, .25]); set("env2.sustain", .1); set("env2.release", .1);
    set("env1.attack", .002); set("env1.decay", .4); set("env1.sustain", .8); set("env1.release", .1); }},
- {id: "f-notch-peak", group: "Filter first (Weir SVF 12)", name: "Notch and peak morph", desc: "LFO 2 carries the morph across x by itself, so the mode flips between the notch corners (A 600 Hz, C 2.5 kHz) and the peak corners (B 1.5 kHz, D 400 Hz) as a Structural row, while the cutoff, resonance and LFO 1's wobble (per sample) blend.",
+ {id: "f-notch-peak", group: "Filter first (Weir SVF 12)", name: "Notch and peak morph", desc: "Moving the puck flips the mode between the notch corners (A 600 Hz, C 2.5 kHz) and the peak corners (B 1.5 kHz, D 400 Hz) as a Structural row, while the cutoff, resonance and LFO 1's wobble (per sample) blend.",
   build(set, st, R){ st.tables = [ALL(TB.SS), ALL(TB.SS)]; st.puck = [.5, .5];
    set("osc1.wt.frame", 1); set("osc1.unison", 5); set("osc1.detune", .14); set("osc1.width", .9); set("mix.osc1", -6);
    set("filter.mode", [4, 5, 4, 5]); set("filter.cutoff", [600, 1500, 2500, 400]); set("filter.resonance", [.5, .8, .7, .85]);
-   st.lfo = [L4(SINE5), L4(SINE5, TRI5, SINE5, TRI5)]; set("lfo1.rate", [.3, .5, .2, .4]); set("lfo2.rate", .06); R(1, 1, "filter.cutoff", [.12, .1, .15, .1]); R(2, 2, "morph.x", .9);
+   st.lfo = [L4(SINE5), L4(SINE5, TRI5, SINE5, TRI5)]; set("lfo1.rate", [.3, .5, .2, .4]); set("lfo2.rate", .06); R(1, 1, "filter.cutoff", [.12, .1, .15, .1]);
    set("env1.attack", .3); set("env1.decay", 1); set("env1.sustain", .9); set("env1.release", 1); }},
 
  // B661: sync is always on (ratio 1 is no sync) and has a softness. These show both off; the old patches above were translated.
- {id: "ss-sweep-lead", group: "Sync, always on (B661)", name: "Sync sweep lead", desc: "A saw lead whose corners run from no sync to deep sync and from hard to soft: A ratio 1 (no sync) · B ×4, a hard cut · C ×2, softness 50 % · D ×6.5, fully soft. LFO 1 and LFO 2 carry the morph across the pad by themselves, so the ratio sweeps 1 → 6.5 with no flip (compare Sync model: switchable (old) in the Lab switches); ENV 2 swoops the ratio down into each note.",
+ {id: "ss-sweep-lead", group: "Sync, always on (B661)", name: "Sync sweep lead", desc: "A saw lead whose corners run from no sync to deep sync and from hard to soft: A ratio 1 (no sync) · B ×4, a hard cut · C ×2, softness 50 % · D ×6.5, fully soft. Dragging the puck sweeps the ratio 1 → 6.5 with no flip (compare Sync model: switchable (old) in the Lab switches); ENV 2 swoops the ratio down into each note.",
   build(set, st, R){ st.tables = [ALL(TB.SS), ALL(TB.SS)]; st.puck = [.5, .5];
    set("osc1.wt.frame", 1); set("osc1.wt.syncIn", 0); set("osc1.wt.sync", [1, 4, 2, 6.5]); set("osc1.wt.syncSoft", [0, 0, .5, 1]); set("osc1.wt.window", [0, 0, .5, 1]);
    set("osc1.unison", [1, 3, 2, 3]); set("osc1.detune", .07); set("osc1.coupling", .4); set("osc1.width", .6); set("mix.osc1", -3);
-   st.lfo = [L4(TRI5), L4(SINE5)]; set("lfo1.rate", .11); set("lfo2.rate", .07); R(1, 1, "morph.x", .95); R(2, 2, "morph.y", .95); R(3, 3, "osc1.wt.sync", [0, .15, .1, .12]);
+   st.lfo = [L4(TRI5), L4(SINE5)]; set("lfo1.rate", .11); set("lfo2.rate", .07); R(3, 3, "osc1.wt.sync", [0, .15, .1, .12]);
    set("env2.attack", .001); set("env2.decay", .35); set("env2.sustain", 0); set("env2.release", .2);
    set("env1.attack", .004); set("env1.decay", .6); set("env1.sustain", .85); set("env1.release", .25); }},
- {id: "ss-soft-pad", group: "Sync, always on (B661)", name: "Soft-sync pad", desc: "Nine saw members with soft sync at gentle ratios: the tapered edges turn sync's buzz into a vowel-like sheen · A ×1.5 at 80 % · B ×2.3 at 100 % (a Hann window) · C ×1.2 at 60 %, only partly engaged (the fade-in reaches full depth at ×1.25) · D ×3 at 70 % · LFO 1 breathes the ratio, LFO 2 drifts the morph.",
+ {id: "ss-soft-pad", group: "Sync, always on (B661)", name: "Soft-sync pad", desc: "Nine saw members with soft sync at gentle ratios: the tapered edges turn sync's buzz into a vowel-like sheen · A ×1.5 at 80 % · B ×2.3 at 100 % (a Hann window) · C ×1.2 at 60 %, only partly engaged (the fade-in reaches full depth at ×1.25) · D ×3 at 70 % · LFO 1 breathes the ratio.",
   build(set, st, R){ st.tables = [ALL(TB.SS), ALL(TB.SS)]; st.puck = [.3, .3];
    set("osc1.wt.frame", [1, .9, 1, .8]); set("osc1.wt.syncIn", 0); set("osc1.wt.sync", [1.5, 2.3, 1.2, 3]); set("osc1.wt.syncSoft", [.8, 1, .6, .7]); set("osc1.wt.window", [.8, 1, .6, .7]);
    set("osc1.unison", 9); set("osc1.detune", [.18, .22, .15, .25]); set("osc1.coupling", .1); set("osc1.width", 1); set("mix.osc1", -3);
-   st.lfo = [L4(SINE5), L4(SINE5, TRI5, SINE5, TRI5)]; set("lfo1.rate", .15); set("lfo2.rate", .05); R(1, 1, "osc1.wt.sync", .08); R(2, 2, "morph.x", .6);
+   st.lfo = [L4(SINE5), L4(SINE5, TRI5, SINE5, TRI5)]; set("lfo1.rate", .15); set("lfo2.rate", .05); R(1, 1, "osc1.wt.sync", .08);
    set("env1.attack", [.8, 1.2, .6, 1]); set("env1.decay", 1); set("env1.sustain", .9); set("env1.release", [1.5, 2, 1.2, 1.8]); }},
- {id: "ss-formant", group: "Sync, always on (B661)", name: "Soft formant voice", desc: "Fixed-Hz soft sync on a sine: each cycle is a tapered burst at the formant's frequency, so the formant stays put as you play · A 650 Hz at 60 % · B 1.1 kHz at 40 % · C 380 Hz at 90 % · D 2.2 kHz at 50 % · osc 2 adds a second formant · a note above a formant's frequency plays unsynced (ratio max(1, Hz/f)) · LFO 1 is vibrato, LFO 2 drifts the morph.",
+ {id: "ss-formant", group: "Sync, always on (B661)", name: "Soft formant voice", desc: "Fixed-Hz soft sync on a sine: each cycle is a tapered burst at the formant's frequency, so the formant stays put as you play · A 650 Hz at 60 % · B 1.1 kHz at 40 % · C 380 Hz at 90 % · D 2.2 kHz at 50 % · osc 2 adds a second formant · a note above a formant's frequency plays unsynced (ratio max(1, Hz/f)) · LFO 1 is vibrato.",
   build(set, st, R){ st.tables = [ALL(TB.SS), ALL(TB.SS)]; st.puck = [.4, .4];
    set("osc1.wt.frame", 0); set("osc1.wt.syncIn", 1); set("osc1.wt.syncHz", [650, 1100, 380, 2200]); set("osc1.wt.syncSoft", [.6, .4, .9, .5]); set("osc1.wt.window", [.6, .4, .9, .5]);
    set("osc1.unison", 3); set("osc1.detune", .05); set("osc1.width", .6); set("mix.osc1", 0);
    set("osc2.on", 1); set("osc2.wt.frame", 0); set("osc2.wt.syncIn", 1); set("osc2.wt.syncHz", [1100, 2400, 900, 2900]); set("osc2.wt.syncSoft", .6); set("osc2.wt.window", .6); set("osc2.unison", 1); set("mix.osc2", -8);
-   st.lfo = [L4(SINE5), L4(TRI5)]; set("lfo1.rate", 5); set("lfo2.rate", .06); R(1, 1, "osc1.fine", .015); R(2, 1, "osc2.fine", .015); R(3, 2, "morph.x", .7);
+   st.lfo = [L4(SINE5), L4(TRI5)]; set("lfo1.rate", 5); set("lfo2.rate", .06); R(1, 1, "osc1.fine", .015); R(2, 1, "osc2.fine", .015);
    set("env1.attack", .05); set("env1.decay", .8); set("env1.sustain", .8); set("env1.release", .5); }},
 ];
 // the shared base of the three SCALPEL jitter patches: SCALPEL's defaults where the lab has the row (A 4 ms, D 400 ms, S 0.85, R 280 ms)
 function jitterBase(set){ set("osc1.wt.frame", 1); set("osc1.fm.source", 0); set("osc1.fm.type", 1); set("osc1.fm.rateUnit", 0); set("osc1.width", .7);
   set("env1.attack", .004); set("env1.decay", .4); set("env1.sustain", .85); set("env1.release", .28); }
 const bankOf = id => BANK.find(b => b.id === id) || BANK[0];
+// ADR-425 R2 (B737): no preset routes to morph.x / morph.y; each keeps its static puck (re-voiced at the factory patch session)
 // B659: a re-voiced patch has a filter version (filt, run after build: the default) and its old version (build alone, no
 // filter), for A/B. old = true loads the old one; a patch without filt has only one.
 function PRESET(id, old){
@@ -1429,7 +1445,7 @@ function PRESET(id, old){
   const st = {cv, osc: [{seed: 1234}, {seed: 1235}], routes: Array.from({length: NR}, () => ({src: 0, dst: "osc1.wt.frame"})),
     lfo: [L4(SINE5), L4(SINE5)], tables: null, puck: null};
   set("mix.osc2", -6); set("osc2.unison", 3); set("osc2.detune", .1); set("osc2.width", .5); set("osc2.wt.frame", .5);
-  const B = bankOf(id), R = (r, src, dst, depth) => { if (!destOf(dst)) throw new Error("no destination " + dst); st.routes[r - 1] = {src, dst}; set(`mod.r${r}.depth`, depth); };
+  const B = bankOf(id), R = (r, src, dst, depth) => { if (refuseMorphRoute(r - 1, dst, "preset " + id)) return; if (!destOf(dst)) throw new Error("no destination " + dst); st.routes[r - 1] = {src, dst}; set(`mod.r${r}.depth`, depth); };
   const X = r => { st.routes[r - 1] = {src: 0, dst: "osc1.wt.frame"}; set(`mod.r${r}.depth`, 0); };   // clears a route the old version used
   B.build(set, st, R);
   if (B.filt && !old) B.filt(set, st, R, X);
@@ -1437,7 +1453,6 @@ function PRESET(id, old){
 }
 const OPENING = () => Object.assign(PRESET("opening"), {
   morph: {x: 0.3, y: 0.3, law: 0, temperature: 1, cohesion: 0.3, seed: 1024, glide: 0.008},
-  walk: {on: 0, tau: 1.5, sigma: 0.45, depth: 0.5, seed: 7},
   out: {level: 0}, poly: 8, vel: 0.85,
   lab: {spacing: 0, interp: 4, xfade: 0, slFrames: 0, os: 0, syncModel: 0, edgeLaw: 0, fade: 0},   // B661: the three sync switches
   vizOsc: 0, preset: "opening", presetOld: false,
@@ -1715,7 +1730,7 @@ function drawFilter(){
 /* ---------------- morph, motion, envelopes, lab switches, random panel ---------------- */
 const dev = (fullKey, o) => Object.assign({fullKey}, o);
 function buildMotion(){
-  const P = $("motionCtl"), mo = () => ST.morph, wk = () => ST.walk;
+  const P = $("motionCtl"), mo = () => ST.morph;
   H3(P, "The morph's law (D.3)");
   let g = el("div", "cgrid"); P.append(g);
   seg(g, dev("morph.law (lab: Blend, Quantum)", {label: "Law", options: ["Blend", "Quantum"], law: "step", range: "Blend, Quantum", defText: "Blend", doc: "Blend: Morphable rows blend, Structural rows pick (MO-9, MO-13). Quantum: every key picks its corner (MO-7), Morphable values glided by the morph glide. Stepped is not in the lab.", get: () => mo().law, set: v => mo().law = v}));
@@ -1723,15 +1738,7 @@ function buildMotion(){
   slider(g, dev("morph.cohesion", {label: "Cohesion", law: "lin", lo: 0, hi: 1, def: 0.3, fmt: fmtPct, range: "0..1", doc: "MO-7: how far all keys pick the same corner together (1: one shared draw; for a drawn LFO, the whole-shape flip).", get: () => mo().cohesion, set: v => mo().cohesion = v}));
   slider(g, dev("morph.seed", {label: "Morph seed", law: "int", lo: 1, hi: 9999, def: 1024, fmt: v => String(v), range: "1..9 999", doc: "MO-6: seeds every key's draw. The same seed always picks the same corners at the same position.", get: () => mo().seed, set: v => mo().seed = v}));
   slider(g, dev("morph.glide", {label: "Morph glide", law: "pow", lo: 0, hi: 2, def: 0.008, fmt: fmtS, range: "0..2 s (spec 0..5)", doc: "MO-5 (b): glides the Morphable values and the LFO points (a Quantum flip slides over it). Runs at the page's ~30 ms tick, then the worklet's 12 ms smoother.", get: () => mo().glide, set: v => mo().glide = v}));
-  H3(P, "2-D random (Walk) → morph position");
-  g = el("div", "cgrid"); P.append(g);
-  seg(g, dev("route xy → morph.x, morph.y", {label: "Walk", options: ["off", "on"], law: "step", range: "off, on", defText: "off", doc: "The 2-D random in Walk (E.8, MR-1..MR-10), routed to the position (MS-29). Lab: an Ornstein–Uhlenbeck walk around the puck, 200 steps per second of audio. Global, not a corner value.", get: () => wk().on, set: v => wk().on = v}));
-  const off = () => wk().on ? "" : "inert: Walk is off";
-  slider(g, dev("xy.tau", {label: "Walk speed τ", law: "log", lo: 0.05, hi: 20, def: 1.5, fmt: fmtS, range: "0.05..20 s", doc: "E.8.", get: () => wk().tau, set: v => wk().tau = v, live: off}));
-  slider(g, dev("xy.sigma", {label: "Walk range σ", law: "log", lo: 0.02, hi: 1.5, def: 0.45, fmt: v => v.toFixed(2), range: "0.02..1.5", doc: "E.8. The walk's stationary spread.", get: () => wk().sigma, set: v => wk().sigma = v, live: off}));
-  slider(g, dev("route xy → morph (depth)", {label: "Walk depth", law: "lin", lo: 0, hi: 1, def: 0.5, fmt: fmtPct, range: "0..1", doc: "The route's depth.", get: () => wk().depth, set: v => wk().depth = v, live: off}));
-  slider(g, dev("xy seed (X50: its own seed)", {label: "Walk seed", law: "int", lo: 0, hi: 99, def: 7, fmt: v => String(v), range: "0..99 in the lab", doc: "Seeds the walk's mulberry32 stream; the same seed replays the same walk from Reset.", get: () => wk().seed, set: v => { wk().seed = v; resetWalk(); }, live: off}));
-  const rb = el("button", "btn small", "Reset motion"); rb.title = "Restart both LFOs at phase 0 and the walk at its seed (MS-7's reset, for the motion only)."; rb.addEventListener("click", () => { resetLfoPhases(); resetWalk(); }); P.append(rb);
+  const rb = el("button", "btn small", "Reset motion"); rb.title = "Restart both LFOs at phase 0 (MS-7's reset, for the motion only)."; rb.addEventListener("click", () => { resetLfoPhases(); }); P.append(rb);
 }
 function buildEnv(){
   const P = $("envCtl");
@@ -1837,26 +1844,26 @@ function buildMatrix(){
     const row = el("div", "rt"), src = document.createElement("select"), dst = document.createElement("select"), now = el("span", "now", "");
     src.setAttribute("aria-label", `route ${r + 1} source`); dst.setAttribute("aria-label", `route ${r + 1} destination`);
     SRC_NAMES.forEach((s, i) => { const op = el("option", null, s); op.value = i; src.append(op); });
-    let grp = null, last = null; DESTS.forEach(d => { const gname = d.slot < 0 ? "Morph (MS-29)" : d.group || `Osc ${d.osc + 1}`; if (gname !== last){ grp = document.createElement("optgroup"); grp.label = gname; dst.append(grp); last = gname; }
+    let grp = null, last = null; DESTS.forEach(d => { const gname = d.group || `Osc ${d.osc + 1}`; if (gname !== last){ grp = document.createElement("optgroup"); grp.label = gname; dst.append(grp); last = gname; }
       const op = el("option", null, d.label.replace(/^(Osc \d|Filter) · /, "")); op.value = d.code; grp.append(op); });
     src.addEventListener("change", () => { ST.routes[r].src = +src.value; changed(); });
-    dst.addEventListener("change", () => { ST.routes[r].dst = dst.value; changed(); });
+    dst.addEventListener("change", () => { if (!routeTo(r, ST.routes[r].src, dst.value, "route editor")) dst.value = ST.routes[r].dst; changed(); });
     row.append(el("span", "rn", String(r + 1)), src, dst, now); P.append(row);
     const dd = el("div", "rtd"); P.append(dd);
-    slider(dd, cdef(`mod.r${r + 1}.depth`, {label: "Depth", live: () => { const R = ST.routes[r]; return !R.src ? "inert: pick a source" : R.src === 3 && destOf(R.dst).slot < 0 ? "refused: only global LFOs move the morph (MS-29); ENV 2 is per voice" : ""; }}));
+    slider(dd, cdef(`mod.r${r + 1}.depth`, {label: "Depth", live: () => { const R = ST.routes[r]; return !R.src ? "inert: pick a source" : ""; }}));
     routeUI.push({src, dst, now});
     CTLS.push({sync(){ src.value = ST.routes[r].src; dst.value = ST.routes[r].dst; }});
   }
-  P.append(el("p", "note", "Sources: LFO 1 and 2 (global, so they may move the morph) and ENV 2 (per voice). Depth is added in the destination's normalised form, so 1 sweeps its whole range; on the pad 1 is ±0.5. As the morph moves, both the shapes and these depths transform. Applied per 128-sample block in the worklet, except Filter · Cutoff, which reaches Weir per sample in octaves (B659)."));
+  P.append(el("p", "note", "Sources: LFO 1, LFO 2 and ENV 2 (per voice). The morph pad is no destination (ADR-425 R2). Depth is added in the destination's normalised form, so 1 sweeps its whole range. As the morph moves, both the shapes and these depths transform. Applied per 128-sample block in the worklet, except Filter · Cutoff, which reaches Weir per sample in octaves (B659)."));
 }
 // a route's value now, for the newest held voice (ENV 2 mirrored on the page)
 function routeAmount(r){ const R = ST.routes[r]; if (!R.src) return 0; const dep = RES[`mod.r${r + 1}.depth`] || 0;
   const s = R.src === 3 ? (newestEnv2() || 0) : lfoValue(R.src - 1); return dep*s; }
-function drawMatrix(){ routeUI.forEach((u, r) => { const R = ST.routes[r], d = destOf(R.dst);
-  u.now.textContent = !R.src ? "" : (R.src === 3 && d.slot < 0) ? "refused" : "now " + fmtSgn(routeAmount(r)*(d.slot < 0 ? 0.5 : 1)); }); }
+function drawMatrix(){ routeUI.forEach((u, r) => { const R = ST.routes[r];
+  u.now.textContent = !R.src ? "" : "now " + fmtSgn(routeAmount(r)); }); }
 // a destination's value for the newest voice: the resolved value plus every route to it (in its normalised form), for the pictures
 function modulated(key, code){ const d = PDEF.get(key); let v = toPos(d, RES[key]);
-  ST.routes.forEach((R, r) => { if (R.src && R.dst === code && !(R.src === 3 && destOf(code).slot < 0)) v += routeAmount(r); });
+  ST.routes.forEach((R, r) => { if (R.src && R.dst === code) v += routeAmount(r); });
   return fromPos(d, clamp01(v)); }
 
 /* ---------------- corners ---------------- */
@@ -2007,7 +2014,8 @@ function pushParams(){
   const glob = new Float64Array([E("env1.attack"), E("env1.decay"), E("env1.sustain"), E("env1.release"), E("env2.attack"), E("env2.decay"), E("env2.sustain"), E("env2.release"),
     dbLin(ST.out.level), ST.poly, ST.lab.interp, ST.lab.xfade ? 1024 : Rx, ST.lab.os ? 2 : 1, ST.lab.edgeLaw, syncFadeK()]);
   const rs = new Int8Array(NR), rd = new Int16Array(NR), rk = new Float64Array(NR);
-  ST.routes.forEach((R, r) => { const d = destOf(R.dst); rs[r] = R.src === 3 && d.slot < 0 ? 0 : R.src; rd[r] = d.slot; rk[r] = RES[`mod.r${r + 1}.depth`]; });
+  ST.routes.forEach((R, r) => { const d = destOf(R.dst); if (!d){ rd[r] = -1; return; }   // unknown destination (never a morph route, ADR-425 R2): the worklet skips slot < 0
+    rs[r] = R.src; rd[r] = d.slot; rk[r] = RES[`mod.r${r + 1}.depth`]; });
   // B659: the filter's resolved values, in F_NAMES order
   const F = k => RES[`filter.${k}`], filt = new Float64Array([F("mode"), F("cutoff"), F("resonance"), F("ring"), F("keytrack"), F("envAmt"), F("velocity")]);
   const key = osc.join() + "|" + glob.join() + "|" + rs.join() + rd.join() + "|" + rk.join() + "|" + filt.join();
@@ -2062,27 +2070,15 @@ function newestEnv2(){ if (held.length && ctx) lastE2 = env2At(ctx.currentTime -
 function sharedFrame(o){ const k = `osc${o + 1}.wt.frame`; return round4(modulated(k, k)); }
 
 /* ---------------- morph motion (on the audio clock) ---------------- */
-let lastClock = null, walkO = [0, 0], walkTicks = 0, walkRng = null, walkG = null;
-function resetWalk(){ walkO = [0, 0]; walkRng = L.mulberry32(ST.walk.seed >>> 0); walkG = null; }
-function gauss(){ if (walkG != null){ const g = walkG; walkG = null; return g; } const u = Math.max(1e-12, walkRng()), v = walkRng();
-  const r = Math.sqrt(-2*Math.log(u)); walkG = r*Math.sin(TAU*v); return r*Math.cos(TAU*v); }
-const morphRouted = () => ST.routes.some((R, r) => (R.src === 1 || R.src === 2) && (R.dst === "morph.x" || R.dst === "morph.y") && Math.abs(RES[`mod.r${r + 1}.depth`] || 0) > 1e-6);
-let heard = {x: 0.3, y: 0.3}; const trail = [];
-// the position the laws read: the puck plus the global LFO routes (depths resolved one tick earlier: MS-34's interval late) plus the walk (MS-29)
+let lastClock = null;
+// ADR-425 R2: nothing moves the pad but the puck (the pad, the host), so the heard position is the puck; no walk, no trail
+let heard = {x: 0.3, y: 0.3};
 function stepMotion(){
   const now = clockNow();
   let dt = lastClock == null ? 0 : now - lastClock; lastClock = now; if (dt < 0 || dt > 0.25) dt = 0;
   for (let n = 0; n < 2; n++) setLfoRate(n, RES[`lfo${n + 1}.rate`]);
-  let x = ST.morph.x, y = ST.morph.y;
-  ST.routes.forEach((R, r) => { if (R.src !== 1 && R.src !== 2) return; const a = 0.5*(RES[`mod.r${r + 1}.depth`] || 0)*lfoValue(R.src - 1);
-    if (R.dst === "morph.x") x += a; else if (R.dst === "morph.y") y += a; });
-  if (ST.walk.on){ if (!walkRng) resetWalk(); const tick = 1/200; walkTicks += dt/tick;
-    const W = ST.walk, a = tick/W.tau, sd = W.sigma*Math.sqrt(2*a);
-    while (walkTicks >= 1){ walkTicks -= 1; walkO[0] += -a*walkO[0] + sd*gauss(); walkO[1] += -a*walkO[1] + sd*gauss(); }
-    x += W.depth*0.5*walkO[0]; y += W.depth*0.5*walkO[1]; }
-  const nh = {x: round4(clamp01(x)), y: round4(clamp01(y))};
+  const nh = {x: round4(clamp01(ST.morph.x)), y: round4(clamp01(ST.morph.y))};
   const moved = nh.x !== heard.x || nh.y !== heard.y; heard = nh;
-  if (morphRouted() || ST.walk.on){ trail.push([nh.x, nh.y]); if (trail.length > 160) trail.shift(); } else if (trail.length) trail.shift();
   return {moved, dt};
 }
 const heardWeights = () => bilinear(heard.x, heard.y);
@@ -2126,7 +2122,6 @@ function drawPad(){
     r.addColorStop(0, T[v]); r.addColorStop(1, /^#[0-9a-f]{6}$/i.test(T[v]) ? T[v] + "00" : "transparent");   /* fade to the tint itself, not to black */ g.fillStyle = r; g.fillRect(0, 0, W, H); });
   g.strokeStyle = T["--hair"]; g.lineWidth = 1;
   for (let i = 1; i < 8; i++){ const p = Math.round(i*W/8) + .5, q = Math.round(i*H/8) + .5; g.beginPath(); g.moveTo(p, 0); g.lineTo(p, H); g.moveTo(0, q); g.lineTo(W, q); g.stroke(); }
-  if (trail.length > 1){ g.beginPath(); trail.forEach((p, k) => { const X = p[0]*W, Y = p[1]*H; k ? g.lineTo(X, Y) : g.moveTo(X, Y); }); g.strokeStyle = T["--physics"]; g.globalAlpha = .45; g.lineWidth = 1.5; g.stroke(); g.globalAlpha = 1; }
   g.font = `600 11px ${T.mono || "monospace"}`;
   const pos = [[8, 16, "left"], [W - 8, 16, "right"], [8, H - 8, "left"], [W - 8, H - 8, "right"]];
   pos.forEach(([px, py, al], i) => { g.textAlign = al; g.fillStyle = T[VARS[i]]; g.fillText(`${KEYS[i]} ${w[i].toFixed(2)}`, px, py);
@@ -2136,12 +2131,10 @@ function drawPad(){
   // the corner being edited: a ring at its pad corner
   if (SEL < 4){ const cx = SEL % 2 ? W : 0, cy = SEL > 1 ? H : 0; g.beginPath(); g.arc(cx, cy, 22, 0, TAU); g.lineWidth = 3; g.strokeStyle = T["--value"]; g.stroke(); }
   g.font = `600 10px ${T.mono || "monospace"}`; g.textAlign = "center"; g.fillStyle = T["--t2"]; g.fillText(ST.morph.law ? "QUANTUM" : "BLEND", W/2, 14);
-  const X = ST.morph.x*W, Y = ST.morph.y*H, hx = heard.x*W, hy = heard.y*H;
-  g.setLineDash([3, 4]); g.strokeStyle = T["--ink"]; g.globalAlpha = .35; g.beginPath(); g.moveTo(hx, 0); g.lineTo(hx, H); g.moveTo(0, hy); g.lineTo(W, hy); g.stroke(); g.setLineDash([]); g.globalAlpha = 1;
+  const X = ST.morph.x*W, Y = ST.morph.y*H;   // ADR-425 R2: the heard position is the puck, so no separate heard dot or crosshair
   g.beginPath(); g.arc(X, Y, 12, 0, TAU); g.lineWidth = 2; g.strokeStyle = T["--ink"]; g.stroke();
-  g.beginPath(); g.arc(hx, hy, 6, 0, TAU); g.fillStyle = T["--value"]; g.fill(); g.lineWidth = 1.5; g.strokeStyle = T["--ink"]; g.stroke();
+  g.beginPath(); g.arc(X, Y, 6, 0, TAU); g.fillStyle = T["--value"]; g.fill(); g.lineWidth = 1.5; g.strokeStyle = T["--ink"]; g.stroke();
   $("xyRead").textContent = `x ${ST.morph.x.toFixed(2)} · y ${ST.morph.y.toFixed(2)}`;
-  $("heardRead").textContent = (heard.x !== ST.morph.x || heard.y !== ST.morph.y) ? `heard x ${heard.x.toFixed(2)} · y ${heard.y.toFixed(2)}` : "";
 }
 // what the visuals show: the newest voice's frame (the page mirrors ENV 2), or the frame knob when nothing is held
 function displayFrame(o){ const k = `osc${o + 1}.wt.frame`; return clamp01(modulated(k, k)); }
@@ -2435,7 +2428,7 @@ async function runSyncChecks(btn, stt, out){
 
 /* ---------------- notes for the lead ---------------- */
 const NOTE_SECTIONS = [
-  ["corners", "Corners & the factory tables"], ["pad", "The pad & morph motion (LFO, 2-D random)"], ["law", "Blend laws & frames"],
+  ["corners", "Corners & the factory tables"], ["pad", "The pad & morph position"], ["law", "Blend laws & frames"],
   ["swarm", "The swarm: unison, detune, coupling, width"], ["transform", "Sync, window, asym, bend"], ["sync", "Sync always on & softness (B661): the ratio-1 → ×3 morph, softness feel, the fade-in, aliasing, which edge law"], ["fm", "FM / PM and the jitter patches"], ["filter", "The filter (Weir SVF 12): modes, resonance, Ring, keytrack, envelope"], ["presets", "The preset bank (and the A/B of the re-voiced ones)"], ["loud", "Loudness steadiness"],
   ["capture", "Capture, recipes, library"], ["random", "Random table slot"], ["visuals", "Visuals (stacks, spectrum, mip, phases)"],
   ["names", "Names, ranges, layout"], ["sound", "How it sounds / feels"], ["other", "Anything else"]];
@@ -2490,7 +2483,7 @@ let lastMoved = false;
 function tick(){ const m = stepMotion(); if (m.moved) lastMoved = true; resolve(m.dt); pushParams(); pushLfos(); pushWorkers(); }
 function frame(){
   tick(); const moved = lastMoved; lastMoved = false;
-  if (moved || stackDirty || held.length || morphRouted() || ST.walk.on || ST.routes.some(R => R.src && R.dst.endsWith("wt.frame"))){ drawCorners(); stackDirty = false; }
+  if (moved || stackDirty || held.length || ST.routes.some(R => R.src && R.dst.endsWith("wt.frame"))){ drawCorners(); stackDirty = false; }
   drawPad(); updateMarks(); drawLfo(0); drawLfo(1); drawMatrix();
   drawOutput(); drawMip(); drawPhase(); drawLoud(); drawMeter(); drawFm(0); drawFm(1); drawFilter();
   if (libDirty){ libDirty = false; drawLib(); }
@@ -2562,15 +2555,29 @@ function loadPreset(name, keepPuck){ const B = bankOf(name), old = !!(B.filt && 
   for (const k in GLIDE) delete GLIDE[k]; for (const k in LATCH) delete LATCH[k]; LGL.forEach(m => m.clear()); resetFmExt();
   $("preset").value = B.id; $("presetDesc").textContent = B.filt && !old ? B.fdesc : B.desc; stackDirty = true;
   const ab = $("presetAB"); ab.disabled = !B.filt; ab.setAttribute("aria-pressed", old); ab.textContent = !B.filt ? "No A/B" : old ? "B: old, no filter" : "A: with filter";
-  stepMotion(); resolve(0); refreshMenus(); renderLib(); changed(); }
+  assertNoMorphRoute("preset " + B.id); stepMotion(); resolve(0); refreshMenus(); renderLib(); changed(); }
+// ADR-425 R2 plant: ?plant=morphroute (or plantMorphRoute() in the console). Judge by the outcome, not the text:
+//  editor path: LFO 1 -> morph.x through routeTo must be refused (refused, noMorphRoute, padMoved false by the heard position after stepMotion);
+//  preset path: R in loadPreset shares refuseMorphRoute, so presetRefused checks that guard by its preset-path call;
+//  must-fire control: a morph route written straight into ST.routes must make assertNoMorphRoute fail, show routeWarn and repair (mustFire).
+function plantMorphRoute(){
+  stepMotion(); const h0 = {x: heard.x, y: heard.y}, kept = {...ST.routes[0]};
+  const ok = routeTo(0, 1, "morph.x", "plant"), presetRefused = refuseMorphRoute(0, "morph.y", "plant preset");
+  const noMorphRoute = assertNoMorphRoute("plant"); stepMotion();
+  const padMoved = heard.x !== h0.x || heard.y !== h0.y;
+  ST.routes[0] = {src: 1, dst: "morph.x"};   // the control: bypasses the guard on purpose
+  const mustFire = !assertNoMorphRoute("plant control") && !ST.routes.some(R => isMorphDst(R.dst));
+  ST.routes[0] = kept; $("routeWarn").hidden = true; changed();
+  return {refused: !ok, presetRefused, noMorphRoute, padMoved, mustFire}; }
+window.plantMorphRoute = plantMorphRoute;
 function about(){
   const lay = L.makeLayout(0);
   $("aboutBody").innerHTML = `
   <p><b>What it is.</b> The wavetable member of horde's swarm (SPEC-WAVETABLE draft, B649, 279d253e): every member of an oscillator's swarm reads one band-limited cycle from a table set the oscillator shares. There is one engine (GUI-1); this lab never offers the table as an alternative to anything. Each oscillator has its own four corner tables; the corners are horde's morph corners and the pad is the morph position (ADR-384 #5). Blending different tables across the corners is the 1.0 design (ADR-385).</p>
   <p><b>How it is built here.</b> Tables are 16 frames × 1,024 harmonics, stored as spectra and peak-normalised per frame at 8,192 points (WT-1, WT-2). Two workers (one per oscillator) rebuild the published set only when a corner, the weights, the law or (in the old shared-frame mode only) the shared frame changes (WT-14), building every level each time (WT-9): Linear sums the corners' level sets for all 16 frames (WT-23 (b), so the per-voice frame and frame spread are read-time), Spectral log blends each of the 16 frames in the log domain (WT-12) and inverse-FFTs its levels, or, in the old mode, one shared frame by WT-3's log rule. Levels: one per octave, H = 1…1,024, N = min(8192, max(2048, 16·H)) (${lay.stride} samples per level set, ${(lay.stride*4/1024).toFixed(0)} KiB). Loudness: K-weighted at C3 against the ±1 saw, peak limit 2.6, +24 dB cap (WT-16). The worklet crossfades each new set in over R = 4 control intervals (WT-15, scheme (ii): one fused read of both sets), picks each member's level for its read rate (sync ratio and warp slope included, WT-36) under c = min(20 kHz, 0.45·fs), and mixes toward the darker level in the upper third of each range (WT-5).</p>
-  <p><b>Corners (B651).</b> As in horde, every setting has a value in each of the four corners (SPEC-ENGINE 5.1's classes, Appendix D). Morphable rows (class M: the frame, spread, sync ratio and Hz, window, asym, bend, PM, detune, coupling, width, fine, the levels, both envelopes, the LFO rates, the route depths) blend over the corners at the bilinear weights in their normalised form (MO-9), so time rows blend on their log taper. Structural rows (class S: <code>wt.law</code>, <code>wt.syncIn</code> (× pitch or Hz since B661), unison, octave, semitone) take one corner's value under every law (MO-13). osc 2's on switch fades as a level under Blend (MO-26 (1)). Device rows (polyphony, output level, the oscillator seeds, the morph's own settings, the walk, the lab switches) stay global. <b>Quantum</b>: every key picks its corner and Morphable values glide to it (morph glide); the tables take one corner (CONTRACT §4.2).</p>
+  <p><b>Corners (B651).</b> As in horde, every setting has a value in each of the four corners (SPEC-ENGINE 5.1's classes, Appendix D). Morphable rows (class M: the frame, spread, sync ratio and Hz, window, asym, bend, PM, detune, coupling, width, fine, the levels, both envelopes, the LFO rates, the route depths) blend over the corners at the bilinear weights in their normalised form (MO-9), so time rows blend on their log taper. Structural rows (class S: <code>wt.law</code>, <code>wt.syncIn</code> (× pitch or Hz since B661), unison, octave, semitone) take one corner's value under every law (MO-13). osc 2's on switch fades as a level under Blend (MO-26 (1)). Device rows (polyphony, output level, the oscillator seeds, the morph's own settings, the lab switches) stay global. <b>Quantum</b>: every key picks its corner and Morphable values glide to it (morph glide); the tables take one corner (CONTRACT §4.2).</p>
   <p><b>The picks are a stand-in for MO-6 to MO-8</b>, simple but exact where it matters: each key's four draws are Gumbel draws from mulberry32 seeded by FNV-1a of <code>morph/key/&lt;key&gt;</code> and the morph seed; a corner scores ln(w)/T + (1 − cohesion)·g<sub>key</sub> + cohesion·g<sub>shared</sub>; Structural keys hold their corner until another beats it by ln(0.55/0.45)/T (the latch). Not in the lab: Stepped, Count Two, Exempt, waypoints, region locks, MO-26's restriction of blends to on corners, PA-5's crossfade on a Structural flip (a 12 ms parameter smoother instead).</p>
-  <p><b>The drawn LFOs</b> follow ADR-349 and LF-8: one point list (up to 32) shared by the four corners, each corner its own time, level and bend per point. Under Blend each point's time (in cycles, linearly), level and bend blend over the corners and the list is re-sorted by time (id breaking a tie); under Quantum each point picks its corner by the draw <code>morph/lfoN/point/&lt;id&gt;</code> (cohesion 1 is the whole-shape flip), glided. Adding a point in one corner parks it in the others on their curves (C.12's exact split: bend u at fraction f becomes u·f and u·(1 − f)). The shape law and editing are ported from the design system's ShapeMorph (GUI-37). Both LFOs are <b>global and free-running</b> here (not per note), so they may move the morph (MS-29); their phase is computed in closed form on the audio clock on the page and in the worklet alike.</p>
+  <p><b>The drawn LFOs</b> follow ADR-349 and LF-8: one point list (up to 32) shared by the four corners, each corner its own time, level and bend per point. Under Blend each point's time (in cycles, linearly), level and bend blend over the corners and the list is re-sorted by time (id breaking a tie); under Quantum each point picks its corner by the draw <code>morph/lfoN/point/&lt;id&gt;</code> (cohesion 1 is the whole-shape flip), glided. Adding a point in one corner parks it in the others on their curves (C.12's exact split: bend u at fraction f becomes u·f and u·(1 − f)). The shape law and editing are ported from the design system's ShapeMorph (GUI-37). Both LFOs are <b>global and free-running</b> here (not per note), and none moves the morph (MS-29, ADR-425 R2); their phase is computed in closed form on the audio clock on the page and in the worklet alike.</p>
   <p><b>Spectral log without per-note rebuilds (B651).</b> Spectral log's blend, exp(Σ w ln|c|) per harmonic, is nonlinear but does not depend on the frame except through which frame it blends, so at the morph position all 16 frames are log-blended once and each voice crossfades its two adjacent frames in the time domain, as Linear's strategy (b) does. A rebuild happens only when the morph position, a corner table or the law changes, never for a note or a frame envelope; the frame, frame spread and ENV 2 → frame work per voice under both laws. The cost moves to the morph: a move rebuilds 16 frames instead of 1. The lazy switch builds only the adjacent pair each sounding voice reads (the worker polls the worklet every 15 ms; a frame not built yet is read as its nearest built frame until it arrives). <b>Between integer frames this interpolates linearly between two log-blended frames, not in the log domain</b> (CONTRACT §7 C6 is still open; a this-frame capture at a fractional frame bakes the log-domain rule, so it can differ slightly from what was heard). The old shared frame stays on the switch for A/B.</p>
   <p><b>FM / PM (B652).</b> Each oscillator has an FM section whose every value is a corner value. The source is its own internal modulator, osc 2 (osc 1 only: this is WT-30's PM, and it absorbed <code>osc1.wt.pm</code>; osc 2 may sit at −∞) or Self (the mean of its last two outputs, clamped to ±1; under Phase the index is clamped at ${SELF_PM_MAX} rad). Phase moves the read by I/2π × the modulator; Pitch is SCALPEL's law, the read rate times (1 + 0.1·I)<sup>m</sup>, integrated, so ±1200·log2(1 + 0.1·I) cents at full swing. The internal modulator's seven shapes, its smooth and S&amp;H noise (a seeded hash, one value per modulator cycle, member seeds i·97) and its unbounded phase wrapped at 65,536 are ported exactly from <code>RazorCore.mod</code>; only SCALPEL's <code>Math.random()</code> start phases are replaced by mulberry32 draws. FM mix is SCALPEL's blade depth (a second, unmodulated read mixed in). WT-36: each member's level is chosen from its maximum read rate with FM included (Pitch: × (1 + 0.1·I); Phase: + I/2π × the modulator's peak slope × its rate), and the mip ladder outlines where a voice would read without FM. A lab switch runs the members at 2× and decimates through a 63-tap halfband. Index, ratio, Hz and mix are matrix destinations.</p>
   <p><b>The preset bank (B652, B659, B661).</b> 31 patches in seven groups (B661 added "Sync, always on": a sync sweep lead, a soft-sync pad and a soft formant voice, and moved every old patch's sync-off corners to ratio 1); each sets every corner value, its corner tables (factory by name, three captures built from their recipes), routes, both LFO shapes and the puck, and shows one line on what the pad does. B659 re-voiced seven (growl, acid, brass, string machine, PWM pad, Reese, pluck) through Weir's filter; the A/B button next to the menu loads each one's old version, where the acid, brass and pluck scan Sine → saw with ENV 2 instead of a filter. There is still no noise source: the flute's breath is smooth-noise PM.</p>
@@ -2578,14 +2585,14 @@ function about(){
   <p><b>Sync always on, and its softness (B661).</b> The Sync row has no "off": it is × pitch or Hz, and <code>wt.sync</code> defaults to 1. At ratio 1 the read phase is frac(1·θ) = θ, so the restart lands on the table's own wrap: a table is periodic, so there is no value step and no slope corner, and the read equals the unsynced read bit for bit (the self-check under Lab switches renders the real worklet both ways and compares every sample, with ratio 1.0001 as a must-differ control). Hz mode reads ratio max(1, Hz/f), so a note above the sync frequency is unsynced too. A morph from a ratio-1 corner to a ×3 corner therefore sweeps the ratio continuously instead of flipping a Structural switch part-way; × pitch ↔ Hz is still Structural. The restart's polyBLEP runs only when a restart has a value step (any non-integer ratio); there is no always-on filter. <b>Softness</b> (<code>wt.syncSoft</code>, a lab row, a matrix destination) multiplies the read by a Tukey window over the synced cycle: 1 in the middle, a raised-cosine taper ½(1 − cos πθ/τ) of width τ = s/2 at each end, value- and slope-continuous at its joins; s = 0 is a hard cut, s = 1 a full Hann window (the old window at 100 %). Its depth fades in with the ratio, depth = clamp((r − 1)/K, 0, 1), K = 0.25 by default (0.5 and off on a switch), so at ratio 1 softness does nothing and engages smoothly as the ratio leaves 1; the polyBLEP corrects what the taper leaves of the step, (1 − depth). The window crossfade law (WT-33 as written: (1 − a) + a·½(1 − cos 2πθ)) is kept on the "Sync edge law" switch for comparison, at the same depth. <b>Aliasing:</b> the level is still chosen from the read rate r·f (WT-36); the taper itself is not band-limited, so a short taper (small s) at a high note is a fast fade that aliases at 1×. Measured offline at C6 (42 samples a cycle), ratio 3.5, one member, as the inharmonic share of the energy: the hard cut (polyBLEP-corrected) −32 dB; s = 0.02 and 0.05 (a taper of 0.4 and 1 sample a side: a step again, now uncorrected, because the taper took the step the polyBLEP would have corrected) −30 and −29 dB, slightly worse than hard; s = 0.1 −33 dB; s = 0.3 and up −47 to −48 dB, the measurement's floor (no sync reads −48.5). The FM oversampling switch (2×) runs every member at twice the rate and is the remedy: at 2× every case reads −42 dB or lower. The "Sync model" switch brings back the switchable (old) row for A/B: a corner at × pitch with ratio 1 counts as "off" and the row flips Structurally, with no fade.</p>
   <p><b>The read: 4-point cubic (Catmull-Rom) by default</b>, on the 6-point layout, for browser CPU. The spec builds 6-point Lagrange (WT-6); the Read switch plays it.</p>
   <p><b>The swarm here</b> is a sketch of SW-1..17: members with even detune (cents law), balanced stereo seats, seeded start phases (mulberry32 at <code>oscN.seed</code>), and a plain Kuramoto mean-field coupling (the members' phases pull together as coupling rises; R is the order parameter). No drift, inertia, onset scatter or C.1 taper.</p>
-  <p><b>Determinism.</b> No <code>Math.random</code> anywhere: start phases, the S&amp;H LFO, the 2-D random and the random table draw from mulberry32 streams with visible seeds. Table ids are the 64-bit FNV-1a hash of each recipe's canonical text (CONTRACT §3.1). Morph motion advances on the audio clock.</p>
+  <p><b>Determinism.</b> No <code>Math.random</code> anywhere: start phases, the S&amp;H LFO and the random table draw from mulberry32 streams with visible seeds. Table ids are the 64-bit FNV-1a hash of each recipe's canonical text (CONTRACT §3.1). Morph motion advances on the audio clock.</p>
   <p><b>Lab limits against the spec</b> (each is visible, none is hidden):</p>
   <ul class="limits">
     <li>Sets are published at about 60 per second from the page's frame loop, not at every rebuild boundary (every 116 samples); motion is a staircase of R-long crossfades. The "Set crossfade" switch lengthens them for comparison. Crossfades start at 128-sample block starts, not on the engine's boundary clock.</li>
     <li>Sync's restart step is corrected by a 2-sample polyBLEP (ED-1's job), only at a restart with a value step (B661: never at an integer ratio, ratio 1 included); the slope corner (ED-6) is not corrected, and <code>bandLimit</code> is not in the lab. Every member runs one sample late, always, so the correction can reach back.</li>
     <li>DC from sync, the warp and the window is removed by one 8 Hz blocker at the output (WT-25's fallback), not by the exact cycle means.</li>
     <li>Parameters are smoothed per 128-sample block (about 12 ms), not glided by PA-1; unison changes during a note are not crossfaded (PA-6); <code>wt.syncIn</code> and the law step at a block edge (the law then crossfades by WT-15).</li>
-    <li>Routes are applied once per 128-sample block (about 2.9 ms) in the worklet, added to the smoothed values; the LFOs have no per-note mode, sync, S&amp;H or random kinds, and the lab has no host tempo (rates in Hz). Route sources are LFO 1, LFO 2 and ENV 2 only. The 2-D random is a seeded Ornstein–Uhlenbeck walk and is not a corner value. Stepped and Count Two of the morph's laws are not in the lab.</li>
+    <li>Routes are applied once per 128-sample block (about 2.9 ms) in the worklet, added to the smoothed values; the LFOs have no per-note mode, sync, S&amp;H or random kinds, and the lab has no host tempo (rates in Hz). Route sources are LFO 1, LFO 2 and ENV 2 only. The morph position is no route destination (ADR-425 R2): a route to morph.x or morph.y is refused. Stepped and Count Two of the morph's laws are not in the lab.</li>
     <li>The resolver runs on the page at its ~30 ms tick (and each animation frame); the morph glide is applied there, then the worklet's 12 ms smoother. A Structural flip (unison, sync, octave) steps at a block edge, without PA-5's crossfade or PA-6's fades, so it may click; the table law flips by the rebuild crossfade.</li>
     <li>The "DSP load" readout is an estimate from <code>Date.now()</code> (1 ms resolution, averaged); analyser meters cannot see audio-thread underruns, so only your ears can confirm there is no crackle.</li>
     <li>The user library lives in this browser's storage as recipes (rebuilt on load); WT-45's device-wide folder and exported preset files are not in the lab.</li>
@@ -2608,6 +2615,7 @@ function about(){
   stt.textContent = "Loading your library…"; await sleep0();
   loadLib();
   loadPreset("opening");
+  try { if (new URLSearchParams(location.search).get("plant") === "morphroute") window.PLANT_RESULT = plantMorphRoute(); } catch (e){ /* no query */ }
   requestAnimationFrame(frame);
 })();
 </script>
