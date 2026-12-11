@@ -50,8 +50,8 @@
 > factory-table stage) (§1.2, §1.7, §1.9, §2.1, §2.3, §2.4, §3.1, §3.2, §4.1, §5.4, §5.6, §6.1, §6.2, §7).
 
 > Amended 2026-12-10 on ADR-421 A7 (the human, by poll: the frame count is 64, the memory cap about 130 MiB per
-> instance; a Retired slot returns for reuse only after its fade ends): §1.5's tables at 64 frames, §1.6, §2.1's
-> `wt.frame` display, §3.4 IC-4's counts.
+> instance; a Retired slot returns for reuse only after its fade ends): §1.5's tables at 64 frames, §1.6's return
+> and Exhaustion, §2.1's `wt.frame` display, §3.2's file sizes, §3.4 IC-4's counts, §7 C4.
 
 **Status.** DRAFT for the lead and the human. The seam was read from the clean-room engine at commit `e72a092`
 (spec round 64, 2026-11-07) in `~/Documents/Claude/cleanroom-engine/engine2/`. Line numbers below are at that
@@ -164,8 +164,7 @@ By level spacing (same read and cap), per instance, at 64 frames:
 | 2^¼ | 511 KiB | 526.0 MiB | 206.6 MiB |
 | 2^⅛ (what QS-2 would need, WT-F2) | 1,001 KiB | about 1,019 MiB | about 393 MiB |
 
-Under WT-8's former 48 MiB for two oscillators, at 64 frames neither strategy fits at any spacing; strategy (b)
-costs 64 inverse FFTs per rebuild while the weights move (B648: inverse FFTs were already 38 %
+Strategy (b) costs 64 inverse FFTs per rebuild while the weights move (B648: inverse FFTs were already 38 %
 of the worst cell with one frame). Strategy (b) built from corner level sets instead of FFTs needs both columns.
 For comparison, the clean-room manifest states 43.2 MB for the whole engine today (`manifest_memory_bytes`).
 
@@ -179,11 +178,10 @@ For comparison, the clean-room manifest states 43.2 MB for the whole engine toda
 | 2^⅛ | about 1,528 MiB | about 590 MiB |
 
 Add the PM scratch (144 KiB at High) and interleaving's per-oscillator work buffers (48 KiB) (WT-66). WT-8's cap,
-about 130 MiB per instance (ADR-421 A7; it was 72 MiB for three), allows strategy (a) as planned here at no spacing and
-strategy (b) at one level per octave only. The ruled cap assumes the storage changes C1 to C3 of the lead's
-frame-count design report (float32 slots and one shared silent level, compact low levels, one staging pool per
-instance; ADR-421 A7), which these tables do not show: as built at S3 the table set takes 1,510,592·F + 346,064 B
-per oscillator at F frames, 277.6 MiB per instance at 64, and C1 to C3 bring that to about 117 to 125 MiB.
+about 130 MiB per instance (ADR-421 A7), allows strategy (a) as planned here at no spacing and strategy (b) at one
+level per octave only. The figures as built and under the design report's storage changes are in ADR-421 A7. One
+of those changes, a staging pool shared by the oscillators, is unruled; without it the other two bring the table
+sets to 175.5 MiB per instance at 64 frames, above the cap (A7, OPEN item 2).
 
 **Real time.** Nothing on the audio thread allocates, locks, makes a system call or waits (RT-1); a rebuild's
 work is bounded by the level sizes (RT-2). The inverse FFT is the builder's own code or a dependency the human
@@ -202,9 +200,10 @@ Built at S6; S1 to S5b assign tables only at load, synchronously (WT-18).
   or pending set reads the Retired slot (its fade has ended), the audio thread pushes that slot's index onto a
   single-producer single-consumer return ring (ADR-421 A7 ruling 39). **The audio thread never writes a slot's
   contents.** The main thread drains the ring before it picks a Free slot.
-- **Exhaustion.** If no slot is Free (four swaps posted and not yet applied), `set_table` waits on the main thread
-  until the audio thread's next processing call returns one. While the shell is not processing, it may apply the
-  posted swaps itself through a non-real-time call, since no audio thread runs.
+- **Exhaustion.** If no slot is Free (four swaps posted whose previous slots have not come back: not yet applied, or
+  still read by a heard or pending set), `set_table` waits on the main thread until the audio thread returns one
+  (ADR-421 A7 ruling 39). While the shell is not processing, it may apply the posted swaps itself through a
+  non-real-time call, since no audio thread runs.
 - **Synchronisation.** A slot's contents are published by a release store of its state and read after an acquire
   load. WT-F13's ThreadSanitizer plant writes a Staged slot after posting it, and must be reported.
 
@@ -447,9 +446,9 @@ import:    {"v":1, "kind":"imp", "impV":<int>, "src":"<16 hex>", "frameSize":<in
 | place | holds | bound |
 |---|---|---|
 | **the host's state chunk** | a `tables` dictionary {id: recipe} with every table a corner of any oscillator references and every capture's sources, transitively; corners hold ids | **64 recipes, 512 bytes each (2.5 KiB for a `blade-bake` recipe, BB-41; ADR-390, P6), 32 KiB in all**; capture depth 8. **Enforced when a table is assigned or captured** (WT-44), never at save; a baked preset needs at most 8 bake recipes, 20 KiB (ADR-406). The whole chunk's ceiling is §7 I16. |
-| **an exported preset file** | the dictionary plus the rendered spectra of every played table that is not a factory generator, float32 in base64 | about 171 KiB per table, at most 12 corner tables: ≤ 2.1 MiB per file |
+| **an exported preset file** | the dictionary plus the rendered spectra of every played table that is not a factory generator, float32 in base64 | about 684 KiB per table, at most 12 corner tables: about 8 MiB per file (at 64 frames, ADR-421 A7) |
 | **the user library** (device-wide, WT-45) | one file per table: its recipe's closure and spectra (§3.4); the baked keepers' tables (ADR-424) live here on the human's machine until the factory patch session (ADR-406); an imported table lives here from its import (§3.4) | — |
-| **a table preset** (I20, §3.4) | one table: its recipe, that recipe's dictionary closure, and its spectra; no oscillator settings | about 171 KiB |
+| **a table preset** (I20, §3.4) | one table: its recipe, that recipe's dictionary closure, and its spectra; no oscillator settings | about 684 KiB (ADR-421 A7) |
 
 The host chunk never carries table data (ADR-384 #2; the lesson that a host silently keeps an old chunk when a
 large one fails to save).
@@ -491,7 +490,7 @@ overrule**, except IC-10's save rule, which is the human's (ADR-421 A5 ruling 31
 | IC-1 | **Input.** A RIFF WAVE file, mono, PCM integer at 16, 24 or 32 bits or IEEE float at 32 bits (format tag 1 or 3, or EXTENSIBLE with one of those subformats); anything else is refused, named (the format, the channel count). The sample rate is not used (a single-cycle frame has no pitch). Unknown chunks are skipped. A `clm ` chunk (the frame-size marker other wavetable editors write, and the form the lead's bake writes, `<!>2048 …`) is read: the number after its `<!>` is the file's declared frame size. Chunk sizes are checked against the file's length before any read; a truncated or overlong chunk is refused, named. |
 | IC-2 | **Frame size F** (ruling 8's "frame size"): the caller's argument, else the `clm ` chunk's declared size, else 2,048 (TEST-PLAN §4.2: a frame then carries harmonics 1 to 1,024, WT-1's count). A caller's F that differs from the chunk's declared size is refused, naming both. F is a power of two from 256 to 2,048, so every harmonic a frame carries (1 to F/2) fits WT-1's 1,024; any other F is refused, named. |
 | IC-3 | **Frame count N** (ruling 8's "frame count"): the sample count over F, which must be whole (else refused, naming the remainder); 1 ≤ N ≤ 256 (a bound on what an untrusted file makes the main thread decode); any other N is refused, named. |
-| IC-4 | **Which frames** (the counts at 64 frames, ADR-421 A7, which leaves the short-file rule open). N = 64: each to its own frame. N = 1: one frame, stored 64 times and declared single-frame (WT-47's exemption; P-S6-20). Otherwise stored frame f (f = 0 … 63) takes file frame round(f·(N − 1)/63) (TEST-PLAN §4.2, Q-6, PROPOSED), recorded in the import report; for 2 ≤ N < 64 frames repeat, and the equal adjacent pairs are reported (WT-47). |
+| IC-4 | **Which frames** (the counts at 64 frames, ADR-421 A7). N = 64: each to its own frame. N = 1: one frame, stored 64 times and declared single-frame (WT-47's exemption; P-S6-20). Otherwise stored frame f (f = 0 … 63) takes file frame round(f·(N − 1)/63) (TEST-PLAN §4.2, Q-6, PROPOSED), recorded in the import report; for 2 ≤ N < 64 frames repeat, and the equal adjacent pairs are reported (WT-47). |
 | IC-5 | **Analysis** (ruling 8's "normalising", first half). Sample k of a frame sits at φ = k/F (WT-20), so the file plays as written. For 1 ≤ n < F/2: reₙ = (2/F) Σₖ x[k] cos(2πnk/F), imₙ = (2/F) Σₖ x[k] sin(2πnk/F) (WT-1's re·cos + im·sin); n = F/2: re = (1/F) Σₖ x[k](−1)ᵏ, im = 0 (the frame's Nyquist bin carries no sine part); n > F/2: 0. Harmonic 0 is dropped (WT-1) and its size per frame reported in the import report, never silently fixed (WT-47). A non-finite sample is refused, named. |
 | IC-6 | **Normalising** (the second half): each stored frame scaled to WT-2's peak; a frame whose peak is below 10⁻⁶ is refused as near-silent, naming the file frame (WT-2, WT-47). |
 | IC-7 | **Table gates** (WT-47): a failure refuses the import, naming the rule and the frame. WT-47's static-read leg (WT-F1 on every frame) is judged on the gate side, the import running the other four (the lead's reading P-S6-21, open to overrule). |
@@ -946,7 +945,7 @@ I23, H4 is I10, H8 is I8. The PROPOSED numbers are listed by gate (C3a to C3k), 
 | C3i | State bounds: capture depth 8, 64 recipes, 512 bytes each, 3 KiB for a bake recipe, 32 KiB in all (WT-44, BB-41) | **Answered** (ADR-390, P6): approved with **2.5 KiB** for a bake recipe, not 3 KiB (S0 item 4: the worst case 2,081 bytes; BB-F8's plant fires only under 2.5); the `ratios` limit and the number form are open for the next round (§3.2). Approve; S0 item 4 checks the bake's worst case. | S6 |
 | C3j | WT-F3's plant: sync's level chosen for fᵢ worsens the alias report by at least 20 dB at r = 4, C5 | **Answered** (ADR-390): Approve. | S5a |
 | C3k | The bake's tolerances: BB-F2 10⁻⁵, BB-F3 10⁻⁵ and DT-3's 0.5 dB, BB-F10 1 dB per harmonic, BB-F12 10⁻⁶ | **Answered** (ADR-390): Approve. Amended by ADR-406: BB-F12 deleted (no port); BB-F4 re-aimed, not narrowed: for every static corner, each frame played alone (one member, U = 1, at that frame's position, frame spread 0, the morph off) against the frozen engine's member at that frame's position (BB-F13's tap), DT-3's 0.5 dB, judged; U = 1 corners as before. **Added, PROPOSED, not yet answered:** BB-F13 (the tap isolates one member, BB-12): every member of every keeper's corner (ADR-424, ADR-406 A3, 2026-12-08) at U above 1 within 10⁻⁶ of peak per harmonic of the engine's own render of that member; plant, member i's cycle taken from member i + 1; control, a U = 1 corner. The bake's own gates close at S6c, BB-F11 at S7, BB-F3 (b) and F4 at S8 (§5.6), F10 with the modulation destinations' row (§6.1, the lead's reading of ADR-421). | S6c, S8 |
-| C4 | The memory cap: 24 MiB per oscillator, 72 MiB for three (WT-8) | **Answered** (ADR-390): Approve: it allows strategy (a) at one level per octave (59.7 MiB) and strategy (b) at half-octave (44.3 MiB). | S4 |
+| C4 | The memory cap: 24 MiB per oscillator, 72 MiB for three (WT-8) | **Answered** (ADR-390): Approve: it allows strategy (a) at one level per octave (59.7 MiB) and strategy (b) at half-octave (44.3 MiB). Amended by ADR-421 A7 (2026-12-10, the human: "64, raise the cap"): about 130 MiB per instance at three oscillators; its exact figure and its share per oscillator are open (A7, OPEN item 2). | S4 |
 | C5 | The rebuild interval: 4 control intervals (WT-14) | **Answered** (ADR-390): Approve. | S2 |
 | C6 | Spectral log's frame interpolation (WT-3) | **Answered** (ADR-390): The log domain, the test written to match. | S2 |
 | C7 | The rebuild crossfade's scheme (WT-15) | **Answered** (ADR-390): **scheme (iii)**, one interpolated set per interval, still subject to WT-F4's moving-phase probe. The fused read; the once-per-interval set if it passes WT-F4's moving-phase probe. Amended by ADR-415 A1: **scheme (ii)**, the fused read: (iii)'s staircase fires WT-F4's moving-phase probe on the 10 ms sweeps, and (ii) passes every one. | S2 |
