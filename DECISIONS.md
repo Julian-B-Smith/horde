@@ -15001,6 +15001,20 @@ The lead routes these to the test author as a spec item, with no builder numbers
 - **State (GUI-27):** the selected preset and the macro positions are the screen's page state, never saved. Undo restores the values but not the strip's name or the bars. The strip's `*` marks any edit since a load. Nothing loads when the screen mounts, so it reads "Init *" until a preset is picked. **Engine impact:** none: Bulwark's presets are its module's own (its notices to horde). **FX device (ADR-254):** none.
 - **Not wired:** the template's four round macro knobs (the demo has the bars), its Amount preview and its own Mix slider (the rack's Mix row stands in).
 
+**A12 (2026-12-11, the human).** "There needs to be a shortcut for 'send FX to corner x' so I don't have to copy all the settings for each corner."
+- **In the demo:** each FX card's title bar has a "Send ▾" menu offering Corner A, B, C, D or all four. It writes every one of that module's rows (its switch, its mix and every setting) into the chosen corners, as heard now, in one undo step ("Shriek → corner B").
+- A locked corner is skipped and named, by Edit All's rule 4 (GUI-81, to come). An Exempt row is left alone, since it holds one value for every corner.
+- **Checked:** Shriek's 87 rows were sent from A to B, and corner B's input gain went from 0.9 to A's 0.123 as one undo step.
+- **State (GUI-27):** it writes the same corner values that a knob writes. Nothing new is saved. **Engine:** none. **FX device (ADR-254):** the same menu on its cards.
+- **GUI 3:** a candidate for the shell's FX cards. When it is ported, it goes through the master as a ruling of its own.
+
+**A13 (2026-12-11, the human).** "I think there should be a master volume knob next to the preset selector at the top at all times." Asked whether it is a global volume or the sound's own output level, the human chose "Global volume".
+- **In the demo:** a Volume knob beside the Preset menu. It is a gain after the rack, from −60 dB (off) to +6 dB.
+- **Gestures:** drag up or down (Shift for fine), arrow keys step 1 dB, double-click returns it to 0 dB.
+- **State (GUI-27):** it is outside the sound. No preset sets it, the morph never moves it, and undo never touches it. The browser remembers it between visits (localStorage). The level meter reads the rack before it.
+- **Checked:** −12 dB on the knob gave 0.27× the output peak (expected 0.25), and double-click restored it.
+- **Engine:** none, since a host has its own volume. **FX device:** none.
+
 ## GUI-80 — RULED by the human: the FX routing becomes a board; modules start in a bank; wires are dragged port to port; loops are refused; positions follow the wires; Blend glides, Quantum picks one corner's routing; Lanes; Init is Osc 1 through Filter 1 and the rest dry; the matrix stays on demand (GB46; GUI-75, GUI-76, ADR-411; 2026-12-10)
 
 **The human, 2026-12-10**, finding GUI-75/76's ladder and matrix "really overwhelming and unintuitive": "I realize we could use the same underlying math with different representations ... I think it would be better if all the modules defaulted to off, and the interface was basically a draggable graph where unused modules live in a bank and can be dragged into the environment, then edges could be dragged between inputs and outputs, blocking feedback. Any module that is used on any corner stays on the board but grays out when it's being passed through. Routings and positions update dynamically based on morph position."
@@ -15114,3 +15128,18 @@ GN-61 (the wire model on the bridge) and GN-63 (filter routing as wires) are unc
 **State (GUI-27):** none new. Loop status is computed from the wires and isn't stored.
 
 **Engine impact:** GN-65 is amended: loops are refused per corner when a wire is written, loop wires follow the pick with X122's crossfade under Blend, and the way-out rule counts gliding wires. **FX device:** the same.
+
+## GUI-82 — Blend fades a module or source that is on at some corners in, from 0
+
+The human, 2026-12-11: "when an FX module (or oscillator) is on one corner but not another and blend is on, it should fade the volume or dry/wet from 0 with the settings of the 'on' corner instead of just flipping on."
+
+1. **Sources.** Under the Blend law, an oscillator, the sub or the noise that is on at some corners and off at others fades its level by the on-corners' total weight, starting from silence. Its morphing settings blend over the on-corners only.
+   - This is already the engine's law: SPEC-ENGINE MO-26 (1) and (2), ADR-376 and ADR-377. The demo now follows it.
+2. **FX modules.** The same holds for a rack module with its switch. While any on-corner has weight, the module is on. Its dry/wet (Sluice's Dry/Wet, every other module's mix) is scaled by the on-corners' total weight, so it fades in from 0. Its Follow settings blend over the on-corners only, renormalised, so the off corners' settings are never heard.
+3. **Quantum** still flips: it plays one corner's whole state (ADR-411 Q20 (a)).
+
+**State (GUI-27):** a computed gain, never stored. No row, preset or undo entry changes; the switch's corner values are as written. **In the demo:** `heard()` and the rack send in `demo-host.js`.
+- **Checked** with osc 2 on at corner A only: its level was −9 dB at A, −21.04 dB at the pad's centre (A's −9 dB plus 20·log10(0.25), as expected), and silent at D. Under Quantum near A it was −9 dB.
+- **Engine impact:** GN-66, the FX-module half. The source half is MO-26, already in the spec.
+- **FX device (ADR-254):** the same law on its modules.
+- **Master:** none; it is a law, not a component.

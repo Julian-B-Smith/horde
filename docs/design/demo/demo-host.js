@@ -48,8 +48,33 @@
      the demo sends to the sound goes through heard(); the knobs still draw the stand-in's blend (asked, not changed). */
   const lawName = () => { const r = ROW['morph.law']; return r && r.options ? r.options[ENG.lawX(r, dev.shown('morph.law'))] : 'Blend'; };
   const quantumNow = () => dev.morph().on && lawName() === 'Quantum';
+  /* GUI-82 (the human, 2026-12-11): "when an FX module (or oscillator) is on one corner but not another and blend is on, it
+     should fade the volume or dry/wet from 0 with the settings of the 'on' corner instead of just flipping on". Under the
+     Blend law with the morph on, a module or source whose power switch (its gate) differs across the corners is ON while any
+     on-corner has weight. Its morphing settings blend over the on-corners only (renormalised), and its dry/wet (an FX module)
+     or level (an oscillator, the sub, the noise) is scaled by the on-corners' total weight, so it fades in from 0. Quantum
+     still flips: it plays one corner. */
+  const FX_ON = {}; DATA.params.forEach(r => { if (r.target === 'rack' && r.fx_host === 'on') FX_ON[r.fx_slot] = r.key; });
+  const GATE = Object.create(null);
+  DATA.params.forEach(r => {
+    if (r.target === 'rack' && r.fx_slot && FX_ON[r.fx_slot]) GATE[r.key] = FX_ON[r.fx_slot];
+    const m = /^(osc1|osc2|sub|noise)\./.exec(r.key) || /^mix\.(osc1|osc2|sub|noise)$/.exec(r.key);
+    if (m && ROW[m[1] + '.on']) GATE[r.key] = m[1] + '.on';
+  });
+  const isOn = (g, v) => { const r = ROW[g]; return r.options ? /^on$/i.test(r.options[ENG.lawX(r, v)]) : v >= 0.5; };
+  function fadeOf(g) {   // { w: the on-corners' total weight, on: their indices, mixed: some on and some off with weight }
+    const m = dev.morph(); if (!m.on || quantumNow()) return null;
+    const on = [0, 1, 2, 3].filter(c => isOn(g, dev.corner(g, c))); if (!on.length || on.length === 4) return null;
+    const w = on.reduce((a, c) => a + (+m.weights[c] || 0), 0);
+    return w > 1e-9 && w < 1 - 1e-9 ? { w, on, wt: m.weights } : null;
+  }
+  const fadeW = key => { const g = GATE[key], f = g && fadeOf(g); return f ? f.w : 1; };
   function heard(key) {
-    const r = ROW[key];
+    const r = ROW[key], g = GATE[key], f = g && r ? fadeOf(g) : null;
+    if (f) {
+      if (key === g) return dev.corner(g, f.on[0]);   // the switch reads on while an on-corner has weight
+      if (r.class === 'M' && dev.mode(key) === 'follow') { let v = 0; for (const c of f.on) v += f.wt[c] * dev.corner(key, c); return v / f.w; }
+    }
     if (r && r.class === 'M' && quantumNow() && dev.mode(key) === 'follow') { const o = dev.owner(key); if (o !== null && o !== undefined) return dev.corner(key, o); }
     return dev.shown(key);
   }
@@ -126,7 +151,7 @@ registerProcessor('horde-fx', HordeFxProc);`;
         .catch(() => ctx.audioWorklet.addModule('data:application/javascript;charset=utf-8,' + encodeURIComponent(FX_WORKLET())));
       fxNode = new AudioWorkletNode(ctx, 'horde-fx', { numberOfInputs: 1, numberOfOutputs: 1, outputChannelCount: [2],
         channelCount: 2, channelCountMode: 'explicit', processorOptions: { mods } });
-      fxNode.connect(ctx.destination);
+      master = ctx.createGain(); master.gain.value = Math.pow(10, volDb / 20); fxNode.connect(master); master.connect(ctx.destination);   // GUI-84
       fxNode.port.onmessage = e => onFx(e.data);
       if (watched.length) fxNode.port.postMessage({ type: 'watch', ids: watched });
       graphSent = ''; setInterval(routeGraph, 50);
@@ -205,7 +230,8 @@ registerProcessor('horde-fx', HordeFxProc);`;
   function levelOf(o) {   // a source (oscillator, sub or noise) that is off, muted, or not soloed while another is, is silent
     const solo = SRC.some(s => optOf(s + '.solo') === 'on');
     const on = optOf(o + '.on') === 'on' && optOf(o + '.mute') !== 'on' && (!solo || optOf(o + '.solo') === 'on');
-    return on ? labX(ROW['mix.' + o], heard('mix.' + o)) : -Infinity;
+    const w = fadeW(o + '.on');
+    return on ? labX(ROW['mix.' + o], heard('mix.' + o)) + (w < 1 ? 20 * Math.log10(w) : 0) : -Infinity;
   }
   function tick() {
     if (!running) return;
@@ -237,12 +263,12 @@ registerProcessor('horde-fx', HordeFxProc);`;
     }
     // the rack
     for (const k of FXK) {
-      const v = heard(k);
-      if (fxSent[k] === v) continue;
-      fxSent[k] = v;
-      const r = ROW[k], id = r.fx_slot;
+      const v = heard(k), r = ROW[k], fw = r.fx_host === 'mix' || r.fx_host === 'dryWet' ? fadeW(k) : 1, sv = fw < 1 ? v + ':' + fw.toFixed(4) : v;
+      if (fxSent[k] === sv) continue;
+      fxSent[k] = sv;
+      const id = r.fx_slot;
       if (r.fx_host === 'on') fxNode.port.postMessage({ type: 'on', id, on: v >= 0.5 });
-      else if (r.fx_host === 'mix') fxNode.port.postMessage({ type: 'mix', id, v: ENG.lawX(r, v) });
+      else if (r.fx_host === 'mix') fxNode.port.postMessage({ type: 'mix', id, v: ENG.lawX(r, v) * fw });   // GUI-82: fades in under Blend
       else if (r.fx_host === 'preset' || r.fx_host === 'dryWet') sluicePatch();
       else fxNode.port.postMessage({ type: 'set', id, k: r.fx_key, v: r.law === 'step' ? r.fx_values[ENG.lawX(r, v)] : ENG.lawX(r, v) });
     }
@@ -251,7 +277,7 @@ registerProcessor('horde-fx', HordeFxProc);`;
   let sluiceLast = -1;
   function sluicePatch() {
     const P = window.HORDE_SLUICE_PRESETS, i = ENG.lawX(ROW['fx.sluice.preset'], heard('fx.sluice.preset'));
-    const g = ENG.lawX(ROW['fx.sluice.dryWet'], heard('fx.sluice.dryWet')), p = JSON.parse(JSON.stringify(P[i].patch));
+    const g = ENG.lawX(ROW['fx.sluice.dryWet'], heard('fx.sluice.dryWet')) * fadeW('fx.sluice.dryWet'), p = JSON.parse(JSON.stringify(P[i].patch));   // GUI-82
     const mOwn = typeof p.mix === 'number' ? p.mix : 1, u = Math.min(g, 1 - g);
     p.mix = clamp01(g + (mOwn - 0.5) * (3 * u - 4 * u * u * u));
     fxNode.port.postMessage({ type: 'patch', id: 'sluice', p, glide: i === sluiceLast ? 30 : 0 });
@@ -559,6 +585,57 @@ registerProcessor('horde-fx', HordeFxProc);`;
     }
   }
   function keyLit(note, on) { const k = document.querySelector(`.dm-key[data-note="${note}"]`); if (k) k.classList.toggle('lit', on); }
+  /* GUI-84 (the human, 2026-12-11: "a master volume knob next to the preset selector at the top at all times"; asked, "Global
+     volume"): a gain after the rack, outside the sound. No preset sets it, the morph never moves it, undo never touches it;
+     the browser remembers it (localStorage). Drag up or down, arrow keys step 1 dB, double-click is 0 dB. -60 dB reads as
+     off. The meter reads the rack before it. */
+  let master = null, volDb = (() => { try { const v = parseFloat(localStorage.getItem('horde-demo-volume')); return isFinite(v) ? Math.max(-60, Math.min(6, v)) : 0; } catch (e) { return 0; } })();
+  function setVol(db) {
+    volDb = Math.max(-60, Math.min(6, Math.round(db * 2) / 2)); try { localStorage.setItem('horde-demo-volume', String(volDb)); } catch (e) { /* private mode */ }
+    if (master) master.gain.setTargetAtTime(volDb <= -60 ? 0 : Math.pow(10, volDb / 20), ctx.currentTime, 0.02);
+    const k = $('dmVol'), t = $('dmVolV'); if (!k) return; const u = (volDb + 60) / 66, txt = volDb <= -60 ? 'off' : (volDb > 0 ? '+' : '') + volDb.toFixed(1) + ' dB';
+    k.style.setProperty('--u', u.toFixed(3)); k.setAttribute('aria-valuenow', String(volDb)); k.setAttribute('aria-valuetext', txt); t.textContent = txt;
+  }
+  function wireVol() {
+    const k = $('dmVol'); if (!k) return; setVol(volDb); let y0 = null, d0 = 0;
+    k.addEventListener('pointerdown', e => { y0 = e.clientY; d0 = volDb; try { k.setPointerCapture(e.pointerId); } catch (x) { /* synthetic */ } e.preventDefault(); });
+    k.addEventListener('pointermove', e => { if (y0 !== null) setVol(d0 + (y0 - e.clientY) * (e.shiftKey ? 0.1 : 0.4)); });
+    const up = () => { y0 = null; }; k.addEventListener('pointerup', up); k.addEventListener('pointercancel', up);
+    k.addEventListener('dblclick', () => setVol(0));
+    k.addEventListener('keydown', e => { const s = { ArrowUp: 1, ArrowRight: 1, ArrowDown: -1, ArrowLeft: -1 }[e.key]; if (s) { setVol(volDb + s); e.preventDefault(); } });
+  }
+  /* GUI-83 (the human, 2026-12-11: "there needs to be a shortcut for 'send FX to corner x' so I don't have to copy all the
+     settings for each corner"): each FX card's title bar gets "Send ▾": corner A, B, C, D or all four. It writes every one of
+     that module's rows (its switch, its mix, every setting) as heard now into the chosen corners, as one undo step. A locked
+     corner is skipped and named (the human's Edit All rule 4); an Exempt row holds one value for every corner, so it is left. */
+  const SLOT_IDS = [null, 'shriek', 'mangle', 'drive', 'filter', 'eq', 'comp', 'echo', 'sluice', 'scape'];
+  let smenu = null; const closeSend = () => { if (smenu) { smenu.remove(); smenu = null; } };
+  document.addEventListener('pointerdown', e => { if (smenu && !smenu.contains(e.target) && !e.target.closest('.dm-send')) closeSend(); }, true);
+  function sendTo(id, name, cs) {
+    const locks = (window.GUI3_DEMO_HOOK.locks && window.GUI3_DEMO_HOOK.locks()) || [], go = cs.filter(c => !locks[c]), held = cs.filter(c => locks[c]);
+    const keys = FXK.filter(k => ROW[k].fx_slot === id && dev.mode(k) !== 'exempt'); if (!go.length) { setStatus('Corner ' + held.map(c => 'ABCD'[c]).join(', ') + ' is locked: nothing sent'); return; }
+    const vals = keys.map(k => heard(k));
+    dev.begin(name + ' → corner ' + (go.length === 4 ? 'all' : go.map(c => 'ABCD'[c]).join(', ')));
+    keys.forEach((k, i) => go.forEach(c => dev.set(k, vals[i], { corner: c })));
+    dev.end();
+    setStatus(name + ': ' + keys.length + ' settings sent to corner ' + go.map(c => 'ABCD'[c]).join(', ') + (held.length ? ' (locked, skipped: ' + held.map(c => 'ABCD'[c]).join(', ') + ')' : ''));
+  }
+  function sendButtons() {
+    document.querySelectorAll('#page-fx .hd-fold > .fd-head').forEach(hd => {
+      if (hd.querySelector('.dm-send')) return; const m = /SLOT (\d)/.exec(hd.textContent), id = m && SLOT_IDS[+m[1]]; if (!id) return;
+      const name = { shriek: 'Shriek', mangle: 'Mangle', drive: 'Kiln Drive', filter: 'Weir', eq: 'Kiln EQ', comp: 'Bulwark', echo: 'Echo', sluice: 'Sluice', scape: 'Scape' }[id];
+      const b = document.createElement('button'); b.type = 'button'; b.className = 'hd-btn hd-focus dm-send'; b.textContent = 'Send ▾';
+      b.title = 'Send this module’s settings, as you hear them now, to a corner'; b.setAttribute('aria-haspopup', 'menu');
+      b.addEventListener('click', e => { e.stopPropagation(); if (smenu) { closeSend(); return; }
+        const mm = smenu = document.createElement('div'); mm.className = 'dm-smenu'; mm.setAttribute('role', 'menu');
+        [[0], [1], [2], [3], [0, 1, 2, 3]].forEach(cs => { const it = document.createElement('button'); it.type = 'button'; it.setAttribute('role', 'menuitem');
+          it.innerHTML = cs.length === 4 ? 'All four corners' : '<b style="color:var(--c' + 'ABCD'[cs[0]] + ')">' + 'ABCD'[cs[0]] + '</b> Corner ' + 'ABCD'[cs[0]];
+          it.addEventListener('click', ev => { ev.stopPropagation(); closeSend(); sendTo(id, name.trim(), cs); }); mm.append(it); });
+        document.body.append(mm); const r = b.getBoundingClientRect(); mm.style.left = Math.min(innerWidth - 170, r.left) + 'px'; mm.style.top = (r.bottom + 4) + 'px'; mm.firstChild.focus(); });
+      hd.append(b);
+    });
+  }
+  setInterval(sendButtons, 500);
   function buildDock() {
     const bar = $('bar'); if (!bar) return;
     const dock = document.createElement('div'); dock.id = 'dmDock'; dock.className = 'dm-dock';
@@ -566,6 +643,7 @@ registerProcessor('horde-fx', HordeFxProc);`;
       <div class="dm-row">
         <button class="hd-btn hd-focus dm-go" id="dmStart" type="button">Start audio</button>
         <label class="dm-lab">Preset <select id="dmPreset" class="hd-focus"></select></label>
+        <span class="dm-lab dm-vol">Volume <span id="dmVol" class="dm-vknob hd-focus" role="slider" tabindex="0" aria-label="Master volume" aria-valuemin="-60" aria-valuemax="6"></span> <b id="dmVolV"></b></span>
         <button class="hd-btn hd-focus" id="dmPlay" type="button" aria-pressed="false">Play keys: off</button>
         <span class="dm-lab">Octave <b id="dmOct">C3</b> <span class="hd-hint">(Z / X)</span></span>
         <button class="hd-btn hd-focus" id="dmMidi" type="button">MIDI</button>
@@ -593,7 +671,7 @@ registerProcessor('horde-fx', HordeFxProc);`;
   }
 
   window.GUI3_DEMO = { drawWt, start, loadPreset, tick, screenHost, watch, quantum: quantumNow, get running() { return running; }, get ctx() { return ctx; }, peak: () => peakShown };
-  buildDock();
+  buildDock(); wireVol();
   W.build().then(() => {
     loadPreset('opening', { still: true });
     $('dmPreset').value = 'opening';

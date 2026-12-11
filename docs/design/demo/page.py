@@ -48,6 +48,12 @@ CSS = """
 .dm-dock { margin: 0 0 8px; padding: 8px 10px; border: 1px solid var(--div); border-radius: 8px; background: var(--bg); }
 .dm-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
 .dm-lab { display: inline-flex; align-items: center; gap: 6px; font: 600 12px/1.2 var(--font-sans); color: var(--ink); }
+.dm-vknob { --u: .9; width: 26px; height: 26px; border-radius: 50%; cursor: ns-resize; touch-action: none; background: radial-gradient(circle, var(--bg) 54%, transparent 56%), conic-gradient(from -135deg, var(--ink) calc(var(--u) * 270deg), var(--div) 0 270deg, transparent 0); }   /* GUI-84 */
+.dm-vol b { min-width: 6ch; font: 600 11px var(--font-mono, monospace); }
+.dm-send { margin-left: auto; padding: 1px 8px; font-size: 11px; }   /* GUI-83 */
+.dm-smenu { position: fixed; z-index: 60; display: flex; flex-direction: column; min-width: 160px; padding: 4px; background: var(--panel); border: 1px solid var(--hint); border-radius: 6px; box-shadow: 0 8px 24px rgba(0,0,0,.45); }
+.dm-smenu button { text-align: left; padding: 5px 8px; background: none; border: 0; color: var(--ink); font: 12px var(--font-sans); cursor: pointer; border-radius: 4px; }
+.dm-smenu button:hover, .dm-smenu button:focus-visible { background: var(--div); outline: none; }
 .dm-lab select { font: 13px var(--font-sans); max-width: 260px; padding: 4px 6px; }
 .dm-go { font-weight: 700; }
 .dm-meter { display: inline-block; width: 120px; height: 8px; border-radius: 4px; background: var(--div); overflow: hidden; }
