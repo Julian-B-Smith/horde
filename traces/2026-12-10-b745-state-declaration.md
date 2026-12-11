@@ -62,3 +62,60 @@ mapping design on origin/main 770d8765, on branch b745-state-declaration.
   58 emitted tokens attributed and declared, 671 defaults held by the lock, 15 clauses pinned, 48 legacy saves read with
   zero undeclared tokens; 36 must-fail plants fired under their own tags (9 rules)". `./verify full` (and so the
   preview runtime leg against real bridge_test and smoke chunks) was NOT run: human-paced, needs the engine build.
+
+## Review fixes, 2026-12-11 (supersedes the parts above it contradicts)
+
+Origin: horde lead session, 2026-12-11, two reviews of 2ab95699 (NOT READY; REWORK), each finding checked against the
+tree and the rulings before it was applied. Code commit dc68854e.
+
+- **The legacy shell is out of the gate.** ADR-209 item 1 (RULED 2026-10-10): "Legacy gets no new gates. It still gets
+  fixes (ADR-207)." The first build gated src/hypersaw_clap.cpp, src/gui/preset_store.h and src/swarmfx_clap.cpp and
+  asked the human (Q3) a question that ruling already answered. Removed: their 10 writers, 40 fields, 4 families, 286
+  frozen `legacy:` lock entries, `frozen` and `legacy-shell` from the vocabulary, src/ from the census, the legacy
+  runtime corpus. A NOTE cites ADR-209 item 1, ADR-186 and ADR-197. Now 9 writers (4 built), 53 fields (19 built), 385
+  defaults.
+- **Detector-shares-assumption, the reader.** The first reader saw only `+=`, `=`, argument passing and `return x +`,
+  and read only the first key-bearing literal of a statement, and every plant wrote in exactly that shape. Now every
+  literal is rendered in order (adjacent literals joined, other expressions gaps, snprintf's format with conversions as
+  gaps); `.append(` reads like `+=`; `.insert(`, `.push_back(`, `.assign(`, `.replace(`, an indexed write or `<<` is red
+  unless a form names it; a key-bearing line that starts with a computed value is red. The real tree's tokens are
+  unchanged (compared writer by writer before and after).
+- **state_save is read.** `preview.host`, the plug-in's `state_save`: its one write is the delegation to write_state, so
+  `write_state(saved) + "tempo 120\n"` is red.
+- **Census:** brace-initialised state tables, `std::fstream`, write-mode `open`, `NSUserDefaults`, `writeToFile:` and
+  `writeToURL:`, `CFPreferencesSet`.
+- **Runtime:** each dumped chunk names the build that saved it (`chunk-<pid>-<n>-<origin>.txt`) and that build's host
+  parameter table sits beside it (`params-<pid>-<origin>.tsv`, smoke's Loaded::open); an engine-row id no host
+  parameter has is red (a reserved row reappearing, F3 reversed); plant-build chunks are excluded and counted;
+  bridge_test's ids are synthetic and are not mapped. No chunk: `KIT-GATE skipped:` and PARTIAL, never GREEN, and full
+  runs the leg through `gate` so the receipt shows it. `HORDE_STATE_DUMP_DIR` is unset when rack_check fails too.
+- **Plants and controls:** 48. A plant must ADD a finding under its tag to the real tree's reading, and a twin must add
+  none (a declared token written with `.append`, an unbuilt `morph tilt`, an approval under an ADR that names
+  `morph.temperature`, a well-formed save with known ids), so a red tree misleads neither. Anchors match with whitespace
+  ignored (the five reformattings the review tried now read green); a declaration a plant names that is gone reports
+  the plant vacuous instead of a StopIteration traceback.
+- **R4:** an approval's ADR must name the member it changes (ADR-429 approving a temperature change is now red). The
+  defaults lock is an owned ledger (tools/ledger_owner_check.py LEDGERS, .github/CODEOWNERS; ADR-209 item 3) and
+  state_contract_check.py a guard, as param_id_lock and its check are. Both edited files are code-owned: the PR needs
+  the human's review.
+- **Declaration against the rulings:** `fx parity classes` removed (RC-5 and RS-6.4: the module computes it when a
+  corner's patch is loaded or written, X118; MO-31 does not save it); `wavetable recipe` replaces `wavetable import
+  recipe` (WT-42: every referenced table is a recipe; WT-45; WT- ids now resolve in SPEC-WAVETABLE); `mod` split per
+  corner and per patch (MS-36); `fx.device` carries `open` (X126, ADR-418's readings); Q1 lists all five added scope
+  words and WT-45's "device-wide storage"; the R4 reading cites OU-3, IF-14 (a), ADR-209 item 6 and F2's silent moves;
+  the load NOTE prints the count (1 of 19 built fields names a test). `HORDE_ENGINE2_REPO` replaces the new variable.
+- **The map** the acceptance asks for ("Maps the existing patch, state and preset checks first") is MODULARITY §5's
+  table: state_check, statefix_check, presetstore_check (legacy), patch_check, state_budget_check, bridge_test, smoke,
+  rack_test and the two restore-order checks, each with what it holds.
+- **Not changed, for the lead:** whether a gone plant anchor should print a HOLE rather than red (TEST-STANDARD "Did
+  not run"); section 1's param_contract_check makes it red, and this check follows it.
+- **C++:** state_dump.h, smoke.cpp and bridge_test.cpp pass `clang++ -std=c++20 -fsyntax-only` against the pinned
+  engine's headers (smoke clean; bridge_test's one error is `HORDE_PREVIEW_FIXTURES`, a CMake definition). Neither was
+  built or run: `./verify full` was NOT run (the machine is loaded; full needs the preview build). B745 stays IN
+  PROGRESS until it is green.
+- **Verify:** `nice -n 10 ./verify fast` on dc68854e: exit 0; "verify timings: total 440 s; slowest: gui3_seam 294 s,
+  build_flags 186 s, gui3_browser 131 s" and "verify: 7 gates recorded, 3 skipped: sluice_hold, license_audit,
+  choc_patch". The check's own line: "state_contract_check: GREEN (static rules), 9 writers (4 built), 53 declared
+  fields (19 built), 19 emitted tokens attributed and declared, 385 defaults held by the lock, 15 clauses pinned; 48
+  plants fired and twins read zero under their own tags (9 rules); runtime: HOLE in fast, ./verify full reads the real
+  saves". `./verify full` NOT run.
