@@ -28,8 +28,17 @@ CSS = """
 .dm-screen { display: block; flex: 0 0 100%; width: 100%; height: auto !important; min-height: 24px !important; padding: 0 !important; margin: 0 0 6px; overflow: hidden; }   /* GUI-78 A3: a full row of the Face tier */
 .dm-ring { display: flex; flex-direction: column; gap: 4px; margin: 6px 0; }   /* GUI-78 A5: each Osc page's phase ring and corner tables */
 .dm-ring > canvas { width: 100%; max-width: 320px; aspect-ratio: 1; align-self: center; border: 1px solid var(--hint); border-radius: 4px; }
-.dm-tables { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px 8px; font: 11px var(--font-mono, monospace); }
-.dm-tables select { width: calc(100% - 18px); font: inherit; background: var(--panel); color: var(--ink); border: 1px solid var(--hint); border-radius: 3px; }
+.dm-tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(96px, 1fr)); gap: 6px; margin: 6px 0; }
+.dm-tile, .dm-tcard { display: flex; flex-direction: column; gap: 2px; padding: 4px; background: var(--panel); color: var(--ink); border: 1px solid var(--hint); border-radius: 4px; cursor: pointer; font: 10px var(--font-mono, monospace); text-align: left; }
+.dm-tile { border-color: color-mix(in srgb, var(--tc) calc(var(--tw, 1) * 100%), var(--hint)); border-width: 2px; }
+.dm-tile canvas, .dm-tcard canvas { width: 100%; height: 46px; display: block; }
+.dm-tile span, .dm-tcard span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.dm-tile:hover, .dm-tcard:hover, .dm-tile:focus-visible, .dm-tcard:focus-visible { border-color: var(--tc); outline: none; }
+.dm-tmenu { position: fixed; z-index: 60; width: min(440px, 94vw); padding: 8px; background: var(--panel); color: var(--ink); border: 1px solid var(--hint); border-radius: 6px; box-shadow: 0 8px 28px rgba(0,0,0,.45); font: 11px var(--font-mono, monospace); }
+.dm-tmenu-hd { margin: 0 0 6px; } .dm-tmenu-hd b { font-size: 13px; margin-right: 4px; }
+.dm-tmenu-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 5px; }
+.dm-tcard.on { border: 2px solid var(--tc); }
+.dm-tall { margin-top: 7px; width: 100%; padding: 4px; font: inherit; background: none; color: var(--ink); border: 1px dashed var(--hint); border-radius: 4px; cursor: pointer; }
 #page-fx .pv-secs { grid-template-columns: minmax(0, 1fr) !important; }   /* GUI-78 A5 (the human: "set up the FX modules in one column so they can be full size") */
 #page-fx .pv-secs > .hd-fold { border-style: solid; border-width: 3px 1px 1px; border-radius: 4px; padding-left: 8px; padding-right: 8px; }   /* "And they need borders": the card's own colour, as its top stripe */
 #page-fx .dm-screen > canvas, #page-fx .dm-screen > iframe { max-width: 960px; margin: 0 auto; display: block; }
