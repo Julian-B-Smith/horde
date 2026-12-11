@@ -209,13 +209,17 @@ def make(out):
                          c(f"{o}.detune", size="utility"), c(f"{o}.wt.sync", size="utility"), c(f"{o}.fm.index", size="utility")]
 
     # Sub and Noise (wt_sources.py): the rows the worklet plays stay on their pages, the rest leave (a dead control is
-    # never drawn). The envelope menus offer ENV 1 and ENV 2, the two the engine has; the noise's Pitch moves only the
-    # LFSR's clock here (no Resonator or filter to follow it), so it shows for LFSR alone, as Length does.
+    # never drawn). The envelope menus offer ENV 1 and ENV 2, the two the engine has. What stays off: the sub's voice mode and
+    # Mono follows (SN-7's one-sub-for-the-instrument is not a per-voice row) and the reserved rows (pitch mode, stream, the
+    # sampler's), which are not host parameters; the shell's own live-when table (PA-8) greys what is idle.
     sub_keep = {"sub.on", "mix.sub", "sub.pan", "sub.mute", "sub.solo", "sub.env", "sub.wave", "sub.pulseWidth",
                 "sub.softness", "sub.bumpHarmonic", "sub.bumpAmount", "sub.bumpPhase", "sub.bump2Harmonic",
-                "sub.bump2Amount", "sub.bump2Phase", "sub.octave"}
+                "sub.bump2Amount", "sub.bump2Phase", "sub.octave", "sub.order", "sub.semitones", "sub.pitch", "sub.fine",
+                "sub.startPhase", "sub.keytrack", "sub.erode", "sub.drive", "sub.crunch", "sub.character", "sub.tone"}
     noise_keep = {"noise.on", "mix.noise", "noise.mute", "noise.solo", "noise.env", "noise.type", "noise.density",
-                  "noise.rate", "noise.length", "noise.lfsrKeytrack", "noise.colour", "noise.pitch", "noise.pan"}
+                  "noise.rate", "noise.length", "noise.lfsrKeytrack", "noise.colour", "noise.pitch", "noise.pan",
+                  "noise.resonator", "noise.feedback", "noise.whisper", "noise.vowel", "noise.wind", "noise.gust",
+                  "noise.filter", "noise.cutoff", "noise.resonance", "noise.keytrack", "noise.spread"}
     for k in ("sub.env", "noise.env"):
         by[k].update(options=["ENV 1", "ENV 2"], n=2, range_text="ENV 1, ENV 2")
     lab_set = set(lab_keys)
@@ -226,12 +230,10 @@ def make(out):
             for x in g["controls"]:
                 if x["key"] in ("sub.env", "noise.env"):
                     x["short"] = ["ENV1", "ENV2"]
-                if x["key"] == "noise.pitch":
-                    x["live"] = {"is": ["LFSR"], "key": "noise.type"}
         pg["groups"] = [g for g in pg["groups"] if g["controls"]]
         pg["note"] = ("Plays: mixed with the oscillators before the amp envelope and Weir's filter. " +
-                      ("Shapes, octave and pan; no tone, drive, erode, pitch or voice-mode rows yet." if pid == "sub" else
-                       "Clean, Crackle, S&H and LFSR with colour and pan; no Resonator, Whisper, Wind, filter or spread yet."))
+                      ("Every row plays but the mono voice mode and Mono follows (SN-7)." if pid == "sub" else
+                       "Every row plays; the reserved sampler rows are not host parameters."))
     pages["mix"]["note"] = ("The four sources' level, on, mute and solo play. The meters, the flow picture and the scope under "
                             "the strips are the shell's MOCK until the demo's engine reports levels.")
 

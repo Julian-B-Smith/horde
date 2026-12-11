@@ -245,7 +245,10 @@ registerProcessor('horde-fx', HordeFxProc);`;
     W.setSources(['mix.sub', 'sub.wave', 'sub.octave', 'sub.pulseWidth', 'sub.softness', 'sub.bumpHarmonic', 'sub.bumpAmount',
       'sub.bumpPhase', 'sub.bump2Harmonic', 'sub.bump2Amount', 'sub.bump2Phase', 'sub.pan', 'sub.env', 'mix.noise',
       'noise.type', 'noise.density', 'noise.rate', 'noise.length', 'noise.lfsrKeytrack', 'noise.colour', 'noise.pitch',
-      'noise.pan', 'noise.env'].map(k => k === 'mix.sub' || k === 'mix.noise' ? Math.pow(10, levelOf(k.slice(4)) / 20)
+      'noise.pan', 'noise.env', 'sub.order', 'sub.semitones', 'sub.pitch', 'sub.fine', 'sub.startPhase', 'sub.keytrack',
+      'sub.erode', 'sub.drive', 'sub.crunch', 'sub.character', 'sub.tone', 'noise.resonator', 'noise.feedback', 'noise.whisper',
+      'noise.vowel', 'noise.wind', 'noise.gust', 'noise.filter', 'noise.cutoff', 'noise.resonance', 'noise.keytrack',
+      'noise.spread'].map(k => k === 'mix.sub' || k === 'mix.noise' ? Math.pow(10, levelOf(k.slice(4)) / 20)
         : labX(ROW[k], heard(k))));
     W.setDevice('poly', Math.min(8, labX(ROW['voice.polyphony'], heard('voice.polyphony')) + 1));
     W.setDevice('out', labX(ROW['out.level'], heard('out.level')));

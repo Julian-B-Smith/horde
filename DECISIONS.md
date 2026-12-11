@@ -15111,6 +15111,28 @@ The lead routes these to the test author as a spec item, with no builder numbers
 - **Not checked:** the layout in a browser.
 - **Engine:** none, since Amount and the knobs write Bulwark's own keys. **FX device (ADR-254):** the same screen.
 
+**A19 (2026-12-11, the human).** "Please make sure the sub and noise synths have all their parameters; many are missing."
+- **Finding:** GUI 3 shows 60 Sub and Noise rows. The demo's sources played 23, and on, mute and solo already worked through the source level. 33 rows moved a knob and changed nothing.
+- **In the demo (`wt_sources.py`, 23 to 45 keys):**
+  - **Sub:** the 11 Sub rows, implemented from the spec's words: semitones, pitch, fine, start phase and keytrack (SN-1); tone and order (SN-3); drive, crunch and character (SN-5); erode (SN-14).
+  - **Noise:** the 11 Noise rows: resonator, feedback, whisper, vowel, wind and gust (SN-9); filter, cutoff, resonance and keytrack (SN-10); spread (SN-12). `noise.pitch` now also tunes the resonator and the filter's keytracking (SN-11).
+- **Not built, and why:**
+  - `sub.voiceMode` and `sub.priority` (SN-7) need a single instrument-level sub outside the voices, which the lab's worklet does not have.
+  - Nine rows are reserved, one-option rows with no host parameter (SPEC-ENGINE 5.1, SN-13): the two `pitchMode` rows, the two `stream` rows, `noise.mode` and the four sampler rows.
+- **Demo deviations:**
+  - Tone is bypassed at the top of its range.
+  - The noise filter's coefficients are set once per 128-sample block.
+  - Wind's coefficients refresh every 16 samples.
+  - A change of order has no crossfade, and erode's 5 ms crossfade is not built.
+  - The right LFSR register is seeded on its own.
+- **Checked** by node on the worklet:
+  - Every implemented row changes the output (RMS differences from 2.5e-3 to 8.2e-2).
+  - 13 idle-row controls read exactly 0.
+  - At defaults the output is bit-identical to the old engine across 40 configurations.
+  - `sources_check.mjs` passes with 54 ok lines.
+- **Not checked:** CPU in a browser. Headless, the all-stage noise costs about 140 ms per voice-second more than defaults, which may be heavy at 8 voices.
+- **State:** the rows were already saved keys. **Engine:** none, since the spec already holds every row. **FX device:** none.
+
 ## GUI-80 — RULED by the human: the FX routing becomes a board; modules start in a bank; wires are dragged port to port; loops are refused; positions follow the wires; Blend glides, Quantum picks one corner's routing; Lanes; Init is Osc 1 through Filter 1 and the rest dry; the matrix stays on demand (GB46; GUI-75, GUI-76, ADR-411; 2026-12-10)
 
 **The human, 2026-12-10**, finding GUI-75/76's ladder and matrix "really overwhelming and unintuitive": "I realize we could use the same underlying math with different representations ... I think it would be better if all the modules defaulted to off, and the interface was basically a draggable graph where unused modules live in a bank and can be dragged into the environment, then edges could be dragged between inputs and outputs, blocking feedback. Any module that is used on any corner stays on the board but grays out when it's being passed through. Routings and positions update dynamically based on morph position."
