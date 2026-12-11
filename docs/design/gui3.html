@@ -93,6 +93,10 @@
   .main-env .vz-cv { position: absolute; left: 0; top: 0; width: 100%; height: 100% !important; }
   .main-env .vz-cap { display: none; }
   .main-envk { display: flex; gap: 8px; align-items: center; flex: 0 0 auto; }
+  /* a narrow host (about 620 px, the human's screenshots 2026-12-11) left the four envelope knobs 6 px wider than their panel, which
+     scrolled the whole Main column sideways; tighter gaps there keep them inside (with GUI-84) */
+  .main-env { container-type: inline-size; }
+  @container (max-width: 400px) { .main-envk { gap: 3px; } .main-env { gap: 4px; } }
   .main-deck { flex: 1 1 0; }
   .main-face { display: flex; gap: 10px; min-height: 0; height: 100%; }
   .main-facev { flex: 0 0 176px; min-width: 0; }
