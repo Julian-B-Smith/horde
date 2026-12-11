@@ -82,3 +82,35 @@ GREEN: 156 WIRED, was 155. `design_chain_check` asked for no ledger entry, becau
 
 **Not done here.** B743 to B745. The FINDINGs as spec edits. The clean room's spec copy (nothing to deliver: 0
 differences). cleanroom-engine's spec copy is unread by either delivery leg, a possible follow-up.
+
+## Addendum: the verifier's round (plant anchors)
+
+**Finding (verified before fixing).** The verifier found that benign spec edits turned the gate red with 0 findings
+and blamed a control. Reproduced in memory on the committed check: rewording MS-8's `wheel` row ("(MIDI CC 1)" to
+"(CC 1)") or its ruling cell, renaming E.5's `lfoN.rate`, `lfoN.smooth` or E.6's `kuro.anchor`, relabelling
+`xy.seed` or section 5's `voice.gravity`, and amending `kuro.R`'s ruling cell each gave 0 findings and one or two
+"its anchor is gone" reds. Cause: every plant quoted spec text (whole rows, labels) and required the quote once.
+
+**Fix.**
+- Plants now find their rows by role in what `check_spec` read: the first single-id MS-8 row, the first M settings
+  row, the row MS-41 names `vel` in, a clause's own line (MS-11, MK-5, MR-1, MS-40), the first Appendix E heading
+  other than E.1 and E.10. Edits are whole-line swaps inside the chosen row or clause line. The planted source
+  tables carry this file's own row, not `wheel`'s.
+- A plant whose role is gone prints `HOLE ... NOT a pass`, not red. The floor that keeps this honest: every BLOCK tag
+  must have one plant that ran and fired this run, or the gate is red (TEST-STANDARD §3 item 6). Proven both ways:
+  replacing E.7's per-body row with a keyed row reads green with one HOLE; an extra tag with no plant reads red.
+- The plants that quote this file's own constants (MS41_PHRASE, DEST_MORPH_PHRASES, MS12_SCOPE, PER_BODY_ROW) stay;
+  those phrases are what the rules require, so their absence is already red under the rule.
+- The lab's positive control appends its planted DESTS entry, so B737's edits to the lab cannot remove its anchor.
+- The delivery lag control drops a role-chosen single-id row (it was `kuro.R`'s quoted row).
+- The controls count is now counted as they run: 44 (39 plants, the sub/noise expansion control, delivery
+  self-comparison and lag, lab positive and quiet). The first build printed 45 from a fixed `n + 6`.
+- TRIAGE B742-anchors: normal × minor → structural anchors + HOLE + per-rule floor. The verifier's reword went red
+  with 0 findings; a HOLE prints every run, and the floor keeps one plant per rule.
+
+**Evidence.** The same eleven benign edits now read 0 findings, 0 control reds, 0 HOLEs. A spacing change inside
+`xy.x`'s id cell still reads red, because it is a real src-ids finding (the expander's comma list): that edit is not
+benign. Each of the 39 plants was traced to a message under its own tag naming its own target.
+
+**Verify (this round).** `nice -n 10 ./verify fast` exit 0 with the fix uncommitted on c98e631b.
+`modsource_contract_check` GREEN, 44 controls passed, 0 HOLE. `test_table_check` GREEN (156 WIRED).

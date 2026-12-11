@@ -102,9 +102,13 @@ so each disappears when the spec is amended. A FINDING is the lead's to route as
 
 MUST-FAIL CONTROLS, every run, on in-memory copies, BLOCK (they test this file): one plant or more per rule, each
 must come back with its own tag; the real spec must read zero findings and its expansion must hold no `sub.` or
-`noise.` id (the must-read-zero controls); src-delivery's self-comparison must read zero and a copy lacking
-`kuro.R` and differing in `vel`'s scope must show exactly those two; lab-morph must count a planted DESTS entry and
-must read zero on text holding only the lab's non-route uses of `morph.x`.
+`noise.` id (the must-read-zero controls); src-delivery's self-comparison must read zero and a copy lacking one
+single-id source and differing in `vel`'s scope must show exactly those two; lab-morph must count a planted DESTS
+entry and must read zero on text holding only the lab's non-route uses of `morph.x`. Plants find their rows by role
+in what was read, never by quoting a row, so an ingest tidy does not trip them; a plant whose role is gone prints a
+HOLE (not red), and a rule left with no plant that fired is red (the block above controls() says why).
+TRIAGE B742-anchors: normal x minor -> structural anchors + HOLE + per-rule floor - the verifier's reword of MS-8's
+`wheel` row went red with 0 findings (2026-12-10); a HOLE is visible on every run and the floor keeps one plant.
 
 Usage: python3 tools/modsource_contract_check.py     gate; exit 0 green, 1 red (REPORT and FINDING never set it)
 """
@@ -277,7 +281,7 @@ def expand_ids(r, osc_blocks):
 
 def settings_rows(text, lfo_list):
     """(E.5 to E.8's settings rows, mod-structure findings). Each row: sec, keys (the key cell's names), exp (after
-    expanding `lfoN`), range, cls, line."""
+    expanding `lfoN`), range, cls, line, head (its table's header cells, for the controls' cell edits)."""
     rows, out, excluded = [], [], 0
     for sec in SETTINGS:
         try:
@@ -317,7 +321,7 @@ def settings_rows(text, lfo_list):
                     else:
                         exp.append(k)
                 rows.append({"sec": sec, "keys": keys, "exp": exp, "range": c[col["range"]], "cls": c[col["class"]],
-                             "line": line})
+                             "line": line, "head": head})
     if excluded > 1:
         out.append(f"E.7 holds the per-body row {excluded} times")
     seen = {}
@@ -650,176 +654,362 @@ def lab_count(lab):
 
 
 # ---------------------------------------------------------------- must-fail controls
+#
+# Every plant finds its target by ROLE in what check_spec just read (the first MS-8 row with a single id, the first
+# M row, the row MS-41 names `vel` in, the line of clause MS-12), never by quoting a row's text. The first build
+# quoted whole rows (`wheel`'s, `xy.seed`'s label) and required each quote once, so an ordinary ingest tidy (MS-8's
+# `wheel` reworded to "(CC 1)", E.5's `lfoN.rate` renamed) turned the gate red with 0 findings under a message that
+# blamed the control (the B742 verifier's finding, 2026-12-10). A role a plant needs and the spec no longer holds
+# (no bipolar source, no `| key |` row of class S with an option list) is a Gone: the plant prints a HOLE, never a
+# pass and never red. What keeps that from hollowing out a rule is the per-tag floor: every BLOCK tag must still
+# have one plant that ran and fired this run, or the gate is red (TEST-STANDARD section 3 item 6, "never trim a
+# vacuity control"). Rejected: printing HOLE with no floor (every plant of a tag could go Gone in one tidy and the
+# rule would run with no must-fail control); keeping the quotes and asking ingest authors to edit them (the cost
+# the verifier named). The plants that quote this file's own constants (MS41_PHRASE, DEST_MORPH_PHRASES,
+# MS12_SCOPE, PER_BODY_ROW) stay: those phrases are what the rules require, so when they leave the spec the rule
+# itself is red and the plant's HOLE hides nothing.
 
-def edit_cell(text, first, col, new, within=None):
-    """`text` with one cell of the table row whose first cell is `first` set to `new` (after heading `within`)."""
-    base = text.index("\n### " + within) if within else 0
-    i = text.index(f"\n| {first} |", base) + 1
-    j = text.index("\n", i)
-    h = i
-    while text.rfind("\n", 0, h - 1) >= 0 and text[text.rfind("\n", 0, h - 1) + 1:].startswith("|"):
-        h = text.rfind("\n", 0, h - 1) + 1     # back to the run's first line, its header
-    head = g3.cells(text[h:text.index("\n", h)])
-    c = g3.cells(text[i:j])
+class Gone(Exception):
+    """A plant's anchor (a role or a clause line) is not in this text: the plant cannot run. A HOLE, not a red."""
+
+
+def cell_set(line, head, col, new):
+    """`line` (a table row) with its cell under header `col` set to `new`."""
+    c = g3.cells(line)
+    if col not in head or len(c) != len(head):
+        raise Gone(f"no {col!r} cell in {line[:50]!r}")
     c[head.index(col)] = new
-    return text[:i] + "| " + " | ".join(c) + " |" + text[j:]
+    return "| " + " | ".join(c) + " |"
+
+
+def swap_line(t, old, new):
+    """`t` with the one whole line `old` replaced by `new` (None drops the line). Whole lines only: a substring match
+    could plant the fault in a clause that quotes the row (the reason the first build counted occurrences). Dropping
+    takes the newline too: an empty line left inside a table would split it and hide the rows after it."""
+    k = t.count("\n" + old + "\n")
+    if k != 1:
+        raise Gone(f"{old[:50]!r} is {k} whole lines here, not one")
+    i = t.index("\n" + old + "\n") + 1
+    return t[:i] + t[i + len(old) + 1:] if new is None else t[:i] + new + t[i + len(old):]
+
+
+def in_clause(t, cid, old, new):
+    """`t` with `old` replaced by `new` inside clause `cid`'s own line, never elsewhere."""
+    try:
+        line = clause(t, cid)
+    except Unread as e:
+        raise Gone(str(e))
+    if old not in line:
+        raise Gone(f"{cid} does not hold {old[:50]!r}")
+    return swap_line(t, line, line.replace(old, new, 1))
+
+
+def after_heading(t, sec, block):
+    """`t` with `block` inserted as its own paragraph right under heading '### <sec> '."""
+    m = re.search(rf"\n### {re.escape(sec)} [^\n]*\n", t)
+    if not m:
+        raise Gone(f"no heading '### {sec} '")
+    return t[:m.end()] + "\n" + block + "\n" + t[m.end():]
+
+
+def pick(rows, role, pred):
+    r = next((r for r in rows if pred(r)), None)
+    if r is None:
+        raise Gone(f"no row that is {role}")
+    return r
+
+
+SRC_COLS = g3.cells(SRC_HEAD)
+PLANT_SRC = "| `planted` | a planted source | `global` | x | unipolar | |"   # this file's own row, quoting no spec row
+RANGE_ID = re.compile(r"`([a-z][\w.]*?)(\d+)` … `\1(\d+)`")
 
 
 def controls(text, d):
-    out = []
+    """(reds, controls that ran, HOLE lines). Each plant must come back red with its own tag; a plant whose anchor is
+    gone is a HOLE; a BLOCK tag left with no plant that fired is red (the floor above)."""
+    out, holes, fired = [], [], {t: 0 for t in TAGS}
+    ran = [0]
+    S, T = d["src"], d["sett"]
 
-    def plant(name, tag, mutate, need=None):
+    def plant(name, tag, build):
+        """build(text) -> (planted text, the text the finding must name, or None)."""
         try:
-            sp = mutate(text)
-        except ValueError as e:
-            out.append(f"{name}: its anchor is gone from the spec ({e})")
+            sp, need = build(text)
+        except Gone as e:
+            holes.append(f"{name} [{tag}]: its anchor is gone ({e}); the plant did not run, NOT a pass")
             return
+        ran[0] += 1
         if sp == text:
             out.append(f"{name}: changed nothing (vacuous)")
             return
         got = check_spec(sp)[1]
-        if not any(t == tag and (need is None or need in m) for t, m in got):
+        if any(t == tag and (need is None or need in m) for t, m in got):
+            fired[tag] += 1
+        else:
             out.append(f"{name}: expected [{tag}]{' naming ' + need if need else ''}, got "
                        f"{sorted({t for t, _ in got}) or 'GREEN'}")
 
-    def rep(old, new):
-        def f(t):
-            if t.count(old) != 1:              # a second occurrence elsewhere would plant the fault in the wrong clause
-                raise ValueError(f"{old!r} occurs {t.count(old)} times, not once")
-            return t.replace(old, new, 1)
-        return f
+    def src_cell(role, pred, col, new, need=None):
+        def b(t):
+            r = pick(S, role, pred)
+            return swap_line(t, r["line"], cell_set(r["line"], SRC_COLS, col, new(r) if callable(new) else new)), \
+                need(r) if callable(need) else (need or r["ids"])
+        return b
 
-    def both(*fs):
-        def f(t):
-            for g in fs:
-                t = g(t)
-            return t
-        return f
+    def set_cell(role, pred, col, new, need=None):
+        def b(t):
+            r = pick(T, role, pred)
+            return swap_line(t, r["line"], cell_set(r["line"], r["head"], col, new)), need or r["keys"][0]
+        return b
 
-    wheel = "| `wheel` | the mod wheel (MIDI CC 1), c/127 | `global` | c/127 | unipolar [X44] | ADR-371 MQ11 |"
+    single = lambda r: re.fullmatch(r"`[^`,]+`", r["ids"]) is not None
+    kind = lambda r: scope_kind(r["scope"])
+    holding = lambda i: (lambda r: any(i in got for rr, got in d["by_row"] if rr is r))
+    span_of = lambda r: re.search(r"\beach (.*?) \(MB-6\)", r["what"])
+
     # src-structure
-    plant("a blank line before MS-8's `xy.x` row", "src-structure", rep("\n| `xy.x`, `xy.y` |", "\n\n| `xy.x`, `xy.y` |"), "`xy.x`")
+    def blank_before_src(t):
+        if len(S) < 2:
+            raise Gone("MS-8 has fewer than two rows")
+        return swap_line(t, S[-1]["line"], "\n" + S[-1]["line"]), S[-1]["ids"]
+    plant("a blank line before MS-8's last row", "src-structure", blank_before_src)
     plant("a second source table in E.1", "src-structure",
-          rep("\n| id | requirement |\n|---|---|\n| MS-9 |",
-              f"\n{SRC_HEAD}\n|---|---|---|---|---|---|\n{wheel.replace('wheel', 'wheel2')}"
-                                                       "\n\n| id | requirement |\n|---|---|\n| MS-9 |"), "2 `| source id |`")
+          lambda t: (after_heading(t, "E.1", f"{SRC_HEAD}\n|---|---|---|---|---|---|\n{PLANT_SRC}"),
+                     "2 `| source id |`"))
     plant("an `| id | note |` table in E.1", "src-structure",
-          rep("\n| id | requirement |\n|---|---|\n| MS-9 |", "\n| id | note |\n|---|---|\n| MS-9a | a note |"
-                                                       "\n\n| id | requirement |\n|---|---|\n| MS-9 |"), "| id | note |")
-    plant("an empty s cell on `wheel`", "src-structure", lambda t: edit_cell(t, "`wheel`", "s", ""), "s cell")
-    plant("a `| source id |` table under E.9", "src-structure",
-          rep("\n### E.9 State, the FX device, the CPU, and what follows 1.0\n",
-              f"\n### E.9 State, the FX device, the CPU, and what follows 1.0\n\n{SRC_HEAD}\n|---|---|---|---|---|---|\n"
-              f"{wheel.replace('wheel', 'wheel3')}\n"), "E.9")
+          lambda t: (after_heading(t, "E.1", "| id | note |\n|---|---|\n| MS-0a | a planted note |"), "| id | note |"))
+    plant("an empty s cell on MS-8's first row", "src-structure", src_cell("any", lambda r: True, "s", "", "s cell"))
+
+    def table_elsewhere(t):
+        secs = [s for s in re.findall(r"\n### (E\.\d+) ", t) if s not in ("E.1", "E.10")]
+        if not secs:
+            raise Gone("no Appendix E heading but E.1 and E.10")
+        return after_heading(t, secs[0], f"{SRC_HEAD}\n|---|---|---|---|---|---|\n{PLANT_SRC}"), f"'### {secs[0]}'"
+    plant("a `| source id |` table under another Appendix E heading", "src-structure", table_elsewhere)
     # src-ids
-    plant("a duplicate `wheel` row", "src-ids", rep(wheel, wheel + "\n" + wheel), "`wheel` twice")
-    plant("`lfo1..lfo4`", "src-ids", rep("| `lfo1` … `lfo4` |", "| `lfo1..lfo4` |"), "lfo1..lfo4")
+    def dup_src(t):
+        r = pick(S, "a single-id row", single)
+        return swap_line(t, r["line"], r["line"] + "\n" + r["line"]), f"{r['ids']} twice"
+    plant("a duplicate single-id MS-8 row", "src-ids", dup_src)
+
+    def dotdot(r):
+        m = RANGE_ID.fullmatch(r["ids"])
+        return f"`{m.group(1)}{m.group(2)}..{m.group(1)}{m.group(3)}`"
+    plant("a range id written `a1..a4`", "src-ids",
+          src_cell("a range id", lambda r: RANGE_ID.fullmatch(r["ids"]) is not None, "source id", dotdot,
+                   lambda r: dotdot(r).strip("`")))
     plant("ORBITAL's observables without backticks", "src-ids",
-          rep("each `x`, `y`, `speed`, `accel`, `near`, `angle` (MB-6)", "each x, y, speed, accel, near, angle (MB-6)"), "end points")
-    plant("'; `angle` is circular' inside the observables' span", "src-ids",
-          rep("`near`, `angle` (MB-6); `angle` is circular", "`near`, `angle`; `angle` is circular (MB-6)"),
-          "orb.b1.angle")
+          src_cell("an 'each … (MB-6)' row", lambda r: span_of(r) is not None, "what",
+                   lambda r: r["what"].replace(span_of(r).group(0), span_of(r).group(0).replace("`", "")),
+                   "end points"))
+    last_obs = lambda r: re.findall(r"`(\w+)`", span_of(r).group(1))[-1]
+    plant("a repeated observable inside the observables' span", "src-ids",
+          src_cell("an 'each … (MB-6)' row with observables",
+                   lambda r: span_of(r) is not None and re.search(r"`\w+`", span_of(r).group(1)) is not None, "what",
+                   lambda r: r["what"].replace(span_of(r).group(0),
+                                               f"each {span_of(r).group(1)}, `{last_obs(r)}` (MB-6)"),
+                   lambda r: f".{last_obs(r)}` twice"))
     # src-scope
-    plant("`pressure`'s scope `voice`", "src-scope", lambda t: edit_cell(t, "`pressure`", "scope", "`voice`"), "`pressure`")
-    plant("`vel`'s scope with a new gloss", "src-scope",
-          lambda t: edit_cell(t, "`vel`", "scope", "`per-note` (except in mono)"), "except in mono")
-    plant("the lfo row scoped by `lfoN.mode`", "src-scope",
-          rep("`global` or `per-note`, by `lfoN.voice` (LF-2)", "`global` or `per-note`, by `lfoN.mode` (LF-2)"),
-          "lfoN.mode")
-    plant("`lfoN.voice`'s options 'Global, Voice'", "src-scope",
-          lambda t: edit_cell(t, "`lfoN.voice`", "range", "Global, Voice", "E.5 "), "Global, Voice")
+    plant("a global source scoped `voice`", "src-scope",
+          src_cell("a global single-id row", lambda r: single(r) and kind(r) == "global", "scope", "`voice`"))
+    plant("a per-note scope with a new gloss", "src-scope",
+          src_cell("a per-note row", lambda r: kind(r) == "per-note", "scope", "`per-note` (except in mono)",
+                   "except in mono"))
+    by_key = lambda r: kind(r)[1]
+    plant("a by-setting scope naming no setting", "src-scope",
+          src_cell("a by-setting row", lambda r: isinstance(kind(r), tuple), "scope",
+                   lambda r: r["scope"].replace(f"`{by_key(r)}`", f"`{by_key(r)}Planted`"),
+                   lambda r: f"{by_key(r)}Planted"))
+
+    def by_options(t):
+        r = pick(S, "a by-setting row", lambda r: isinstance(kind(r), tuple))
+        return set_cell("the by-setting key's row", lambda s: by_key(r) in s["keys"], "range", "Global, Voice",
+                        "Global, Voice")(t)
+    plant("a by-setting key whose options are 'Global, Voice'", "src-scope", by_options)
     # src-polarity
-    plant("`bend` starts `bipoler`", "src-polarity", lambda t: edit_cell(t, "`bend`", "new route starts", "bipoler"), "bipoler")
-    plant("`wheel` starts `inverse`", "src-polarity", lambda t: edit_cell(t, "`wheel`", "new route starts", "inverse"), "inverse")
-    # src-path
-    plant("`vel`'s scope `global`", "src-path", lambda t: edit_cell(t, "`vel`", "scope", "`global` [X42]"), "`vel`")
-    plant("`env1` … `env4` renamed `eg1` … `eg4`", "src-path", rep("| `env1` … `env4` |", "| `eg1` … `eg4` |"), "env1")
+    plant("a bipolar source starting `bipoler`", "src-polarity",
+          src_cell("a bipolar row", lambda r: r["pol"].startswith("bipolar"), "new route starts", "bipoler", "bipoler"))
+    plant("a unipolar source starting `inverse`", "src-polarity",
+          src_cell("a unipolar row", lambda r: r["pol"].startswith("unipolar"), "new route starts", "inverse",
+                   "inverse"))
+    # src-path: `vel` and env1 to env4 are the rule's own reading of MS-41 (MS41_PHRASE), so the roles are those ids.
+    plant("`vel` scoped `global`", "src-path",
+          src_cell("the row holding `vel`", holding("vel"), "scope", "`global` [X42]", "`vel`"))
+    plant("the envelopes renamed `eg1` … `eg4`", "src-path",
+          src_cell("the row holding `env1`", lambda r: holding("env1")(r) and "`env" in r["ids"], "source id",
+                   lambda r: r["ids"].replace("`env", "`eg"), "env1"))
     plant("MS-41's parenthesis reworded", "src-path",
-          rep("(ENV 1 to ENV 4, `vel`, or an LFO whose `lfoN.voice` is Per note)",
-              "(the envelopes, velocity or a per-note LFO)"), "MS-41 no longer reads")
+          lambda t: (in_clause(t, "MS-41", MS41_PHRASE, MS41_PHRASE.split(" (")[0] + " (the envelopes, velocity or "
+                                                                          "a per-note LFO)"), "MS-41 no longer reads"))
     # src-lists
-    orb_row = next(r["line"] for r in d["src"] if r["ids"].startswith("`orb.energy`"))
-    plant("a row `orb.b5.x` in MS-8 (35 against MB-9's 34)", "src-lists",
-          rep(orb_row, orb_row + "\n" + orb_row.replace("`orb.energy`, `orb.spread`", "`orb.b5.x`")), "34")
-    plant("MK-5 lists `kuro.v1` to `kuro.v6`", "src-lists",
-          rep("**Sources:** `kuro.v1` to `kuro.v8`", "**Sources:** `kuro.v1` to `kuro.v6`"), "MK-5")
-    plant("MR-1's `xy.y` becomes `xy.z`", "src-lists", rep("the sources `xy.x` and `xy.y` (MS-8)",
-                                                          "the sources `xy.x` and `xy.z` (MS-8)"), "MR-1")
+    def orb_body(t):
+        r = pick(S, "an `orb.bN.*` row", lambda r: any(i.startswith("orb.b") for rr, g in d["by_row"] if rr is r
+                                                         for i in g))
+        top = max(int(x) for x in re.findall(r"orb\.b(\d+)\.", " ".join(d["ids"])))
+        return swap_line(t, r["line"], r["line"] + "\n" + cell_set(r["line"], SRC_COLS, "source id",
+                                                                   f"`orb.b{top + 1}.x`")), "MB-9"
+    plant("an MS-8 row for one body more than MB-9 routes", "src-lists", orb_body)
+
+    def mk5(t):
+        m = re.search(r"\*\*Sources:\*\* `kuro\.v(\d+)` to `kuro\.v(\d+)`", clause(t, "MK-5")) \
+            if "\n| MK-5 |" in t else None
+        if not m:
+            raise Gone("MK-5's '**Sources:** `kuro.vA` to `kuro.vB`' is gone")
+        return in_clause(t, "MK-5", m.group(0), m.group(0).replace(f"`kuro.v{m.group(2)}`",
+                                                                     f"`kuro.v{int(m.group(2)) - 2}`")), "MK-5"
+    plant("MK-5 lists two Kuramoto voices fewer", "src-lists", mk5)
+
+    def mr1(t):
+        m = re.search(r"the sources `([\w.]+)` and `([\w.]+)` \(MS-8\)", clause(t, "MR-1")) \
+            if "\n| MR-1 |" in t else None
+        if not m:
+            raise Gone("MR-1's 'the sources `a` and `b` (MS-8)' is gone")
+        return in_clause(t, "MR-1", m.group(0), m.group(0).replace(f"`{m.group(2)}`", f"`{m.group(2)}z`")), "MR-1"
+    plant("MR-1's second source renamed", "src-lists", mr1)
     # src-default-route
-    plant("`mpe.pressure` renamed `mpe.press`", "src-default-route", rep("| `mpe.pressure` |", "| `mpe.press` |"),
-          "mpe.pressure")
-    plant("MS-11's destination `couple`", "src-default-route",
-          rep("`mpe.pressure` to `coupling` on both", "`mpe.pressure` to `couple` on both"), "couple")
+    def ms11():
+        m = re.search(r"`([\w.]+)` and `([\w.]+)` to `(\w+)` on both oscillators", clause(text, "MS-11")) \
+            if "\n| MS-11 |" in text else None
+        if not m:
+            raise Gone("MS-11's default route sentence is gone")
+        return m
+    def ms11_src(t):
+        s = ms11().group(2)
+        return src_cell(f"the row holding `{s}`", holding(s), "source id",
+                        lambda r: r["ids"].replace(f"`{s}`", f"`{s}x`"), f"`{s}`")(t)
+    plant("MS-11's second source renamed in MS-8", "src-default-route", ms11_src)
+
+    def ms11_dest(t):
+        m = ms11()
+        return in_clause(t, "MS-11", f"to `{m.group(3)}` on both", f"to `{m.group(3)}x` on both"), f"{m.group(3)}x"
+    plant("MS-11's destination renamed", "src-default-route", ms11_dest)
     # dest-morph
-    plant("a row `morph.x` of class M in E.8", "dest-morph",
-          rep("| `xy.seed` | Seed |", "| `morph.x` | Morph x | 0 to 1, lin | 0 | M |\n| `xy.seed` | Seed |"), "morph.x")
-    plant("E.5's `lfoN.smooth` renamed `morph.law`", "dest-morph", rep("| `lfoN.smooth` |", "| `morph.law` |"),
-          "morph.law")
+    mk = sorted(morph_keys(text))
+    def morph_row(t):
+        if not mk:
+            raise Gone("no morph key read")
+        k = "morph.x" if "morph.x" in mk else mk[0]
+        r = pick(T, "an M settings row", lambda r: r["cls"].startswith("M"))
+        return swap_line(t, r["line"], r["line"] + "\n" + cell_set(r["line"], r["head"], "key", f"`{k}`")), k
+    plant("a settings row keyed by a morph key", "dest-morph", morph_row)
+
+    def morph_rename(t):
+        if not mk:
+            raise Gone("no morph key read")
+        k = "morph.law" if "morph.law" in mk else mk[-1]
+        r = pick(T[::-1], "an E.5 single-key row", lambda r: r["sec"] == "E.5" and len(r["keys"]) == 1)
+        return swap_line(t, r["line"], cell_set(r["line"], r["head"], "key", f"`{k}`")), k
+    plant("E.5's last single-key row renamed to a morph key", "dest-morph", morph_rename)
     plant("', morph position' in MS-12's kind list", "dest-morph",
-          rep("FX value, route depth; the morph", "FX value, route depth, morph position; the morph"), "route depth;")
+          lambda t: (in_clause(t, "MS-12", DEST_MORPH_PHRASES[2][1],
+                               DEST_MORPH_PHRASES[2][1].replace(";", ", morph position;")), "route depth;"))
     plant("MS-29 reworded to 'No LFO moves the morph position'", "dest-morph",
-          rep("No modulation source moves the morph position's x or y", "No LFO moves the morph position"), "MS-29")
+          lambda t: (in_clause(t, "MS-29", DEST_MORPH_PHRASES[3][1], "No LFO moves the morph position"), "MS-29"))
     # dest-scope
     plant("'ORBITAL' removed from MS-12's scope list", "dest-scope",
-          rep("the Kuramoto LFO, ORBITAL or the 2-D random, **`shared`**",
-              "the Kuramoto LFO or the 2-D random, **`shared`**"), "MS12_SCOPE")
-    plant("a heading '### E.11 The foo' with a key table", "dest-scope",
-          rep("\n### E.9 ", "\n### E.11 The foo\n\n| key | label | range | default | class |\n|---|---|---|---|---|\n"
-                            "| `foo.bar` | Bar | 0 to 1, lin | 0 | M |\n\n### E.9 "), "E.11")
+          lambda t: (in_clause(t, "MS-12", MS12_SCOPE, MS12_SCOPE.replace(", ORBITAL or ", ", ")), "MS12_SCOPE"))
+
+    def new_heading(t):
+        nums = [int(n) for n in re.findall(r"\n### E\.(\d+) ", t)]
+        if not nums:
+            raise Gone("no Appendix E heading")
+        n = max(nums) + 1
+        last = f"\n### E.{max(nums)} "
+        return t.replace(last, f"\n### E.{n} The planted\n\n| key | label | range | default | class |\n"
+                               f"|---|---|---|---|---|\n| `planted.bar` | Bar | 0 to 1, lin | 0 | M |\n{last}", 1), \
+            f"E.{n}"
+    plant("a new Appendix E heading with a key table", "dest-scope", new_heading)
     # mod-structure
-    plant("a blank line before `kuro.anchor`", "mod-structure", rep("\n| `kuro.anchor` |", "\n\n| `kuro.anchor` |"), "`kuro.anchor`")
-    plant("a second row `xy.rate`", "mod-structure",
-          rep("| `xy.seed` | Seed |", "| `xy.rate` | Rate | 0.1 to 20 Hz, log | 1.5 Hz | M |\n| `xy.seed` | Seed |"),
-          "xy.rate")
+    def blank_before_set(t):
+        r = pick(T, "a settings row after another in its section",
+                 lambda r: T.index(r) > 0 and T[T.index(r) - 1]["sec"] == r["sec"])
+        return swap_line(t, r["line"], "\n" + r["line"]), f"`{r['keys'][0]}`"
+    plant("a blank line inside a settings table", "mod-structure", blank_before_set)
+
+    def dup_set(t):
+        r = pick(T, "a settings row with no `N.` key", lambda r: not any("N." in k for k in r["keys"]))
+        return swap_line(t, r["line"], r["line"] + "\n" + r["line"]), f"`{r['keys'][0]}`: a settings key twice"
+    plant("a duplicate settings row", "mod-structure", dup_set)
     plant("a second per-body row with altered text", "mod-structure",
-          rep(PER_BODY_ROW, PER_BODY_ROW + "\n" + PER_BODY_ROW.replace("instant mass (S)", "instant mass (S), charge (M)")),
-          "per body j")
+          lambda t: (swap_line(t, PER_BODY_ROW, PER_BODY_ROW + "\n" + PER_BODY_ROW.replace(
+              "instant mass (S)", "instant mass (S), charge (M)")), "per body j"))
     # mod-class
-    plant("`kuro.K`'s class `D`", "mod-class", lambda t: edit_cell(t, "`kuro.K`", "class", "D"), "kuro.K")
-    plant("`lfoN.rate`'s class `M, hots`", "mod-class", lambda t: edit_cell(t, "`lfoN.rate`", "class", "M, hots"), "M, hots")
-    # mod-continuity
-    plant("`lfoN.envMode` (off, on) of class M", "mod-continuity",
-          lambda t: edit_cell(t, "`lfoN.envMode`", "class", "M"), "lfoN.envMode")
-    plant("`xy.division` (RC-7.4's table) of class M", "mod-continuity",
-          lambda t: edit_cell(t, "`xy.division`", "class", "M"), "xy.division")
+    plant("an M row of class `D`", "mod-class", set_cell("an M row", lambda r: r["cls"].startswith("M"), "class", "D"))
+    plant("a row of class `M, hots`", "mod-class", set_cell("any row", lambda r: True, "class", "M, hots", "M, hots"))
+    # mod-continuity: the two stepped forms, an option list and a reference to another table.
+    plant("an option-list row of class M", "mod-continuity",
+          set_cell("an S row with an option list", lambda r: r["cls"].startswith("S") and ", " in r["range"]
+                   and not re.search(r"\d", r["range"]), "class", "M"))
+    plant("a table-reference row of class M", "mod-continuity",
+          set_cell("an S row whose range is neither a span nor a list",
+                   lambda r: r["cls"].startswith("S") and ", " not in r["range"] and not re.match(r"\d", r["range"])
+                   and not SPAN_RE.fullmatch(r["range"]), "class", "M"))
     # mod-host
-    plant("MS-40 names `kuro.speed`", "mod-host", rep("(`kuro.rate`, `kuro.retrig`;", "(`kuro.speed`, `kuro.retrig`;"),
-          "kuro.speed")
-    plant("E.5's `lfoN.rate` renamed `lfoN.pitch` and a section-5 row `lfo1.pitch`", "mod-host",
-          both(rep("| `lfoN.rate` |", "| `lfoN.pitch` |"), rep("| `voice.gravity` | Gravity |", "| `lfo1.pitch` | Gravity |")),
-          "lfo1.pitch")
-    plant("`kuro.K` marked `M, host`", "mod-host", lambda t: edit_cell(t, "`kuro.K`", "class", "M, host"), "kuro.K")
-    n = 39
+    def ms40(t):
+        named = sorted(pc.clause_keys(t, "MS-40")) if "\n| MS-40 |" in t else []
+        if not named:
+            raise Gone("MS-40 names no key")
+        return in_clause(t, "MS-40", f"`{named[0]}`", f"`{named[0]}x`"), f"{named[0]}x"
+    plant("MS-40 naming a key no row holds", "mod-host", ms40)
+
+    def host_collision(t):
+        r = pick(T, "an E.5 host row keyed `lfoN.*`", lambda r: r["sec"] == "E.5" and r["cls"].endswith(", host")
+                 and len(r["keys"]) == 1 and r["keys"][0].startswith("lfoN.") and d["lfos"])
+        new = f"{d['lfos'][0]}.{r['keys'][0].split('.', 1)[1]}"
+        e = next((x["key"] for x in d["engine"] or [] if t.count(f"\n| `{x['key']}` |") == 1), None)
+        if e is None:
+            raise Gone("no section-5 row whose key cell is unique")
+        return t.replace(f"\n| `{e}` |", f"\n| `{new}` |", 1), new
+    plant("a section-5 key equal to an expanded E.5 host key", "mod-host", host_collision)
+    plant("an E.6 to E.8 row MS-40 does not name marked host", "mod-host",
+          set_cell("an E.6 to E.8 M row MS-40 does not name", lambda r: r["sec"] != "E.5" and r["cls"] == "M"
+                   and not set(r["exp"]) & pc.clause_keys(text, "MS-40"), "class", "M, host"))
+
+    # The floor: a BLOCK tag whose every plant is a HOLE has no must-fail control this run.
+    out += [f"[{t}] has no must-fail control that ran and fired (its plants' anchors are gone, see HOLE above): "
+            "re-anchor one" for t in TAGS if not fired[t]]
 
     # The must-read-zero control on the expansion: 5.5's sub and 5.6's noise are no oscN.
+    ran[0] += 1
     stray = [i for i in d["ids"] if i.startswith(("sub.", "noise."))]
     if stray:
         out.append(f"the expansion holds {stray}: oscN.* reached a non-oscillator block")
-    # src-delivery's controls, on in-memory views, so they run where the clean room is absent.
+    # src-delivery's controls, on in-memory views, so they run where the clean room is absent. A REPORT leg's
+    # controls: an unreadable view is red (the leg would print nonsense), a gone anchor a HOLE.
     try:
         h = delivery_view(text)
+        ran[0] += 1
         if delivery_diff(h, h):
             out.append("MS-8 compared with itself shows delivery lag (must read zero)")
-        lag = delivery_view(rep("| `kuro.R` | the Kuramoto LFO's coherence R | `global` | R | unipolar | ADR-375 |\n", "")(
-            edit_cell(text, "`vel`", "scope", "`global` [X42]")))
-        got = delivery_diff(h, lag)
-        if not (len(got) == 2 and any("`kuro.R`" in m for m in got) and any("`vel`" in m for m in got)):
-            out.append(f"a copy lacking `kuro.R` with `vel` global: expected exactly those two, got {got}")
+        try:
+            gone = pick(S, "a single-id row other than `vel`", lambda r: single(r) and r["ids"] != "`vel`")
+            lag_text = swap_line(src_cell("the row holding `vel`", holding("vel"), "scope", "`global` [X42]")(text)[0],
+                                 gone["line"], None)
+        except Gone as e:
+            holes.append(f"src-delivery's lag control: its anchor is gone ({e}); NOT a pass")
+        else:
+            ran[0] += 1
+            got = delivery_diff(h, delivery_view(lag_text))
+            if not (len(got) == 2 and any(gone["ids"] in m for m in got) and any("`vel`" in m for m in got)):
+                out.append(f"a copy lacking {gone['ids']} with `vel` global: expected exactly those two, got {got}")
     except (Unread, ValueError) as e:
         out.append(f"src-delivery's controls did not run: {e}")
-    # lab-morph's controls: a planted DESTS entry counts; the lab's non-route uses of morph.x never do.
+    # lab-morph's controls: a planted DESTS entry counts; the lab's non-route uses of morph.x never do. The plant is
+    # appended, so it needs no anchor in the lab's text (B737 edits that file).
     lab = LAB.read_text(encoding="utf-8") if LAB.exists() else None
     if lab is not None and lab_count(lab) is not None:
-        planted = lab.replace("const DESTS = [];", 'const DESTS = []; DESTS.push({code: "morph.x", label: "planted"});', 1)
+        ran[0] += 1
+        planted = lab + '\nDESTS.push({code: "morph.x", label: "planted"});\n'
         if sum(lab_count(planted).values()) != sum(lab_count(lab).values()) + 1:
             out.append("lab-morph did not count a planted DESTS entry for `morph.x`")
     else:
-        out.append("lab-morph's positive control did not run: the lab or its DESTS line is gone")
+        holes.append("lab-morph's positive control: the lab or its DESTS line is gone (the leg prints its own HOLE)")
+    ran[0] += 1
     quiet = ('const DESTS = []; ST.morph.x = 0; title="morph.x, morph.y"; if (R.dst === "morph.x") x += a; '
              'const morphRouted = () => 0; DESTS.push({code: "osc1.pitch"});')
     if lab_count(quiet) != {k: 0 for k, _, _ in LAB_RES}:
         out.append(f"lab-morph counted the lab's non-route uses of morph.x: {lab_count(quiet)} (must read zero)")
-    return out, n + 6
+    return out, ran[0], holes
 
 
 # ---------------------------------------------------------------- the run
@@ -864,20 +1054,25 @@ def main():
         print(p + f"REPORT lab-morph {sum(lc.values())} routes to the morph position in the wavetable lab ("
               + ", ".join(f"{k} {v}" for k, v in lc.items()) + "; bad: any, against ADR-425 R2; B737 owns the fix)")
 
-    bad, n_controls = controls(text, d) if d["src"] else (["MS-8 did not read"], 0)
-    sys.stdout.flush()                       # NOTE, FINDING and REPORT first, then the findings on stderr
+    bad, n_controls, holes = controls(text, d) if d["src"] else (["MS-8 did not read"], 0, [])
+    for m in holes:
+        print(p + "HOLE " + m)
+    sys.stdout.flush()                       # NOTE, FINDING, REPORT and HOLE first, then the findings on stderr
     for tag, msg in found:
         print(p + f"[{tag}] {msg}", file=sys.stderr)
     if bad:
         print(p + "RED, a must-fail control did not fail:\n  " + "\n  ".join(bad), file=sys.stderr)
     if found or bad:
         print(p + f"RED, {len(found)} findings [{', '.join(sorted({t for t, _ in found}))}]; "
-              f"{n_controls - len(bad)} of {n_controls} must-fail controls fired", file=sys.stderr)
+              f"{n_controls} controls ran, {len(bad)} red; {len(holes)} HOLE", file=sys.stderr)
         return 1
     print(p + f"GREEN (spec rules), {len(d['ids'])} MS-8 source ids from {len(d['src'])} rows and "
           f"{sum(len(r['exp']) for r in d['sett'])} modulator settings keep {len(TAGS)} rules "
           f"({sum(1 for r in d['sett'] if r['cls'].startswith('M'))} M rows, every table line under E.1 and E.5 to "
-          f"E.8 read); {n_controls} must-fail controls fired; the REPORT legs are on the lines above")
+          f"E.8 read); {n_controls} controls passed (every plant that ran fired, every rule kept one, the must-read-zero "
+          "controls read zero)"
+          + (f"; {len(holes)} HOLE (plants whose anchor is gone, on the lines above, NOT a pass)" if holes else "")
+          + "; the REPORT legs are on the lines above")
     return 0
 
 
