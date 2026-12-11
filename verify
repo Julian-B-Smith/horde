@@ -342,6 +342,19 @@ fast() {
   # clean room's spec copy (delivery lag; a HOLE when absent) and the wavetable lab's routes to the morph position
   # (B737's to fix). The human's two open questions print as NOTE lines. Python only, under 2 s.
   python3 tools/modsource_contract_check.py || ok=1
+  # EVERY SAVED FIELD IS DECLARED (MODULARITY.md section 5, ADR-429 M1, B745; added under ADR-180 §1).
+  # tools/state_contract_check.py reads every writer of horde 2's saved state (the preview's chunk and the plug-in's
+  # state_save, the morph's lines, the rack's fx section) by its declared signature and attributes every write, in any
+  # statement shape it reads, to a field of tools/state_fields.json, each with owner, scope, load behaviour and
+  # default-change migration from a closed vocabulary; families expand over section 5, kRows and the slot table's
+  # manifests. Red on an undeclared, unwritten or unattributed field, a write in a shape it does not read, a bad
+  # attribute or citation, a family member whose class disagrees with its saved line (RS-4.5), a default or diff base
+  # changed without an ADR naming it and a migration (tools/state_defaults.lock.json, append-only, an owned ledger), a
+  # persistence surface no writer declares, or a pinned clause that changed. The legacy shell is out (ADR-209 item 1:
+  # no new gates on legacy). Its open questions print as NOTE; unbuilt and known-hole fields and the runtime leg (full's)
+  # as HOLE; the clean room's IF-4 writer as REPORT. Must-fail plants for every rule and must-read-zero twins, every
+  # run. Python only, a few seconds.
+  python3 tools/state_contract_check.py || ok=1
 
   # THE DESIGN CHAIN OF CUSTODY HOLDS (ADR-336, B595; added under ADR-180 §1). ruling → design master
   # (docs/design-system/master/, held to its VERSION hashes) → vendored bundle (docs/design/arp-face/,
@@ -1622,7 +1635,20 @@ full() {
   # plug-in's own smoke and bridge test through tools/engine-preview/build.sh. HERE, not in fast: sibling trees and
   # FOUNDATIONS that CI does not have, and minutes of builds. A part that cannot run is SKIPPED with its reason and
   # named in the receipt, never GREEN. Added under ADR-180 §1.
-  gate rack_check python3 tools/rack_check.py || return 1
+  # B745: the preview's bridge_test and smoke (part C below) also write every chunk they save into this directory,
+  # labelled by the build that saved it, with that build's host parameter table (tools/engine-preview/state_dump.h),
+  # for state_contract_check's runtime leg right after. Additive: nothing rack_check judges changes.
+  state_dumps="$build_dir/state-dumps"
+  rm -rf "$state_dumps" && mkdir -p "$state_dumps"
+  export HORDE_STATE_DUMP_DIR="$state_dumps"
+  gate rack_check python3 tools/rack_check.py || { unset HORDE_STATE_DUMP_DIR; return 1; }
+  unset HORDE_STATE_DUMP_DIR
+  # EVERY FIELD A REAL PREVIEW SAVE HOLDS IS DECLARED (B745, MODULARITY.md section 5; added under ADR-180 §1): the
+  # chunks above, tokenised (a must-fail plant build's chunks left out and counted); red on a token no field declares
+  # or the static reading does not find, or an engine-row id the saving build has no host parameter for. No chunk
+  # (part C did not run): its `KIT-GATE skipped:` line makes the receipt say skipped, and its verdict reads PARTIAL,
+  # never GREEN.
+  gate state_contract_runtime python3 tools/state_contract_check.py --runtime "$state_dumps" || return 1
   # The preview tree rack_check's part C just built compiled the PATCHED clap-wrapper
   # (B714 S2, ADR-418 r7); SKIPPED when part C had no engine to build. Added under ADR-180 §1.
   python3 tools/clap_wrapper_patch_check.py --built-preview || return 1
