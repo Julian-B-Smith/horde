@@ -41,17 +41,51 @@
       default: return clamp01((x - r.lo) / (r.hi - r.lo));
     }
   }
-  const optOf = key => { const r = ROW[key]; return r.options ? r.options[ENG.lawX(r, dev.shown(key))] : null; };
+  /* GUI-78 A7 (the human: "a lot of things still blend for some reason when morph is set to quantum"). The device's own
+     heard value is the browser stand-in's blend: it blends every Follow key whatever the law is, and in the plug-in the
+     resolver applies the law instead (device.js heard, GUI-59). The demo has no resolver for the rows it sends, so under
+     the Quantum law each Follow key is read at the corner that owns it, as MO-11's Quantum keys already are. Every value
+     the demo sends to the sound goes through heard(); the knobs still draw the stand-in's blend (asked, not changed). */
+  const lawName = () => { const r = ROW['morph.law']; return r && r.options ? r.options[ENG.lawX(r, dev.shown('morph.law'))] : 'Blend'; };
+  const quantumNow = () => dev.morph().on && lawName() === 'Quantum';
+  /* GUI-82 (the human, 2026-12-11): "when an FX module (or oscillator) is on one corner but not another and blend is on, it
+     should fade the volume or dry/wet from 0 with the settings of the 'on' corner instead of just flipping on". Under the
+     Blend law with the morph on, a module or source whose power switch (its gate) differs across the corners is ON while any
+     on-corner has weight. Its morphing settings blend over the on-corners only (renormalised), and its dry/wet (an FX module)
+     or level (an oscillator, the sub, the noise) is scaled by the on-corners' total weight, so it fades in from 0. Quantum
+     still flips: it plays one corner. */
+  const FX_ON = {}; DATA.params.forEach(r => { if (r.target === 'rack' && r.fx_host === 'on') FX_ON[r.fx_slot] = r.key; });
+  const GATE = Object.create(null);
+  DATA.params.forEach(r => {
+    if (r.target === 'rack' && r.fx_slot && FX_ON[r.fx_slot]) GATE[r.key] = FX_ON[r.fx_slot];
+    const m = /^(osc1|osc2|sub|noise)\./.exec(r.key) || /^mix\.(osc1|osc2|sub|noise)$/.exec(r.key);
+    if (m && ROW[m[1] + '.on']) GATE[r.key] = m[1] + '.on';
+  });
+  const isOn = (g, v) => { const r = ROW[g]; return r.options ? /^on$/i.test(r.options[ENG.lawX(r, v)]) : v >= 0.5; };
+  function fadeOf(g) {   // { w: the on-corners' total weight, on: their indices, mixed: some on and some off with weight }
+    const m = dev.morph(); if (!m.on || quantumNow()) return null;
+    const on = [0, 1, 2, 3].filter(c => isOn(g, dev.corner(g, c))); if (!on.length || on.length === 4) return null;
+    const w = on.reduce((a, c) => a + (+m.weights[c] || 0), 0);
+    return w > 1e-9 && w < 1 - 1e-9 ? { w, on, wt: m.weights } : null;
+  }
+  const fadeW = key => { const g = GATE[key], f = g && fadeOf(g); return f ? f.w : 1; };
+  function heard(key) {
+    const r = ROW[key], g = GATE[key], f = g && r ? fadeOf(g) : null;
+    if (f) {
+      if (key === g) return dev.corner(g, f.on[0]);   // the switch reads on while an on-corner has weight
+      if (r.class === 'M' && dev.mode(key) === 'follow') { let v = 0; for (const c of f.on) v += f.wt[c] * dev.corner(key, c); return v / f.w; }
+    }
+    if (r && r.class === 'M' && quantumNow() && dev.mode(key) === 'follow') { const o = dev.owner(key); if (o !== null && o !== undefined) return dev.corner(key, o); }
+    return dev.shown(key);
+  }
+  const optOf = key => { const r = ROW[key]; return r.options ? r.options[ENG.lawX(r, heard(key))] : null; };
 
-  /* ---------- LAND WHERE YOU DRAG (GUI-78 A4, GUI-79) ----------
-     The shell's own rule since GUI-79 (patched in by page.py while main lacks it): with the morph on, no corner pinned
-     and Settings' "Edits land where you drag" on, an edit moves what you hear, shared across the corners by weight
-     (dev.land). A screen asks for a value, so it moves what you hear by the difference; otherwise it writes the owner
-     corner, as a knob does with the switch off. */
+  /* ---------- the owner-corner rule (GUI-78 A7; GUI-79 withdrawn by the human) ----------
+     A screen's or the ring's edit writes the corner that owns the setting while the morph is on (the colour that
+     dominates its knob), or the pinned corner when one is pinned, as GUI 3's own knobs do. To move what you hear
+     further, go to that corner or add a node on the Morph page. */
   function screenWrite(key, v) {
-    const H = window.GUI3_DEMO_HOOK;
-    if (H.landing() && H.pinned() === null && dev.lands(key)) return dev.land(key, v - dev.shown(key), { skip: H.locks() });
-    return dev.set(key, v);
+    const p = window.GUI3_DEMO_HOOK.pinned(); return dev.set(key, v, p === null ? undefined : { corner: p });
   }
 
   /* ---------- audio ---------- */
@@ -117,7 +151,7 @@ registerProcessor('horde-fx', HordeFxProc);`;
         .catch(() => ctx.audioWorklet.addModule('data:application/javascript;charset=utf-8,' + encodeURIComponent(FX_WORKLET())));
       fxNode = new AudioWorkletNode(ctx, 'horde-fx', { numberOfInputs: 1, numberOfOutputs: 1, outputChannelCount: [2],
         channelCount: 2, channelCountMode: 'explicit', processorOptions: { mods } });
-      fxNode.connect(ctx.destination);
+      master = ctx.createGain(); master.gain.value = Math.pow(10, volDb / 20); fxNode.connect(master); master.connect(ctx.destination);   // GUI-78 A13
       fxNode.port.onmessage = e => onFx(e.data);
       if (watched.length) fxNode.port.postMessage({ type: 'watch', ids: watched });
       graphSent = ''; setInterval(routeGraph, 50);
@@ -140,7 +174,11 @@ registerProcessor('horde-fx', HordeFxProc);`;
   let graphSent = '';
   function routeGraph() {
     const M = window.GUI3_DEMO_HOOK.fxModel(); if (!M || !fxNode) return;   // the shell's own model (page.py's hook)
-    const items = M.shown(4, dev.morph().weights, true), best = Object.create(null);   // 4: Heard (FxWires.HEARD)
+    /* GUI-80: the wires as the FX board hears them under the morph law (fx-board.js heard: Blend's weighted sum, with a cross-corner
+       loop wire following the quantum pick; Quantum's one corner), so the sound follows what the board draws. The shell's own
+       Heard (dominant corner, Prevent feedback's back edges held) only stands in where the board script is absent. */
+    const HB = window.HordeFxBoard, W = dev.morph().weights;
+    const items = HB ? HB.heard(M, W, quantumNow()) : M.shown(4, W, true), best = Object.create(null);   // 4: Heard (FxWires.HEARD)
     for (const it of items) { if (it.held || !(it.L > 0)) continue;
       const u = M.perVoice(it.w.u) ? 'in' : it.w.u, v = it.w.v; if (M.perVoice(v)) continue;   // into a source or filter: inside the voices
       const k = u + '>' + v; best[k] = Math.max(best[k] || 0, it.L); }
@@ -158,13 +196,13 @@ registerProcessor('horde-fx', HordeFxProc);`;
   function screenHost(slot) {
     const byFx = Object.create(null);
     for (const r of DATA.params) if (r.target === 'rack' && r.fx_slot === slot) byFx[r.fx_key || '@' + r.fx_host] = r;
-    const val = r => { const x = ENG.lawX(r, dev.shown(r.key)); return r.law === 'step' && r.fx_values ? r.fx_values[x] : x; };
+    const val = r => { const x = ENG.lawX(r, heard(r.key)); return r.law === 'step' && r.fx_values ? r.fx_values[x] : x; };
     return {
       slot,
       keys: () => Object.keys(byFx),
       row: k => byFx[k] || null,
       value: k => byFx[k] ? val(byFx[k]) : undefined,
-      on: () => byFx['@on'] ? dev.shown(byFx['@on'].key) >= 0.5 : true,
+      on: () => byFx['@on'] ? heard(byFx['@on'].key) >= 0.5 : true,
       set(k, x) {
         const r = byFx[k]; if (!r) return false;
         let v;
@@ -192,29 +230,33 @@ registerProcessor('horde-fx', HordeFxProc);`;
   function levelOf(o) {   // a source (oscillator, sub or noise) that is off, muted, or not soloed while another is, is silent
     const solo = SRC.some(s => optOf(s + '.solo') === 'on');
     const on = optOf(o + '.on') === 'on' && optOf(o + '.mute') !== 'on' && (!solo || optOf(o + '.solo') === 'on');
-    return on ? labX(ROW['mix.' + o], dev.shown('mix.' + o)) : -Infinity;
+    const w = fadeW(o + '.on');
+    return on ? labX(ROW['mix.' + o], heard('mix.' + o)) + (w < 1 ? 20 * Math.log10(w) : 0) : -Infinity;
   }
   function tick() {
     if (!running) return;
     for (const k of LAB) {
       let x;
       if (k === 'mix.osc1' || k === 'mix.osc2') x = levelOf(k.slice(4));
-      else x = labX(ROW[k], dev.shown(k));
+      else x = labX(ROW[k], heard(k));
       if (sent[k] !== x) { sent[k] = x; W.setCorners(k, [x, x, x, x]); }
     }
     // the Sub and the Noise (wt_sources.py's SOURCE_KEYS order); a level is a dB value, -Infinity (off, muted) is 0
     W.setSources(['mix.sub', 'sub.wave', 'sub.octave', 'sub.pulseWidth', 'sub.softness', 'sub.bumpHarmonic', 'sub.bumpAmount',
       'sub.bumpPhase', 'sub.bump2Harmonic', 'sub.bump2Amount', 'sub.bump2Phase', 'sub.pan', 'sub.env', 'mix.noise',
       'noise.type', 'noise.density', 'noise.rate', 'noise.length', 'noise.lfsrKeytrack', 'noise.colour', 'noise.pitch',
-      'noise.pan', 'noise.env'].map(k => k === 'mix.sub' || k === 'mix.noise' ? Math.pow(10, levelOf(k.slice(4)) / 20)
-        : labX(ROW[k], dev.shown(k))));
-    W.setDevice('poly', Math.min(8, labX(ROW['voice.polyphony'], dev.shown('voice.polyphony')) + 1));
-    W.setDevice('out', labX(ROW['out.level'], dev.shown('out.level')));
+      'noise.pan', 'noise.env', 'sub.order', 'sub.semitones', 'sub.pitch', 'sub.fine', 'sub.startPhase', 'sub.keytrack',
+      'sub.erode', 'sub.drive', 'sub.crunch', 'sub.character', 'sub.tone', 'noise.resonator', 'noise.feedback', 'noise.whisper',
+      'noise.vowel', 'noise.wind', 'noise.gust', 'noise.filter', 'noise.cutoff', 'noise.resonance', 'noise.keytrack',
+      'noise.spread'].map(k => k === 'mix.sub' || k === 'mix.noise' ? Math.pow(10, levelOf(k.slice(4)) / 20)
+        : labX(ROW[k], heard(k))));
+    W.setDevice('poly', Math.min(8, labX(ROW['voice.polyphony'], heard('voice.polyphony')) + 1));
+    W.setDevice('out', labX(ROW['out.level'], heard('out.level')));
     // the morph: the pad's position (or the audible corner while morph is off) centres the engine's motion
     const m = dev.morph();
     if (!m.on) { base = { x: m.audible & 1, y: m.audible >> 1 }; lastSet = null; }
     else if (!lastSet || Math.abs(m.x - lastSet.x) > 1e-6 || Math.abs(m.y - lastSet.y) > 1e-6) base = { x: m.x, y: m.y };
-    W.setMorph(base.x, base.y);
+    W.setMorph(base.x, base.y, quantumNow() ? 1 : 0);   // GUI-78 A7: the corner tables obey the law too (the engine's 1 = Quantum)
     W.tick();
     arpPump();
     if (m.on) {
@@ -224,12 +266,12 @@ registerProcessor('horde-fx', HordeFxProc);`;
     }
     // the rack
     for (const k of FXK) {
-      const v = dev.shown(k);
-      if (fxSent[k] === v) continue;
-      fxSent[k] = v;
-      const r = ROW[k], id = r.fx_slot;
+      const v = heard(k), r = ROW[k], fw = r.fx_host === 'mix' || r.fx_host === 'dryWet' ? fadeW(k) : 1, sv = fw < 1 ? v + ':' + fw.toFixed(4) : v;
+      if (fxSent[k] === sv) continue;
+      fxSent[k] = sv;
+      const id = r.fx_slot;
       if (r.fx_host === 'on') fxNode.port.postMessage({ type: 'on', id, on: v >= 0.5 });
-      else if (r.fx_host === 'mix') fxNode.port.postMessage({ type: 'mix', id, v: ENG.lawX(r, v) });
+      else if (r.fx_host === 'mix') fxNode.port.postMessage({ type: 'mix', id, v: ENG.lawX(r, v) * fw });   // GUI-82: fades in under Blend
       else if (r.fx_host === 'preset' || r.fx_host === 'dryWet') sluicePatch();
       else fxNode.port.postMessage({ type: 'set', id, k: r.fx_key, v: r.law === 'step' ? r.fx_values[ENG.lawX(r, v)] : ENG.lawX(r, v) });
     }
@@ -237,8 +279,8 @@ registerProcessor('horde-fx', HordeFxProc);`;
   // Sluice's Dry/Wet is relative to the preset's own mix (Sluice D-178): heard = g + (m − ½)(3u − 4u³), u = min(g, 1 − g).
   let sluiceLast = -1;
   function sluicePatch() {
-    const P = window.HORDE_SLUICE_PRESETS, i = ENG.lawX(ROW['fx.sluice.preset'], dev.shown('fx.sluice.preset'));
-    const g = ENG.lawX(ROW['fx.sluice.dryWet'], dev.shown('fx.sluice.dryWet')), p = JSON.parse(JSON.stringify(P[i].patch));
+    const P = window.HORDE_SLUICE_PRESETS, i = ENG.lawX(ROW['fx.sluice.preset'], heard('fx.sluice.preset'));
+    const g = ENG.lawX(ROW['fx.sluice.dryWet'], heard('fx.sluice.dryWet')) * fadeW('fx.sluice.dryWet'), p = JSON.parse(JSON.stringify(P[i].patch));   // GUI-82
     const mOwn = typeof p.mix === 'number' ? p.mix : 1, u = Math.min(g, 1 - g);
     p.mix = clamp01(g + (mOwn - 0.5) * (3 * u - 4 * u * u * u));
     fxNode.port.postMessage({ type: 'patch', id: 'sluice', p, glide: i === sluiceLast ? 30 : 0 });
@@ -246,11 +288,8 @@ registerProcessor('horde-fx', HordeFxProc);`;
   }
 
   /* ---------- presets: four corners into the shell, the rest into the engine ---------- */
-  // `still` (GUI-78 A2, the human: "Open with it still"): the routes that steer the morph start at depth 0, so the page
-  // opens with the pad where the preset puts it. Raising Route 1 or 2 on the Mod page sets it moving as the preset
-  // was voiced; choosing a preset from the menu loads it as authored.
-  function loadPreset(id, opts) {
-    const still = !!(opts && opts.still);
+  // GUI-78 A17: no preset moves the morph (ADR-425 R2, B737), so A2's "open still" handling is gone; the pad moves by hand.
+  function loadPreset(id) {
     const P = W.load(id);
     dev.setMorph({ on: true, x: P.puck[0], y: P.puck[1] });
     dev.begin('Preset: ' + P.name);
@@ -259,8 +298,6 @@ registerProcessor('horde-fx', HordeFxProc);`;
         const r = ROW[k]; if (!r) continue;
         for (let c = 0; c < 4; c++) dev.set(k, toV(r, P.cv[k][c]), { corner: c, label: 'Preset: ' + P.name });
       }
-      if (still) W.routes().forEach((rt, i) => { const k = `mod.r${i + 1}.depth`, r = ROW[k];
-        if (r && /^morph\./.test(rt.dst)) for (let c = 0; c < 4; c++) dev.set(k, toV(r, 0), { corner: c, label: 'Preset: ' + P.name }); });
       for (const o of SRC) {
         for (let c = 0; c < 4; c++) dev.set(o + '.mute', 0, { corner: c });
         if (o === 'osc1') for (let c = 0; c < 4; c++) dev.set('osc1.on', 1, { corner: c });
@@ -269,11 +306,13 @@ registerProcessor('horde-fx', HordeFxProc);`;
       // follow the pad's owner corner, so a click wrote one corner while the morph heard another and the Arp stayed off.
       // A module's switch should not morph: each is made Exempt (MO-12), one value at every corner, in the preset's step.
       for (const k of ARP_SWITCHES) if (ROW[k] && dev.mode(k) !== 'exempt') dev.setMode(k, 'exempt');
+      // GUI-78 A16 (the human: "blend mode (linear/spectral log) should probably be a global setting instead of per-corner"):
+      // each oscillator's Blend (oscN.wt.law) is made Exempt the same way, one value at every corner (corner A's, MO-12).
+      for (const k of ['osc1.wt.law', 'osc2.wt.law']) if (ROW[k] && dev.mode(k) !== 'exempt') dev.setMode(k, 'exempt');
     } finally { dev.end(); }
     base = { x: P.puck[0], y: P.puck[1] }; lastSet = null;
     const d = W.bankList().find(b => b.id === id);
-    $('dmDesc').textContent = (d ? d.desc : '') + (still && W.routes().some(rt => /^morph\./.test(rt.dst))
-      ? ' The morph opens still: raise Route 1 and 2 on the Mod page to set it moving.' : '');
+    $('dmDesc').textContent = (d ? d.desc : '');
     showRoutes();
     for (const k in sent) delete sent[k];
   }
@@ -301,7 +340,7 @@ registerProcessor('horde-fx', HordeFxProc);`;
   /* ---------- the Arp: its own core (the Arp lab's ArpCore, cut at build time), driven ahead of the audio clock as the
      Arp lab drives it: 128-sample blocks up to 60 ms ahead, each event played at its own time on the wavetable engine.
      Its settings are the Arp page's rows, read as the shell shows them (so they morph with everything else). */
-  const AR = window.HordeArp, ARB = 128, AHEAD = 0.06, arpRefs = new Set(), arpVoices = new Set();
+  const AR = window.HordeArp, ARB = 128, AHEAD = 0.12, arpRefs = new Set(), arpVoices = new Set();
   const arp = { core: null, host: null, sr: 0, t0: 0, next: 0, q: [], on: false };
   const ARP_KEYS = AR.ARP_PARAMS.params;
   function arpSettings() {
@@ -309,7 +348,7 @@ registerProcessor('horde-fx', HordeFxProc);`;
     for (const p of ARP_KEYS) {
       const r = ROW['arp.' + p.key];
       if (!r) { S[p.key] = p.default; continue; }
-      const v = dev.shown('arp.' + p.key);
+      const v = heard('arp.' + p.key);
       if (r.law === 'step') {
         const i = ENG.lawX(r, v);
         S[p.key] = p.type === 'bool' ? r.options[i] === 'on' : p.type === 'enum' ? (p.values ? p.values[i] : r.options[i]) :   // pattern and rate take values_from the bank; the shell's options are those ids
@@ -320,11 +359,11 @@ registerProcessor('horde-fx', HordeFxProc);`;
   }
   const arpOn = () => !!(ROW['arp.enabled'] && optOf('arp.enabled') === 'on');
   function arpIn(ev) { if (ev.t === 'on') arpRefs.add(ev.ref); arp.q.push(ev); if (arp.q.length > 512) arp.q.splice(0, 256); }
-  function arpFire(e) {
+  function arpFire(e, when) {   // GUI-78 A14: `when` (audio-clock seconds) goes to the worklet's queue; without it, now
     const id = 'a' + e.ref.id;
-    if (e.t === 'on') { arpVoices.add(id); W.noteOn(id, e.key, e.vel / 127); }
-    else if (e.t === 'off') { arpVoices.delete(id); W.noteOff(id); }
-    else if (e.t === 'panic') { for (const v of arpVoices) W.noteOff(v); arpVoices.clear(); }
+    if (e.t === 'on') { arpVoices.add(id); when === undefined ? W.noteOn(id, e.key, e.vel / 127) : W.noteAt(id, e.key, e.vel / 127, when); }
+    else if (e.t === 'off') { arpVoices.delete(id); when === undefined ? W.noteOff(id) : W.noteOffAt(id, when); }
+    else if (e.t === 'panic') { W.clearTimed(); for (const v of arpVoices) W.noteOff(v); arpVoices.clear(); }
   }
   function arpPump() {
     if (!running) return;
@@ -332,7 +371,7 @@ registerProcessor('horde-fx', HordeFxProc);`;
     if (!arp.core) { arp.sr = Math.round(ctx.sampleRate); arp.core = new AR.ArpCore(); arp.core.prepare(arp.sr, ARB);
       arp.host = AR.simHost({ sr: arp.sr, bpm: 120, playing: false }); arp.t0 = ctx.currentTime + 0.05; arp.next = 0; }
     if (!on && arp.on) {   // the module switched off: every note it holds ends now (the Arp's T4)
-      for (const e of arp.core.reset()) arpFire(e);
+      W.clearTimed(); for (const e of arp.core.reset()) arpFire(e);
       for (const v of arpVoices) W.noteOff(v); arpVoices.clear(); arpRefs.clear(); arp.q.length = 0;
     }
     arp.on = on;
@@ -342,7 +381,7 @@ registerProcessor('horde-fx', HordeFxProc);`;
     let guard = 0;
     while (arp.t0 + arp.next / arp.sr < ctx.currentTime + AHEAD && guard++ < 64) {
       const at = arp.next, evs = arp.core.process({ n: ARB, transport: arp.host.at(at), settings: S, scale: { root: 0, mask: 0 }, in: arp.q.splice(0) });
-      for (const e of evs) { const when = arp.t0 + (at + e.s) / arp.sr; setTimeout(() => arpFire(e), Math.max(0, (when - ctx.currentTime) * 1000)); }
+      for (const e of evs) arpFire(e, arp.t0 + (at + e.s) / arp.sr);
       arp.next += ARB;
     }
   }
@@ -393,16 +432,14 @@ registerProcessor('horde-fx', HordeFxProc);`;
      diagram with XY linked to detune/coupling on each osc. And I can't select wavetables.") ----------
      The ring is the bundle's own (RingXY over Viz.kuramoto, ADR-156: the oscillator's direct control): X is Detune and Y
      is Coupling, each at its knob's travel, so the ring and the knobs are one value. A drag is one undo step and writes
-     by GUI-79's rule and switch, as a knob does. It draws the swarm of the loudest held voice as the engine reports it
+     the owner corner, as a knob does. It draws the swarm of the loudest held voice as the engine reports it
      (wt-api.js voices(): each member's phase); with no voice it runs a SAMPLE swarm at the settings and says so. GUI 3's
      own ring (oscRing) also drives Cross-mod, a row the wavetable engine does not have, so the demo mounts this one.
      Under it, one table per corner, A to D, from the factory set: the engine's corner tables (wt-api.js setTable), which
      a preset load replaces. They are the engine's state, not the shell's: no undo, not saved. */
   const HZ = window.Horde, RINGS = Object.create(null), KMAX = 4, SPREAD = 1.4;
   function ringWrite(key, v) {
-    const Hk = window.GUI3_DEMO_HOOK;
-    if (Hk.landing() && Hk.pinned() === null && dev.lands(key)) return dev.land(key, v - dev.shown(key), { skip: Hk.locks() });
-    const p = Hk.pinned(); return dev.set(key, v, p === null ? undefined : { corner: p });
+    return screenWrite(key, v);   // the owner-corner rule, as above
   }
   function ringFrame(cv, v) {
     const o = v.osc, src = 'osc' + (o + 1), kd = v.keys.detune, kc = v.keys.coupling, ku = v.keys.unison;
@@ -412,16 +449,9 @@ registerProcessor('horde-fx', HordeFxProc);`;
       const box = document.createElement('div'); box.className = 'dm-ring';
       const rc = document.createElement('canvas'); rc.className = 'vz-cv'; rc.setAttribute('role', 'slider'); rc.setAttribute('aria-label', 'Phase ring: Detune × Coupling');
       const cap = document.createElement('span'); cap.className = 'hd-hint';
-      const tabs = document.createElement('div'); tabs.className = 'dm-tables';
-      const sels = [0, 1, 2, 3].map(c => {
-        const lab = document.createElement('label'), s = document.createElement('select');
-        lab.textContent = 'ABCD'[c] + ' '; lab.title = 'The table corner ' + 'ABCD'[c] + ' reads'; s.setAttribute('aria-label', 'Osc ' + (o + 1) + ' table, corner ' + 'ABCD'[c]);
-        W.tables().forEach(t => { const op = document.createElement('option'); op.value = t.id; op.textContent = t.name; s.append(op); });
-        s.addEventListener('change', () => { if (W.setTable(o, c, s.value)) setStatus('Osc ' + (o + 1) + ', corner ' + 'ABCD'[c] + ': ' + s.selectedOptions[0].textContent); });
-        lab.append(s); tabs.append(lab); return s;
-      });
-      box.append(rc, cap, tabs); well.parentElement.insertBefore(box, well.nextSibling);
-      R = RINGS[src] = { cv: rc, cap, sels, st: { x: 0, y: 0, sx: 0 }, live: { drag: false, hover: false }, held: false, sw: null, n: 0, last: null };
+      const tiles = tableTiles(o);
+      box.append(rc, cap); well.parentElement.insertBefore(box, well.nextSibling); well.parentElement.insertBefore(tiles.el, box);
+      R = RINGS[src] = { cv: rc, cap, tiles, st: { x: 0, y: 0, sx: 0 }, live: { drag: false, hover: false }, held: false, sw: null, n: 0, last: null };
       HZ.RingXY(rc, R.st, (s, info) => {
         R.live = info;
         if (info.drag && !R.held) { R.held = true; dev.begin('Osc ' + (o + 1) + ' · ring (drag)'); }
@@ -430,7 +460,7 @@ registerProcessor('horde-fx', HordeFxProc);`;
       });
     }
     if (!R.live.drag) { R.st.x = dev.shown(kd); R.st.y = dev.shown(kc); }
-    const ids = W.cornerTables(o); R.sels.forEach((s, c) => { if (document.activeElement !== s && s.value !== ids[c]) s.value = ids[c]; });
+    R.tiles.update(clamp01(ENG.lawX(ROW[v.keys.frame], dev.shown(v.keys.frame))));
     // the engine's swarm: the loudest held voice's members (phases relative to the swarm's own, so the ring turns with it)
     let vs = null; if (running) { const all = W.voices().filter(x => x.gate); for (const x of all) if (!vs || x.env > vs.env) vs = x; }
     let phase, tag;
@@ -448,6 +478,62 @@ registerProcessor('horde-fx', HordeFxProc);`;
     const t = R.live.drag ? 'DRAG · ↔ Detune ' + d(kd) + ' · ↕ Coupling ' + d(kc) : 'Detune ' + d(kd) + ' · Coupling ' + d(kc) + ' · ' + tag;
     if (R.cap.textContent !== t) R.cap.textContent = t;
     R.cv.setAttribute('aria-valuetext', 'Detune ' + d(kd) + ', Coupling ' + d(kc) + ', Coherence ' + (+coh || 0).toFixed(2));
+  }
+  /* ---------- the corner tables: GUI-64's row of four tiles under the viewer, each with its table menu (GUI-78 A8, the human:
+     "add the wavetable menu so I can give corners different selections from their presets") ----------
+     Morph on: four tiles, A to D, each in its corner's colour, its border as strong as the corner's weight in what you hear.
+     Morph off: one tile, the audible corner (GUI-63). A tile draws its table's 16 frames with the read frame lit; a click
+     opens the menu: every table as a picture and a name, the corner's own marked; a pick writes that corner's table
+     (wt-api.js setTable) and "All four corners" writes the same table into all four. The tables are the engine's state,
+     not the shell's: a preset load replaces them, there is no undo, and they are not saved. */
+  const NFR = 16, NPT = 128;
+  function drawTable(cv, t, frame, col) {
+    const w = cv.clientWidth, h = cv.clientHeight; if (!w || !h || !t) return; const dpr = window.devicePixelRatio || 1;
+    if (cv.width !== Math.round(w * dpr) || cv.height !== Math.round(h * dpr)) { cv.width = Math.round(w * dpr); cv.height = Math.round(h * dpr); }
+    const g = cv.getContext('2d'); g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, w, h);
+    const ink = getComputedStyle(cv).getPropertyValue('--ink').trim() || '#888', d = t.disp, dx = w * 0.22 / NFR, dy = h * 0.4 / NFR, amp = h * 0.2, cw = w - 6 - dx * (NFR - 1);
+    for (let f = NFR - 1; f >= 0; f--) { const cur = frame !== null && Math.abs(f - frame) < 0.5, ox = 3 + dx * f, oy = h - 4 - amp - dy * f;
+      g.beginPath(); for (let k = 0; k < NPT; k += 2) { const X = ox + cw * k / (NPT - 2), Y = oy - d[f * NPT + k] * amp; k ? g.lineTo(X, Y) : g.moveTo(X, Y); }
+      g.strokeStyle = cur ? col : ink; g.globalAlpha = cur ? 1 : 0.14 + 0.2 * (1 - f / NFR); g.lineWidth = cur ? 1.6 : 1; g.stroke(); }
+    g.globalAlpha = 1;
+  }
+  let tmenu = null;
+  function closeTableMenu() { if (tmenu) { tmenu.remove(); tmenu = null; } }
+  document.addEventListener('pointerdown', e => { if (tmenu && !tmenu.contains(e.target) && !e.target.closest('.dm-tile')) closeTableMenu(); }, true);
+  document.addEventListener('keydown', e => { if (e.key === 'Escape') closeTableMenu(); });
+  function openTableMenu(o, c, at) {
+    closeTableMenu(); const K = 'ABCD'[c], col = 'var(--c' + K + ')', cur = W.cornerTables(o)[c];
+    const m = tmenu = document.createElement('div'); m.className = 'dm-tmenu'; m.setAttribute('role', 'menu'); m.setAttribute('aria-label', 'Osc ' + (o + 1) + ', corner ' + K + ' table');
+    const hd = document.createElement('div'); hd.className = 'dm-tmenu-hd'; hd.innerHTML = '<b style="color:' + col + '">' + K + '</b> Osc ' + (o + 1) + ' · corner ' + K + ' reads'; m.append(hd);
+    const grid = document.createElement('div'); grid.className = 'dm-tmenu-grid'; m.append(grid); const pics = [];
+    for (const t of W.tables()) {
+      const b = document.createElement('button'); b.type = 'button'; b.className = 'dm-tcard' + (t.id === cur ? ' on' : ''); b.setAttribute('role', 'menuitemradio'); b.setAttribute('aria-checked', String(t.id === cur));
+      b.style.setProperty('--tc', col); const cv = document.createElement('canvas'); const nm = document.createElement('span'); nm.textContent = t.name; b.append(cv, nm); grid.append(b); pics.push([cv, t.id]);
+      b.addEventListener('click', () => { if (W.setTable(o, c, t.id)) setStatus('Osc ' + (o + 1) + ', corner ' + K + ': ' + t.name); closeTableMenu(); });
+    }
+    const all = document.createElement('button'); all.type = 'button'; all.className = 'dm-tall'; all.textContent = 'Put corner ' + K + '’s table in all four corners';
+    all.addEventListener('click', () => { const id = W.cornerTables(o)[c]; for (let k = 0; k < 4; k++) W.setTable(o, k, id); setStatus('Osc ' + (o + 1) + ': all four corners read ' + ((W.table(id) || {}).name || id)); closeTableMenu(); });
+    m.append(all); document.body.append(m);
+    const r = at.getBoundingClientRect(), mw = m.offsetWidth, mh = m.offsetHeight;
+    m.style.left = Math.max(6, Math.min(innerWidth - mw - 6, r.left)) + 'px'; m.style.top = (r.bottom + mh + 6 < innerHeight ? r.bottom + 4 : Math.max(6, r.top - mh - 4)) + 'px';
+    for (const [cv, id] of pics) drawTable(cv, W.table(id), null, col);
+    const first = grid.querySelector('.on') || grid.firstChild; if (first) first.focus();
+  }
+  function tableTiles(o) {
+    const el = document.createElement('div'); el.className = 'dm-tiles'; el.setAttribute('aria-label', 'Osc ' + (o + 1) + ' corner tables');
+    const T = [0, 1, 2, 3].map(c => { const K = 'ABCD'[c], b = document.createElement('button'); b.type = 'button'; b.className = 'dm-tile'; b.style.setProperty('--tc', 'var(--c' + K + ')');
+      const cv = document.createElement('canvas'), nm = document.createElement('span'); b.append(cv, nm); el.append(b);
+      b.addEventListener('click', () => { if (tmenu) { closeTableMenu(); return; } openTableMenu(o, c, b); });
+      return { b, cv, nm, K, key: '' }; });
+    return { el, update(fr) {
+      const ids = W.cornerTables(o), m = dev.morph(), wt = W.weights(o), frame = fr * (NFR - 1);
+      const aud = m.on ? -1 : (m.audible !== null && m.audible !== undefined ? m.audible : wt.indexOf(Math.max(...wt)));
+      T.forEach((t, c) => { const show = m.on || c === aud; if (t.b.hidden === show) t.b.hidden = !show; if (!show) return;
+        const tb = W.table(ids[c]), name = (tb || {}).name || '?', w = m.on ? (+wt[c] || 0) : 1;
+        const lab = t.K + ' · ' + name + ' ▾'; if (t.nm.textContent !== lab) { t.nm.textContent = lab; t.b.title = 'Corner ' + t.K + ' reads ' + name + '. Click to pick another table.'; t.b.setAttribute('aria-label', 'Osc ' + (o + 1) + ', corner ' + t.K + ': ' + name + '. Pick a table'); }
+        t.b.style.setProperty('--tw', String(0.25 + 0.75 * w));
+        const key = ids[c] + '|' + frame.toFixed(2) + '|' + t.cv.clientWidth; if (key !== t.key) { t.key = key; drawTable(t.cv, tb, frame, getComputedStyle(t.b).getPropertyValue('--tc').trim() || '#f5169c'); } });
+    } };
   }
   const S_reduce = () => !!(window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches);
 
@@ -499,6 +585,57 @@ registerProcessor('horde-fx', HordeFxProc);`;
     }
   }
   function keyLit(note, on) { const k = document.querySelector(`.dm-key[data-note="${note}"]`); if (k) k.classList.toggle('lit', on); }
+  /* GUI-78 A13 (the human, 2026-12-11: "a master volume knob next to the preset selector at the top at all times"; asked, "Global
+     volume"): a gain after the rack, outside the sound. No preset sets it, the morph never moves it, undo never touches it;
+     the browser remembers it (localStorage). Drag up or down, arrow keys step 1 dB, double-click is 0 dB. -60 dB reads as
+     off. The meter reads the rack before it. */
+  let master = null, volDb = (() => { try { const v = parseFloat(localStorage.getItem('horde-demo-volume')); return isFinite(v) ? Math.max(-60, Math.min(6, v)) : 0; } catch (e) { return 0; } })();
+  function setVol(db) {
+    volDb = Math.max(-60, Math.min(6, Math.round(db * 2) / 2)); try { localStorage.setItem('horde-demo-volume', String(volDb)); } catch (e) { /* private mode */ }
+    if (master) master.gain.setTargetAtTime(volDb <= -60 ? 0 : Math.pow(10, volDb / 20), ctx.currentTime, 0.02);
+    const k = $('dmVol'), t = $('dmVolV'); if (!k) return; const u = (volDb + 60) / 66, txt = volDb <= -60 ? 'off' : (volDb > 0 ? '+' : '') + volDb.toFixed(1) + ' dB';
+    k.style.setProperty('--u', u.toFixed(3)); k.setAttribute('aria-valuenow', String(volDb)); k.setAttribute('aria-valuetext', txt); t.textContent = txt;
+  }
+  function wireVol() {
+    const k = $('dmVol'); if (!k) return; setVol(volDb); let y0 = null, d0 = 0;
+    k.addEventListener('pointerdown', e => { y0 = e.clientY; d0 = volDb; try { k.setPointerCapture(e.pointerId); } catch (x) { /* synthetic */ } e.preventDefault(); });
+    k.addEventListener('pointermove', e => { if (y0 !== null) setVol(d0 + (y0 - e.clientY) * (e.shiftKey ? 0.1 : 0.4)); });
+    const up = () => { y0 = null; }; k.addEventListener('pointerup', up); k.addEventListener('pointercancel', up);
+    k.addEventListener('dblclick', () => setVol(0));
+    k.addEventListener('keydown', e => { const s = { ArrowUp: 1, ArrowRight: 1, ArrowDown: -1, ArrowLeft: -1 }[e.key]; if (s) { setVol(volDb + s); e.preventDefault(); } });
+  }
+  /* GUI-78 A12 (the human, 2026-12-11: "there needs to be a shortcut for 'send FX to corner x' so I don't have to copy all the
+     settings for each corner"): each FX card's title bar gets "Send ▾": corner A, B, C, D or all four. It writes every one of
+     that module's rows (its switch, its mix, every setting) as heard now into the chosen corners, as one undo step. A locked
+     corner is skipped and named (the human's Edit All rule 4); an Exempt row holds one value for every corner, so it is left. */
+  const SLOT_IDS = [null, 'shriek', 'mangle', 'drive', 'filter', 'eq', 'comp', 'echo', 'sluice', 'scape'];
+  let smenu = null; const closeSend = () => { if (smenu) { smenu.remove(); smenu = null; } };
+  document.addEventListener('pointerdown', e => { if (smenu && !smenu.contains(e.target) && !e.target.closest('.dm-send')) closeSend(); }, true);
+  function sendTo(id, name, cs) {
+    const locks = (window.GUI3_DEMO_HOOK.locks && window.GUI3_DEMO_HOOK.locks()) || [], go = cs.filter(c => !locks[c]), held = cs.filter(c => locks[c]);
+    const keys = FXK.filter(k => ROW[k].fx_slot === id && dev.mode(k) !== 'exempt'); if (!go.length) { setStatus('Corner ' + held.map(c => 'ABCD'[c]).join(', ') + ' is locked: nothing sent'); return; }
+    const vals = keys.map(k => heard(k));
+    dev.begin(name + ' → corner ' + (go.length === 4 ? 'all' : go.map(c => 'ABCD'[c]).join(', ')));
+    keys.forEach((k, i) => go.forEach(c => dev.set(k, vals[i], { corner: c })));
+    dev.end();
+    setStatus(name + ': ' + keys.length + ' settings sent to corner ' + go.map(c => 'ABCD'[c]).join(', ') + (held.length ? ' (locked, skipped: ' + held.map(c => 'ABCD'[c]).join(', ') + ')' : ''));
+  }
+  function sendButtons() {
+    document.querySelectorAll('#page-fx .hd-fold > .fd-head').forEach(hd => {
+      if (hd.querySelector('.dm-send')) return; const m = /SLOT (\d)/.exec(hd.textContent), id = m && SLOT_IDS[+m[1]]; if (!id) return;
+      const name = { shriek: 'Shriek', mangle: 'Mangle', drive: 'Kiln Drive', filter: 'Weir', eq: 'Kiln EQ', comp: 'Bulwark', echo: 'Echo', sluice: 'Sluice', scape: 'Scape' }[id];
+      const b = document.createElement('button'); b.type = 'button'; b.className = 'hd-btn hd-focus dm-send'; b.textContent = 'Send ▾';
+      b.title = 'Send this module’s settings, as you hear them now, to a corner'; b.setAttribute('aria-haspopup', 'menu');
+      b.addEventListener('click', e => { e.stopPropagation(); if (smenu) { closeSend(); return; }
+        const mm = smenu = document.createElement('div'); mm.className = 'dm-smenu'; mm.setAttribute('role', 'menu');
+        [[0], [1], [2], [3], [0, 1, 2, 3]].forEach(cs => { const it = document.createElement('button'); it.type = 'button'; it.setAttribute('role', 'menuitem');
+          it.innerHTML = cs.length === 4 ? 'All four corners' : '<b style="color:var(--c' + 'ABCD'[cs[0]] + ')">' + 'ABCD'[cs[0]] + '</b> Corner ' + 'ABCD'[cs[0]];
+          it.addEventListener('click', ev => { ev.stopPropagation(); closeSend(); sendTo(id, name.trim(), cs); }); mm.append(it); });
+        document.body.append(mm); const r = b.getBoundingClientRect(); mm.style.left = Math.min(innerWidth - 170, r.left) + 'px'; mm.style.top = (r.bottom + 4) + 'px'; mm.firstChild.focus(); });
+      hd.append(b);
+    });
+  }
+  setInterval(sendButtons, 500);
   function buildDock() {
     const bar = $('bar'); if (!bar) return;
     const dock = document.createElement('div'); dock.id = 'dmDock'; dock.className = 'dm-dock';
@@ -506,6 +643,7 @@ registerProcessor('horde-fx', HordeFxProc);`;
       <div class="dm-row">
         <button class="hd-btn hd-focus dm-go" id="dmStart" type="button">Start audio</button>
         <label class="dm-lab">Preset <select id="dmPreset" class="hd-focus"></select></label>
+        <span class="dm-lab dm-vol">Volume <span id="dmVol" class="dm-vknob hd-focus" role="slider" tabindex="0" aria-label="Master volume" aria-valuemin="-60" aria-valuemax="6"></span> <b id="dmVolV"></b></span>
         <button class="hd-btn hd-focus" id="dmPlay" type="button" aria-pressed="false">Play keys: off</button>
         <span class="dm-lab">Octave <b id="dmOct">C3</b> <span class="hd-hint">(Z / X)</span></span>
         <button class="hd-btn hd-focus" id="dmMidi" type="button">MIDI</button>
@@ -532,10 +670,10 @@ registerProcessor('horde-fx', HordeFxProc);`;
     buildKeys(); setOct();
   }
 
-  window.GUI3_DEMO = { drawWt, start, loadPreset, tick, screenHost, watch, get running() { return running; }, get ctx() { return ctx; }, peak: () => peakShown };
-  buildDock();
+  window.GUI3_DEMO = { drawWt, start, loadPreset, tick, screenHost, watch, quantum: quantumNow, get running() { return running; }, get ctx() { return ctx; }, peak: () => peakShown };
+  buildDock(); wireVol();
   W.build().then(() => {
-    loadPreset('opening', { still: true });
+    loadPreset('opening');
     $('dmPreset').value = 'opening';
     setStatus('Ready. Press Start audio, then play the keys below, or switch Play keys on and use A to ’ on your keyboard.');
     setInterval(tick, 30);

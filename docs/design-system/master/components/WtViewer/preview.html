@@ -1,0 +1,43 @@
+<!-- @dsCard group="Visualizers" height=360 subtitle="GUI-66 to GUI-72: the table an oscillator reads in six views, an XY you drag (↕ Frame, ⇧↔ Sync ratio, ⌥↔ Bend, ⌘ fine, every slot mappable), the selected frame dashed against the modulated beam, and the frame rail; voice-bound" -->
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Wavetable viewer</title></head>
+<body>
+<div class="hd-fit hd-dense" style="padding:14px 16px 4px; gap:12px 24px" id="host">
+  <div class="hd-col" style="gap:6px; flex:1 1 360px; max-width:560px">
+    <div id="wv"></div>
+    <div class="hd-row" style="justify-content:space-between; width:100%"><div id="scr"></div><span class="hd-value" id="read" aria-live="off"></span></div>
+  </div>
+  <div class="hd-col" style="gap:6px; flex:1 1 200px">
+    <div class="hd-row"><span class="hd-cluster">Wavetable viewer</span><span class="vtag">VOICE-BOUND</span></div>
+    <span class="hd-label" style="line-height:1.5">Six views, picked by the pips. Drag up and down for the frame, Shift and sideways for the sync ratio, Option and sideways for Bend; Command is fine. Double-click: Bend back to 0. The legend pill maps every slot. A sample LFO moves the read frame, so the dashed selected frame and the rail's two marks part.</span>
+    <span class="hd-hint">SAMPLE table and modulation, generated in this preview; never the engine.</span>
+  </div>
+</div>
+<script>
+(function () {
+  var H = window.Horde, read = document.getElementById('read'), reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  var N = 256, FR = 16, TAU = Math.PI * 2;
+  /* a sample table: sine to a vowel-ish sweep, each frame normalised */
+  var frames = []; for (var f = 0; f < FR; f++) { var t = f / (FR - 1), o = new Float32Array(N), m = 0;
+    for (var i = 0; i < N; i++) { var s = 0; for (var h = 1; h < 24; h++) s += (Math.exp(-Math.pow(h - (2 + 6 * t), 2) / 4) + .6 * Math.exp(-Math.pow(h - (9 + 10 * t), 2) / 6)) / Math.sqrt(h) * Math.sin(TAU * h * i / N); o[i] = s; m = Math.max(m, Math.abs(s)); }
+    for (i = 0; i < N; i++) o[i] /= m || 1; frames.push(o); }
+  /* the preview's own rows, 0..1 */
+  var P = { frame: .3, frameSpread: .5, sync: 0, asym: .5, bend: .5 }, steps = 0;
+  var ROWS = [['frame', 'Frame'], ['frameSpread', 'Frame spread'], ['sync', 'Sync ratio'], ['asym', 'Asym'], ['bend', 'Bend']];
+  function value(k) { var v = P[k]; return k === 'sync' ? '×' + Math.pow(16, v).toFixed(2) : k === 'frame' ? (1 + v * (FR - 1)).toFixed(1) : ((v * 2 - 1) >= 0 ? '+' : '') + (v * 2 - 1).toFixed(2); }
+  var view = H.WtViewer(document.getElementById('wv'), { name: 'Osc 1 viewer', height: 220, rows: ROWS, read: function (k) { return P[k]; }, write: function (u) { for (var k in u) P[k] = u[k]; },
+    begin: function () {}, end: function () { steps++; }, value: value, home: function () { return .5; } });
+  var tick = 0;
+  function frame() {
+    var sel = P.frame * (FR - 1), f = Math.max(0, Math.min(FR - 1, sel + (reduce ? 2.4 : 3.2 * Math.sin(tick * .021))));
+    view.frame({ frames: frames, sel: sel, f: f, phase: reduce ? .3 : (tick * .0045) % 1, t: reduce ? 0 : tick, spread: P.frameSpread * 2 - 1 });
+    read.textContent = 'undo steps ' + steps;
+  }
+  H.ScreenScheme(document.getElementById('scr'), document.getElementById('host'), { onchange: function () { setTimeout(frame, 0); } });
+  if (reduce) { frame(); document.addEventListener('pointerup', function () { setTimeout(frame, 0); }); return; }
+  (function loop() { tick++; frame(); requestAnimationFrame(loop); })();
+})();
+</script>
+</body>
+</html>

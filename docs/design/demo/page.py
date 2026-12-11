@@ -28,16 +28,32 @@ CSS = """
 .dm-screen { display: block; flex: 0 0 100%; width: 100%; height: auto !important; min-height: 24px !important; padding: 0 !important; margin: 0 0 6px; overflow: hidden; }   /* GUI-78 A3: a full row of the Face tier */
 .dm-ring { display: flex; flex-direction: column; gap: 4px; margin: 6px 0; }   /* GUI-78 A5: each Osc page's phase ring and corner tables */
 .dm-ring > canvas { width: 100%; max-width: 320px; aspect-ratio: 1; align-self: center; border: 1px solid var(--hint); border-radius: 4px; }
-.dm-tables { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px 8px; font: 11px var(--font-mono, monospace); }
-.dm-tables select { width: calc(100% - 18px); font: inherit; background: var(--panel); color: var(--ink); border: 1px solid var(--hint); border-radius: 3px; }
+.dm-tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(96px, 1fr)); gap: 6px; margin: 6px 0; }
+.dm-tile, .dm-tcard { display: flex; flex-direction: column; gap: 2px; padding: 4px; background: var(--panel); color: var(--ink); border: 1px solid var(--hint); border-radius: 4px; cursor: pointer; font: 10px var(--font-mono, monospace); text-align: left; }
+.dm-tile { border-color: color-mix(in srgb, var(--tc) calc(var(--tw, 1) * 100%), var(--hint)); border-width: 2px; }
+.dm-tile canvas, .dm-tcard canvas { width: 100%; height: 46px; display: block; }
+.dm-tile span, .dm-tcard span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.dm-tile:hover, .dm-tcard:hover, .dm-tile:focus-visible, .dm-tcard:focus-visible { border-color: var(--tc); outline: none; }
+.dm-tmenu { position: fixed; z-index: 60; width: min(440px, 94vw); padding: 8px; background: var(--panel); color: var(--ink); border: 1px solid var(--hint); border-radius: 6px; box-shadow: 0 8px 28px rgba(0,0,0,.45); font: 11px var(--font-mono, monospace); }
+.dm-tmenu-hd { margin: 0 0 6px; } .dm-tmenu-hd b { font-size: 13px; margin-right: 4px; }
+.dm-tmenu-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 5px; }
+.dm-tcard.on { border: 2px solid var(--tc); }
+.dm-tall { margin-top: 7px; width: 100%; padding: 4px; font: inherit; background: none; color: var(--ink); border: 1px dashed var(--hint); border-radius: 4px; cursor: pointer; }
 #page-fx .pv-secs { grid-template-columns: minmax(0, 1fr) !important; }   /* GUI-78 A5 (the human: "set up the FX modules in one column so they can be full size") */
 #page-fx .pv-secs > .hd-fold { border-style: solid; border-width: 3px 1px 1px; border-radius: 4px; padding-left: 8px; padding-right: 8px; }   /* "And they need borders": the card's own colour, as its top stripe */
 #page-fx .dm-screen > canvas, #page-fx .dm-screen > iframe { max-width: 960px; margin: 0 auto; display: block; }
+#page-fx .dm-screen > canvas, #page-fx .dm-screen > iframe { box-sizing: border-box; border: 2px solid var(--ink); border-radius: 6px; }   /* GUI-78 A9: plain white, like every other border */
 .dm-screen > canvas { display: block; width: 100%; height: auto; image-rendering: pixelated; }
 .dm-screen > .hd-hint { display: block; padding: 10px; }
 .dm-dock { margin: 0 0 8px; padding: 8px 10px; border: 1px solid var(--div); border-radius: 8px; background: var(--bg); }
 .dm-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
 .dm-lab { display: inline-flex; align-items: center; gap: 6px; font: 600 12px/1.2 var(--font-sans); color: var(--ink); }
+.dm-vknob { --u: .9; width: 26px; height: 26px; border-radius: 50%; cursor: ns-resize; touch-action: none; background: radial-gradient(circle, var(--bg) 54%, transparent 56%), conic-gradient(from -135deg, var(--ink) calc(var(--u) * 270deg), var(--div) 0 270deg, transparent 0); }   /* GUI-78 A13 */
+.dm-vol b { min-width: 6ch; font: 600 11px var(--font-mono, monospace); }
+.dm-send { margin-left: auto; padding: 1px 8px; font-size: 11px; }   /* GUI-78 A12 */
+.dm-smenu { position: fixed; z-index: 60; display: flex; flex-direction: column; min-width: 160px; padding: 4px; background: var(--panel); border: 1px solid var(--hint); border-radius: 6px; box-shadow: 0 8px 24px rgba(0,0,0,.45); }
+.dm-smenu button { text-align: left; padding: 5px 8px; background: none; border: 0; color: var(--ink); font: 12px var(--font-sans); cursor: pointer; border-radius: 4px; }
+.dm-smenu button:hover, .dm-smenu button:focus-visible { background: var(--div); outline: none; }
 .dm-lab select { font: 13px var(--font-sans); max-width: 260px; padding: 4px 6px; }
 .dm-go { font-weight: 700; }
 .dm-meter { display: inline-block; width: 120px; height: 8px; border-radius: 4px; background: var(--div); overflow: hidden; }
@@ -62,19 +78,24 @@ PATCHES = [
     ("if (sig === last && v.kind !== 'noise') return;", "if (sig === last && v.kind !== 'noise' && v.kind !== 'wt') return;"),
     ("dev = DEV.create(DATA, transport, { seed: SEED, adopt: !!BRIDGE });",
      "dev = DEV.create(DATA, transport, { seed: SEED, adopt: !!BRIDGE });\nwindow.GUI3_DEMO_HOOK = { dev, selectPage: id => selectPage(id),   // GUI-78: the job demo's host reads the device\n"
-     "  pinned: () => S.pinned, locks: () => S.locks, landing: () => landEdits, fxModel: () => fxModel };   // GUI-78 A4: the screens edit by GUI-79's rule and switch"),
+     "  pinned: () => S.pinned, locks: () => S.locks, fxModel: () => fxModel };   // GUI-78 A5: the routing model, for the rack"),
     # GUI-78 A5 (the human: "add the routing diagrams"): the FX routing graph is drawn and PLAYS: the rack follows its
     # module wires as heard (fx-chain.js setGraph, demo-host.js routeGraph). Its modules are the demo's nine slots, and
-    # Prevent feedback is on, so a loop's back edge is held at 0 (a test loop through Weir and Echo grew to +52 dBFS).
+    # Loops are refused by the board (GUI-80) and by the matrix it opens (prevent on), so no back edge is heard (a test loop through Weir and Echo grew to +52 dBFS).
     ("  pg.groups.forEach(g => { const k = (g.screen || '').toLowerCase(); if (k && !seen.has(k) && order.includes(k)) { seen.add(k); modules.push({ id: k, name: g.screen, short: g.screen.slice(0, 4), style: k }); } });",
      "  const SHORT = { shriek: 'Shri', mangle: 'Mang', drive: 'Drv', filter: 'Weir', eq: 'EQ', comp: 'Bulw', echo: 'Echo', sluice: 'Slui', scape: 'Scap' };\n  const STY = { shriek: 'shriek', mangle: 'drive', drive: 'drive', filter: 'filter', eq: 'eq', comp: 'bulwark', echo: 'echo', sluice: 'sluice', scape: 'scape' };   // GUI-78 A5: the demo's slots\n"
      "  pg.groups.forEach(g => { const k = g.glass ? g.id.split('/')[1] : ''; if (k && STY[k] && !seen.has(k)) { seen.add(k); modules.push({ id: k, name: g.title, short: SHORT[k], style: STY[k] }); } });"),
-    ("prevent: () => false, keys: () => S.keys", "prevent: () => true, keys: () => S.keys"),
+    # GUI-80 (the human, 2026-12-10: "the new FX routing is pretty much ready to wire in and test out"): the card mounts the FX board
+    # (demo/fx-board.js) over the same live model, in place of GUI 3's ladder. The pad and the law are the demo's morph; the board
+    # refuses loops itself (a cross-corner loop flips with the quantum pick, GUI-80 A2), so Prevent feedback has nothing left to hold.
+    ('fxRouting = H.FxRouting(host, { model, weights: () => dev.morph().weights, prevent: () => false, keys: () => S.keys, start: w.indexOf(Math.max(...w)), onChange: l => S.say(l), say: t => S.say(t) });',
+     "fxRouting = window.HordeFxBoard.mount(host, { model, pad: () => ({ weights: dev.morph().weights, quantum: !!(window.GUI3_DEMO && window.GUI3_DEMO.quantum()) }), keys: () => S.keys, onChange: l => S.say(l), say: t => S.say(t) });"),
     ("const c = card('FX routing', 'MOCK', [host,", "const c = card('FX routing', 'PLAYS', [host,"),
-    ("The source and filter wires are MOCK: drawn, not live until measured (ADR-414). Filters 1 and 2 are Weir, and Sluice has no manifest yet.",
-     "In this demo the voices (both oscillators, the sub, the noise and Weir’s filter) are one signal, so a module that any source or "
-     "filter box feeds hears the voices at the highest of those levels; the module wires play as drawn. Prevent feedback is on: a loop’s "
-     "back edge is held at 0 %."),
+    ('One graph from the sources to Out: each source and filter can go to either filter, any module or Out. Left of the dashed line runs per voice, right of it on the voices summed, and nothing crosses it backwards; the filters go in either order, never both at one corner. Each corner is its own set of wires, each with its own level; Heard is what the pad makes of the four. Forward wires run above the boxes; wires back among the modules run below, one sample late. Drag from a box onto another to make a wire at 100 %; drag a level up or down in either view, and to 0 to remove it; double-click a cell for 100 %. The source and filter wires are MOCK: drawn, not live until measured (ADR-414). Filters 1 and 2 are Weir, and Sluice has no manifest yet.',
+     "The routing is a board. Drag a module from the bank onto it, then from a box’s right-hand port onto another box to make a wire at 100 % on the corner shown; "
+     "drag a wire up or down to set its level (0 removes it), and drag a module back to the bank to remove it. A wire that would close a loop is refused, and a box always keeps a way out. "
+     "Blend fades wires and slides modules with the pad; Quantum picks one corner’s whole routing. A grey module has no heard wire reaching it where you are. "
+     "In this demo the voices (both oscillators, the sub, the noise and Weir’s filter) are one signal, so a module that any source or filter box feeds hears the voices at the highest of those levels."),
     # the wavetable picture is drawn from the engine's own tables, so its caption says so (the shell's SAMPLE caption
     # is true of its other pictures)
     ("wrap.append(h('span', { class: 'hd-hint vz-cap', text: big ? 'SAMPLE, not the engine’s output'",
@@ -128,8 +149,9 @@ the Mix page with the oscillators.</li>
 own table, and the tables blend spectrally. Some presets move the pad by themselves with an LFO.</li>
 <li><b>The FX rack</b>, in playing order, each module running its own reference DSP (C++ compiled to WebAssembly;
 Sluice's in JavaScript):<ul>{li}</ul>
-The <b>FX routing</b> graph at the top of the FX page plays: wire the modules in any order, in parallel or in loops
-(a loop's back edge is held at 0 while Prevent feedback is on), each wire with its own level at each corner.
+The <b>FX routing</b> board at the top of the FX page plays: drag modules from the bank onto it and wire them in any
+order or in parallel (a wire that would close a loop is refused), each wire with its own level at each corner. Blend fades
+the wires with the pad; Quantum picks one corner's whole routing.
 Six of them show <b>their own screens</b> on the FX page, drawn by each module's own screen code and fed by the
 demo's values and the signal it is processing: Shriek, Mangle, Weir, Bulwark, Sluice and Scape. Echo and Kiln have not
 drawn theirs yet. What a screen cannot get from the demo is drawn idle and labelled.</li>
@@ -149,30 +171,14 @@ filter boxes are drawn, not separately routed.</li>
 <li>Only one table per corner, from the factory set; the table editor and import are not here yet.</li>
 <li>The modules' screens are their designers' current drafts.</li></ul>
 <h3>Editing with the morph on</h3>
-<p>A knob, the phase ring or a screen lands the value you hear where you drag it: the four corners share the change
-by how much each is heard, so they keep their differences. To shape one corner on its own, pin it (its chip on the
-pad) and edit. This rule is provisional: <b>Set › Interface › Edits land where you drag</b> switches back to the
-owner-corner rule (GUI-79), so the two can be compared.</p>"""
+<p>A knob, the phase ring or a screen edits the corner that owns the setting: the one whose colour dominates the
+knob. To move what you hear further, go to that corner or add a node on the Morph page. To shape a particular corner,
+pin it (its chip on the pad) and edit.</p>"""
 
-
-# GUI-78 A4 and GUI-79: an edit with the morph on lands where you drag, by weight, with GUI 3's own switch between that
-# and the owner-corner rule. The code is GUI-79's (its own PR), copied hunk for hunk into gui79_patches.json and applied
-# only while main's shell lacks it: once GUI-79 merges, both skip themselves and the file can go.
-GUI79 = json.loads((HERE / "gui79_patches.json").read_text(encoding="utf-8"))
-
-
-def gui79(text, part, have):
-    if have in text:
-        return text
-    for old, new in GUI79[part]:
-        if text.count(old) != 1:
-            raise SystemExit(f"page.py: GUI-79's {part} patch no longer fits: {old[:60]!r}")
-        text = text.replace(old, new)
-    return text
 
 
 def assemble(out, revs):
-    page = gui79((DESIGN / "gui3.html").read_text(encoding="utf-8"), "shell", "let landEdits")
+    page = (DESIGN / "gui3.html").read_text(encoding="utf-8")
     for old, new in PATCHES:
         n = page.count(old)
         if n != 1:
@@ -183,10 +189,12 @@ def assemble(out, revs):
     data = ("window.HORDE_DEMO_WASM = " + json.dumps(wasm) + ";\n"
             "window.HORDE_SLUICE_SRC = " + json.dumps((out / "sluice-engine.js").read_text()) + ";\n"
             "window.HORDE_SLUICE_PRESETS = " + (out / "sluice-presets.json").read_text() + ";\n"
-            "window.HORDE_DEMO_ABOUT = " + json.dumps(about(revs)) + ";\n")
+            "window.HORDE_DEMO_ABOUT = " + json.dumps(about(revs)) + ";\n"
+            # GUI-80: Sluice's own title still (assets/fx-logos/sluice.png) as a data URL, since the page is one file; the board's node face wears it
+            "window.HORDE_FX_LOGOS = " + json.dumps({"sluice": "data:image/png;base64," + base64.b64encode((DESIGN / "assets/fx-logos/sluice.png").read_bytes()).decode()}) + ";\n")
     (out / "demo-blobs.js").write_text(data)
     tail = "\n".join(f'<script src="{s}"></script>' for s in
-                     ["demo/fx-chain.js", "demo/build/demo-blobs.js", "demo/build/wt-engine.js", "demo/build/arp-engine.js",
+                     ["demo/fx-chain.js", "demo/fx-board.js", "demo/build/demo-blobs.js", "demo/build/wt-engine.js", "demo/build/arp-engine.js",
                       "demo/demo-host.js"])
     # GUI-78 A3: the screens runtime and each module's screen (as its screens/<module>_build.py left it; a missing one keeps
     # the shell's placeholder) load BEFORE the shell's own script, which builds the FX cards as it starts
@@ -210,8 +218,6 @@ def assemble(out, revs):
         f = m.group(1)   # demo/build/<name> is the build's output, which lives outside the tree (build.py: OUT)
         path = out / f[len("demo/build/"):] if f.startswith("demo/build/") else DESIGN / f
         src = path.read_text(encoding="utf-8")
-        if f == "gui3/device.js":
-            src = gui79(src, "device", "D.land = function")   # GUI-79's device half (see GUI79 above)
         return "<script>\n" + src.replace("</script", "<\\/script") + "\n</script>"
 
     page = re.sub(r'<link rel="stylesheet" href="([^"]+)">', css, page)

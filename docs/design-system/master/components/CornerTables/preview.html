@@ -1,0 +1,46 @@
+<!-- @dsCard group="Visualizers" height=330 subtitle="GUI-63 and GUI-64: an oscillator's four corner tables in a row of four under the viewer, each with its chip, its table menu, its weight and a small glass that brightens as the puck nears it; morph off shows the audible corner's alone; voice-bound" -->
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Corner tables</title></head>
+<body>
+<div class="hd-fit hd-dense" style="padding:14px 16px 4px; gap:12px 24px" id="host">
+  <div class="hd-col" style="gap:6px; flex:1 1 420px; max-width:620px">
+    <div class="hd-row" style="gap:6px"><span class="hd-sublabel">Osc 1 · the table it reads</span><span id="pk"></span></div>
+    <div id="ct"></div>
+    <div class="hd-row" style="gap:8px; flex-wrap:wrap"><div id="scr"></div><div id="morph"></div><span class="hd-sublabel">puck</span><input id="px" type="range" min="0" max="1" step=".01" value=".3" aria-label="Puck across"><input id="py" type="range" min="0" max="1" step=".01" value=".35" aria-label="Puck down"></div>
+    <span class="hd-value" id="read" aria-live="polite"></span>
+  </div>
+  <div class="hd-col" style="gap:6px; flex:1 1 200px">
+    <div class="hd-row"><span class="hd-cluster">Corner tables</span><span class="vtag">VOICE-BOUND</span></div>
+    <span class="hd-label" style="line-height:1.5">With morph on, each corner's table sits in its own tile, its frame as strong as the corner's weight. Click a tile to pick its table from pictures; “Put corner X's table in all four corners” copies it. Morph off hides the row: one table plays, and its picker sits in the header above. The tiles draw in the viewer's current view.</span>
+    <span class="hd-hint">SAMPLE tables and puck, generated in this preview; never the engine.</span>
+  </div>
+</div>
+<script>
+(function () {
+  var H = window.Horde, N = 128, FR = 16, TAU = Math.PI * 2, reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  function add(amp) { var o = new Float32Array(N); for (var i = 0; i < N; i++) { var s = 0; for (var h = 1; h < amp.length; h++) if (amp[h]) s += amp[h] * Math.sin(TAU * h * i / N); o[i] = s; } return o; }
+  var GEN = {
+    'Sine → saw': function (f) { var a = [0]; for (var h = 1; h < 2 + Math.round(f * 2.2); h++) a.push(1 / h); return add(a); },
+    'Hard sync 1 → 6': function (f) { var r = 1 + 5 * f / (FR - 1), o = new Float32Array(N); for (var i = 0; i < N; i++) o[i] = ((i / N * r) % 1) * 2 - 1; return o; },
+    'Vowel ah → ee': function (f) { var t = f / (FR - 1), a = [0]; for (var h = 1; h < 40; h++) a.push((Math.exp(-Math.pow(h - (7 - 4 * t), 2) / 4) + .7 * Math.exp(-Math.pow(h - (11 + 16 * t), 2) / 6)) / Math.sqrt(h)); return add(a); },
+    'FM index 0 → 8': function (f) { var I = 8 * f / (FR - 1), o = new Float32Array(N); for (var i = 0; i < N; i++) o[i] = Math.sin(TAU * i / N + I * Math.sin(TAU * 2 * i / N)); return o; },
+    'PWM 50 → 5 %': function (f) { var w = .5 - .45 * f / (FR - 1), o = new Float32Array(N); for (var i = 0; i < N; i++) o[i] = i / N < w ? .9 : -.9; return o; },
+    'Triangle fold': function (f) { var g = 1 + f * .45, o = new Float32Array(N); for (var i = 0; i < N; i++) { var x = (1 - Math.abs((i / N * 4 + 1) % 4 - 2)) * g; while (Math.abs(x) > 1) x = Math.sign(x) * 2 - x; o[i] = x; } return o; }
+  };
+  var TABLES = Object.keys(GEN).map(function (name, k) { var fr = []; for (var f = 0; f < FR; f++) { var o = GEN[name](f), m = 0; o.forEach(function (v) { m = Math.max(m, Math.abs(v)); }); fr.push(o.map(function (v) { return v / (m || 1); })); } return { id: 't' + k, name: name, frames: fr }; });
+  var S = { corners: ['t0', 't1', 't2', 't3'], on: true, audible: 0, x: .3, y: .35 }, read = document.getElementById('read');
+  function weights() { return [(1 - S.x) * (1 - S.y), S.x * (1 - S.y), (1 - S.x) * S.y, S.x * S.y]; }
+  var ct = H.CornerTables(document.getElementById('ct'), { name: 'Osc 1 corner tables', tables: function () { return TABLES; }, corners: function () { return S.corners; }, weights: weights,
+    morph: function () { return { on: S.on, audible: S.audible }; }, pick: function (c, id) { S.corners[c] = id; read.textContent = 'corner ' + 'ABCD'[c] + ' reads ' + TABLES.filter(function (t) { return t.id === id; })[0].name; } });
+  document.getElementById('pk').appendChild(ct.picker);
+  H.pillGroup(document.getElementById('morph'), ['Morph on', 'Morph off'], 0, 'Morph', function (i) { S.on = i === 0; }, {});
+  document.getElementById('px').addEventListener('input', function (e) { S.x = +e.target.value; });
+  document.getElementById('py').addEventListener('input', function (e) { S.y = +e.target.value; });
+  H.ScreenScheme(document.getElementById('scr'), document.getElementById('host'), {});
+  var tick = 0;
+  (function loop() { if (!reduce) tick++; ct.frame(7 + (reduce ? 0 : 4 * Math.sin(tick * .02)), { phase: reduce ? .3 : (tick * .0045) % 1, t: reduce ? 0 : tick }); requestAnimationFrame(loop); })();
+})();
+</script>
+</body>
+</html>

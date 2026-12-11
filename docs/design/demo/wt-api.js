@@ -7,8 +7,9 @@
 
    WHO OWNS WHAT. The shell (GUI 3's device) owns every value and the morph: each tick the demo hands this engine all
    four corner values of every row (setCorners) and the pad's position (setMorph), and this engine's own resolver,
-   unchanged, blends them, so the tables morph spectrally between the four corners as the lab plays them, and the
-   preset's LFO routes to the morph move the sound as they do in the lab. What the shell does not have (the corner
+   unchanged, blends them, so the tables morph spectrally between the four corners as the lab plays them. No preset moves
+   the morph (ADR-425 R2, B737; the human, 2026-12-11: "presets should not move the morph from within the device"): the
+   pad moves only by hand, and load() runs the lab's guard. What the shell does not have (the corner
    tables, the routes' sources and destinations, the drawn LFO shapes) comes with the preset and stays here.
 
    Runs inside the IIFE build.py writes, after the lab's code, so every name below (ST, PDEF, BANK, RES, ...) is the
@@ -93,6 +94,7 @@ const API = {
     if (P.tables) P.tables.forEach((row, o) => { ST.osc[o].corners = row.map(tableIdOf); ST.osc[o].corners.forEach(i => sendTable(o, i)); });
     if (P.puck) { ST.morph.x = P.puck[0]; ST.morph.y = P.puck[1]; }
     for (const k in GLIDE) delete GLIDE[k]; for (const k in LATCH) delete LATCH[k]; LGL.forEach(m => m.clear());
+    assertNoMorphRoute('demo preset ' + B.id);   // the lab's guard (B737): a route to morph.x or morph.y is refused and repaired
     stepMotion(); resolve(0);
     const cv = {}; for (const k in P.cv) cv[k] = P.cv[k].slice();
     return { cv, puck: P.puck ? P.puck.slice() : [ST.morph.x, ST.morph.y], name: B.name };
@@ -113,6 +115,10 @@ const API = {
   frameOf: o => clamp01(RES[`osc${o + 1}.wt.frame`]),
   noteOn(key, note, vel) { if (!node) return; noteOn(key, note, vel); },
   noteOff(key) { noteOff(key); },
+  // GUI-78 A14: a note at an audio-clock time, queued in the worklet (the Arp's events), so a busy page cannot smear the rhythm
+  noteAt(key, note, vel, at) { if (!node) return; if (!noteIds.has(key)) noteIds.set(key, noteSeq++); node.port.postMessage({ type: 'ton', id: noteIds.get(key), note, vel: vel || 0.85, at }); },
+  noteOffAt(key, at) { if (!node || !noteIds.has(key)) return; node.port.postMessage({ type: 'toff', id: noteIds.get(key), at }); noteIds.delete(key); },
+  clearTimed() { if (node) node.port.postMessage({ type: 'tclear' }); },
   /* The lab's tick: the position, the resolver at it, then the worklet's values, the LFO shapes and the workers. */
   tick() { const m = stepMotion(); resolve(m.dt); pushParams(); pushLfos(); pushWorkers(); },
   lfoValue,

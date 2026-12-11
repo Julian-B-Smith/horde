@@ -1,4 +1,4 @@
-/* vendored from the horde Design System artifact, version 1795785582-38fb, 2026-11-27; do not edit, re-vendor */
+/* vendored from the horde Design System artifact, version 1796968319-3017, 2026-12-11; do not edit, re-vendor */
 /* @ds-bundle: {"format":4,"namespace":"Horde","components":[{"name":"Knob"},{"name":"Slider"},{"name":"MapControl"},{"name":"XYPad"},{"name":"CornerChip"},{"name":"ScreenScheme"},{"name":"SourceStrip"},{"name":"ModMatrixGrid"},{"name":"RouteRow"},{"name":"ModLedger"},{"name":"TraceLanes"},{"name":"CompactWires"},{"name":"HostedMacroRows"},{"name":"ModCardHeader"},{"name":"LfoShapeEditor"},{"name":"EnvelopeEditor"},{"name":"TempoDivisions"},{"name":"CurvePlot"},{"name":"OrbitalCard"},{"name":"MidiTrackers"},{"name":"GateLanes"},{"name":"EventLanes"},{"name":"SmoothingLanes"},{"name":"ShClockCard"},{"name":"OwnershipTier"},{"name":"QuantumPad"},{"name":"PadBars"},{"name":"CrossSection"},{"name":"MorphGrid"},{"name":"FindPane"},{"name":"MorphInspector"},{"name":"KindLegend"},{"name":"MorphMode"},{"name":"NameField"},{"name":"SteppedControl"},{"name":"Stepper"},{"name":"Cohesion"},{"name":"FxRack"},{"name":"FxMatrix"},{"name":"FxPanel"},{"name":"FxCables"},{"name":"GainStaging"},{"name":"ChainLine"},{"name":"BlendMaps"},{"name":"PageNav"},{"name":"SectionHeader"},{"name":"ChannelStrip"},{"name":"Companion"},{"name":"SourceChip"},{"name":"SourceRows"},{"name":"RoutesBySource"},{"name":"Cluster"},{"name":"Lens"},{"name":"Fold"},{"name":"PageView"},{"name":"ModTiers"},{"name":"MacroRow"},{"name":"ModBank"},{"name":"ModPage"},{"name":"UndoLine"},{"name":"MacroFace"},{"name":"PresetBar"},{"name":"Deck"},{"name":"MacroCard"},{"name":"ParamPicker"},{"name":"HistoryRail"},{"name":"PicturePicker"},{"name":"AssignXY"},{"name":"Specimen"},{"name":"Splash"}]} */
 /* horde house reference behaviours (vanilla JS, no React, no network).
    The morph knob and slider follow the human's HORDE Morph Knob Spec and HORDE Map Mode Spec
@@ -9876,4 +9876,341 @@ window.Horde.MainStage = {
     return me;
   }
   H.FxWires = FxWires; H.FxRouting = FxRouting;
+})();
+
+/* ==================================================================================================================
+   WAVETABLE VIEWER and CORNER TABLES (GUI-63, GUI-64, GUI-66 to GUI-72; the wavetable page lab, docs/design/wavetable-page-lab.html)
+   H.WtViews   the six views of a table on glass (Stack, Ridges, Turntable, Sonogram, Rings, Swarm), the painter alone
+   H.WtViewer  the Osc page's viewer: the view switch, the XY drag with its six mappable slots, the frame marks and rail
+   H.CornerTables  the row of four corner tiles under the viewer, each with its table menu
+   The frame count comes from the frames handed in, never a constant: ADR-421 A7 moves tables from 16 frames to 64.
+   ================================================================================================================== */
+(function () {
+  'use strict';
+  var H = window.Horde, TAU = Math.PI * 2;
+  function tag(t, cls, txt) { var e = document.createElement(t); if (cls) e.className = cls; if (txt !== undefined) e.textContent = txt; return e; }
+  function clamp(x, a, b) { return Math.min(b, Math.max(a, x)); }
+  function mono(el) { return (getComputedStyle(el || document.documentElement).getPropertyValue('--font-mono') || 'monospace').trim(); }
+  /* the view and the mapping: one for every viewer, remembered on this machine and never with a patch (the lab's proposed reading;
+     GUI-66 leaves per-machine storage open, so it is the reading BladeView already ships, not a ruling) */
+  var WTV_KEY = 'hd.wtviewer';
+  /* GUI-72's six slots: up and down (v) and sideways (h), each plain, with Shift (s) and with Option (o). Each is a row or nothing ('')
+     with an invert. The defaults: every up and down is Frame (GUI-72 A1), plain sideways nothing (GUI-68, GUI-72), Shift sideways the
+     sync ratio (GUI-66), Option sideways Bend (GUI-68). So the default drag is the lab's and the legend reads "↕ Frame ⇧↔ Sync ratio ⌥↔ Bend" */
+  var SLOTS = ['v', 'h', 'sv', 'sh', 'ov', 'oh'], SYM = { v: '↕', h: '↔', sv: '⇧↕', sh: '⇧↔', ov: '⌥↕', oh: '⌥↔' };
+  var SLOT_NAME = { v: 'Up / down', h: 'Sideways', sv: 'Shift + up / down', sh: 'Shift + sideways', ov: 'Option + up / down', oh: 'Option + sideways' };
+  var MAP_DEFAULT = { v: ['frame', 0], h: ['', 0], sv: ['frame', 0], sh: ['sync', 0], ov: ['frame', 0], oh: ['bend', 0] };
+  /* GUI-69: up and down crosses a row's range in 150 px (about the viewer's height), sideways in 420 px (BladeView's); Command a quarter (GUI-68) */
+  var DRAG_PX = { v: 150, h: 420 }, FINE = 0.25, STEP = 0.02, STEP_FINE = 0.005, DEAD = 3;
+  function copy(m) { return JSON.parse(JSON.stringify(m)); }
+  var WTV = { view: 'stack', map: copy(MAP_DEFAULT) }, WTV_ALL = [];
+  try { var wS = JSON.parse(window.localStorage.getItem(WTV_KEY)); if (wS) { if (typeof wS.view === 'string') WTV.view = wS.view; if (wS.map && SLOTS.every(function (s) { return Array.isArray(wS.map[s]); })) WTV.map = wS.map; } } catch (_) { /* no storage: the session holds it */ }
+  function wtvKeep() { try { window.localStorage.setItem(WTV_KEY, JSON.stringify(WTV)); } catch (_) { /* as above */ } }
+  /* which slots a gesture feeds: the button held picks the pair; Option outranks Shift (GUI-68's reading); Command is fine, never a slot */
+  function btn(e) { return e.altKey ? 'o' : e.shiftKey ? 's' : ''; }
+
+  /* ---------- the painter: six views on glass ----------
+     d: { frames: [Float32Array cycle per frame, in -1..1], f: the modulated (read) frame, sel: the selected frame (or undefined),
+          phase: 0..1 along the cycle (the marker dot), t: a frame counter for slow motion (never a clock; 0 holds still), spread: the frame
+          spread for Swarm's members (-1..1), small: a tile's glass }. The selected frame is drawn dashed in meter ink only where sel is given
+     and differs from f (GUI-69, GUI-71); the modulated frame is the beam in value ink. A later frame sits higher in Stack, Ridges and
+     Turntable and further right in the Sonogram (GUI-70). */
+  function frameAt(fr, f) { var n = fr.length, a = clamp(Math.floor(f), 0, n - 1), b = Math.min(n - 1, a + 1), t = f - a, A = fr[a], B = fr[b], o = new Float32Array(A.length); for (var i = 0; i < A.length; i++) o[i] = A[i] * (1 - t) + B[i] * t; return o; }
+  function poly(g, n, X, Y) { g.beginPath(); for (var i = 0; i < n; i++) { var x = X(i), y = Y(i); if (i) g.lineTo(x, y); else g.moveTo(x, y); } }
+  function beam(K, role, wd, path, a) { var g = K.g; g.strokeStyle = K.c(role, .22 * (a === undefined ? 1 : a)); g.lineWidth = wd * 3.6 * K.V; path(); g.stroke(); g.strokeStyle = K.c(role, a); g.lineWidth = wd * K.V; path(); g.stroke(); }
+  function dot(K, x, y, r, role) { var g = K.g; g.fillStyle = K.c(role, .22); g.beginPath(); g.arc(x, y, r * 2.4, 0, TAU); g.fill(); g.fillStyle = K.c(role); g.beginPath(); g.arc(x, y, r, 0, TAU); g.fill(); }
+  function label(K, t, x, y, align, role) { var g = K.g; g.font = '600 ' + (9 * K.V) + 'px ' + mono(); g.textAlign = align || 'left'; g.textBaseline = 'alphabetic'; g.fillStyle = K.c(role || 'grid'); g.fillText(t, x, y); g.textAlign = 'left'; }
+  function ghost(K, path) { var g = K.g; g.save(); g.setLineDash([3.5 * K.V, 2.5 * K.V]); g.strokeStyle = K.c('meter', .95); g.lineWidth = 1.5 * K.V; path(); g.stroke(); g.restore(); }
+  /* how bright a back frame is by its distance from the read frame, in frames scaled to the table (5 of 16 in the lab) */
+  function last(n) { return Math.max(1, n - 1); }   // a one-frame table divides by 1, never 0
+  function focus(j, f, n) { var s = last(n) / 15; return .1 + .6 * Math.exp(-((j - f) * (j - f)) / (5 * s * s)); }
+  function ghostOn(d) { return !d.small && d.sel !== undefined && d.sel !== null && Math.abs(d.sel - d.f) > .02; }
+  var HC = typeof WeakMap === 'function' ? new WeakMap() : null;
+  function lev(v) { return Math.max(0, 1 + 20 * Math.log10(v + 1e-9) / 54); }   // 0 dB to -54 dB as 1 to 0, Viz.spectrum's floor
+  function harmOf(fr) {   // 32 harmonics per frame, cached on the frames array (a still table costs nothing after its first draw)
+    var m = HC && HC.get(fr); if (m) return m; m = fr.map(function (s) { var N = s.length, a = []; for (var h = 1; h <= 32; h++) { var re = 0, im = 0; for (var i = 0; i < N; i++) { var p = TAU * h * i / N; re += s[i] * Math.cos(p); im += s[i] * Math.sin(p); } a.push(lev(Math.hypot(re, im) * 2 / N)); } return a; });
+    if (HC) HC.set(fr, m); return m; }
+  function sunset(K, t, a) { return t < .5 ? K.mix('physics', 'value', t * 2, a) : K.mix('value', 'marker', (t - .5) * 2, a); }
+  var VIEWS = [
+    { id: 'stack', name: 'Phosphor stack', short: 'STACK', draw: function (K, d) { var g = K.g, W = K.W, H = K.H, V = K.V, fr = d.frames, n = fr.length, N = fr[0].length, f = d.f, sm = d.small;
+      var dx = .2 * W / n, dy = .44 * H / n, w = W - dx * (n - 1) - 8 * V, amp = H * (sm ? .16 : .2), y0 = H - amp - 5 * V;
+      function X(i, j) { return 4 * V + j * dx + i / (N - 1) * w; } function Y(v, j) { return y0 - j * dy - v * amp; }
+      g.lineWidth = V; for (var j = n - 1; j >= 0; j--) { g.strokeStyle = K.c('physics', focus(j, f, n)); (function (j) { poly(g, N / 2, function (i) { return X(i * 2, j); }, function (i) { return Y(fr[j][i * 2], j); }); })(j); g.stroke(); }
+      if (ghostOn(d)) { var sg = frameAt(fr, d.sel); ghost(K, function () { poly(g, N, function (i) { return X(i, d.sel); }, function (i) { return Y(sg[i], d.sel); }); }); }
+      var s = frameAt(fr, f); beam(K, 'value', sm ? 1.6 : 2.2, function () { poly(g, N, function (i) { return X(i, f); }, function (i) { return Y(s[i], f); }); });
+      var ip = Math.floor((d.phase || 0) * (N - 1)); dot(K, X(ip, f), Y(s[ip], f), (sm ? 2 : 2.6) * V, 'marker'); } },
+    { id: 'ridges', name: 'Ridgeline', short: 'RIDGES', draw: function (K, d) { var g = K.g, W = K.W, H = K.H, V = K.V, fr = d.frames, n = fr.length, N = fr[0].length, f = d.f, sm = d.small;
+      var top = 4 * V, bot = H - 3 * V, amp = (bot - top) * (sm ? .5 : .46);
+      function base(j) { return top + amp + (n - 1 - j) * (bot - top - amp) / last(n); } function X(i) { return 4 * V + i / (N - 1) * (W - 8 * V); } function Y(v, j) { return base(j) - (v * .5 + .5) * amp; }
+      var ground = K.c('ground', 1 / K.sc.alpha);
+      // GUI-70: a later frame sits higher (further back); back ridges first, so the nearer ones hide them
+      for (var j = n - 1; j >= 0; j--) { (function (j) { var p = function () { poly(g, N / 2, function (i) { return X(i * 2); }, function (i) { return Y(fr[j][i * 2], j); }); };
+        p(); g.lineTo(X(N - 1), H); g.lineTo(X(0), H); g.closePath(); g.fillStyle = ground; g.fill(); p(); g.strokeStyle = K.c('physics', focus(j, f, n)); g.lineWidth = V; g.stroke(); })(j); }
+      var s = frameAt(fr, f), ip = Math.floor((d.phase || 0) * (N - 1));
+      g.strokeStyle = K.c('marker', .3); g.lineWidth = V; g.beginPath(); g.moveTo(X(ip), 0); g.lineTo(X(ip), H); g.stroke();
+      if (ghostOn(d)) { var sg = frameAt(fr, d.sel); ghost(K, function () { poly(g, N, X, function (i) { return Y(sg[i], d.sel); }); }); }
+      beam(K, 'value', sm ? 1.6 : 2.2, function () { poly(g, N, X, function (i) { return Y(s[i], f); }); }); dot(K, X(ip), Y(s[ip], f), (sm ? 2 : 2.6) * V, 'marker'); } },
+    { id: 'turntable', name: 'Turntable', short: 'TURNTABLE', draw: function (K, d) { var g = K.g, W = K.W, H = K.H, V = K.V, fr = d.frames, n = fr.length, N = fr[0].length, f = d.f, sm = d.small;
+      var yaw = d.t ? .55 * Math.sin(d.t * .0075 + (d.seed || 0)) : .4, cy = Math.cos(yaw), sy = Math.sin(yaw), amp = H * (sm ? .17 : .15);
+      function P(x, z, v) { var X = x - .5, Z = z - .5, rx = X * cy - Z * sy, rz = X * sy + Z * cy; return [W / 2 + rx * W * .8, H * .5 + rz * H * .5 - v * amp, rz]; }
+      function zOf(j) { return 1 - j / last(n); }   // GUI-70: a later frame lies further back, so higher on the glass
+      var j, i; g.lineWidth = V; g.strokeStyle = K.c('grid', .2);
+      for (i = 0; i < N; i += Math.max(1, N >> 3)) { g.beginPath(); for (j = 0; j < n; j++) { var q = P(i / (N - 1), zOf(j), fr[j][i]); if (j) g.lineTo(q[0], q[1]); else g.moveTo(q[0], q[1]); } g.stroke(); }
+      var order = []; for (j = 0; j < n; j++) order.push(j); order.sort(function (a, b) { return P(.5, zOf(a), 0)[2] - P(.5, zOf(b), 0)[2]; });
+      order.forEach(function (j) { var dd = P(.5, zOf(j), 0)[2]; g.strokeStyle = K.c('physics', focus(j, f, n) * (.6 + .4 * (dd + .7) / 1.4)); g.lineWidth = V;
+        poly(g, N / 2, function (i) { return P(i * 2 / (N - 1), zOf(j), fr[j][i * 2])[0]; }, function (i) { return P(i * 2 / (N - 1), zOf(j), fr[j][i * 2])[1]; }); g.stroke(); });
+      if (ghostOn(d)) { var sg = frameAt(fr, d.sel), zs = zOf(d.sel); ghost(K, function () { poly(g, N, function (i) { return P(i / (N - 1), zs, sg[i])[0]; }, function (i) { return P(i / (N - 1), zs, sg[i])[1]; }); }); }
+      var s = frameAt(fr, f), zf = zOf(f); beam(K, 'value', sm ? 1.6 : 2.2, function () { poly(g, N, function (i) { return P(i / (N - 1), zf, s[i])[0]; }, function (i) { return P(i / (N - 1), zf, s[i])[1]; }); });
+      var ip = Math.floor((d.phase || 0) * (N - 1)), q2 = P(ip / (N - 1), zf, s[ip]); dot(K, q2[0], q2[1], (sm ? 2 : 2.6) * V, 'marker'); } },
+    { id: 'sonogram', name: 'Sonogram', short: 'SONOGRAM', across: true,   // GUI-70: frames run left to right here, so the frame takes the plain sideways drag
+      rail: function (K, n) { var W = K.W, H = K.H, V = K.V, hh = H * .6, cw = (W - 8 * V) / n, y = hh + 5 * V; return { a: [4 * V + cw / 2, y], b: [4 * V + (n - .5) * cw, y], horiz: true }; },
+      draw: function (K, d) { var g = K.g, W = K.W, H = K.H, V = K.V, fr = d.frames, n = fr.length, N = fr[0].length, f = d.f, sm = d.small;
+        var hm = harmOf(fr), HN = 32, hh = sm ? H - 2 * V : H * .6, cw = (W - 8 * V) / n, ch = (hh - 4 * V) / HN;
+        for (var j = 0; j < n; j++) for (var k = 0; k < HN; k++) { var t = hm[j][k]; if (t < .02) continue; g.fillStyle = sunset(K, t, .12 + .88 * t); g.fillRect(4 * V + j * cw, hh - (k + 1) * ch, cw - Math.min(.6 * V, cw * .2), ch - .4 * V); }
+        if (ghostOn(d)) ghost(K, function () { g.beginPath(); g.rect(4 * V + d.sel * cw - .75 * V, 2 * V, cw + .5 * V, hh - 3 * V); });
+        // GUI-69: the modulated bracket is value ink, so meter always means the selected frame
+        g.strokeStyle = K.c('value'); g.lineWidth = 1.5 * V; g.strokeRect(4 * V + f * cw - .75 * V, 2 * V, cw + .5 * V, hh - 3 * V);
+        if (!sm) { var s = frameAt(fr, f), y0 = hh + 18 * V, mid = (y0 + H - 3 * V) / 2, a = (H - 3 * V - y0) / 2 - 2 * V, X = function (i) { return 4 * V + i / (N - 1) * (W - 8 * V); };
+          g.strokeStyle = K.c('grid', .4); g.lineWidth = V; g.beginPath(); g.moveTo(0, mid); g.lineTo(W, mid); g.stroke();
+          beam(K, 'value', 2, function () { poly(g, N, X, function (i) { return mid - s[i] * a; }); }); var ip = Math.floor((d.phase || 0) * (N - 1)); dot(K, X(ip), mid - s[ip] * a, 2.4 * V, 'marker');
+          label(K, 'FRAMES →', 6 * V, hh - 4 * V); } } },
+    { id: 'rings', name: 'Polar rings', short: 'RINGS', draw: function (K, d) { var g = K.g, W = K.W, H = K.H, V = K.V, fr = d.frames, n = fr.length, N = fr[0].length, f = d.f, sm = d.small;
+      var cx = W / 2, cyy = H / 2, ry = H * .46, rx = Math.min(W * .47, ry * (sm ? 1.6 : 2.3)), amp = .05;
+      function ang(i) { return i / N * TAU - Math.PI / 2; }
+      function ring(s, j) { var k = .24 + .72 * j / last(n); poly(g, N / 2 + 1, function (i) { var q = i * 2 % N; return cx + Math.cos(ang(q)) * rx * (k + s[q] * amp); }, function (i) { var q = i * 2 % N; return cyy + Math.sin(ang(q)) * ry * (k + s[q] * amp); }); }
+      g.lineWidth = V; for (var j = 0; j < n; j++) { g.strokeStyle = K.c('physics', Math.max(.24, focus(j, f, n))); ring(fr[j], j); g.stroke(); }
+      var s = frameAt(fr, f), ip = Math.floor((d.phase || 0) * (N - 1)), kf = .24 + .72 * f / last(n);
+      g.strokeStyle = K.c('grid', .4); g.lineWidth = V; g.beginPath(); g.moveTo(cx, cyy); g.lineTo(cx + Math.cos(ang(ip)) * rx * 1.02, cyy + Math.sin(ang(ip)) * ry * 1.02); g.stroke();
+      if (ghostOn(d)) { var sg = frameAt(fr, d.sel); ghost(K, function () { ring(sg, d.sel); }); }
+      beam(K, 'value', sm ? 1.6 : 2.2, function () { ring(s, f); }); dot(K, cx + Math.cos(ang(ip)) * rx * (kf + s[ip] * amp), cyy + Math.sin(ang(ip)) * ry * (kf + s[ip] * amp), (sm ? 2 : 2.6) * V, 'marker'); } },
+    { id: 'swarm', name: 'Swarm beams', short: 'SWARM', draw: function (K, d) { var g = K.g, W = K.W, H = K.H, V = K.V, fr = d.frames, n = fr.length, N = fr[0].length, f = d.f, sm = d.small, i, m;
+      var mid = H / 2, a = H / 2 - 5 * V, X = function (i) { return 4 * V + i / (N - 1) * (W - 8 * V); }, lo = new Float32Array(N).fill(9), hi = new Float32Array(N).fill(-9);
+      fr.forEach(function (s) { for (var i = 0; i < N; i++) { if (s[i] < lo[i]) lo[i] = s[i]; if (s[i] > hi[i]) hi[i] = s[i]; } });
+      g.beginPath(); for (i = 0; i < N; i++) g.lineTo(X(i), mid - hi[i] * a); for (i = N - 1; i >= 0; i--) g.lineTo(X(i), mid - lo[i] * a); g.closePath(); g.fillStyle = K.c('grid', .1); g.fill();
+      g.strokeStyle = K.c('grid', .35); g.lineWidth = V; g.beginPath(); g.moveTo(0, mid); g.lineTo(W, mid); g.stroke();
+      // seven members reading the frame spread (MOCK until GN-59 hands the swarm's own read): ±1 spread reaches a third of the table either side, the lab's 5 of 16
+      var M = 7, sum = new Float32Array(N), sp = d.spread || 0, t = d.t || 0;
+      for (m = 0; m < M; m++) { var s = frameAt(fr, clamp(f + sp * ((m - 3) / 3) * last(n) / 3, 0, n - 1)), off = Math.round(((m - 3) / 3) * (.028 + (t ? .02 * Math.sin(t * .013 + m * 1.9 + (d.seed || 0)) : .01)) * N), ga = 1 + (t ? .05 * Math.sin(t * .017 + m * 2.3) : 0), mem = new Float32Array(N);
+        for (i = 0; i < N; i++) { mem[i] = s[(i + off + N) % N] * ga; sum[i] += mem[i] / M; }
+        g.strokeStyle = K.c('physics', .42); g.lineWidth = 1.1 * V; poly(g, N / 2, function (i) { return X(i * 2); }, function (i) { return mid - mem[i * 2] * a; }); g.stroke(); }
+      if (ghostOn(d)) { var sg = frameAt(fr, d.sel); ghost(K, function () { poly(g, N, X, function (i) { return mid - sg[i] * a; }); }); }
+      beam(K, 'value', sm ? 1.6 : 2.2, function () { poly(g, N, X, function (i) { return mid - sum[i] * a; }); }); var ip = Math.floor((d.phase || 0) * (N - 1)); dot(K, X(ip), mid - sum[ip] * a, (sm ? 2 : 2.6) * V, 'marker');
+      if (!sm) label(K, '7 MEMBERS · MOCK SPREAD', 6 * V, H - 5 * V); } }
+  ];
+  function viewOf(id) { for (var i = 0; i < VIEWS.length; i++) if (VIEWS[i].id === id) return VIEWS[i]; return VIEWS[0]; }
+  if (!VIEWS.some(function (x) { return x.id === WTV.view; })) WTV.view = 'stack';
+  /* GUI-69, GUI-71: the frame rail on the glass's right edge (under the cells in the Sonogram, GUI-70): up is a later frame, as the drag is.
+     A hollow ring at the selected frame (meter), a dot at the modulated one (value), a line between while they differ, both numbers in the
+     glass's own inks. Ticks every frame up to 16 frames, then every ceil(n / 16) frames, so 64 frames stay legible */
+  function rail(K, view, n, sel, f) {
+    var g = K.g, W = K.W, H = K.H, V = K.V, R = view.rail ? view.rail(K, n) : { a: [W - 9 * V, H - 24 * V], b: [W - 9 * V, 22 * V] }, hz = !!R.horiz;
+    function P(j) { return [R.a[0] + (R.b[0] - R.a[0]) * j / last(n), R.a[1] + (R.b[1] - R.a[1]) * j / last(n)]; }
+    var apart = Math.abs(sel - f) > .02, every = Math.max(1, Math.ceil(n / 16)), major = every * 5;
+    g.fillStyle = K.c('ground', .7 / K.sc.alpha);
+    if (hz) g.fillRect(R.a[0] - 8 * V, R.a[1] - 5 * V, R.b[0] - R.a[0] + 16 * V, 19 * V); else g.fillRect(R.a[0] - 32 * V, R.b[1] - 6 * V, 38 * V, R.a[1] - R.b[1] + 12 * V);
+    g.strokeStyle = K.c('grid', .55); g.lineWidth = V; g.beginPath(); g.moveTo(R.a[0], R.a[1]); g.lineTo(R.b[0], R.b[1]); g.stroke();
+    for (var j = 0; j < n; j += every) { var q = P(j), t = (j % major ? 2 : 4) * V; g.beginPath(); g.moveTo(q[0], q[1]); g.lineTo(q[0] - (hz ? 0 : t), q[1] - (hz ? t : 0)); g.stroke(); }
+    var ps = P(sel), pf = P(f);
+    if (apart) { g.strokeStyle = K.c('physics', .7); g.lineWidth = 1.5 * V; g.beginPath(); g.moveTo(ps[0], ps[1]); g.lineTo(pf[0], pf[1]); g.stroke(); }
+    g.strokeStyle = K.c('meter'); g.lineWidth = 1.5 * V; g.beginPath(); g.arc(ps[0], ps[1], 3.4 * V, 0, TAU); g.stroke(); dot(K, pf[0], pf[1], 2.2 * V, 'value');
+    var sep;
+    if (hz) { sep = Math.abs(ps[0] - pf[0]) < 26 * V ? (ps[0] > pf[0] ? 12 : -12) * V : 0;
+      label(K, (sel + 1).toFixed(1), ps[0] + (apart ? sep : 0), ps[1] + 12 * V, 'center', 'grid'); if (apart) label(K, (f + 1).toFixed(1), pf[0] - sep, pf[1] + 12 * V, 'center', 'physics'); return; }
+    sep = Math.abs(ps[1] - pf[1]) < 11 * V ? (ps[1] > pf[1] ? 5.5 : -5.5) * V : 0;
+    label(K, (sel + 1).toFixed(1), ps[0] - 7 * V, ps[1] + 3 * V + (apart ? sep : 0), 'right', 'grid'); if (apart) label(K, (f + 1).toFixed(1), pf[0] - 7 * V, pf[1] + 3 * V - sep, 'right', 'physics');
+  }
+  function paint(cv, view, d) { var K = H.Viz.kit(cv); K.g.setTransform(1, 0, 0, 1, 0, 0); K.g.globalAlpha = 1; K.g.setLineDash([]); K.tube(); K.scan(); viewOf(view).draw(K, d); return K; }
+  H.WtViews = { list: VIEWS.map(function (x) { return { id: x.id, name: x.name, short: x.short, across: !!x.across }; }), paint: paint, rail: function (K, id, n, sel, f) { rail(K, viewOf(id), n, sel, f); }, frameAt: frameAt, view: function () { return WTV.view; } };
+
+  /* ---------- H.WtViewer: the Osc page's viewer (GUI-62's lead glass) ----------
+     o: { name, height, rows: [[id, label]] (the oscillator's continuous wt. rows the mapping offers), read(id) -> 0..1, write({ id: 0..1 }),
+          begin(label), end(), value(id) -> display text, frame: the frame row's id ('frame'), bend: Bend's row id ('bend'), home(id) -> 0..1
+          (Bend's 0 for the double-click), keys() -> keyboard mode }. Call frame(d) each paint with d as WtViews' painter takes it, sel being the
+     selected frame (the frame row) and f the modulated one (GN-60). Returned: { frame(d), view(id?), canvas, drag, map() }. */
+  H.WtViewer = function (el, o) {
+    var title = o.name || 'Wavetable viewer', frameId = o.frame || 'frame', bendId = o.bend || 'bend', rows = o.rows || [], prev = null, drag = null;
+    el.classList.add('hd-wtv'); el.innerHTML = '';
+    var well = tag('div', 'hd-viz vz-well hd-wtv-well'), cv = tag('canvas', 'vz-cv'), sw = tag('div', 'hd-wtv-sw'), leg = tag('button', 'hd-wtv-leg'), cur = tag('span', 'hd-wtv-cur');
+    cv.style.height = (o.height || 200) + 'px'; cv.style.touchAction = 'none'; cv.tabIndex = 0; cv.setAttribute('role', 'application');
+    leg.type = 'button'; leg.setAttribute('aria-haspopup', 'dialog');
+    sw.setAttribute('role', 'radiogroup'); sw.setAttribute('aria-label', title + ' · view');
+    var pips = VIEWS.map(function (x) { var b = tag('button', 'hd-wtv-pip'); b.type = 'button'; b.setAttribute('role', 'radio'); b.setAttribute('aria-label', x.name); b.title = x.name;
+      b.addEventListener('click', function (e) { e.stopPropagation(); WTV.view = x.id; wtvKeep(); refresh(); }); sw.appendChild(b); return b; });
+    sw.appendChild(cur); well.appendChild(cv); well.appendChild(sw); well.appendChild(leg); el.appendChild(well);
+    function labelOf(id) { for (var i = 0; i < rows.length; i++) if (rows[i][0] === id) return rows[i][1]; return id; }
+    function has(id) { return !!id && rows.some(function (r) { return r[0] === id; }); }
+    function across() { return !!viewOf(WTV.view).across; }
+    // a button's slot that maps what the plain slot of its direction maps adds nothing to read, so the legend leaves it out (GUI-72).
+    // In the Sonogram the plain pair swaps (GUI-70), so the plain slot that feeds a direction there is the other one
+    function shown(sl) { var m = WTV.map[sl]; if (!has(m[0])) return false; if (sl.length === 1) return true; var d = sl.slice(-1), p = WTV.map[across() ? (d === 'v' ? 'h' : 'v') : d]; return m[0] !== p[0] || !!m[1] !== !!p[1]; }
+    // GUI-70: in the Sonogram the plain pair swaps, so the legend shows ↔ beside Frame
+    function sym(sl) { return across() && (sl === 'v' || sl === 'h') ? SYM[sl === 'v' ? 'h' : 'v'] : SYM[sl]; }
+    function legend() { return SLOTS.filter(shown).map(function (sl) { return sym(sl) + ' ' + labelOf(WTV.map[sl][0]) + (WTV.map[sl][1] ? ' (inv)' : ''); }).join('   '); }
+    function spoken() { return legend().replace(/⇧↕/g, 'shift and up or down,').replace(/⌥↕/g, 'option and up or down,').replace(/⇧↔/g, 'shift and sideways,').replace(/⌥↔/g, 'option and sideways,').replace(/↕/g, 'up or down,').replace(/↔/g, 'sideways,'); }
+    function sync() {
+      var vw = viewOf(WTV.view); pips.forEach(function (b, i) { b.setAttribute('aria-checked', String(VIEWS[i].id === WTV.view)); }); cur.textContent = vw.short;
+      leg.textContent = legend() || 'map the drag'; leg.setAttribute('aria-label', 'What the drag moves: ' + (spoken() || 'nothing') + '. Click to map');
+      cv.setAttribute('aria-label', title + ', ' + vw.name + '. Drag: ' + (spoken() || 'nothing') + '. Command: fine. Double-click: Bend to 0');
+      if (mapBox && !mapBox.hidden) buildMap();
+      if (prev) me.frame(prev);
+    }
+    function refresh() { WTV_ALL.forEach(function (v) { v.sync(); }); }
+
+    /* the mapping box: six slots, each any of the rows or Nothing, with an invert, and Default. One mapping for every viewer */
+    var mapBox = null;
+    function closeMap() { if (mapBox) { mapBox.remove(); mapBox = null; leg.setAttribute('aria-expanded', 'false'); } }
+    function buildMap() {
+      var fa = document.activeElement, keep = fa && mapBox.contains(fa) ? fa.getAttribute('aria-label') || fa.textContent : null;
+      mapBox.innerHTML = ''; var hd = tag('b', '', 'What the drag moves'), note = tag('div', 'hd-hint', 'One mapping for every viewer, remembered on this machine, never saved with a patch. In the Sonogram, whose frames run sideways, plain up / down and sideways swap. Command: a quarter as far.');
+      mapBox.appendChild(hd); mapBox.appendChild(note);
+      SLOTS.forEach(function (sl) { var r = tag('div', 'hd-wtv-mr'), nm = tag('span', '', SYM[sl] + ' ' + SLOT_NAME[sl]), sel = tag('select', 'hd-focus'), iv = tag('label', 'hd-sublabel'), cb = tag('input');
+        sel.setAttribute('aria-label', SLOT_NAME[sl]); var op0 = tag('option', '', 'Nothing'); op0.value = ''; sel.appendChild(op0);
+        rows.forEach(function (rw) { var op = tag('option', '', rw[1]); op.value = rw[0]; sel.appendChild(op); }); sel.value = has(WTV.map[sl][0]) ? WTV.map[sl][0] : '';
+        cb.type = 'checkbox'; cb.checked = !!WTV.map[sl][1]; cb.setAttribute('aria-label', SLOT_NAME[sl] + ': invert'); iv.appendChild(cb); iv.appendChild(document.createTextNode(' invert'));
+        function put() { WTV.map[sl] = [sel.value, cb.checked ? 1 : 0]; wtvKeep(); refresh(); }
+        sel.addEventListener('change', put); cb.addEventListener('change', put); r.appendChild(nm); r.appendChild(sel); r.appendChild(iv); mapBox.appendChild(r); });
+      var ft = tag('div', 'hd-wtv-ft'), def = tag('button', 'hd-pill hd-sm hd-focus', 'Default'); def.type = 'button';
+      def.addEventListener('click', function () { WTV.map = copy(MAP_DEFAULT); wtvKeep(); refresh(); }); ft.appendChild(def); ft.appendChild(tag('span', 'hd-hint', 'Esc closes')); mapBox.appendChild(ft);
+      if (keep) { var back = [].slice.call(mapBox.querySelectorAll('select, input, button')).filter(function (x) { return (x.getAttribute('aria-label') || x.textContent) === keep; })[0]; if (back) back.focus(); }
+    }
+    leg.addEventListener('click', function (e) { e.stopPropagation(); if (mapBox) { closeMap(); return; } mapBox = tag('div', 'hd-wtv-map'); mapBox.setAttribute('role', 'dialog'); mapBox.setAttribute('aria-label', 'What the drag moves'); buildMap(); el.appendChild(mapBox); leg.setAttribute('aria-expanded', 'true'); var s0 = mapBox.querySelector('select'); if (s0) s0.focus(); });
+    document.addEventListener('pointerdown', function (e) { if (mapBox && !mapBox.contains(e.target) && e.target !== leg) closeMap(); }, true);
+    el.addEventListener('keydown', function (e) { if (e.key === 'Escape' && mapBox) { e.stopPropagation(); closeMap(); leg.focus(); } });
+
+    /* the drag (GUI-66, GUI-68, GUI-69, GUI-70, GUI-72): relative, from the values at the grab; a row's range in 150 px up and down and 420 px
+       sideways, Command a quarter as far. Each ROW moves once by the sum of its slots' moves, so two slots on one row add up. One undo step per
+       gesture that changed something: begin() on the first write, end() on release; a grab with no motion, or slots mapped to Nothing, write nothing */
+    function moved(sl, rowsMoved) { return rowsMoved.indexOf(sl) >= 0; }
+    cv.addEventListener('pointerdown', function (e) {
+      if (e.button) return; e.preventDefault(); cv.focus({ preventScroll: true }); try { cv.setPointerCapture(e.pointerId); } catch (_) { /* a synthetic event has no pointer to capture */ }
+      var x0 = e.clientX, y0 = e.clientY, n0 = {}; SLOTS.forEach(function (sl) { var id = WTV.map[sl][0]; if (has(id)) n0[id] = o.read(id); });
+      var n = prev && prev.frames && prev.frames.length ? prev.frames.length : 2, spanX = Math.max(8, (cv.getBoundingClientRect().width - 8) * (n - 1) / n), ac = across(), begun = false;
+      drag = { moving: [] };
+      function move(ev) {
+        if (!ev.buttons) return; var q = ev.metaKey ? FINE : 1, b = btn(ev), dd = {}, mx = ev.clientX - x0, my = y0 - ev.clientY;
+        // a dead zone: a double-click's 1 px jiggle writes nothing, so GUI-67's Bend reset stays one undo step
+        if (!begun && Math.abs(mx) < DEAD && Math.abs(my) < DEAD) return;
+        SLOTS.forEach(function (sl) { dd[sl] = 0; });
+        // GUI-70: in the Sonogram plain sideways feeds the up-and-down slot one to one with the cells, and up and down feeds plain sideways; only the plain pair swaps
+        if (ac && !b) { dd.h = my * q / DRAG_PX.v; dd.v = mx * q / spanX; } else { dd[b + 'v'] = my * q / DRAG_PX.v; dd[b + 'h'] = mx * q / DRAG_PX.h; }
+        var byRow = {}, out = {}, any = false;
+        SLOTS.forEach(function (sl) { var id = WTV.map[sl][0]; if (!has(id) || !dd[sl]) return; byRow[id] = (byRow[id] || 0) + (WTV.map[sl][1] ? -dd[sl] : dd[sl]); });
+        Object.keys(n0).forEach(function (id) { var v = clamp(n0[id] + (byRow[id] || 0), 0, 1); if (Math.abs(v - o.read(id)) > 1e-9) { out[id] = v; any = true; } });
+        drag.moving = SLOTS.filter(function (sl) { return dd[sl] && has(WTV.map[sl][0]); });
+        if (any) { if (!begun) { begun = true; if (o.begin) o.begin(title + ' (drag)'); } o.write(out); }
+        if (prev) me.frame(prev);
+      }
+      function up() { cv.removeEventListener('pointermove', move); cv.removeEventListener('pointerup', up); cv.removeEventListener('pointercancel', up); drag = null; if (begun && o.end) o.end(); if (prev) me.frame(prev); }
+      cv.addEventListener('pointermove', move); cv.addEventListener('pointerup', up); cv.addEventListener('pointercancel', up);
+    });
+    // GUI-67: a double-click returns Bend to 0, whatever the mapping, in one undo step; at 0 it writes nothing
+    cv.addEventListener('dblclick', function (e) { e.preventDefault(); var z = o.home ? o.home(bendId) : .5; if (Math.abs(o.read(bendId) - z) < 1e-9) return; if (o.begin) o.begin(title + ' (Bend to 0)'); var w = {}; w[bendId] = z; o.write(w); if (o.end) o.end(); if (prev) me.frame(prev); });
+    // the arrow keys follow the drag: Shift or Option picks the slot, Command the small step, the Sonogram swaps the plain pair; one undo step a press
+    cv.addEventListener('keydown', function (e) {
+      if (o.keys && !o.keys()) return; var b = btn(e), sw2 = across() && !b, side = sw2 ? 'v' : b + 'h', upd = sw2 ? 'h' : b + 'v';
+      var k = { ArrowUp: [upd, 1], ArrowDown: [upd, -1], ArrowRight: [side, 1], ArrowLeft: [side, -1] }[e.key]; if (!k) return; e.preventDefault();
+      var m = WTV.map[k[0]]; if (!has(m[0])) return; var v = clamp(o.read(m[0]) + (e.metaKey ? STEP_FINE : STEP) * k[1] * (m[1] ? -1 : 1), 0, 1); if (Math.abs(v - o.read(m[0])) < 1e-9) return;
+      if (o.begin) o.begin(title + ' (key)'); var w = {}; w[m[0]] = v; o.write(w); if (o.end) o.end(); if (prev) me.frame(prev);
+    });
+
+    /* the readout: each mapped row once; the frame as "FRAME 5.0 → 8.2" while the selected and modulated frames differ (GUI-69); in a drag,
+       only what is moving, in physics ink */
+    function readout(K, d) {
+      var parts = [], seen = {}, mv = drag ? drag.moving : null;
+      SLOTS.forEach(function (sl) { var id = WTV.map[sl][0]; if (!has(id) || seen[id] || (mv && mv.indexOf(sl) < 0)) return; seen[id] = 1;
+        parts.push(id === frameId ? 'FRAME ' + (d.sel + 1).toFixed(1) + (Math.abs(d.sel - d.f) > .02 ? ' → ' + (d.f + 1).toFixed(1) : '') : labelOf(id).toUpperCase() + ' ' + (o.value ? o.value(id) : '')); });
+      if (!parts.length) return; var t = parts.join('  ·  '), g = K.g; g.font = '600 ' + (9 * K.V) + 'px ' + mono(); var w = g.measureText(t).width;
+      g.fillStyle = K.c('ground', .78 / K.sc.alpha); g.fillRect(K.W - w - 10 * K.V, 2 * K.V, w + 8 * K.V, 13 * K.V); label(K, t, K.W - 6 * K.V, 12 * K.V, 'right', mv && mv.length ? 'physics' : 'grid');
+    }
+    var me = { canvas: cv, sync: sync,
+      frame: function (d) { prev = d; if (!cv.clientWidth || !d || !d.frames || !d.frames.length) return; var n = d.frames.length, sel = clamp(d.sel === undefined || d.sel === null ? d.f : d.sel, 0, n - 1), dd = {}; for (var k in d) dd[k] = d[k]; dd.sel = sel; dd.f = clamp(d.f, 0, n - 1); dd.small = false;
+        var K = paint(cv, WTV.view, dd); rail(K, viewOf(WTV.view), n, sel, dd.f); readout(K, dd); },
+      view: function (id) { if (id !== undefined && VIEWS.some(function (x) { return x.id === id; })) { WTV.view = id; wtvKeep(); refresh(); } return WTV.view; },
+      map: function () { return copy(WTV.map); },
+      get drag() { return drag; } };
+    WTV_ALL.push(me); sync();
+    return me;
+  };
+  H.WtViewer.DEFAULT_MAP = copy(MAP_DEFAULT);
+  H.WtViewer.DRAG_PX = { v: DRAG_PX.v, h: DRAG_PX.h };
+
+  /* ---------- H.CornerTables: the row of four corner tiles under the viewer (GUI-63, GUI-64; the menu as the job demo draws it) ----------
+     Morph on: four tiles, A to D. Each tile's frame is its corner's colour, as strong as the corner's weight; its header has the corner's chip,
+     its table's name (the menu) and its weight at the puck; its small glass draws the table in the viewer's view, the read frame lit, the ground
+     laid over it by how little the corner counts, so the corners near the puck glow, and the corner's letter in the glass's own ink.
+     Morph off (GUI-63): no corner tables show. The one table's picker, `picker`, is a button the host puts in the lead picture's header; it
+     edits the audible corner's table, as every control writes the audible corner while morph is off (GUI-63's reading).
+     A click on a tile or the picker opens the menu: every table as a picture and a name, the corner's own marked; a pick writes that corner's
+     table; with morph on, "Put corner X's table in all four corners" writes the same table into all four, as one undo step. The menu closes
+     when morph turns on or off, so a morph-on act never outlives morph.
+     o: { name, tables() -> [{ id, name, frames }], corners() -> [id, id, id, id], weights() -> [w, w, w, w], morph() -> { on, audible },
+          pick(corner, id), begin(label)?, end()?, height }. Call frame(f, d) each paint: f the read (modulated) frame; d optional { phase, t }.
+     The marks of GUI-69 are the viewer's alone: a tile draws the beam, never the dashed selected frame. */
+  var openMenu = null;
+  function closeMenu() { if (openMenu) { var m = openMenu; openMenu = null; m.el.remove(); if (m.from && m.from.isConnected) m.from.focus(); } }
+  // Installed on the first open, not at load: the seam check loads this bundle in a
+  // stand-in document with no events. The tile and the picker toggle their own menu on click.
+  var listening = false;
+  function listen() {
+    if (listening) return; listening = true;
+    document.addEventListener('pointerdown', function (e) { if (openMenu && !openMenu.el.contains(e.target) && !(e.target.closest && e.target.closest('.hd-ctab-tile, .hd-ctab-pick'))) { var m = openMenu; openMenu = null; m.el.remove(); } }, true);
+    document.addEventListener('keydown', function (e) { if (e.key === 'Escape' && openMenu) { e.stopPropagation(); closeMenu(); } }, true);
+  }
+  H.CornerTables = function (el, o) {
+    var CORNERS = H.CORNERS, title = o.name || 'Corner tables', lastF = 0, lastD = {};
+    el.classList.add('hd-ctab'); el.innerHTML = ''; el.setAttribute('role', 'group'); el.setAttribute('aria-label', title);
+    function tableOf(id) { var ts = o.tables(); for (var i = 0; i < ts.length; i++) if (ts[i].id === id) return ts[i]; return null; }
+    var T = [0, 1, 2, 3].map(function (c) {
+      var K = CORNERS[c].id, b = tag('button', 'hd-ctab-tile'), hd = tag('span', 'hd-ctab-hd'), chip = tag('span', 'hd-ctab-chip'), nm = tag('span', 'hd-ctab-nm'), wt = tag('span', 'hd-ctab-wt hd-value'), gl = tag('span', 'hd-viz hd-ctab-glass'), cv = tag('canvas', 'vz-cv');
+      b.type = 'button'; b.setAttribute('aria-haspopup', 'menu'); b.style.setProperty('--tc', 'var(--c' + K + ')');
+      chip.innerHTML = H.glyph(c, 8, 'var(--on-corner)') + K; cv.style.height = (o.height || 52) + 'px';
+      hd.appendChild(chip); hd.appendChild(nm); hd.appendChild(wt); gl.appendChild(cv); b.appendChild(hd); b.appendChild(gl); el.appendChild(b);
+      b.addEventListener('click', function () { if (openMenu && openMenu.corner === c && openMenu.owner === el) { closeMenu(); return; } menu(c, b); });
+      return { b: b, nm: nm, wt: wt, cv: cv, K: K };
+    });
+    function menu(c, at) {
+      closeMenu(); var K = CORNERS[c].id, cur = o.corners()[c], m = tag('div', 'hd-ctab-menu'), hd = tag('div', 'hd-ctab-mhd'), grid = tag('div', 'hd-ctab-grid'), cards = [];
+      m.setAttribute('role', 'menu'); m.setAttribute('aria-label', title + ', corner ' + K + ' table'); m.style.setProperty('--tc', 'var(--c' + K + ')');
+      hd.innerHTML = '<span class="hd-ctab-chip" style="--tc:var(--c' + K + ')">' + H.glyph(c, 8, 'var(--on-corner)') + K + '</span> ' + (o.morph().on ? 'Corner ' + K + ' reads' : 'The table'); m.appendChild(hd); m.appendChild(grid);
+      o.tables().forEach(function (t) {
+        var b = tag('button', 'hd-ctab-card' + (t.id === cur ? ' on' : '')), g = tag('span', 'hd-viz hd-ctab-glass'), cv = tag('canvas', 'vz-cv'), nm = tag('span', 'hd-ctab-nm', t.name);
+        b.type = 'button'; b.setAttribute('role', 'menuitemradio'); b.setAttribute('aria-checked', String(t.id === cur)); b.title = t.name; cv.style.height = '40px'; g.appendChild(cv); b.appendChild(g); b.appendChild(nm); grid.appendChild(b); cards.push([b, cv, t]);
+        b.addEventListener('click', function () { if (t.id !== o.corners()[c]) { if (o.begin) o.begin(title + ', corner ' + K + ': ' + t.name); o.pick(c, t.id); if (o.end) o.end(); } closeMenu(); });
+      });
+      // the corner's own table into all four corners, one undo step; only the corners that differ are written
+      var all = tag('button', 'hd-pill hd-sm hd-focus hd-ctab-all', 'Put corner ' + K + '’s table in all four corners'); all.type = 'button';
+      all.addEventListener('click', function () { var id = o.corners()[c], ids = o.corners(), need = [0, 1, 2, 3].filter(function (k) { return ids[k] !== id; });
+        if (need.length) { if (o.begin) o.begin(title + ': all four corners read one table'); need.forEach(function (k) { o.pick(k, id); }); if (o.end) o.end(); } closeMenu(); });
+      if (o.morph().on) m.appendChild(all);
+      grid.addEventListener('keydown', function (e) { var i = cards.findIndex(function (x) { return x[0] === document.activeElement; }); if (i < 0) return; var cols = 4, j = { ArrowRight: i + 1, ArrowLeft: i - 1, ArrowDown: i + cols, ArrowUp: i - cols }[e.key];
+        if (j === undefined) return; e.preventDefault(); cards[clamp(j, 0, cards.length - 1)][0].focus(); });
+      document.body.appendChild(m); openMenu = { el: m, corner: c, owner: el, from: at }; listen();
+      var r = at.getBoundingClientRect(), mw = m.offsetWidth, mh = m.offsetHeight;
+      m.style.left = Math.max(6, Math.min(window.innerWidth - mw - 6, r.left)) + 'px'; m.style.top = (r.bottom + mh + 6 < window.innerHeight ? r.bottom + 4 : Math.max(6, r.top - mh - 4)) + 'px';
+      cards.forEach(function (x) { var fr = x[2].frames; if (fr && fr.length) paint(x[1], 'stack', { frames: fr, f: (fr.length - 1) / 2, small: true }); });
+      (grid.querySelector('.on') || grid.firstChild || all).focus();
+    }
+    // GUI-63: with morph off, the one table's picker, for the host to put in the lead picture's header
+    var pick = tag('button', 'hd-ctab-pick hd-focus'), pickNm = tag('span', 'hd-ctab-nm'), lastOn = null;
+    pick.type = 'button'; pick.setAttribute('aria-haspopup', 'menu'); pick.appendChild(pickNm); pick.hidden = true;
+    function audibleOf() { var m = o.morph(), w = o.weights(); return m.audible === undefined || m.audible === null ? w.indexOf(Math.max.apply(null, w)) : m.audible; }
+    pick.addEventListener('click', function () { if (openMenu && openMenu.owner === el) { closeMenu(); return; } menu(audibleOf(), pick); });
+    var me = { el: el, picker: pick,
+      frame: function (f, d) { lastF = f; lastD = d || {}; var ids = o.corners(), m = o.morph(), w = o.weights(), on = !!m.on;
+        if (lastOn !== null && lastOn !== on && openMenu && openMenu.owner === el) closeMenu(); lastOn = on;
+        el.hidden = !on; pick.hidden = on;
+        if (!on) { var aud = audibleOf(), at = tableOf(ids[aud]), an = at ? at.name : '?';
+          if (pickNm.textContent !== an + ' ▾') pickNm.textContent = an + ' ▾'; pick.setAttribute('aria-label', title + ': ' + an + '. Pick a table'); pick.style.setProperty('--tc', 'var(--c' + CORNERS[aud].id + ')'); return; }
+        T.forEach(function (t, c) {
+          var tb = tableOf(ids[c]), name = tb ? tb.name : '?', wc = +w[c] || 0;
+          if (t.nm.textContent !== name + ' ▾') { t.nm.textContent = name + ' ▾'; }
+          t.b.setAttribute('aria-label', 'Corner ' + t.K + ': ' + name + ', weight ' + Math.round(wc * 100) + ' %. Pick a table');
+          t.wt.textContent = Math.round(wc * 100) + '\u2009%'; t.b.style.setProperty('--tw', String(.25 + .75 * Math.min(1, wc * 1.6)));
+          if (!tb || !tb.frames || !tb.frames.length || !t.cv.clientWidth) return; var n = tb.frames.length;
+          var K = paint(t.cv, WTV.view, { frames: tb.frames, f: clamp(f, 0, n - 1), phase: lastD.phase, t: lastD.t, seed: c, small: true });
+          K.g.fillStyle = K.c('ground', (1 - Math.min(1, wc * 1.6)) * .62 / K.sc.alpha); K.g.fillRect(0, 0, K.W, K.H);
+          label(K, t.K, 5 * K.V, 11 * K.V, 'left', 'physics'); }); },
+      close: closeMenu, isOpen: function () { return !!openMenu && openMenu.owner === el; } };
+    return me;
+  };
 })();

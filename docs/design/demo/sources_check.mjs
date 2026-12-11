@@ -61,14 +61,23 @@ const INFO = makeEngine(eng), INFO_OLD = makeEngine(engOld);
 if (INFO.SRCTEXT === INFO_OLD.SRCTEXT) { console.error('FAIL: the built worklet equals the unpatched one: the patch is not applied'); process.exit(1); }
 
 // The source values in wt_sources.py's SOURCE_KEYS order: [gain, wave, octave, width, softness, hA, aA, pA, hB, aB, pB, pan, env,
-//   gain, type, density, rate, length, lfsrKT, colour, pitch, pan, env]; stepped ones are option indices
+//   gain, type, density, rate, length, lfsrKT, colour, pitch, pan, env, then the sub's order, semitones, coarse, fine, startPhase,
+//   keytrack, erode, drive, crunch, character, tone and the noise's resonator, feedback, whisper, vowel, wind, gust, filter, cutoff,
+//   resonance, keytrack, spread]; stepped ones are option indices
 const KEYS = ['mix.sub', 'sub.wave', 'sub.octave', 'sub.pulseWidth', 'sub.softness', 'sub.bumpHarmonic', 'sub.bumpAmount', 'sub.bumpPhase',
   'sub.bump2Harmonic', 'sub.bump2Amount', 'sub.bump2Phase', 'sub.pan', 'sub.env', 'mix.noise', 'noise.type', 'noise.density', 'noise.rate',
-  'noise.length', 'noise.lfsrKeytrack', 'noise.colour', 'noise.pitch', 'noise.pan', 'noise.env'];
+  'noise.length', 'noise.lfsrKeytrack', 'noise.colour', 'noise.pitch', 'noise.pan', 'noise.env',
+  'sub.order', 'sub.semitones', 'sub.pitch', 'sub.fine', 'sub.startPhase', 'sub.keytrack', 'sub.erode', 'sub.drive', 'sub.crunch',
+  'sub.character', 'sub.tone', 'noise.resonator', 'noise.feedback', 'noise.whisper', 'noise.vowel', 'noise.wind', 'noise.gust',
+  'noise.filter', 'noise.cutoff', 'noise.resonance', 'noise.keytrack', 'noise.spread'];
 const BASE = { 'mix.sub': 0, 'sub.wave': 0, 'sub.octave': 2, 'sub.pulseWidth': 0.5, 'sub.softness': 0.5, 'sub.bumpHarmonic': 1, 'sub.bumpAmount': 0.35,
   'sub.bumpPhase': -0.25, 'sub.bump2Harmonic': 3, 'sub.bump2Amount': 0.2, 'sub.bump2Phase': 0, 'sub.pan': 0, 'sub.env': 0, 'mix.noise': 0,
   'noise.type': 0, 'noise.density': 200, 'noise.rate': 4000, 'noise.length': 3, 'noise.lfsrKeytrack': 0, 'noise.colour': 1, 'noise.pitch': 0,
-  'noise.pan': 0, 'noise.env': 0 };
+  'noise.pan': 0, 'noise.env': 0,
+  // the new rows at their defaults (semitones is an option index: 12 is 0; keytrack 0 is on; tone 20 000 is the top of its range)
+  'sub.order': 0, 'sub.semitones': 12, 'sub.pitch': 0, 'sub.fine': 0, 'sub.startPhase': 0, 'sub.keytrack': 0, 'sub.erode': 0, 'sub.drive': 0,
+  'sub.crunch': 0, 'sub.character': 0, 'sub.tone': 20000, 'noise.resonator': 0, 'noise.feedback': 0.9, 'noise.whisper': 0, 'noise.vowel': 0,
+  'noise.wind': 0, 'noise.gust': 0.4, 'noise.filter': 0, 'noise.cutoff': 8000, 'noise.resonance': 0.2, 'noise.keytrack': 0, 'noise.spread': 0 };
 const vals = o => KEYS.map(k => o[k]);
 
 // Run one second: a held note (MIDI 57, 220 Hz), the oscillators as given, the sources as given; returns the two channels
@@ -148,6 +157,20 @@ const rows = [
   ['noise.length', { ...NZON, 'noise.type': 3 }, { 'noise.length': 0 }], ['noise.lfsrKeytrack', { ...NZON, 'noise.type': 3 }, { 'noise.lfsrKeytrack': 1 }],
   ['noise.colour', NZON, { 'noise.colour': -0.5 }], ['noise.pitch', { ...NZON, 'noise.type': 3 }, { 'noise.pitch': 12 }],
   ['noise.pan', NZON, { 'noise.pan': -1 }], ['noise.env', NZON, { 'noise.env': 1 }],
+  // the rows added with SN-1, SN-3, SN-5, SN-9, SN-10, SN-12 and SN-14, each judged where the shell's live-when table says it is live
+  ['sub.semitones', SUBON, { 'sub.semitones': 19 }], ['sub.pitch', SUBON, { 'sub.pitch': 7 }], ['sub.fine', SUBON, { 'sub.fine': 60 }],
+  ['sub.startPhase', { ...SUBON, 'sub.wave': 3 }, { 'sub.startPhase': 0.5 }], ['sub.keytrack', SUBON, { 'sub.keytrack': 1 }],
+  ['sub.tone', { ...SUBON, 'sub.wave': 3 }, { 'sub.tone': 200 }],
+  ['sub.drive', { ...SUBON, 'sub.wave': 3 }, { 'sub.drive': 0.6 }], ['sub.crunch', { ...SUBON, 'sub.wave': 3 }, { 'sub.crunch': 0.8 }],
+  ['sub.character', { ...SUBON, 'sub.wave': 3, 'sub.drive': 0.6 }, { 'sub.character': 1 }],
+  ['sub.order', { ...SUBON, 'sub.wave': 3, 'sub.drive': 0.6, 'sub.tone': 400 }, { 'sub.order': 1 }],
+  ['sub.erode', { ...SUBON, 'sub.wave': 3 }, { 'sub.erode': 0.7 }],
+  ['noise.resonator', NZON, { 'noise.resonator': 1 }], ['noise.feedback', { ...NZON, 'noise.resonator': 1 }, { 'noise.feedback': 0.3 }],
+  ['noise.whisper', NZON, { 'noise.whisper': 1 }], ['noise.vowel', { ...NZON, 'noise.whisper': 1 }, { 'noise.vowel': 0.75 }],
+  ['noise.wind', NZON, { 'noise.wind': 1 }], ['noise.gust', { ...NZON, 'noise.wind': 1 }, { 'noise.gust': 1 }],
+  ['noise.filter', NZON, { 'noise.filter': 1 }], ['noise.cutoff', { ...NZON, 'noise.filter': 1 }, { 'noise.cutoff': 500 }],
+  ['noise.resonance', { ...NZON, 'noise.filter': 2 }, { 'noise.resonance': 0.9 }], ['noise.keytrack', { ...NZON, 'noise.filter': 1 }, { 'noise.keytrack': 1 }],
+  ['noise.spread', NZON, { 'noise.spread': 1 }],
 ];
 for (const [k, base, move] of rows) {
   const a = render(INFO, { osc: false, src: base, seconds: 0.5 }), b = render(INFO, { osc: false, src: { ...base, ...move }, seconds: 0.5 });

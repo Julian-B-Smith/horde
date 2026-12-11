@@ -444,3 +444,24 @@ export declare const ArpViz: { ORDERS: Record<string, { period(c: any): number; 
 export declare const MINDLATHE_PNG: string;
 export declare function decodePng(bytes: Uint8Array): Promise<{ w: number; h: number; data: Uint8ClampedArray } | null>;
 export declare function Splash(host: HTMLElement, o?: { ms?: number; reduce?: boolean; label?: string; art?: string; onDone?(): void }): { el: HTMLElement; ready: Promise<boolean>; dismiss(): void; gone(): boolean };
+
+/* ======== GUI-63, GUI-64, GUI-66 to GUI-72: the wavetable viewer and the corner tables (docs/design/wavetable-page-lab.html) ======== */
+/** One frame of a table: a cycle in -1..1. A table is its frames, as many as it has (16 today, 64 after ADR-421 A7): never a constant. */
+export type WtFrames = Float32Array[];
+/** What a view draws. f is the modulated (read) frame and sel the selected frame, both as frame indices 0..n-1 (fractional between frames). */
+export interface WtDraw { frames: WtFrames; f: number; sel?: number; /** 0..1 along the cycle: the marker dot */ phase?: number; /** a frame counter for slow motion, never a clock; 0 holds still */ t?: number; /** the frame spread, -1..1, for Swarm's members (MOCK until GN-59) */ spread?: number; seed?: number; small?: boolean }
+export type WtViewId = 'stack' | 'ridges' | 'turntable' | 'sonogram' | 'rings' | 'swarm';
+/** The six views as a painter alone (GUI-72 keeps all six). paint() fits the canvas and draws the view on glass; rail() draws GUI-69's frame rail. */
+export declare const WtViews: { list: { id: WtViewId; name: string; short: string; across: boolean }[]; paint(cv: HTMLCanvasElement, view: WtViewId, d: WtDraw): unknown; /** GUI-69's frame rail over a painted view: n frames, sel and f as frame indices */ rail(K: unknown, view: WtViewId, n: number, sel: number, f: number): void; frameAt(frames: WtFrames, f: number): Float32Array; view(): WtViewId };
+/** A slot of the drag's mapping: [row id or '' for Nothing, invert 0 | 1]. v and h are up/down and sideways; s and o prefix Shift and Option (GUI-72). */
+export type WtSlot = 'v' | 'h' | 'sv' | 'sh' | 'ov' | 'oh';
+export interface WtViewerOptions { name?: string; height?: number; /** the oscillator's continuous wt. rows the mapping offers: [id, label] */ rows: [string, string][];
+  read(id: string): number; /** one gesture's values, 0..1 by row */ write(values: Record<string, number>): void; begin?(label: string): void; end?(): void; value?(id: string): string;
+  /** the frame row's id (default 'frame') */ frame?: string; /** Bend's row id (default 'bend') */ bend?: string; /** a row's 0..1 home: Bend's 0 for the double-click (default 0.5) */ home?(id: string): number; keys?: () => boolean }
+export declare function WtViewer(el: HTMLElement, o: WtViewerOptions): { frame(d: WtDraw): void; view(id?: WtViewId): WtViewId; map(): Record<WtSlot, [string, 0 | 1]>; sync(): void; canvas: HTMLCanvasElement; readonly drag: { moving: WtSlot[] } | null };
+export declare namespace WtViewer { const DEFAULT_MAP: Record<WtSlot, [string, 0 | 1]>; const DRAG_PX: { v: number; h: number } }
+export interface WtTable { id: string; name: string; frames: WtFrames }
+export interface CornerTablesOptions { name?: string; height?: number; tables(): WtTable[]; corners(): [string, string, string, string]; weights(): [number, number, number, number];
+  morph(): { on: boolean; audible?: CornerIndex | null }; pick(corner: CornerIndex, id: string): void; begin?(label: string): void; end?(): void }
+/** Morph off (GUI-63): the row hides and `picker`, a button for the lead picture's header, edits the audible corner's table. */
+export declare function CornerTables(el: HTMLElement, o: CornerTablesOptions): { el: HTMLElement; picker: HTMLButtonElement; frame(f: number, d?: { phase?: number; t?: number }): void; close(): void; isOpen(): boolean };
