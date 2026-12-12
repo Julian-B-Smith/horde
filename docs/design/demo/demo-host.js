@@ -441,7 +441,7 @@ registerProcessor('horde-fx', HordeFxProc);`;
   function ringWrite(key, v) {
     return screenWrite(key, v);   // the owner-corner rule, as above
   }
-  function ringFrame(cv, v) {
+  function ringFrame(cv, v, pid) {
     const o = v.osc, src = 'osc' + (o + 1), kd = v.keys.detune, kc = v.keys.coupling, ku = v.keys.unison;
     let R = RINGS[src];
     if (!R || !R.cv.isConnected) {
@@ -449,9 +449,10 @@ registerProcessor('horde-fx', HordeFxProc);`;
       const box = document.createElement('div'); box.className = 'dm-ring';
       const rc = document.createElement('canvas'); rc.className = 'vz-cv'; rc.setAttribute('role', 'slider'); rc.setAttribute('aria-label', 'Phase ring: Detune × Coupling');
       const cap = document.createElement('span'); cap.className = 'hd-hint';
-      const tiles = tableTiles(o);
-      box.append(rc, cap); well.parentElement.insertBefore(box, well.nextSibling); well.parentElement.insertBefore(tiles.el, box);
-      R = RINGS[src] = { cv: rc, cap, tiles, st: { x: 0, y: 0, sx: 0 }, live: { drag: false, hover: false }, held: false, sw: null, n: 0, last: null };
+      const wt = window.GUI3_WT && window.GUI3_WT.mount ? window.GUI3_WT.mount(src, pid) : null;   // GUI-86: GUI 3's own viewer and corner tables, bound to the engine
+      box.append(rc, cap); well.parentElement.insertBefore(box, well.nextSibling);
+      if (wt) { well.parentElement.insertBefore(wt.el, well); well.hidden = true; }
+      R = RINGS[src] = { cv: rc, cap, st: { x: 0, y: 0, sx: 0 }, live: { drag: false, hover: false }, held: false, sw: null, n: 0, last: null };
       HZ.RingXY(rc, R.st, (s, info) => {
         R.live = info;
         if (info.drag && !R.held) { R.held = true; dev.begin('Osc ' + (o + 1) + ' · ring (drag)'); }
@@ -460,7 +461,6 @@ registerProcessor('horde-fx', HordeFxProc);`;
       });
     }
     if (!R.live.drag) { R.st.x = dev.shown(kd); R.st.y = dev.shown(kc); }
-    R.tiles.update(clamp01(ENG.lawX(ROW[v.keys.frame], dev.shown(v.keys.frame))));
     // the engine's swarm: the loudest held voice's members (phases relative to the swarm's own, so the ring turns with it)
     let vs = null; if (running) { const all = W.voices().filter(x => x.gate); for (const x of all) if (!vs || x.env > vs.env) vs = x; }
     let phase, tag;
@@ -479,67 +479,41 @@ registerProcessor('horde-fx', HordeFxProc);`;
     if (R.cap.textContent !== t) R.cap.textContent = t;
     R.cv.setAttribute('aria-valuetext', 'Detune ' + d(kd) + ', Coupling ' + d(kc) + ', Coherence ' + (+coh || 0).toFixed(2));
   }
-  /* ---------- the corner tables: GUI-64's row of four tiles under the viewer, each with its table menu (GUI-78 A8, the human:
-     "add the wavetable menu so I can give corners different selections from their presets") ----------
-     Morph on: four tiles, A to D, each in its corner's colour, its border as strong as the corner's weight in what you hear.
-     Morph off: one tile, the audible corner (GUI-63). A tile draws its table's 16 frames with the read frame lit; a click
-     opens the menu: every table as a picture and a name, the corner's own marked; a pick writes that corner's table
-     (wt-api.js setTable) and "All four corners" writes the same table into all four. The tables are the engine's state,
-     not the shell's: a preset load replaces them, there is no undo, and they are not saved. */
-  const NFR = 16, NPT = 128;
-  function drawTable(cv, t, frame, col) {
-    const w = cv.clientWidth, h = cv.clientHeight; if (!w || !h || !t) return; const dpr = window.devicePixelRatio || 1;
-    if (cv.width !== Math.round(w * dpr) || cv.height !== Math.round(h * dpr)) { cv.width = Math.round(w * dpr); cv.height = Math.round(h * dpr); }
-    const g = cv.getContext('2d'); g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, w, h);
-    const ink = getComputedStyle(cv).getPropertyValue('--ink').trim() || '#888', d = t.disp, dx = w * 0.22 / NFR, dy = h * 0.4 / NFR, amp = h * 0.2, cw = w - 6 - dx * (NFR - 1);
-    for (let f = NFR - 1; f >= 0; f--) { const cur = frame !== null && Math.abs(f - frame) < 0.5, ox = 3 + dx * f, oy = h - 4 - amp - dy * f;
-      g.beginPath(); for (let k = 0; k < NPT; k += 2) { const X = ox + cw * k / (NPT - 2), Y = oy - d[f * NPT + k] * amp; k ? g.lineTo(X, Y) : g.moveTo(X, Y); }
-      g.strokeStyle = cur ? col : ink; g.globalAlpha = cur ? 1 : 0.14 + 0.2 * (1 - f / NFR); g.lineWidth = cur ? 1.6 : 1; g.stroke(); }
-    g.globalAlpha = 1;
+  /* ---------- the wavetable viewer and corner tables (GUI-86): GUI 3's own (GUI-84, the master's WtViewer and CornerTables),
+     bound to this engine through GUI3_WT.bind, in place of the demo's own row of tiles and menu (GUI-78 A8), which the
+     master's CornerTables was drawn from. The tables are the engine's (the factory set plus any a preset built), each as
+     its 16 display frames; a pick writes the engine's corner table (wt-api.js setTable): engine state, not the shell's, so
+     a preset load replaces it, there is no undo and it is not saved, as before. Frame, Sync ratio and Bend are the device's
+     own rows (oscN.wt.frame, .sync, .bend), each a 0..1 position, written by the owner-corner rule as a knob is. ---------- */
+  const NFR = 16, NPT = 128, FRAMES = new Map();
+  function framesOf(id) {
+    let f = FRAMES.get(id); if (f) return f; const t = W.table(id); if (!t) return null;
+    f = []; for (let i = 0; i < NFR; i++) f.push(t.disp.subarray(i * NPT, (i + 1) * NPT)); FRAMES.set(id, f); return f;
   }
-  let tmenu = null;
-  function closeTableMenu() { if (tmenu) { tmenu.remove(); tmenu = null; } }
-  document.addEventListener('pointerdown', e => { if (tmenu && !tmenu.contains(e.target) && !e.target.closest('.dm-tile')) closeTableMenu(); }, true);
-  document.addEventListener('keydown', e => { if (e.key === 'Escape') closeTableMenu(); });
-  function openTableMenu(o, c, at) {
-    closeTableMenu(); const K = 'ABCD'[c], col = 'var(--c' + K + ')', cur = W.cornerTables(o)[c];
-    const m = tmenu = document.createElement('div'); m.className = 'dm-tmenu'; m.setAttribute('role', 'menu'); m.setAttribute('aria-label', 'Osc ' + (o + 1) + ', corner ' + K + ' table');
-    const hd = document.createElement('div'); hd.className = 'dm-tmenu-hd'; hd.innerHTML = '<b style="color:' + col + '">' + K + '</b> Osc ' + (o + 1) + ' · corner ' + K + ' reads'; m.append(hd);
-    const grid = document.createElement('div'); grid.className = 'dm-tmenu-grid'; m.append(grid); const pics = [];
-    for (const t of W.tables()) {
-      const b = document.createElement('button'); b.type = 'button'; b.className = 'dm-tcard' + (t.id === cur ? ' on' : ''); b.setAttribute('role', 'menuitemradio'); b.setAttribute('aria-checked', String(t.id === cur));
-      b.style.setProperty('--tc', col); const cv = document.createElement('canvas'); const nm = document.createElement('span'); nm.textContent = t.name; b.append(cv, nm); grid.append(b); pics.push([cv, t.id]);
-      b.addEventListener('click', () => { if (W.setTable(o, c, t.id)) setStatus('Osc ' + (o + 1) + ', corner ' + K + ': ' + t.name); closeTableMenu(); });
-    }
-    const all = document.createElement('button'); all.type = 'button'; all.className = 'dm-tall'; all.textContent = 'Put corner ' + K + '’s table in all four corners';
-    all.addEventListener('click', () => { const id = W.cornerTables(o)[c]; for (let k = 0; k < 4; k++) W.setTable(o, k, id); setStatus('Osc ' + (o + 1) + ': all four corners read ' + ((W.table(id) || {}).name || id)); closeTableMenu(); });
-    m.append(all); document.body.append(m);
-    const r = at.getBoundingClientRect(), mw = m.offsetWidth, mh = m.offsetHeight;
-    m.style.left = Math.max(6, Math.min(innerWidth - mw - 6, r.left)) + 'px'; m.style.top = (r.bottom + mh + 6 < innerHeight ? r.bottom + 4 : Math.max(6, r.top - mh - 4)) + 'px';
-    for (const [cv, id] of pics) drawTable(cv, W.table(id), null, col);
-    const first = grid.querySelector('.on') || grid.firstChild; if (first) first.focus();
+  let wtList = null, wtKey = '';
+  function wtTables() {   // the factory set, then any corner's own table (a preset's capture), each once
+    const fact = W.tables(), ids = fact.map(t => t.id).concat(W.cornerTables(0), W.cornerTables(1)), key = ids.join();
+    if (key === wtKey) return wtList; wtKey = key; const seen = new Set(); wtList = [];
+    for (const id of ids) { if (seen.has(id)) continue; seen.add(id); const t = W.table(id), fr = framesOf(id); if (t && fr) wtList.push({ id, name: t.name, frames: fr }); }
+    return wtList;
   }
-  function tableTiles(o) {
-    const el = document.createElement('div'); el.className = 'dm-tiles'; el.setAttribute('aria-label', 'Osc ' + (o + 1) + ' corner tables');
-    const T = [0, 1, 2, 3].map(c => { const K = 'ABCD'[c], b = document.createElement('button'); b.type = 'button'; b.className = 'dm-tile'; b.style.setProperty('--tc', 'var(--c' + K + ')');
-      const cv = document.createElement('canvas'), nm = document.createElement('span'); b.append(cv, nm); el.append(b);
-      b.addEventListener('click', () => { if (tmenu) { closeTableMenu(); return; } openTableMenu(o, c, b); });
-      return { b, cv, nm, K, key: '' }; });
-    return { el, update(fr) {
-      const ids = W.cornerTables(o), m = dev.morph(), wt = W.weights(o), frame = fr * (NFR - 1);
-      const aud = m.on ? -1 : (m.audible !== null && m.audible !== undefined ? m.audible : wt.indexOf(Math.max(...wt)));
-      T.forEach((t, c) => { const show = m.on || c === aud; if (t.b.hidden === show) t.b.hidden = !show; if (!show) return;
-        const tb = W.table(ids[c]), name = (tb || {}).name || '?', w = m.on ? (+wt[c] || 0) : 1;
-        const lab = t.K + ' · ' + name + ' ▾'; if (t.nm.textContent !== lab) { t.nm.textContent = lab; t.b.title = 'Corner ' + t.K + ' reads ' + name + '. Click to pick another table.'; t.b.setAttribute('aria-label', 'Osc ' + (o + 1) + ', corner ' + t.K + ': ' + name + '. Pick a table'); }
-        t.b.style.setProperty('--tw', String(0.25 + 0.75 * w));
-        const key = ids[c] + '|' + frame.toFixed(2) + '|' + t.cv.clientWidth; if (key !== t.key) { t.key = key; drawTable(t.cv, tb, frame, getComputedStyle(t.b).getPropertyValue('--tc').trim() || '#f5169c'); } });
-    } };
-  }
+  const wtKeyOf = (o, k) => 'osc' + (o + 1) + '.wt.' + k;
+  if (window.GUI3_WT) window.GUI3_WT.bind({
+    name: 'The engine’s tables · a pick is not saved',
+    tables: wtTables,
+    corners: o => W.cornerTables(o),
+    onTable: (o, c, id) => { if (W.setTable(o, c, id)) setStatus('Osc ' + (o + 1) + ', corner ' + 'ABCD'[c] + ': ' + ((W.table(id) || {}).name || id)); },
+    read: (o, k) => dev.shown(wtKeyOf(o, k)),
+    onParam: (o, k, x) => screenWrite(wtKeyOf(o, k), clamp01(x)),
+    modulated: o => W.ready ? W.frameOf(o) : dev.shown(wtKeyOf(o, 'frame')),
+    weights: o => W.weights(o),
+    begin: l => dev.begin(l), end: () => dev.end(),
+  });
   const S_reduce = () => !!(window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches);
 
   /* ---------- the wavetable picture (the shell calls this from its picture loop) ---------- */
   function drawWt(cv, v, pid, big) {
-    if (big) ringFrame(cv, v);   // GUI-78 A5: the page's phase ring and corner tables ride the main picture's frame
+    if (big) ringFrame(cv, v, pid);   // GUI-78 A5: the page's phase ring and corner tables ride the main picture's frame
     const o = v.osc, w = cv.clientWidth, hgt = cv.clientHeight; if (!w || !hgt || !W.ready) return;
     const dpr = window.devicePixelRatio || 1;
     if (cv.width !== Math.round(w * dpr) || cv.height !== Math.round(hgt * dpr)) { cv.width = Math.round(w * dpr); cv.height = Math.round(hgt * dpr); }

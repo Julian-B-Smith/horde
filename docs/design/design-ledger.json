@@ -7804,6 +7804,21 @@
       "state": "in-shell",
       "master_version": "1796968319-3017",
       "note": "The shell's mount of GUI-63, GUI-64 and GUI-66 to GUI-72 (wtPictures). Held by the gui3 self-check 4b2f (the block on both Osc pages, a drag writes only the SAMPLE, a tile pick, morph off's picker, a bound host takes the writes, with a control). Engine: GN-68. FX device: none."
+    },
+    {
+      "id": "gui86-demo-wt-bind",
+      "adr": "GUI-86",
+      "clause": "the job demo's Osc pages use GUI 3's wavetable viewer and corner tables (GUI-84), bound to the engine through GUI3_WT.bind; the demo's own tile row and menu are removed",
+      "port_tab": null,
+      "component": null,
+      "bundle": null,
+      "shell": null,
+      "lab": null,
+      "via": null,
+      "superseded_by": null,
+      "state": "ruled",
+      "master_version": null,
+      "note": "Demo only (GUI-78). Corner tables stay engine state, not saved (GUI-78 A8). Engine: GN-68."
     }
   ],
   "not_design": [
@@ -9047,10 +9062,10 @@
       "adr": "ADR-429",
       "reason": "The modularity contract (a check reads every new part's declaration on ingest; parameters first; docs/standards/MODULARITY.md; a FOUNDATIONS notice): engine-spec and process rulings with nothing in the design master."
     },
-  {
-   "adr": "ADR-430",
-   "reason": "Automatic gain staging across corners (the human's poll of 2026-12-11): WT-16's one gain for Linear in the wavetable lab and the level rulings are engine and lab rulings with nothing in the design master; the demo's items (drive auto-gain on as a demo default, the WT-16 counters, a per-corner loudness readout, the Match corners prototype) ride the GUI session's own GUI-n lines."
-  },
+    {
+      "adr": "ADR-430",
+      "reason": "Automatic gain staging across corners (the human's poll of 2026-12-11): WT-16's one gain for Linear in the wavetable lab and the level rulings are engine and lab rulings with nothing in the design master; the demo's items (drive auto-gain on as a demo default, the WT-16 counters, a per-corner loudness readout, the Match corners prototype) ride the GUI session's own GUI-n lines."
+    },
     {
       "adr": "GUI-78",
       "reason": "A browser prototype for job applications (docs/design/demo/): GUI 3 patched at build time, the wavetable lab's engine, the FX modules' own DSP and the Arp's core. No design element enters the master; gui3.html is unchanged."
@@ -9297,6 +9312,9 @@
       "GN-67"
     ],
     "GUI-84": [
+      "GN-68"
+    ],
+    "GUI-86": [
       "GN-68"
     ]
   },
