@@ -89,8 +89,13 @@ const FREEZE = `(() => { const raf = window.requestAnimationFrame.bind(window); 
    capture already keeps those drags from selecting, with or without the guard (a plant proved it, 2026-11-07), and no WebKit runs here. So the
    check holds the MECHANISM: midway through each drag the page carries hd-nosel and the paragraph computes user-select none, and both clear on
    release. The control: a drag across the paragraph itself holds no capture, so no class, and it selects text (the paragraph is selectable). */
-const SEL_SETUP = `(() => { const vis = e => !!e && e.getClientRects().length > 0 && getComputedStyle(e).visibility !== 'hidden', c = e => { const r = e.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2, l: r.left, r: r.right }; };
-  const text = [...document.querySelectorAll('p, .hd-hint, .hd-note')].find(e => vis(e) && e.textContent.trim().length > 60 && e.getBoundingClientRect().top > 0 && e.getBoundingClientRect().bottom < innerHeight);
+/* GUI-84 (the GUI session, 2026-12-11): Osc 1 now opens on the wavetable viewer, so its first knob sits below a 900 px window. With `scroll`
+   the probe brings the page's first knob to the centre and waits two frames before measuring: a setup step only. The drag, the paragraph,
+   the mid-drag and release assertions and the control are unchanged. The Morph pass measures without it (its pad was measured first). */
+const SEL_SETUP = (scroll = true) => `(async () => { const vis = e => !!e && e.getClientRects().length > 0 && getComputedStyle(e).visibility !== 'hidden', c = e => { const r = e.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2, l: r.left, r: r.right }; };
+  const inView = e => e.getBoundingClientRect().top > 0 && e.getBoundingClientRect().bottom < innerHeight;
+  if (${scroll}) { const k0 = [...document.querySelectorAll('.page:not([hidden]) [data-key] [role="slider"]')].find(vis); if (k0 && !inView(k0)) { k0.scrollIntoView({ block: 'center' }); await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))); } }
+  const text = [...document.querySelectorAll('p, .hd-hint, .hd-note')].find(e => vis(e) && e.textContent.trim().length > 60 && inView(e));
   const knob = [...document.querySelectorAll('.page:not([hidden]) [data-key] [role="slider"]')].find(e => vis(e) && e.getBoundingClientRect().bottom < innerHeight);
   const line = e => { const r = e.getClientRects()[0]; return { x: (r.left + r.right) / 2, y: (r.top + r.bottom) / 2, l: r.left, r: r.right }; };   // a wrapped paragraph's box centre can fall between its lines
   getSelection().removeAllRanges(); return { text: text && line(text), knob: knob && c(knob) }; })()`;
@@ -107,12 +112,12 @@ async function mouseDrag(b, from, to, probe) {
 }
 const NOSEL = `(() => { const t = [...document.querySelectorAll('p, .hd-hint, .hd-note')].find(e => e.getClientRects().length && e.textContent.trim().length > 60); return { cls: document.documentElement.classList.contains('hd-nosel'), us: t ? getComputedStyle(t).webkitUserSelect || getComputedStyle(t).userSelect : null }; })()`;
 async function selectProbe(b) {
-  const at = await b.evalIn(SEL_SETUP); if (!at.text || !at.knob) return { missing: !at.text ? 'a paragraph' : 'a knob' };
+  const at = await b.evalIn(SEL_SETUP()); if (!at.text || !at.knob) return { missing: !at.text ? 'a paragraph' : 'a knob' };
   const control = await mouseDrag(b, { x: at.text.l + 3, y: at.text.y }, { x: at.text.r - 3, y: at.text.y });
-  const at2 = await b.evalIn(SEL_SETUP), knob = await mouseDrag(b, at2.knob, at2.text);   // measured again: a drag can focus, and so scroll, the page
+  const at2 = await b.evalIn(SEL_SETUP()), knob = await mouseDrag(b, at2.knob, at2.text);   // measured again: a drag can focus, and so scroll, the page
   await b.evalIn(`[...document.querySelectorAll('button,[role=tab]')].find(e => e.textContent.trim() === 'Morph')?.click()`); await sleep(400);
   const pad = await b.evalIn(`(() => { const e = document.querySelector('#morphPad .hm-qp-layer'); if (!e) return null; const r = e.getBoundingClientRect(); return { x: r.left + r.width * .3, y: r.top + r.height * .5 }; })()`);
-  const t2 = (await b.evalIn(SEL_SETUP)).text, padSel = pad && t2 ? await mouseDrag(b, pad, t2) : null;
+  const t2 = (await b.evalIn(SEL_SETUP(false))).text, padSel = pad && t2 ? await mouseDrag(b, pad, t2) : null;
   return { knob, control, pad: padSel };
 }
 

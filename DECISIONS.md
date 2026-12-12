@@ -15314,3 +15314,19 @@ The human, 2026-12-11: "blend mode (linear/spectral log) should probably be a gl
 - **R5. Silent corners.** A corner that is silent at the rack's output gets no trim and is left out of the median, so the button never makes a silent corner loud. The threshold is the GUI session's to propose with the prototype.
 
 **FX-device consequence (ADR-254).** A trim after the rack carries over to the FX device directly, because the device has the same rack and corners.
+## GUI-84 — DIRECTED by the human: the wavetable viewer and the corner tables on GUI 3's Osc pages, on MOCK tables and SAMPLE state, with a host binding (GB37; GUI-63, GUI-64, GUI-66 to GUI-72; 2026-12-11)
+
+The human, 2026-12-11, relayed by the GUI session: "go ahead with the Osc pages".
+
+1. Each Osc page shows the master's `WtViewer` with its `CornerTables` under it, at the top of the page's grid column, above the blade pin. The pin is sticky, and a 200 px glass inside it would cover the page as it scrolls, so the blade waveform and its summed beam now sit below the viewer.
+2. The table picker (GUI-63, morph off) sits in the block's header, at its right.
+3. The device has no `oscN.wt.*` rows yet. So the tables are MOCK: six tables of 64 frames, made in the page from fixed harmonic recipes. The frame, Bend, sync ratio and each corner's table are SAMPLE values held in the page. The viewer shows the audible corner's table with morph off and the four blended by their weights with morph on.
+4. `window.GUI3_WT.bind(b)` lets a host with a real engine take over: `tables()`, `corners(osc)`, `onTable(osc, corner, id)`, `read(osc, name)`, `onParam(osc, name, x)`, `modulated(osc)`, `weights(osc)`, `begin(label)`, `end()` and `name`. Every member is optional and falls back to the SAMPLE. `bind(null)` returns to the SAMPLE. The job demo binds its engine through it (GUI-78).
+
+**State (GUI-27):**
+- The SAMPLE values are written to nothing: not the device, not undo, not a snapshot, not a saved sound. They reset on reload. A bound host's own writers decide undo and saving.
+- The view and the drag mapping are the component's, per machine (`hd.wtviewer`), outside the patch.
+- Opening the table menu is no edit.
+- **Engine impact:** GN-68 (the `oscN.wt.*` rows and each corner's table, for the shell). GN-57 and GN-60 still cover the frames and the modulated frame.
+- **FX device:** none.
+- **Master:** none new. It mounts `WtViewer` and `CornerTables` at master 1796968319-3017.
