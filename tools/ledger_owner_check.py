@@ -55,6 +55,7 @@ LEDGERS = [
     "docs/armor/engines.json",
     "tools/param_id_lock.json",
     "tools/engine-preview/host_ids.lock.json",
+    "tools/state_defaults.lock.json",   # B745: the saved-state defaults and their approvals (ADR-197; ADR-209 item 3)
     "tools/build_flags_pin.json",
     "tools/license_allowlist.json",
     "h2/engine/selfdigest.*",
@@ -70,6 +71,7 @@ GUARDS = [
     "tools/tolerance_registry_check.py",
     "tools/param_id_lock_check.py",
     "tools/host_id_ledger_check.py",
+    "tools/state_contract_check.py",
     "tools/build_flags_check.py",
     "tools/license_audit_check.py",
 ]
