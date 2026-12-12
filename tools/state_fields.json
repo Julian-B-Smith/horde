@@ -1,0 +1,1530 @@
+{
+ "_about": "MODULARITY.md section 5 (ADR-429 M1, B745): every field a save writes, declared with its owner, scope, load behaviour and default-change migration. Read by tools/state_contract_check.py on every ./verify fast; a field no declaration names fails. Families name expansion rules over mechanical tables, never member lists. Evidence is `path::text that must occur there`. Origin: horde lead session, 2026-12-10, B745; review fixes 2026-12-11.",
+ "version": 1,
+ "vocabulary": {
+  "owner": {
+   "engine": [
+    "4.3",
+    "IF-4"
+   ],
+   "morph": [
+    "RC-11.1",
+    "IF-12"
+   ],
+   "modulation": [
+    "MS-36",
+    "IF-13"
+   ],
+   "rack": [
+    "MO-31",
+    "RS-4.5"
+   ],
+   "intent": [
+    "RC-11.1"
+   ],
+   "shell": [
+    "IF-14"
+   ]
+  },
+  "scope": {
+   "patch": "travels in the patch document: presets and the host save (Q1)",
+   "patch-per-corner": "patch scope, one value per morph corner",
+   "patch-once": "patch scope, once per patch outside every corner (RS-4.5)",
+   "device": "in this instance's host save but outside the patch (Q1)",
+   "session": "never written by any save: live state (Q1)",
+   "chunk-header": "a document's own framing: version, section markers"
+  },
+  "load_host": {
+   "apply": "",
+   "apply-clamped": "",
+   "apply-no-approval": "",
+   "versioned": "",
+   "migrated": "",
+   "ignored": "read and dropped",
+   "base": "the base other values differ from",
+   "n/a": ""
+  },
+  "load_patch": {
+   "n/a": "no separate patch-load path reads it",
+   "staged": "RS-6.15",
+   "kept-until-approval": "MO-31, RS-4.5",
+   "versioned": "",
+   "apply": ""
+  },
+  "load_absent": {
+   "default": "",
+   "preset-value": "the bank preset's value",
+   "dry": "MO-31",
+   "empty": "",
+   "zero": "",
+   "refused": "",
+   "n/a": ""
+  },
+  "migration": {
+   "absolute": "the value itself, so a default change moves nothing saved (IF-14 (a))",
+   "diff:<base>": "a difference from a base: a change of the base moves every save (F2); the base is in diff_base",
+   "versioned": "old versions are read and migrated by version",
+   "none-needed:<reason>": "no default to migrate"
+  },
+  "diff_base": {
+   "bank-preset": {
+    "lock": [
+     "file:tools/engine-preview/demo_bank.json",
+     "json:tools/engine-preview/fixtures/migration-goldens.json#engine"
+    ],
+    "about": "the preview's bank: the pinned clean-room engine's data/bank/presets.json (through gen_bank) plus demo_bank.json"
+   },
+   "d2-default": {
+    "lock": [
+     "family:d2-rows"
+    ],
+    "about": "kRows' defaults"
+   },
+   "module-default": {
+    "lock": [
+     "family:module-keys"
+    ],
+    "about": "each module manifest's default; the slot io pair's 0"
+   },
+   "zero": {
+    "lock": [],
+    "about": "(0, 0): D.2's position default, a code constant"
+   },
+   "follow": {
+    "lock": [],
+    "about": "MO-11's Follow, As the morph: KeyChoice{}, a code constant"
+   },
+   "tps-clamp": {
+    "lock": [],
+    "about": "MO-21's TPS with clamp on, a code constant"
+   },
+   "dry": {
+    "lock": [],
+    "about": "MO-31's dry state: off at every corner"
+   }
+  },
+  "status": {
+   "built": "a writer in this tree emits it",
+   "unbuilt": "ruled, no writer yet: a HOLE",
+   "known-hole": "ruled saved, but no save writes it: a HOLE",
+   "reader-only": "read by a loader, no longer written",
+   "never-saved": "ruled never saved"
+  },
+  "writer_status": {
+   "built": "",
+   "unbuilt": "",
+   "nonstate": "writes no state (diagnostics) or no writer at all"
+  },
+  "extractor": {
+   "lines": "the writer's function is read statement by statement; each line it writes gives its leading words",
+   "census-only": "no function is read: the writer is a census entry, an unbuilt document or a list of never-saved tokens"
+  }
+ },
+ "families": {
+  "spec5-rows": {
+   "about": "every non-reserved SPEC-ENGINE section-5 row, read by gen_gui3_controls.read_spec",
+   "class_scope": {
+    "M": "patch",
+    "S": "patch",
+    "M, advanced": "patch",
+    "S, advanced": "patch",
+    "D, saved with the patch": "patch",
+    "D": "override",
+    "D (Settings, not a sound parameter)": "override"
+   }
+  },
+  "d2-rows": {
+   "about": "morph_core.cpp's kRows, the D.2 settings",
+   "scope": "patch",
+   "elsewhere": [
+    "morph.x",
+    "morph.y"
+   ]
+  },
+  "module-keys:morph|flip": {
+   "about": "every slot-table manifest key of class morph or flip (a flip key under two values is a constant, never saved)",
+   "token": "fx.key",
+   "scope": "patch-per-corner",
+   "rests": "MO-28, MO-31, RS-4.1"
+  },
+  "module-keys:device": {
+   "about": "every slot-table manifest key of class device, and the slot's io pair (RS-4.6, RS-4.7)",
+   "token": "fx.device",
+   "scope": "patch-once",
+   "rests": "RS-4.5 as amended by Q21, MO-31"
+  }
+ },
+ "census": {
+  "include": [
+   "tools/engine-preview/**/*.{cpp,cc,cxx,c,h,hh,hpp,hxx,inl,ipp,mm,m}",
+   "tools/rack/**/*.{cpp,cc,cxx,c,h,hh,hpp,hxx,inl,ipp,mm,m}"
+  ],
+  "exclude": {
+   "tools/engine-preview/bridge_test.cpp": "a test, render or probe executable, not linked into a plug-in",
+   "tools/engine-preview/smoke.cpp": "a test, render or probe executable, not linked into a plug-in",
+   "tools/engine-preview/demo_render.cpp": "a test, render or probe executable, not linked into a plug-in",
+   "tools/engine-preview/frames_dump.cpp": "a test, render or probe executable, not linked into a plug-in",
+   "tools/engine-preview/gen_bank.cpp": "a test, render or probe executable, not linked into a plug-in",
+   "tools/engine-preview/morph_probe.cpp": "a test, render or probe executable, not linked into a plug-in",
+   "tools/engine-preview/morph_hole.cpp": "a test, render or probe executable, not linked into a plug-in",
+   "tools/engine-preview/gui_shot.mm": "a test, render or probe executable, not linked into a plug-in",
+   "tools/engine-preview/state_dump.h": "a test, render or probe executable, not linked into a plug-in",
+   "tools/rack/tests/rack_test.cpp": "a test, render or probe executable, not linked into a plug-in",
+   "tools/rack/tests/rack_rtsan_probe.cpp": "a test, render or probe executable, not linked into a plug-in"
+  }
+ },
+ "clauses": {
+  "IF-4": "79fc309e2a416290",
+  "IF-12": "03bffe0e87f1679a",
+  "IF-14": "2ff6109a661c5829",
+  "OU-3": "d1a31c74f0d8f252",
+  "RC-9.3": "f9f0d7d1060b9d1a",
+  "RC-11.1": "26567b129efc6267",
+  "MS-36": "2b65e54cb9fd0e98",
+  "MO-11": "6299e8a8cf882a09",
+  "MO-21": "d282a76ecb5329eb",
+  "MO-24": "8feeed5531982294",
+  "MO-29": "fd4ecec1c7e7ea39",
+  "MO-31": "1b8b7f786533a338",
+  "D.2": "f15e81239a74ba8e",
+  "RS-4.5": "c59bb1f3b43e3638",
+  "X103": "dc1dc58c3d003d18"
+ },
+ "questions": [
+  {
+   "id": "Q1",
+   "text": "scope words. B745 names patch, device and session without defining them; read here as: patch travels in the patch document, device is in this instance's host save but outside the patch (the rack's prefs), session is never saved. Added: patch-per-corner and patch-once (RS-4.5's split), chunk-header (a document's own framing). Recommended: accept as read (note WT-45 says \"device-wide\" for the user library, which no save here holds)"
+  },
+  {
+   "id": "Q2",
+   "text": "engine Device rows other than quality (voice.polyphony, and mute and solo per source): patch or device scope, and does a patch load apply them, keep the running ones, or ask (as module Device keys do, MO-31)? Declared patch and applied today, as the preview does, each with an override marked Q2"
+  },
+  {
+   "id": "Q4",
+   "text": "page storage (GUI 3's localStorage, the GUI session's file, ADR-336; GN-44: never in a save): printed with the keys whose names hold patch, preset or state, gated by nothing. Recommended: keep it so; the GUI session declares a key here only if one ever enters a save"
+  },
+  {
+   "id": "R4-reading",
+   "text": "default changes: each needs an ADR naming the member and a real migration; `pre-release` is refused, since ADR-418 r5 rules that \"re-voicing the bank or changing a default never changes a saved Set\" and F2's diff fields would move every saved Set. Recommended: keep it refused; once B719 stage B makes saves absolute, may an absolute field's default change before the first release name `pre-release` (OU-3 says every later change carries a migration)?"
+  }
+ ],
+ "notes": [
+  "the legacy shell is out of this check: ADR-209 item 1 (RULED: \"Legacy gets no new gates. It still gets fixes (ADR-207)\"), ADR-186 (frozen) and ADR-197 (the human: \"They can stay on the old system\"). Its saves stay held by its existing checks (MODULARITY section 5's map); src/ is outside the census",
+  "the defaults lock is an owned ledger (ADR-209 item 3: only the human approves a ratchet ledger): tools/ledger_owner_check.py LEDGERS and .github/CODEOWNERS name it, as tools/param_id_lock.json",
+  "F1 (known-hole): while the morph is off, the audible corner's ratios texts are held but no save writes them; RC-11.1 and IF-14 (a), stage B (B719)",
+  "F3 (known-hole): the preview drops reserved rows from its save; IF-4 and 5.1 say a state carries their value",
+  "F4: chunk.h reserves prefs for the slot pick, but IF-12 says the slot pick is never saved [X103, unruled]",
+  "inner grammars are opaque here: a `morph ratios` line's escaped text and a version 5 or 6 module line (reader-only, migrated by the rack)",
+  "the preview's diff base is the pinned clean-room engine's bank (migration-goldens.json's engine) through gen_bank, plus demo_bank.json; horde's own engine2/data/bank/presets.json is not read by the preview (a correction to the B745 design)"
+ ],
+ "writers": [
+  {
+   "id": "preview.host",
+   "owner": "shell",
+   "status": "built",
+   "source": "tools/engine-preview/preview_plugin.cpp",
+   "function": "bool state_save(const clap_plugin_t* p, const clap_ostream_t* stream)",
+   "sinks": [
+    "text"
+   ],
+   "extractor": "lines",
+   "words": 1,
+   "rests_on": [
+    "ADR-418",
+    "IF-14"
+   ],
+   "forms": [
+    {
+     "is": "const std::string text = preview::bridge::write_state(saved)",
+     "delegate": "preview.chunk"
+    }
+   ],
+   "census": [
+    {
+     "file": "tools/engine-preview/preview_plugin.cpp",
+     "has": "const clap_plugin_state_t kState = {state_save, state_load}"
+    },
+    {
+     "file": "tools/engine-preview/preview_plugin.cpp",
+     "has": "stream->write(stream, text.data() + done"
+    },
+    {
+     "file": "tools/engine-preview/preview_plugin.cpp",
+     "has": "if (!std::strcmp(id, CLAP_EXT_STATE)) return &kState;"
+    }
+   ],
+   "about": "the plug-in's state_save, whose `text` is what the host receives: its only write is the delegation to write_state, so any other write to `text` here is unattributed (structure) or undeclared"
+  },
+  {
+   "id": "preview.chunk",
+   "owner": "shell",
+   "status": "built",
+   "source": "tools/engine-preview/bridge_core.cpp",
+   "function": "std::string write_state(const SavedState& s)",
+   "sinks": [
+    "text"
+   ],
+   "extractor": "lines",
+   "words": 1,
+   "rests_on": [
+    "B624",
+    "IF-14"
+   ],
+   "forms": [
+    {
+     "is": "std::string text = std::string(!s.fx.empty() ? kStateMagic7 : s.morph.empty() ? kStateMagic2 : kStateMagic4) + \"\\n\"",
+     "token": "horde-engine-preview"
+    },
+    {
+     "is": "text += std::to_string(id) + ' '",
+     "token": "<id>"
+    },
+    {
+     "is": "put_num(text, v)",
+     "token": "<id>"
+    },
+    {
+     "is": "text += '\\n'",
+     "continuation": true
+    },
+    {
+     "is": "morph::write_lines(s.morph, text)",
+     "delegate": "preview.morph"
+    },
+    {
+     "is": "rack::write_fx(s.fx, text)",
+     "delegate": "rack.fx"
+    }
+   ],
+   "about": "the engine preview's host chunk (B624, throwaway): preview_plugin.cpp's state_save builds a SavedState and writes it here"
+  },
+  {
+   "id": "preview.morph",
+   "owner": "morph",
+   "status": "built",
+   "source": "tools/engine-preview/morph_core.cpp",
+   "function": "void write_lines(const State& s, std::string& text)",
+   "sinks": [
+    "text"
+   ],
+   "extractor": "lines",
+   "words": 2,
+   "rests_on": [
+    "B636",
+    "RC-11.1"
+   ],
+   "forms": [
+    {
+     "is": "for (const auto& w : p.points) text += ' ' + num(w.x) + ' ' + num(w.y) + ' ' + num(w.v)",
+     "continuation": true
+    }
+   ]
+  },
+  {
+   "id": "rack.fx",
+   "owner": "rack",
+   "status": "built",
+   "source": "tools/rack/chunk.cpp",
+   "function": "void write_fx(const FxState& fx, std::string& text)",
+   "sinks": [
+    "text",
+    "line"
+   ],
+   "extractor": "lines",
+   "words": 1,
+   "rests_on": [
+    "B714",
+    "MO-31"
+   ],
+   "forms": [
+    {
+     "is": "text += line",
+     "continuation": true,
+     "times": 4
+    }
+   ],
+   "about": "the rack's part of the chunk (MO-31, the rack-slot contract's section 6.2); the library S8's shell will also link"
+  },
+  {
+   "id": "engine.if4",
+   "owner": "engine",
+   "status": "unbuilt",
+   "extractor": "census-only",
+   "rests_on": [
+    "IF-4",
+    "ADR-247"
+   ],
+   "about": "the engine's IF-4 document; its writer is the clean room's (engine2/core/state/document.cpp there); horde's engine2/core/api/state.h is a stub"
+  },
+  {
+   "id": "shell.patch",
+   "owner": "shell",
+   "status": "unbuilt",
+   "extractor": "census-only",
+   "rests_on": [
+    "B398",
+    "IF-14",
+    "RC-11.1"
+   ],
+   "about": "the horde 2 shell's patch document (B398): when it lands it should ship a schema whose annotations can be this declaration"
+  },
+  {
+   "id": "fxdevice.document",
+   "owner": "rack",
+   "status": "unbuilt",
+   "extractor": "census-only",
+   "rests_on": [
+    "ADR-254",
+    "MO-31"
+   ],
+   "about": "the FX device's own document (MO-31's FX-device line; IF-14 (f)), after 1.0"
+  },
+  {
+   "id": "live-state",
+   "owner": "shell",
+   "status": "nonstate",
+   "extractor": "census-only",
+   "rests_on": [
+    "IF-4",
+    "RC-11.1"
+   ],
+   "about": "no writer: the fields the spec rules never saved. A writer that emits one of these tokens is red"
+  },
+  {
+   "id": "preview.stats",
+   "owner": "shell",
+   "status": "nonstate",
+   "extractor": "census-only",
+   "rests_on": [
+    "ADR-418"
+   ],
+   "census": [
+    {
+     "file": "tools/engine-preview/preview_plugin.cpp",
+     "has": "std::FILE* f = std::fopen(temp.c_str(), \"w\")"
+    }
+   ],
+   "about": "the session log (write_stats), diagnostics: not state"
+  }
+ ],
+ "fields": [
+  {
+   "writer": "preview.chunk",
+   "token": "horde-engine-preview",
+   "owner": "shell",
+   "scope": "chunk-header",
+   "load": {
+    "host": "versioned",
+    "patch": "n/a",
+    "absent": "refused"
+   },
+   "migration": "versioned",
+   "values": 1,
+   "versions": [
+    2,
+    4,
+    7
+   ],
+   "status": "built",
+   "rests_on": [
+    "IF-14",
+    "B624"
+   ],
+   "evidence": [
+    "tools/engine-preview/bridge_core.cpp::version < 1 || version > 7",
+    "tools/engine-preview/bridge_test.cpp::horde-engine-preview"
+   ],
+   "note": "the chunk's version line: 1 to 7 read, any other refused loudly; 5 and 6 migrate to the rack's fx; only 2, 4 and 7 are written"
+  },
+  {
+   "writer": "preview.chunk",
+   "token": "preset",
+   "owner": "shell",
+   "scope": "patch",
+   "load": {
+    "host": "base",
+    "patch": "n/a",
+    "absent": "zero"
+   },
+   "migration": "diff:bank-preset",
+   "values": 1,
+   "status": "built",
+   "rests_on": [
+    "IF-14",
+    "B719"
+   ],
+   "evidence": [
+    "tools/engine-preview/bridge_core.cpp::\"preset \" + std::to_string(s.preset)",
+    "tools/engine-preview/preview_plugin.cpp::saved.preset = now.preset"
+   ],
+   "note": "IF-14 (a) rules the index a name only; today every row is a difference from it (F2), stage B (B719)"
+  },
+  {
+   "writer": "preview.chunk",
+   "token": "<id>",
+   "owner": "engine",
+   "scope": "patch",
+   "load": {
+    "host": "apply-clamped",
+    "patch": "n/a",
+    "absent": "preset-value"
+   },
+   "migration": "diff:bank-preset",
+   "values": 1,
+   "id_at": 0,
+   "status": "built",
+   "rests_on": [
+    "IF-4",
+    "RC-11.1",
+    "IF-14"
+   ],
+   "evidence": [
+    "tools/engine-preview/preview_plugin.cpp::saved.values = preview::bridge::differences(ids, current, loaded)",
+    "tools/engine-preview/preview_plugin.cpp::s.shadow[m].store(std::clamp(v, 0.0, 1.0)"
+   ],
+   "family": "spec5-rows",
+   "overrides": {
+    "voice.polyphony": {
+     "scope": "patch",
+     "open": "Q2",
+     "load": "applied like any row; capped at 8 on preset loads"
+    },
+    "osc1.mute": {
+     "scope": "patch",
+     "open": "Q2",
+     "load": "applied like any row"
+    },
+    "osc1.solo": {
+     "scope": "patch",
+     "open": "Q2",
+     "load": "applied like any row"
+    },
+    "osc2.mute": {
+     "scope": "patch",
+     "open": "Q2",
+     "load": "applied like any row"
+    },
+    "osc2.solo": {
+     "scope": "patch",
+     "open": "Q2",
+     "load": "applied like any row"
+    },
+    "sub.mute": {
+     "scope": "patch",
+     "open": "Q2",
+     "load": "applied like any row"
+    },
+    "sub.solo": {
+     "scope": "patch",
+     "open": "Q2",
+     "load": "applied like any row"
+    },
+    "noise.mute": {
+     "scope": "patch",
+     "open": "Q2",
+     "load": "applied like any row"
+    },
+    "noise.solo": {
+     "scope": "patch",
+     "open": "Q2",
+     "load": "applied like any row"
+    }
+   }
+  },
+  {
+   "writer": "preview.chunk",
+   "token": "<reserved-id>",
+   "owner": "engine",
+   "scope": "patch",
+   "load": {
+    "host": "ignored",
+    "patch": "n/a",
+    "absent": "default"
+   },
+   "migration": "absolute",
+   "status": "known-hole",
+   "rests_on": [
+    "IF-4",
+    "5.1",
+    "B719"
+   ],
+   "evidence": [
+    "tools/engine-preview/preview_plugin.cpp::if (t.all[m]->reserved) continue;"
+   ],
+   "note": "F3: the preview drops reserved rows from its save; IF-4 and 5.1 say a state carries a reserved row's value"
+  },
+  {
+   "writer": "preview.chunk",
+   "token": "voices",
+   "owner": "shell",
+   "scope": "session",
+   "load": {
+    "host": "ignored",
+    "patch": "n/a",
+    "absent": "n/a"
+   },
+   "migration": "none-needed:retired",
+   "status": "reader-only",
+   "rests_on": [
+    "B624"
+   ],
+   "evidence": [
+    "tools/engine-preview/bridge_core.cpp::the retired Voices limit: read, ignored"
+   ]
+  },
+  {
+   "writer": "preview.morph",
+   "token": "morph setting",
+   "owner": "morph",
+   "scope": "patch",
+   "load": {
+    "host": "apply-clamped",
+    "patch": "n/a",
+    "absent": "default"
+   },
+   "migration": "diff:d2-default",
+   "values": 2,
+   "status": "built",
+   "rests_on": [
+    "D.2",
+    "RC-11.1",
+    "IF-11"
+   ],
+   "evidence": [
+    "tools/engine-preview/morph_core.cpp::morph setting %63s %lf",
+    "tools/engine-preview/preview_plugin.cpp::if (v[i] != default_v(i)) out.settings.emplace_back(i, v[i]);"
+   ],
+   "family": "d2-rows"
+  },
+  {
+   "writer": "preview.morph",
+   "token": "morph position",
+   "owner": "morph",
+   "scope": "patch",
+   "load": {
+    "host": "apply-clamped",
+    "patch": "n/a",
+    "absent": "zero"
+   },
+   "migration": "diff:zero",
+   "values": 2,
+   "status": "built",
+   "rests_on": [
+    "D.2",
+    "RC-11.1",
+    "ADR-376"
+   ],
+   "evidence": [
+    "tools/engine-preview/morph_core.cpp::morph position %lf %lf"
+   ]
+  },
+  {
+   "writer": "preview.morph",
+   "token": "morph corner",
+   "owner": "morph",
+   "scope": "patch-per-corner",
+   "load": {
+    "host": "apply",
+    "patch": "n/a",
+    "absent": "preset-value"
+   },
+   "migration": "diff:bank-preset",
+   "values": 3,
+   "id_at": 3,
+   "status": "built",
+   "rests_on": [
+    "RC-11.1",
+    "IF-12"
+   ],
+   "evidence": [
+    "tools/engine-preview/preview_plugin.cpp::if (cv != loaded[m]) out.corners.push_back"
+   ]
+  },
+  {
+   "writer": "preview.morph",
+   "token": "morph ratios",
+   "owner": "morph",
+   "scope": "patch-per-corner",
+   "load": {
+    "host": "apply",
+    "patch": "n/a",
+    "absent": "preset-value"
+   },
+   "migration": "diff:bank-preset",
+   "values": "3+",
+   "status": "built",
+   "rests_on": [
+    "IF-4",
+    "RC-11.1",
+    "ADR-327"
+   ],
+   "evidence": [
+    "tools/engine-preview/preview_plugin.cpp::if (own[std::size_t(o)] != texts.t[c][o]) out.texts.push_back"
+   ]
+  },
+  {
+   "writer": "preview.morph",
+   "token": "morph ratios (audible corner, morph off)",
+   "owner": "morph",
+   "scope": "patch-per-corner",
+   "load": {
+    "host": "n/a",
+    "patch": "n/a",
+    "absent": "preset-value"
+   },
+   "migration": "absolute",
+   "status": "known-hole",
+   "rests_on": [
+    "RC-11.1",
+    "IF-14",
+    "B719"
+   ],
+   "evidence": [
+    "tools/engine-preview/preview_plugin.cpp::if (!settings.on && c == settings.audible) continue;",
+    "tools/engine-preview/smoke.cpp::While the morph is off the sound's texts are state NO save carries"
+   ],
+   "note": "F1: while the morph is off the audible corner's ratios texts are held but no save writes them (stage B, B719)"
+  },
+  {
+   "writer": "preview.morph",
+   "token": "morph mode",
+   "owner": "morph",
+   "scope": "patch",
+   "load": {
+    "host": "apply",
+    "patch": "n/a",
+    "absent": "default"
+   },
+   "migration": "diff:follow",
+   "values": 3,
+   "id_at": 2,
+   "status": "built",
+   "rests_on": [
+    "MO-11",
+    "RC-11.1"
+   ],
+   "evidence": [
+    "tools/engine-preview/morph_core.cpp::\"morph mode \""
+   ]
+  },
+  {
+   "writer": "preview.morph",
+   "token": "morph waypoints",
+   "owner": "morph",
+   "scope": "patch",
+   "load": {
+    "host": "apply",
+    "patch": "n/a",
+    "absent": "empty"
+   },
+   "migration": "absolute",
+   "values": "2+3n",
+   "id_at": 2,
+   "status": "built",
+   "rests_on": [
+    "MO-21",
+    "RC-11.1"
+   ],
+   "evidence": [
+    "tools/engine-preview/morph_core.cpp::a line whose numbers don't all read is dropped whole"
+   ]
+  },
+  {
+   "writer": "preview.morph",
+   "token": "morph waypointlaw",
+   "owner": "morph",
+   "scope": "patch",
+   "load": {
+    "host": "apply",
+    "patch": "n/a",
+    "absent": "default"
+   },
+   "migration": "diff:tps-clamp",
+   "values": 2,
+   "status": "built",
+   "rests_on": [
+    "MO-21",
+    "RC-11.1"
+   ],
+   "evidence": [
+    "tools/engine-preview/morph_core.cpp::\"morph waypointlaw \""
+   ]
+  },
+  {
+   "writer": "preview.morph",
+   "token": "morph lock",
+   "owner": "morph",
+   "scope": "patch",
+   "load": {
+    "host": "apply",
+    "patch": "n/a",
+    "absent": "empty"
+   },
+   "migration": "absolute",
+   "values": 4,
+   "id_at": 2,
+   "status": "built",
+   "rests_on": [
+    "MO-24",
+    "RC-11.1"
+   ],
+   "evidence": [
+    "tools/engine-preview/morph_core.cpp::\"morph lock \""
+   ]
+  },
+  {
+   "writer": "rack.fx",
+   "token": "fx",
+   "owner": "rack",
+   "scope": "chunk-header",
+   "load": {
+    "host": "versioned",
+    "patch": "staged",
+    "absent": "dry"
+   },
+   "migration": "versioned",
+   "values": 1,
+   "status": "built",
+   "rests_on": [
+    "MO-31",
+    "ADR-410"
+   ],
+   "evidence": [
+    "tools/rack/chunk.h::the section and its version"
+   ]
+  },
+  {
+   "writer": "rack.fx",
+   "token": "fx.slot",
+   "owner": "rack",
+   "scope": "patch",
+   "load": {
+    "host": "apply",
+    "patch": "staged",
+    "absent": "dry"
+   },
+   "migration": "none-needed:identity (module, manifest sha, origin); an unknown or over-budget record is refused and said",
+   "values": 4,
+   "names_module": [
+    1,
+    2
+   ],
+   "status": "built",
+   "rests_on": [
+    "MO-31",
+    "RS-6.12"
+   ],
+   "evidence": [
+    "tools/rack/chunk.h::is refused, its slot left dry"
+   ]
+  },
+  {
+   "writer": "rack.fx",
+   "token": "fx.on",
+   "owner": "rack",
+   "scope": "patch-per-corner",
+   "load": {
+    "host": "apply",
+    "patch": "staged",
+    "absent": "dry"
+   },
+   "migration": "diff:dry",
+   "values": 3,
+   "status": "built",
+   "rests_on": [
+    "MO-29",
+    "MO-31"
+   ],
+   "evidence": [
+    "tools/rack/chunk.cpp::fx.on %d %d %d"
+   ],
+   "note": "the four corners are written identical until S5 (chunk.h)"
+  },
+  {
+   "writer": "rack.fx",
+   "token": "fx.key",
+   "owner": "rack",
+   "scope": "patch-per-corner",
+   "load": {
+    "host": "apply",
+    "patch": "staged",
+    "absent": "default"
+   },
+   "migration": "diff:module-default",
+   "values": 5,
+   "address": [
+    1,
+    3
+   ],
+   "status": "built",
+   "rests_on": [
+    "MO-28",
+    "MO-31",
+    "RS-4.1",
+    "IF-14"
+   ],
+   "evidence": [
+    "tools/rack/chunk.cpp::if (u == row.keys[k].def) continue;"
+   ],
+   "family": "module-keys:morph|flip",
+   "note": "F2: differences from the module default, which IF-14 (a) forbids; stage B (B719)"
+  },
+  {
+   "writer": "rack.fx",
+   "token": "fx.device",
+   "owner": "rack",
+   "scope": "patch-once",
+   "load": {
+    "host": "apply-no-approval",
+    "patch": "kept-until-approval",
+    "absent": "default"
+   },
+   "migration": "diff:module-default",
+   "values": 4,
+   "address": [
+    1,
+    2
+   ],
+   "status": "built",
+   "rests_on": [
+    "MO-31",
+    "RS-4.5",
+    "X126",
+    "ADR-411"
+   ],
+   "evidence": [
+    "tools/rack/chunk.cpp::if (row.keys[k].cls == Cls::Device) r.device.push_back(key);",
+    "tools/rack/chunk.cpp::A restore applies the chunk's Device values"
+   ],
+   "family": "module-keys:device",
+   "note": "RS-4.5 as amended by Q21: once per patch, outside every corner; a patch load keeps the running values until S4's approval screen",
+   "open": "X126 and ADR-418's lead readings: a host load applies Device values with no approval, a patch load keeps the running ones until approved; whether a host-browser preset or a paste (host loads now) should ask is put to the human"
+  },
+  {
+   "writer": "rack.fx",
+   "token": "fx.end",
+   "owner": "rack",
+   "scope": "chunk-header",
+   "load": {
+    "host": "n/a",
+    "patch": "n/a",
+    "absent": "n/a"
+   },
+   "migration": "none-needed:terminator",
+   "values": 0,
+   "status": "built",
+   "rests_on": [
+    "MO-31"
+   ],
+   "evidence": [
+    "tools/rack/chunk.cpp::fx.end"
+   ]
+  },
+  {
+   "writer": "rack.fx",
+   "token": "prefs",
+   "owner": "rack",
+   "scope": "device",
+   "load": {
+    "host": "ignored",
+    "patch": "n/a",
+    "absent": "empty"
+   },
+   "migration": "none-needed:reserved and empty",
+   "values": 1,
+   "status": "built",
+   "rests_on": [
+    "MO-31",
+    "X103"
+   ],
+   "evidence": [
+    "tools/rack/chunk.h::the DEVICE PREFERENCES, not the patch's"
+   ],
+   "note": "F4: reserved for the slot pick and device.fxFeedback, but IF-12 says the slot pick is never saved [X103, unruled]"
+  },
+  {
+   "writer": "rack.fx",
+   "token": "prefs.end",
+   "owner": "rack",
+   "scope": "chunk-header",
+   "load": {
+    "host": "n/a",
+    "patch": "n/a",
+    "absent": "n/a"
+   },
+   "migration": "none-needed:terminator",
+   "values": 0,
+   "status": "built",
+   "rests_on": [
+    "MO-31"
+   ],
+   "evidence": [
+    "tools/rack/chunk.cpp::prefs.end"
+   ]
+  },
+  {
+   "writer": "rack.fx",
+   "token": "<v5/v6 module line>",
+   "owner": "rack",
+   "scope": "patch",
+   "load": {
+    "host": "migrated",
+    "patch": "n/a",
+    "absent": "dry"
+   },
+   "migration": "versioned",
+   "status": "reader-only",
+   "rests_on": [
+    "MO-31",
+    "B714"
+   ],
+   "evidence": [
+    "tools/rack/chunk.h::A version 5 or 6 chunk's module line"
+   ]
+  },
+  {
+   "writer": "engine.if4",
+   "token": "version",
+   "owner": "engine",
+   "scope": "chunk-header",
+   "load": {
+    "host": "versioned",
+    "patch": "versioned",
+    "absent": "refused"
+   },
+   "migration": "versioned",
+   "status": "unbuilt",
+   "rests_on": [
+    "IF-4",
+    "OU-3"
+   ],
+   "evidence": []
+  },
+  {
+   "writer": "engine.if4",
+   "token": "params",
+   "owner": "engine",
+   "scope": "patch",
+   "load": {
+    "host": "apply",
+    "patch": "apply",
+    "absent": "default"
+   },
+   "migration": "absolute",
+   "status": "unbuilt",
+   "rests_on": [
+    "IF-4",
+    "RC-9.2"
+   ],
+   "evidence": []
+  },
+  {
+   "writer": "engine.if4",
+   "token": "ratios",
+   "owner": "engine",
+   "scope": "patch",
+   "load": {
+    "host": "apply",
+    "patch": "apply",
+    "absent": "default"
+   },
+   "migration": "absolute",
+   "status": "unbuilt",
+   "rests_on": [
+    "IF-4",
+    "ADR-327"
+   ],
+   "evidence": []
+  },
+  {
+   "writer": "engine.if4",
+   "token": "osc1",
+   "owner": "engine",
+   "scope": "patch",
+   "load": {
+    "host": "apply",
+    "patch": "apply",
+    "absent": "default"
+   },
+   "migration": "absolute",
+   "status": "unbuilt",
+   "rests_on": [
+    "IF-4"
+   ],
+   "evidence": [],
+   "note": "a member of ratios"
+  },
+  {
+   "writer": "engine.if4",
+   "token": "osc2",
+   "owner": "engine",
+   "scope": "patch",
+   "load": {
+    "host": "apply",
+    "patch": "apply",
+    "absent": "default"
+   },
+   "migration": "absolute",
+   "status": "unbuilt",
+   "rests_on": [
+    "IF-4"
+   ],
+   "evidence": [],
+   "note": "a member of ratios"
+  },
+  {
+   "writer": "engine.if4",
+   "token": "<unknown member>",
+   "owner": "engine",
+   "scope": "patch",
+   "load": {
+    "host": "apply",
+    "patch": "apply",
+    "absent": "n/a"
+   },
+   "migration": "absolute",
+   "status": "unbuilt",
+   "rests_on": [
+    "RC-9.3"
+   ],
+   "evidence": [],
+   "cleanroom": false,
+   "note": "kept and written back unchanged, after the known ones"
+  },
+  {
+   "writer": "engine.if4",
+   "token": "samples",
+   "owner": "engine",
+   "scope": "patch",
+   "load": {
+    "host": "apply",
+    "patch": "apply",
+    "absent": "n/a"
+   },
+   "migration": "absolute",
+   "status": "unbuilt",
+   "rests_on": [
+    "SN-13",
+    "RC-9.3"
+   ],
+   "evidence": [],
+   "cleanroom": false,
+   "note": "reserved for the sampler after 1.0; 1.0 keeps it as an unknown member"
+  },
+  {
+   "writer": "shell.patch",
+   "token": "mod (per corner)",
+   "owner": "modulation",
+   "scope": "patch-per-corner",
+   "load": {
+    "host": "n/a",
+    "patch": "n/a",
+    "absent": "n/a"
+   },
+   "migration": "absolute",
+   "status": "unbuilt",
+   "rests_on": [
+    "MS-36",
+    "RC-11.1"
+   ],
+   "evidence": [],
+   "note": "MS-36: each corner's routes, each modulator setting's corner values and each LFO's points"
+  },
+  {
+   "writer": "shell.patch",
+   "token": "mod (per patch)",
+   "owner": "modulation",
+   "scope": "patch-once",
+   "load": {
+    "host": "n/a",
+    "patch": "n/a",
+    "absent": "n/a"
+   },
+   "migration": "absolute",
+   "status": "unbuilt",
+   "rests_on": [
+    "MS-36",
+    "RC-11.1"
+   ],
+   "evidence": [],
+   "note": "MS-36: the modulators that exist, mod.loops and the seeds (no patch-wide routes, ADR-425 R2)"
+  },
+  {
+   "writer": "shell.patch",
+   "token": "fx blobs",
+   "owner": "rack",
+   "scope": "patch-per-corner",
+   "load": {
+    "host": "n/a",
+    "patch": "n/a",
+    "absent": "n/a"
+   },
+   "migration": "absolute",
+   "status": "unbuilt",
+   "rests_on": [
+    "MO-31",
+    "MO-28"
+   ],
+   "evidence": []
+  },
+  {
+   "writer": "shell.patch",
+   "token": "fx wires (presence, level)",
+   "owner": "rack",
+   "scope": "patch-per-corner",
+   "load": {
+    "host": "n/a",
+    "patch": "n/a",
+    "absent": "n/a"
+   },
+   "migration": "absolute",
+   "status": "unbuilt",
+   "rests_on": [
+    "MO-31",
+    "MO-30"
+   ],
+   "evidence": []
+  },
+  {
+   "writer": "shell.patch",
+   "token": "fx modes and counts",
+   "owner": "rack",
+   "scope": "patch",
+   "load": {
+    "host": "n/a",
+    "patch": "n/a",
+    "absent": "n/a"
+   },
+   "migration": "absolute",
+   "status": "unbuilt",
+   "rests_on": [
+    "MO-31",
+    "MO-11"
+   ],
+   "evidence": []
+  },
+  {
+   "writer": "shell.patch",
+   "token": "fx macro tier state",
+   "owner": "rack",
+   "scope": "patch",
+   "load": {
+    "host": "n/a",
+    "patch": "n/a",
+    "absent": "n/a"
+   },
+   "migration": "absolute",
+   "status": "unbuilt",
+   "rests_on": [
+    "MO-31"
+   ],
+   "evidence": []
+  },
+  {
+   "writer": "shell.patch",
+   "token": "macro values",
+   "owner": "intent",
+   "scope": "patch",
+   "load": {
+    "host": "n/a",
+    "patch": "n/a",
+    "absent": "n/a"
+   },
+   "migration": "absolute",
+   "status": "unbuilt",
+   "rests_on": [
+    "RC-11.1"
+   ],
+   "evidence": []
+  },
+  {
+   "writer": "shell.patch",
+   "token": "intents",
+   "owner": "intent",
+   "scope": "patch",
+   "load": {
+    "host": "n/a",
+    "patch": "n/a",
+    "absent": "n/a"
+   },
+   "migration": "absolute",
+   "status": "unbuilt",
+   "rests_on": [
+    "RC-11.1"
+   ],
+   "evidence": []
+  },
+  {
+   "writer": "shell.patch",
+   "token": "corner presets",
+   "owner": "morph",
+   "scope": "patch",
+   "load": {
+    "host": "n/a",
+    "patch": "n/a",
+    "absent": "n/a"
+   },
+   "migration": "absolute",
+   "status": "unbuilt",
+   "rests_on": [
+    "RC-11.1",
+    "ADR-373"
+   ],
+   "evidence": []
+  },
+  {
+   "writer": "shell.patch",
+   "token": "table dictionary",
+   "owner": "shell",
+   "scope": "patch-once",
+   "load": {
+    "host": "n/a",
+    "patch": "n/a",
+    "absent": "n/a"
+   },
+   "migration": "absolute",
+   "status": "unbuilt",
+   "rests_on": [
+    "IF-14",
+    "WT-42",
+    "WT-51",
+    "ADR-421"
+   ],
+   "evidence": [],
+   "note": "WT-51: the recipe text lives in the patch's one table dictionary (CONTRACT section 3.2), once per patch; WT-42: a referenced table is stored as a recipe (a generator, a capture or an import), never as table data. Whether embedded spectra (WT-45) are a field of their own is the B398 shell's schema to say"
+  },
+  {
+   "writer": "shell.patch",
+   "token": "oscN.wt.table",
+   "owner": "morph",
+   "scope": "patch-per-corner",
+   "load": {
+    "host": "n/a",
+    "patch": "n/a",
+    "absent": "n/a"
+   },
+   "migration": "absolute",
+   "status": "unbuilt",
+   "rests_on": [
+    "WT-51",
+    "WT-53",
+    "RC-11.1"
+   ],
+   "evidence": [],
+   "note": "WT-51: a corner value held in the morph system's corner state, as oscN.ratios is: a recipe id (WT-42), not a host parameter"
+  },
+  {
+   "writer": "shell.patch",
+   "token": "identity and schema version",
+   "owner": "shell",
+   "scope": "chunk-header",
+   "load": {
+    "host": "n/a",
+    "patch": "n/a",
+    "absent": "n/a"
+   },
+   "migration": "versioned",
+   "status": "unbuilt",
+   "rests_on": [
+    "IF-14",
+    "B398"
+   ],
+   "evidence": []
+  },
+  {
+   "writer": "fxdevice.document",
+   "token": "document",
+   "owner": "rack",
+   "scope": "patch",
+   "load": {
+    "host": "apply",
+    "patch": "staged",
+    "absent": "default"
+   },
+   "migration": "absolute",
+   "status": "unbuilt",
+   "rests_on": [
+    "MO-31",
+    "IF-14",
+    "ADR-254"
+   ],
+   "evidence": []
+  },
+  {
+   "writer": "live-state",
+   "token": "morph level",
+   "owner": "shell",
+   "scope": "session",
+   "load": {
+    "host": "n/a",
+    "patch": "n/a",
+    "absent": "n/a"
+   },
+   "migration": "none-needed:never saved",
+   "status": "never-saved",
+   "rests_on": [
+    "IF-4",
+    "IF-12"
+   ],
+   "evidence": []
+  },
+  {
+   "writer": "live-state",
+   "token": "slot morph level",
+   "owner": "shell",
+   "scope": "session",
+   "load": {
+    "host": "n/a",
+    "patch": "n/a",
+    "absent": "n/a"
+   },
+   "migration": "none-needed:never saved",
+   "status": "never-saved",
+   "rests_on": [
+    "IF-12",
+    "X115"
+   ],
+   "evidence": []
+  },
+  {
+   "writer": "live-state",
+   "token": "level mirror",
+   "owner": "shell",
+   "scope": "session",
+   "load": {
+    "host": "n/a",
+    "patch": "n/a",
+    "absent": "n/a"
+   },
+   "migration": "none-needed:never saved",
+   "status": "never-saved",
+   "rests_on": [
+    "IF-12",
+    "X115"
+   ],
+   "evidence": []
+  },
+  {
+   "writer": "live-state",
+   "token": "slot pick",
+   "owner": "shell",
+   "scope": "session",
+   "load": {
+    "host": "n/a",
+    "patch": "n/a",
+    "absent": "n/a"
+   },
+   "migration": "none-needed:never saved",
+   "status": "never-saved",
+   "rests_on": [
+    "IF-12",
+    "X103"
+   ],
+   "evidence": []
+  },
+  {
+   "writer": "live-state",
+   "token": "tails",
+   "owner": "shell",
+   "scope": "session",
+   "load": {
+    "host": "n/a",
+    "patch": "n/a",
+    "absent": "n/a"
+   },
+   "migration": "none-needed:never saved",
+   "status": "never-saved",
+   "rests_on": [
+    "IF-4",
+    "RC-11.1"
+   ],
+   "evidence": []
+  },
+  {
+   "writer": "live-state",
+   "token": "ramps",
+   "owner": "shell",
+   "scope": "session",
+   "load": {
+    "host": "n/a",
+    "patch": "n/a",
+    "absent": "n/a"
+   },
+   "migration": "none-needed:never saved",
+   "status": "never-saved",
+   "rests_on": [
+    "IF-4"
+   ],
+   "evidence": []
+  },
+  {
+   "writer": "live-state",
+   "token": "meters",
+   "owner": "shell",
+   "scope": "session",
+   "load": {
+    "host": "n/a",
+    "patch": "n/a",
+    "absent": "n/a"
+   },
+   "migration": "none-needed:never saved",
+   "status": "never-saved",
+   "rests_on": [
+    "IF-4"
+   ],
+   "evidence": []
+  },
+  {
+   "writer": "live-state",
+   "token": "latches",
+   "owner": "shell",
+   "scope": "session",
+   "load": {
+    "host": "n/a",
+    "patch": "n/a",
+    "absent": "n/a"
+   },
+   "migration": "none-needed:never saved",
+   "status": "never-saved",
+   "rests_on": [
+    "IF-4"
+   ],
+   "evidence": []
+  },
+  {
+   "writer": "live-state",
+   "token": "stream positions",
+   "owner": "shell",
+   "scope": "session",
+   "load": {
+    "host": "n/a",
+    "patch": "n/a",
+    "absent": "n/a"
+   },
+   "migration": "none-needed:never saved",
+   "status": "never-saved",
+   "rests_on": [
+    "IF-4",
+    "RC-11.1"
+   ],
+   "evidence": []
+  },
+  {
+   "writer": "live-state",
+   "token": "gravity settled ratios",
+   "owner": "shell",
+   "scope": "session",
+   "load": {
+    "host": "n/a",
+    "patch": "n/a",
+    "absent": "n/a"
+   },
+   "migration": "none-needed:never saved",
+   "status": "never-saved",
+   "rests_on": [
+    "RC-11.1"
+   ],
+   "evidence": []
+  }
+ ]
+}

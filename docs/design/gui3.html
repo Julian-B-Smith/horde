@@ -93,6 +93,10 @@
   .main-env .vz-cv { position: absolute; left: 0; top: 0; width: 100%; height: 100% !important; }
   .main-env .vz-cap { display: none; }
   .main-envk { display: flex; gap: 8px; align-items: center; flex: 0 0 auto; }
+  /* a narrow host (about 620 px, the human's screenshots 2026-12-11) left the four envelope knobs 6 px wider than their panel, which
+     scrolled the whole Main column sideways; tighter gaps there keep them inside (with GUI-84) */
+  .main-env { container-type: inline-size; }
+  @container (max-width: 400px) { .main-envk { gap: 3px; } .main-env { gap: 4px; } }
   .main-deck { flex: 1 1 0; }
   .main-face { display: flex; gap: 10px; min-height: 0; height: 100%; }
   .main-facev { flex: 0 0 176px; min-width: 0; }
@@ -194,6 +198,9 @@
   .vz-twin { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
   .vz-twin > div { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
   .pv-gridw { display: flex; flex-direction: column; gap: var(--space-section); min-width: 0; }
+  .wt-block { display: flex; flex-direction: column; gap: 6px; margin-bottom: 10px; }
+  .wt-head { display: flex; align-items: center; gap: 10px; }
+  .wt-head .hd-ctab-pick { margin-left: auto; }
   .bv-pin { position: sticky; top: 0; z-index: 3; background: var(--panel); padding-bottom: 2px; }
   .main-bn { align-self: center; white-space: nowrap; }
   .main-colv { flex: 1 1 auto; display: flex; flex-direction: column; gap: 6px; min-width: 0; }
@@ -1216,6 +1223,88 @@ function bladeCycle(src, n) {
   const base = labOf(src + '.baseWave');
   return { blades, cy: H.Synth.cycle({ n, blades, base: x => waveAt(base, x, {}) }) };
 }
+/* THE WAVETABLE VIEWER AND THE CORNER TABLES (GUI-63, GUI-64, GUI-66 to GUI-72; GB37). The master's WtViewer over its CornerTables,
+   at the top of each Osc page. The device has no `oscN.wt.*` rows yet (the spec round brings them, docs/wavetable/INTEGRATION.md;
+   ENGINE-NEEDS GN-68), so the tables are MOCK (made here, below) and the frame, Bend, sync ratio and corner tables are SAMPLE state
+   held in this page: never written to the device, not in undo, not saved, gone on reload (DECISIONS GUI-84). The view and the drag
+   mapping are the component's own, per machine (hd.wtviewer).
+   GUI3_WT.bind(b) lets a host with a real engine (the job demo) take over; every member of b is optional and falls back to the
+   SAMPLE: tables() [{id, name, frames}], corners(osc) [4 ids], onTable(osc, corner, id), read(osc, name) and onParam(osc, name, x)
+   for 'frame' | 'bend' | 'sync' in 0..1, modulated(osc) the read frame in 0..1, weights(osc) [4], begin(label), end(), name.
+   osc counts from 0. bind(null) returns to the SAMPLE. */
+const WT_N = 256, WT_FR = 64;   // ADR-421 A7: 64 frames a table; nothing below assumes it, the components read frames.length
+let wtMock = null;
+function wtMockTables() {
+  if (wtMock) return wtMock;
+  const TAU = Math.PI * 2, mk = (id, name, amp) => {   // amp(h, t): harmonic h's level at frame position t (0..1); each frame normalised
+    const frames = [];
+    for (let f = 0; f < WT_FR; f++) { const t = f / (WT_FR - 1), o = new Float32Array(WT_N), a = []; for (let h = 1; h <= 32; h++) a.push(amp(h, t));
+      let m = 0; for (let i = 0; i < WT_N; i++) { let v = 0; for (let h = 1; h <= 32; h++) if (a[h - 1]) v += a[h - 1] * Math.sin(TAU * h * i / WT_N); o[i] = v; m = Math.max(m, Math.abs(v)); }
+      for (let i = 0; i < WT_N; i++) o[i] /= m || 1; frames.push(o); }
+    return { id, name, frames };
+  };
+  const g = (x, c, w) => Math.exp(-((x - c) * (x - c)) / w);
+  wtMock = [
+    mk('saw-sine', 'Saw to sine', (h, t) => h === 1 ? 1 : (1 - t) / h),
+    mk('breath', 'Breath', (h, t) => (g(h, 1, 2) + .5 * g(h, 3 + 4 * t, 3)) / Math.sqrt(h)),
+    mk('vowel', 'Vowel A to O', (h, t) => (g(h, 2 + 6 * t, 4) + .6 * g(h, 9 + 10 * t, 6)) / Math.sqrt(h)),
+    mk('pulse', 'Pulse sweep', (h, t) => Math.abs(Math.sin(Math.PI * h * (.5 - .45 * t))) / h),
+    mk('glass', 'Glass', (h, t) => [1, 3, 7, 12, 19, 27].includes(h) ? (1 - .6 * t * (h > 3)) / Math.sqrt(h) : 0),
+    mk('bell', 'Bell', (h, t) => (h === 1 ? 1 : 0) + ([5, 9, 14, 21].includes(h) ? Math.exp(-3 * t) * .8 / Math.sqrt(h) : 0)),
+  ];
+  return wtMock;
+}
+const WT_SAMPLE = {}, WT_VIEWS = {};
+const wtSample = o => WT_SAMPLE[o] || (WT_SAMPLE[o] = { frame: .25, bend: .5, sync: 0, corners: [['saw-sine', 'vowel', 'glass', 'breath'], ['pulse', 'bell', 'breath', 'saw-sine'], ['glass', 'breath', 'vowel', 'pulse']][o % 3].slice() });
+window.GUI3_WT = {
+  bound: null,
+  bind(b) { this.bound = b || null; Object.values(WT_VIEWS).forEach(w => w.rebind()); return true; },
+  sample: o => JSON.parse(JSON.stringify(wtSample(o))),   // a copy: the SAMPLE state of oscillator o
+  tables: () => wtMockTables().map(t => ({ id: t.id, name: t.name, frames: t.frames.length })),
+  views: WT_VIEWS,   // by page id, for the self-checks
+};
+function wtPictures(src, pid) {
+  const o = (parseInt(src.slice(3), 10) || 1) - 1, B = () => window.GUI3_WT.bound || {}, S0 = () => wtSample(o);
+  const tables = () => B().tables ? B().tables() : wtMockTables(), byId = id => tables().find(t => t.id === id) || null;
+  const corners = () => B().corners ? B().corners(o) : S0().corners;
+  const read = k => B().read ? B().read(o, k) : S0()[k];
+  const weights = () => { const w = B().weights ? B().weights(o) : dev.weights(); return w && w.length === 4 ? w : [1, 0, 0, 0]; };
+  const morph = () => dev.morph();
+  const ROWS = [['frame', 'Frame'], ['sync', 'Sync ratio'], ['bend', 'Bend']];
+  const nOf = () => { const m = morph(), t = byId(corners()[m.on ? 0 : m.audible]) || tables()[0]; return t ? t.frames.length : 1; };
+  const value = k => { const x = read(k); return k === 'frame' ? (1 + x * (nOf() - 1)).toFixed(1) : k === 'sync' ? '×' + Math.pow(2, x * 4).toFixed(2) : ((x * 2 - 1) >= 0 ? '+' : '') + (x * 2 - 1).toFixed(2); };
+  const tag = h('span', { class: 'hd-hint wt-tag' }), head = h('div', { class: 'wt-head' }, h('span', { class: 'hd-sublabel', text: 'Wavetable' }), tag);
+  const vh = h('div'), th = h('div'), el = h('div', { class: 'wt-block', 'data-wt': src }, head, vh, th);
+  const view = H.WtViewer(vh, { name: PG[src].label + ' wavetable viewer', height: 200, rows: ROWS, keys: () => S.keys, value, home: () => .5, read,
+    write: u => Object.keys(u).forEach(k => { if (B().onParam) B().onParam(o, k, u[k]); else S0()[k] = u[k]; }),
+    begin: l => { if (B().begin) B().begin(l); }, end: () => { if (B().end) B().end(); } });
+  const ct = H.CornerTables(th, { name: PG[src].label + ' corner tables', height: 52, tables, corners, weights, morph,
+    pick: (c, id) => { if (B().onTable) B().onTable(o, c, id); else S0().corners[c] = id; },
+    begin: l => { if (B().begin) B().begin(l); }, end: () => { if (B().end) B().end(); } });
+  head.append(ct.picker);
+  let blendKey = '', blended = null, t = 0;
+  const frames = () => {   // what is heard: the audible corner's table with morph off; with morph on the four blended by weight (SAMPLE)
+    const m = morph(), ids = corners(), w = weights();
+    if (!m.on) { const tb = byId(ids[m.audible]); return tb ? tb.frames : []; }
+    const tabs = ids.map(byId), n = Math.min(...tabs.map(x => x ? x.frames.length : 0)), key = ids.join() + '|' + w.map(x => x.toFixed(2)).join() + '|' + n;
+    if (key === blendKey) return blended; blendKey = key; blended = [];
+    for (let f = 0; f < n; f++) { const out = new Float32Array(tabs[0].frames[f].length); tabs.forEach((tb, c) => { const a = tb.frames[f]; for (let i = 0; i < out.length; i++) out[i] += w[c] * a[i]; }); blended.push(out); }
+    return blended;
+  };
+  const due = paced(() => [view.canvas]);
+  const rebind = () => { const b = window.GUI3_WT.bound; tag.textContent = b ? (b.name || 'Bound to a host engine') : 'MOCK tables · SAMPLE state, not saved (GN-68)'; blendKey = ''; };
+  rebind();
+  views.push({ page: pid, update() {
+    if (!view.canvas.clientWidth) return;
+    const m = morph(), sel = read('frame'), mod = B().modulated ? B().modulated(o) : sel, w = weights();
+    if (!due([sel, mod, read('bend'), read('sync'), corners().join(), m.on, m.audible, w.map(x => x.toFixed(3)).join(), S.reduce ? 0 : ++t].join('|'))) return;
+    const fr = frames(), n = Math.max(1, fr.length), d = { frames: fr, sel: sel * (n - 1), f: mod * (n - 1), phase: S.reduce ? .3 : (t * .004) % 1, t: S.reduce ? 0 : t };
+    view.frame(d); ct.frame(d.f, { phase: d.phase, t: d.t });
+    H.Viz.off(view.canvas, !isOnKey(PG[src].power));
+  } });
+  const out = { el, view, tiles: ct, frames, rebind, osc: o };
+  WT_VIEWS[pid] = out; return out;
+}
 function oscPictures(v, pid, full) {
   const K = v.keys, src = K.unison.split('.')[0];
   const bk = (b, s) => src + '.blade' + b + '.' + s, BLADES = [1, 2];
@@ -1228,6 +1317,7 @@ function oscPictures(v, pid, full) {
     if (ai === null || ai === undefined) return;
     dev.set(key, val, { corner: ai });
   };
+  const wt = full ? wtPictures(src, pid) : null;   // GB37: the wavetable viewer and corner tables, above the blade pin (it is sticky; a 200 px glass in it would cover the page)
   const pin = h('div', { class: 'bv-pin' });
   const bv = H.BladeView(pin, { height: full ? 116 : 70, name: PG[src].label + ' waveform', hint: 'SAMPLE', roles: DATA.bladeView, keys: () => S.keys,
     keyOf: (role, b) => {
@@ -1296,7 +1386,7 @@ function oscPictures(v, pid, full) {
     let root = 0, rd = 9; for (let i = 0; i < n; i++) { const q = Math.abs(u(i) * wide); if (q < rd) { rd = q; root = i; } }
     H.Viz.voiceMap(vmap, phase.map((_, i) => ({ tp: u(i) * wide, tc: u(i) * dt * 24, p: u(i) * wide + away[i] * .12, c: u(i) * dt * 24 + away[i] * 8, root: i === root }))); H.Viz.off(vmap, off);
   } });
-  const out = { left: wrap, pin, bv, beam: () => beam, swarm: io.swarm, model: () => cy, frames: () => frame }; PICS[pid + '/' + src] = out; return out;
+  const out = { left: wrap, pin, wt, bv, beam: () => beam, swarm: io.swarm, model: () => cy, frames: () => frame }; PICS[pid + '/' + src] = out; return out;
 }
 
 /* A dense section (B589): a Section header (identity rule, the power toggle, the number, the name, the mode pills, the
@@ -1561,7 +1651,7 @@ function paramPage(pg, el) {
   const band = pg.viz && pg.viz.band ? vizView(pg.viz, pg.id, true) : null;   // GUI-35: across the page, above the controls, which take the column's width
   const left = h('div', { class: 'pv-left' + (pics ? ' osc' : '') }, pics ? pics.left : pg.viz && !band ? vizView(pg.viz, pg.id, true) : null);   // the Lens left this column for the foot row (GUI-8 r1)
   const box = h('div', { class: 'hd-cell hd-dense' }), tbl = tableOf(pg);
-  const pv = H.PageView(box, S, { id: pg.id, label: pg.label, left: left.childNodes.length ? left : undefined, grid: pics ? h('div', { class: 'pv-gridw' }, pics.pin, secs) : band ? h('div', { class: 'pv-gridw pv-band' }, band, secs) : secs, table: tbl, keys: () => S.keys, onView: v => { if (v === 'table') syncTable(pg, box); } });
+  const pv = H.PageView(box, S, { id: pg.id, label: pg.label, left: left.childNodes.length ? left : undefined, grid: pics ? h('div', { class: 'pv-gridw' }, pics.wt ? pics.wt.el : null, pics.pin, secs) : band ? h('div', { class: 'pv-gridw pv-band' }, band, secs) : secs, table: tbl, keys: () => S.keys, onView: v => { if (v === 'table') syncTable(pg, box); } });
   // Both views are built now, grid first in the document: a control must be mounted whichever view the page remembers (PV1 builds the
   // other lazily), and the page keeps the view the user left it in.
   const remembered = pv.view(); pv.view('table'); pv.view('grid');
@@ -2445,6 +2535,24 @@ CLOCK.checking = true;
     const bm = pic && pic.beam(), blank = bm ? (() => { const c = document.createElement('canvas'); c.width = bm.width; c.height = bm.height; return c.toDataURL(); })() : '', beamDraws = !!bm && bm.toDataURL() !== blank;
     S.reduce = reduce0; if (pic) pic.bv.view(v0); selectPage(pg0);
     line(!!pic && distinct && same && beamDraws, 'Waveform views (GUI-49): Sum, Members, At phase and Members at phase draw ' + new Set(imgs).size + ' different pictures; Members at phase twice is the same image (control: ' + same + '); the summed beam draws (' + beamDraws + ').'); }
+  // 4b2f. GUI-84: the wavetable viewer and corner tables on both Osc pages. A drag up writes the SAMPLE frame and nothing on the device;
+  // a tile's menu pick sets that corner's SAMPLE table; with morph off the row hides and the header picker shows; a bound host takes the
+  // writes and the SAMPLE stays (control: unbound, the SAMPLE moves again).
+  { const pg0 = page, W = window.GUI3_WT, tick = () => { for (const v of views) if (v.page === page || v.page === '*') v.update(); };
+    const devSig = () => Object.keys(ROW).map(k => dev.shown(k)).join('|'), m0 = dev.morph().on;
+    const both = ['osc1', 'osc2'].every(id => { const w = W.views[id]; return !!w && pageEls[id].querySelector('[data-wt] canvas') === w.view.canvas && w.frames().length > 0; });
+    selectPage('osc1'); tick(); const w = W.views.osc1, cv = w.view.canvas, r = cv.getBoundingClientRect(), cx = r.left + r.width / 2, cy = r.top + r.height / 2;
+    const drag = dy => { const pe = (t, y) => cv.dispatchEvent(new PointerEvent(t, { clientX: cx, clientY: y, button: 0, buttons: t === 'pointerup' ? 0 : 1, bubbles: true, pointerId: 7 })); pe('pointerdown', cy); pe('pointermove', cy + dy); pe('pointerup', cy + dy); };
+    const d0 = devSig(), f0 = W.sample(0).frame; drag(-30); const f1 = W.sample(0).frame, moved = f1 > f0 + .1, devSame = devSig() === d0;
+    const got = []; W.bind({ name: 'self-check host', onParam: (o, k, x) => got.push([o, k, x]), read: (o, k) => k === 'frame' ? .5 : W.sample(o)[k] }); tick();
+    drag(-30); const boundTook = got.length > 0 && got[0][0] === 0 && got[0][1] === 'frame' && W.sample(0).frame === f1, tagged = w.el.querySelector('.wt-tag').textContent === 'self-check host';
+    W.bind(null); drag(-15); const unbound = W.sample(0).frame > f1;
+    setMorphOn(true); tick(); const tiles = [...w.el.querySelectorAll('.hd-ctab-tile')], c1 = W.sample(0).corners[1];
+    tiles[1].click(); const menu = document.querySelector('.hd-ctab-menu'), pickTo = menu && [...menu.querySelectorAll('.hd-ctab-card')].find(c => !c.classList.contains('on'));
+    if (pickTo) pickTo.click(); const picked = W.sample(0).corners[1] !== c1 && !document.querySelector('.hd-ctab-menu');
+    setMorphOn(false); tick(); const off = w.tiles.el.hidden && !w.tiles.picker.hidden;
+    setMorphOn(m0); WT_SAMPLE[0] = null; delete WT_SAMPLE[0]; selectPage(pg0); tick();
+    line(both && moved && devSame && boundTook && tagged && unbound && tiles.length === 4 && picked && off, 'Wavetable viewer and corner tables (GUI-84): on both Osc pages (' + both + '); a drag up moves the SAMPLE frame (' + moved + ') and nothing on the device (' + devSame + '); a bound host takes the write and the SAMPLE stays (' + boundTook + ', tag ' + tagged + '); unbound, the SAMPLE moves again (control: ' + unbound + '); a tile pick sets corner B (' + picked + '); morph off hides the row and shows the picker (' + off + ').'); }
   // 4b2e. GUI-45 r3: a group marked `side` sits in the pad's column, after the pad and its law's banner, and not in the page's grid. Every placed control
   // must still be mounted exactly once, which the stale/shell gates hold. Until D.2's rows for X and Y land, no group is marked, and the line says so.
   { const sides = PG.morph.groups.filter(g => g.side), col = pageEls.morph.querySelector('.morph-side'), kids = col ? [...col.children] : [], pad = kids.findIndex(e => e.id === 'morphPad' || e.querySelector && e.querySelector('#morphPad'));
