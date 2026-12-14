@@ -15353,3 +15353,17 @@ The human, 2026-12-11, relayed by the GUI session: "go ahead with the Osc pages"
 - **Engine impact:** GN-68 (the `oscN.wt.*` rows and each corner's table, for the shell). GN-57 and GN-60 still cover the frames and the modulated frame.
 - **FX device:** none.
 - **Master:** none new. It mounts `WtViewer` and `CornerTables` at master 1796968319-3017.
+
+## GUI-86 — The job demo's Osc pages use GUI 3's wavetable viewer and corner tables, bound to the engine
+
+The human, 2026-12-11, of GUI 3's Osc pages: "still no wavetable selector on the individual oscillator pages". GUI-84 (#1569) put the master's WtViewer and CornerTables on GUI 3's Osc pages, with MOCK tables and a `GUI3_WT.bind` hook for a host with a real engine. The job demo (GUI-78) still drew its own tile row and table menu (GUI-78 A8), from which the master's CornerTables was drawn.
+
+1. The demo mounts GUI 3's own viewer and corner tables on each Osc page, above its phase ring, and binds them to the demo's engine through `GUI3_WT.bind`. The demo's own tile row, table menu and big table stack on that page are removed. The Main page's small table picture stays.
+2. The tables are the engine's: the factory set, plus any table a preset built, each as its 16 display frames. A pick writes the engine's corner table, and "Put corner X's table in all four corners" works the same way. Morph off: the picker in the viewer's header edits the audible corner's table (GUI-63).
+3. Frame, Sync ratio and Bend in the viewer are the device's own rows (`oscN.wt.frame`, `.sync`, `.bend`). A drag is one undo step and writes the owner corner, as a knob does (GUI-78 A7). The lit frame is the engine's modulated read.
+4. `page.py` adds one patch to GUI 3: `GUI3_WT.mount(src, pid)`, which builds the viewer for a page the demo names. GUI 3 builds it only for its own SCALPEL-era Osc pictures.
+
+**State (GUI-27):** no change. The corner tables stay engine state, as GUI-78 A8 had them: a preset load replaces them, they have no undo, and they are not saved. Frame, Sync ratio and Bend are device rows, saved and undone as before.
+- **Engine impact:** GN-68, the `oscN.wt.*` rows and per-corner table ids GUI-84 already asks for. Nothing new.
+- **FX device:** none.
+- **Master:** none. The master's components are used as GUI-84 vendored them.

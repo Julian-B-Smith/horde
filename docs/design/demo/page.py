@@ -28,17 +28,6 @@ CSS = """
 .dm-screen { display: block; flex: 0 0 100%; width: 100%; height: auto !important; min-height: 24px !important; padding: 0 !important; margin: 0 0 6px; overflow: hidden; }   /* GUI-78 A3: a full row of the Face tier */
 .dm-ring { display: flex; flex-direction: column; gap: 4px; margin: 6px 0; }   /* GUI-78 A5: each Osc page's phase ring and corner tables */
 .dm-ring > canvas { width: 100%; max-width: 320px; aspect-ratio: 1; align-self: center; border: 1px solid var(--hint); border-radius: 4px; }
-.dm-tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(96px, 1fr)); gap: 6px; margin: 6px 0; }
-.dm-tile, .dm-tcard { display: flex; flex-direction: column; gap: 2px; padding: 4px; background: var(--panel); color: var(--ink); border: 1px solid var(--hint); border-radius: 4px; cursor: pointer; font: 10px var(--font-mono, monospace); text-align: left; }
-.dm-tile { border-color: color-mix(in srgb, var(--tc) calc(var(--tw, 1) * 100%), var(--hint)); border-width: 2px; }
-.dm-tile canvas, .dm-tcard canvas { width: 100%; height: 46px; display: block; }
-.dm-tile span, .dm-tcard span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.dm-tile:hover, .dm-tcard:hover, .dm-tile:focus-visible, .dm-tcard:focus-visible { border-color: var(--tc); outline: none; }
-.dm-tmenu { position: fixed; z-index: 60; width: min(440px, 94vw); padding: 8px; background: var(--panel); color: var(--ink); border: 1px solid var(--hint); border-radius: 6px; box-shadow: 0 8px 28px rgba(0,0,0,.45); font: 11px var(--font-mono, monospace); }
-.dm-tmenu-hd { margin: 0 0 6px; } .dm-tmenu-hd b { font-size: 13px; margin-right: 4px; }
-.dm-tmenu-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 5px; }
-.dm-tcard.on { border: 2px solid var(--tc); }
-.dm-tall { margin-top: 7px; width: 100%; padding: 4px; font: inherit; background: none; color: var(--ink); border: 1px dashed var(--hint); border-radius: 4px; cursor: pointer; }
 #page-fx .pv-secs { grid-template-columns: minmax(0, 1fr) !important; }   /* GUI-78 A5 (the human: "set up the FX modules in one column so they can be full size") */
 #page-fx .pv-secs > .hd-fold { border-style: solid; border-width: 3px 1px 1px; border-radius: 4px; padding-left: 8px; padding-right: 8px; }   /* "And they need borders": the card's own colour, as its top stripe */
 #page-fx .dm-screen > canvas, #page-fx .dm-screen > iframe { max-width: 960px; margin: 0 auto; display: block; }
@@ -96,6 +85,9 @@ PATCHES = [
      "drag a wire up or down to set its level (0 removes it), and drag a module back to the bank to remove it. A wire that would close a loop is refused, and a box always keeps a way out. "
      "Blend fades wires and slides modules with the pad; Quantum picks one corner’s whole routing. A grey module has no heard wire reaching it where you are. "
      "In this demo the voices (both oscillators, the sub, the noise and Weir’s filter) are one signal, so a module that any source or filter box feeds hears the voices at the highest of those levels."),
+    # GUI-86: the demo mounts GUI 3's own wavetable viewer and corner tables (GUI-84) on its Osc pages and binds them to the
+    # engine (demo-host.js); GUI 3 builds them only for its own SCALPEL-era pictures, so the demo asks for them by page.
+    ("window.GUI3_WT = {\n  bound: null,", "window.GUI3_WT = {\n  bound: null,\n  mount: (src, pid) => wtPictures(src, pid),   // GUI-86: the job demo mounts the viewer on its own Osc pages"),
     # the wavetable picture is drawn from the engine's own tables, so its caption says so (the shell's SAMPLE caption
     # is true of its other pictures)
     ("wrap.append(h('span', { class: 'hd-hint vz-cap', text: big ? 'SAMPLE, not the engine’s output'",
