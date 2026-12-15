@@ -47,8 +47,12 @@ prototypes that <em>are</em> the spec, and the design labs.</div>
 <div class="grid">
   <a class="card" href="src/gui/gui2.html"><h3>gui2</h3>
     <div class="file">src/gui/gui2.html</div>
-    <p>The current shell — paged, generated from the presentation table. What the
-       plugin actually shows.</p></a>
+    <p>The legacy plugin's shell — paged, generated from the presentation table.
+       What the released legacy plugin shows.</p></a>
+  <a class="card" href="docs/design/gui3.html"><h3>GUI 3</h3>
+    <div class="file">docs/design/gui3.html</div>
+    <p>horde 2's interface prototype: one wired shell, every parameter reachable,
+       no audio engine (ADR-316, B584). The GUI session's.</p></a>
   <a class="card" href="src/gui/gui.html"><h3>gui (dev)</h3>
     <div class="file">src/gui/gui.html</div>
     <p>The original single-page shell. Kept for the dev affordances gui2 has not
@@ -94,14 +98,34 @@ prototypes that <em>are</em> the spec, and the design labs.</div>
     <div class="file">docs/design/kuramoto-views.html</div>
     <p>Eight ways of seeing K — the visualization study behind the instrument's
        swarm displays.</p></a>
-  <a class="card" href="reference/formant-pulsar-fof.html"><h3>CANTO<span class="tag">CANDIDATE</span></h3>
+  <a class="card" href="reference/formant-pulsar-fof.html"><h3>CANTO<span class="tag">ARCHIVED</span></h3>
     <div class="file">reference/formant-pulsar-fof.html · FormantCore</div>
     <p>The formant engine — FOF/pulsar grains, formants as masses on springs
-       (ADR-091). Masking RNG seeded 2026-09-10; a candidate until it enters the shell.</p></a>
-  <a class="card" href="reference/station.html"><h3>STATION<span class="tag">CANDIDATE</span></h3>
+       (ADR-091). Masking RNG seeded 2026-09-10. Archived 2026-09-28 and not
+       lifted into horde 2 (docs/PARKED.md 23).</p></a>
+  <a class="card" href="reference/station.html"><h3>STATION<span class="tag">PARKED</span></h3>
     <div class="file">reference/station.html · specs/SPEC-STATION.md</div>
     <p>The 3-operator PM engine with LFSR noise — the traditional-synthesis
-       workhorse (ADR-122). Wave RAM randomize seeded 2026-09-10.</p></a>
+       workhorse (ADR-122). Wave RAM randomize seeded 2026-09-10. Removed from
+       the 1.0 specification (ADR-182) and archived (docs/PARKED.md 22, 23).</p></a>
+  <a class="card" href="reference/subosc.html"><h3>SUB OSC</h3>
+    <div class="file">reference/subosc.html · specs/SPEC-SUBOSC.md</div>
+    <p>The honest sub — seven shapes including BUMP, pitch, tone and sync; no
+       swarm (ADR-178). Its one sanctioned edit, peak-normalising BUMP, is spent.</p></a>
+  <a class="card" href="reference/scalpel/prototype/scalpel-bench.html"><h3>SCALPEL<span class="tag">OUT</span></h3>
+    <div class="file">reference/scalpel/ · specs/SPEC-SCALPEL.md</div>
+    <p>Blade synthesis on the swarm: windows that cut each cycle and replace their
+       span (ADR-184). Out since ADR-424: the wavetable member replaced it for 1.0
+       (ADR-387), and a few of its sounds survive as baked tables (docs/PARKED.md 26).</p></a>
+  <a class="card" href="reference/quadrant/quadrant-wavetable.html"><h3>QUADRANT<span class="tag">CANDIDATE</span></h3>
+    <div class="file">reference/quadrant/ · specs/SPEC-QUADRANT.md</div>
+    <p>The human's proof of concept for a wavetable blend across the morph pad
+       (ADR-384). ADR-387 took its direction: the wavetable member, specified in
+       specs/SPEC-WAVETABLE.md, is horde 2's waveform source for 1.0.</p></a>
+  <a class="card" href="reference/tablecaster/tablecaster.html"><h3>TABLECASTER<span class="tag">PARKED</span></h3>
+    <div class="file">reference/tablecaster/</div>
+    <p>The human's random wavetable generator (ADR-386). Not in 1.0 (ADR-421
+       ruling 4, docs/PARKED.md 25).</p></a>
   <a class="card" href="reference/intent-bus.html"><h3>intent bus</h3>
     <div class="file">reference/intent-bus.html · specs/SPEC-INTENT-BUS.md</div>
     <p>QM-4 — corner-owned bindings and modulation tiers, the architecture that
@@ -141,7 +165,8 @@ prototypes that <em>are</em> the spec, and the design labs.</div>
   Reference prototypes are a protected path: an edit there is a spec change, not
   a tweak (CLAUDE.md §Domain). Serve this tree with the <strong>labs</strong>
   configuration in <code>.claude/launch.json</code>.<br>
-  Last verified against the tree: <strong>2026-09-16</strong>.
+  Last verified against the tree: <strong>2026-12-15</strong> — every entry in
+  reference/ has a card (repo audit DOC-6).
 </div>
 
 </body></html>

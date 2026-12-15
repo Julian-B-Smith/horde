@@ -17,17 +17,18 @@ frozen, and released as [`v0.9-legacy`](https://github.com/Julian-B-Smith/horde/
 on 2026-10-17. It is a CLAP-native instrument (VST3 and AU through clap-wrapper) with two
 oscillators, a sub, an FX rack and a morph grid, and its C++ engine is held to parity (1e-6 RMS)
 against the browser prototypes it was designed in — every run, by the oracle, not by ear.
-**horde 2** is in development: a new plugin with its own identity, around a new engine being
-rebuilt from a ratified spec in a clean room, with FX modules developed as sibling projects.
+**horde 2** is in development: a new plugin with its own identity, whose three oscillators are
+swarms that read wavetables (ADR-387), on a new engine rebuilt from a ratified spec in a clean
+room, with FX modules developed as sibling projects.
 Nothing of horde 2 is released yet. [Where it is going](#where-it-is-going--horde-2) has the plan.
 
 ### Hear it
 
 > **TODO(human) — three audio clips, 20–30 s each.** Nothing here can be rendered by the tree;
-> the clips need a DAW and ears, and none must be fabricated. Wanted, matching the video plan
-> in `ROADMAP.md` B103: (1) a **coupling sweep** on a held chord, K from −1 through 0 to +1;
-> (2) **gravity settling a chord** — strike, hold, and let the beating stop; (3) a **morph
-> patchwork** across the grid. Drop them under `docs/audio/`, name each with its patch and the
+> the clips need a DAW and ears, and none must be fabricated. Wanted (the video plan these once
+> matched, ROADMAP B103, was superseded by ADR-395): (1) a **coupling sweep** on a held chord,
+> K from −1 through 0 to +1; (2) **gravity settling a chord** — strike, hold, and let the
+> beating stop; (3) a **morph patchwork** across the grid. Drop them under `docs/audio/`, name each with its patch and the
 > build stamp that rendered it (the corner of every GUI shot says which code drew it — the same
 > rule for sound), and link them here.
 
@@ -367,7 +368,9 @@ entry. The sections above describe what the legacy plugin ships.
 the README-level map of it for horde 2 — every part, its governing rows and decisions, its
 status, what it needs first, and what 1.0 is — and
 **[docs/design/h2-plan-map.html](docs/design/h2-plan-map.html)** draws the same plan as a graph
-you can click (serve the repo with `python3 tools/serve_labs.py` and open it). The short version:
+you can click (serve the repo with `python3 tools/serve_labs.py` and open it). Neither has caught
+up with ADR-422 onward yet (the 2026-12-15 repo audit, DOC-7); where they disagree with this
+section, `DECISIONS.md` is the record. The short version:
 
 - **A new plugin, not a new version** (ADR-186). The legacy plugin keeps its id, its state format
   and its sound. horde 2 is a separate product with all of its identity new — CLAP id
@@ -375,35 +378,57 @@ you can click (serve the repo with `python3 tools/serve_labs.py` and open it). T
   nothing to legacy DAW state. **1.0 is horde 2's first human-cut release tag: the stability
   line.** Before it, laws, parameters and ranges change freely; after it, they are locked and a
   sound-law change is selected by the state's version.
-- **A new engine, rebuilt from a ratified spec** (ADR-223 to ADR-231). The engine that combined
-  the swarm with SCALPEL's blades (windows that cut each cycle and replace their span) carried too
-  much of its own history, so the human ruled a rebuild: a spec written from the user's side
-  ([`specs/SPEC-ENGINE.md`](specs/SPEC-ENGINE.md)), acceptance tests written from it by a different
-  agent before the engine exists, then a build from the spec and the tests alone, in a clean room
-  (`engine2/`). The instrument's laws — the coupling law, member placement, gravity, the
-  ensemble, every blade law — are copied into the spec as normative math (ADR-224 A1). One
-  instrument-wide voice per played note holds both swarm oscillators with their blades, the sub
-  and the noise oscillator. The labs will run it as WebAssembly.
+- **Three oscillators, each a swarm that reads wavetables** (ADR-387, 2026-11-08). Each
+  oscillator is still the coupled swarm described above — 1 to 9 members per oscillator
+  (ADR-381) pulled together or apart by the coupling law — but every member now plays a
+  wavetable: a set of single-cycle frames, blended across the morph's four corners
+  ([`specs/SPEC-WAVETABLE.md`](specs/SPEC-WAVETABLE.md)). The wavetable member is the swarm's
+  only waveform source in 1.0, and 1.0 has three such oscillators, not two (ADR-387 rulings 1
+  and 2).
+- **SCALPEL is out** (ADR-424, 2026-12-08). SCALPEL's blades (windows that cut each cycle and
+  replace their span) were horde 2's waveform source until ADR-387. In the human's words,
+  "Scalpel is out, we're stripping the presets for parts and moving on." The blade code leaves
+  the new engine before the wavetable is wired in (stage S7 below), the 136 blade parameters are
+  removed before the first release, and the old 83-preset bank is no longer the yardstick. A few
+  sounds survive: the keepers start from six, heard by the human before any enters the factory
+  library (ADR-424 Q2). `docs/PARKED.md` entry 26 records it.
+- **The engine underneath: rebuilt from a ratified spec, in a clean room** (ADR-223 to ADR-231).
+  A spec written from the user's side ([`specs/SPEC-ENGINE.md`](specs/SPEC-ENGINE.md)),
+  acceptance tests written from it by a different agent, then a build from the spec and the tests
+  alone, in two private repositories (B502); `engine2/` here is the empty tree they started from.
+  The clean room stays the wavetable's host (ADR-422, ADR-424 Q0): about two thirds of its code is
+  the synth the wavetable plugs into, and about a quarter is blade-only (ADR-422's reading).
+- **Built seams first** (ADR-425, 2026-12-08): a ratified chart of components, each with one
+  contract, filled from existing code. Under it, a filter ships in 1.0 through Weir's per-voice
+  slot (R5), and every new part declares itself to a deterministic check on the way in (ADR-429,
+  `docs/standards/MODULARITY.md`).
 - **FX modules developed as sibling projects** — **Shriek** (formerly MAW, a three-stage
-  saturator), **Sluice**, **Scape** (reverb) and **Bulwark** (the compressor, and the master
-  limiter) — hosted in horde's rack through one slot contract, beside horde's own ECHO, EQ, FX
-  filter and drive. **The module cutoff is 2026-12-11** (ADR-236): each module's 1.0 MUST rows
-  are judged on that date, and a module that misses it ships after 1.0.
+  saturator), **Sluice**, **Scape** (reverb), **Bulwark** (the compressor, and the master
+  limiter), **Echo** (a sibling since ADR-249), **Kiln** and **Mangle** — hosted in horde's rack
+  through one slot contract; each has a mailbox folder under `integrations/`. **FX work is
+  paused** while the wavetable is built (ADR-421 ruling 3; ADR-423), apart from B714 S2's
+  stages B and C at low priority (ADR-421 A1). ADR-236 set a module cutoff of 2026-12-11, on which
+  each module's 1.0 MUST rows were to be judged; that date fell inside the pause, and how the
+  two meet is not yet ruled (the 2026-12-15 repo audit, DOC-8, a question for the human).
 - **The filters, in a sibling project of their own** — **Weir**, a C++ filter library
   (ADR-307, B567). It provides the new engine's per-voice filter slot and the FX filter module.
   horde's filter lab is its starting point, not its reference.
 
-**The rebuild, stage by stage** (ROADMAP B494; the build's stages are the spec's BD-8):
+**The wavetable build, stage by stage** (ADR-421; ROADMAP B705 and B728; the stages are
+`docs/wavetable/CONTRACT.md` §5.6). It runs in its own local repository, never pushed
+(ADR-385), in three lanes: a builder on S2 to S5b, a second builder on the tables and the
+library, and the lead preparing each next stage's gates. The human signs off at four
+listening checkpoints.
 
-| stage | status |
-|---|---|
-| The rebuild audit (B493) | Done 2026-10-16 (PR #1096) |
-| The spec, `specs/SPEC-ENGINE.md` (B494 step 1) | **Ratified** by the human's merge of PR #1097, 2026-10-16; amended since by ADR-230 and ADR-231 |
-| The clean-room tree `engine2/` and the 380 reference renders (B497) | Done 2026-10-17: the tree builds an empty library and an empty suite; the renders are release asset `engine2-reference-renders-v1` |
-| Two history-free repositories, one for the test author and one for the builder (B502) | Made 2026-10-17; both sessions running, each repo with a private off-machine remote |
-| The acceptance tests, by a different agent from the spec alone (B498) | Running: the test author delivers each stage's items ahead of the build, and each spec round's changes to both repos the same day (spec round 47 as of 2026-10-28, ADR-304) |
-| The build, in eight stages: manifest and state; the voice, ENV 1, the pedal and the output; the swarm; the edge correction; the blades; the sub and noise; modulation, morph and state; WebAssembly — then the bank | The eight stages are built and the bank stage began 2026-10-26 (ADR-284). Spec rounds 42 to 47 are built in the builder's repo (2026-10-29): of 295 suite items, two still fail, DT-3's Crushed burst and four presets' key-off clicks found before these rounds. The soak is next. *Row checked 2026-10-29 against DECISIONS.md and the builder's report.* |
-| Judgement and cutover (B494 step 4) | The human's ears on the whole bank A/B, the CPU target (B488), the invariant suite; then it replaces the current engine |
+| stage | what it builds | status |
+|---|---|---|
+| S0, S1 | the repo, the harness and its tools; one member reading a static table | Closed (S0: ADR-407; S1: 2026-11-29, B705) |
+| S2, S3 | the four-corner blend; levels across pitch | Closed (S2: 2026-11-30; S3: 2026-12-06, ADR-421 A3). Checkpoint 1 heard: no click |
+| S4 | unison members, per-voice frames, frame spread, 8 voices | Open. The frame count is 64 (ADR-421 A7); the brief is issued for its first milestone only, and the rest waits on the level-spacing ruling (ADR-421 A8) |
+| S5a, S5b | sync, asym and bend; three oscillators with phase modulation between them | Not open yet: lane 1 reaches them after S4 (ADR-421 ruling 1) |
+| S6, S6b, S6c | the table library, presets and wavetable file import; the factory tables in C++; the keepers' bake from the blade engine | Lane 2's: S6b under way since 2026-11-30 (ADR-421 ruling 1); S6's brief is next (B728, 2026-12-07). The factory library is about 112 tables in twelve categories (ADR-428) |
+| S7, S8 | the wavetable wired into the clean-room engine at three oscillators; the morph's table blend, five sources, state, and the test plug-in under a new id | Waits for S5b, S6, S6b and the SPEC-ENGINE round (ADR-421 ruling 6), and for the round that removes the blade code (ADR-424 Q1). Checkpoint 4 is the plug-in played in Live |
+| Judgement and cutover (B494 step 4) | the human's ears, the CPU budget (ADR-390's WT-BUDGET for the table read, 5 % of one core per oscillator; ADR-425 R6's one CPU table for the whole), the invariant suite; then the new engine replaces the current one | The yardstick is reference renders from two third-party synths, reported, never a gate — not the old bank (ADR-424) |
 
 ---
 
@@ -470,8 +495,9 @@ those prototypes on every run and compares:
 - Alongside parity sit the probes parity structurally **cannot** see: subdivision invariance,
   sample-rate independence, RT-safety (no allocation on the audio thread), note-lifecycle fuzz,
   voice-steal priority, GUI reachability, presentation-table totality, and the dependency graph.
-- **`tests/feature_tests.tsv`** — 204 tests (116 an oracle runs, 88 that need ears or a host),
-  each declaring whether it pins a **RULING** (a decision that must not silently change) or an
+- **`tests/feature_tests.tsv`** — the test table: each row is either run by an oracle or needs
+  ears or a host (`tools/test_table_check.py`, in `./verify fast`, prints both counts on every
+  run), and each declares whether it pins a **RULING** (a decision that must not silently change) or an
   **ENCODING** (how it happens to be done today).
 - Note-lifecycle **conformance** against a sibling project's ruled behaviours, in `./verify full`
   on the maintainer's Mac only: the sibling's headers are private, so everywhere else the check
@@ -480,11 +506,13 @@ those prototypes on every run and compares:
 **The new engine: its spec, its invariant suite and the human's ears.** It is held to no JS
 parity at all (ADR-224 item 8). Its correctness is the ratified spec, `specs/SPEC-ENGINE.md`; a
 Layer-0 invariant suite written from that spec (determinism, real-time safety, aliasing, clicks,
-CPU); and the human's ears on the whole bank. It need not sound the same as today's engine at
-the same settings; it must do what a player expects of the waveform manipulation, and sound good
-(ADR-223). Its suite is empty today (`suite: 0 items, 0 failed`): the tests come next, written
-before the engine exists. The engine it replaces (`h2/engine/`) stays under parity until the
-cutover.
+CPU); and the human's ears. It need not sound the same as today's engine at the same settings;
+it must do what a player expects of the waveform manipulation, and sound good (ADR-223). Since
+ADR-424 the old bank is no yardstick, not even with blades off: the comparison is reference
+renders from two third-party synths, reported and never a gate. Its acceptance tests and its
+build live in the two private clean-room repositories (B502); in this tree `engine2/`'s suite is
+still empty (`suite: 0 items, 0 failed`). The engine it replaces (`h2/engine/`) stays under
+parity until the cutover.
 
 **For both:** every `tools/*_check` is wired into `./verify` or says why not in its header
 (ADR-180 §1); `test_table_check` prints the wired and `UNWIRED:` counts on every run. CI runs
@@ -569,14 +597,15 @@ To remove it, delete those three bundles and, if its presets are not wanted, the
 | `docs/H2-PLAN.md` · `docs/design/h2-plan-map.html` | horde 2's plan of record, and the same plan as a clickable map |
 | `specs/` — `SPEC.md`, `SPEC-<NAME>.md`, `ACCEPTANCE.md` | One spec per engine-family member; measured acceptance criteria. Moved 2026-09-07 (ADR-155) |
 | `specs/SPEC-ENGINE.md` | The new engine's ratified spec — the only reference its builder reads |
-| `engine2/` | The new engine's clean-room tree: an empty library and an empty suite until the tests and the staged build land (`engine2/README.md`, `engine2/CLEANROOM.md`) |
+| `specs/SPEC-WAVETABLE.md` · `docs/wavetable/` | The wavetable member's spec (ADR-387), and its contract, integration plan, test plan and factory tables |
+| `engine2/` | The new engine's clean-room tree as it was made: an empty library and an empty suite here; the tests and the build are in the two private clean-room repositories, B502 (`engine2/README.md`, `engine2/CLEANROOM.md`) |
 | `h2/` | horde 2's current engine (`h2/engine/`, the composed engine the rebuild replaces), its test harness, and the lifted cores it is checked against |
 | `reference/` | The spec-in-code prototypes the parity oracles extract from — protected; an edit there is a spec change. Design labs stay in `docs/design/` |
 | `src/*_core.h` | The legacy plugin's engines: header-only, pure, framework-free |
 | `src/hypersaw_clap.cpp` | The legacy CLAP shell: params, state, notes/MPE, the morph field, viz feed |
 | `src/gui/gui2.html` · `src/param_presentation.tsv` | The legacy interface, and the table 238 of its controls are generated from |
 | `tools/` | The oracle: golden generator, parity/trajectory/invariant checks |
-| `docs/design/` | 36 labs, plus review pages such as the plan map — where behaviour is auditioned before it becomes code |
+| `docs/design/` | The design labs, plus review pages such as the plan map — where behaviour is auditioned before it becomes code. `docs/design/index.html` lists every lab; `tools/gen_lab_index.py` generates it, so the count lives there, not here |
 | `docs/playbooks/` | How to wire a new source or feature through every seam (ids, class, morph, mod matrix, history, presets, GUI, RT safety, parity, checks), with a PR checklist — its citations are re-read by `tools/playbook_check.py` |
 | `docs/standards/` | Adopted engineering standards: what earns a test and how often it runs, the lint rules, the style guide (ADR-426, ADR-427) |
 | `integrations/` | The inbound mailbox: briefs other projects file to this one, one folder per sender |
@@ -584,9 +613,11 @@ To remove it, delete those three bundles and, if its presets are not wanted, the
 
 ## Status and known gaps
 
-*Last verified: **2026-10-17**, against main `5613885` — every claim in this file re-checked
-against the records, the code and the gates on that date. If this date is old, trust
-`ROADMAP.md` over this file.*
+*Last verified: **2026-12-15**, against main `952c3f7b` — the opening, the horde 2 section, the
+proof section's counts, the map and this list re-checked against the records on that date (the
+2026-12-15 repo audit, DOC-2). The legacy plugin's own sections were last re-checked on
+2026-10-17 (main `5613885`); it is frozen (ADR-186). If this date is old, trust `ROADMAP.md`
+over this file.*
 
 Stated rather than omitted:
 
@@ -597,16 +628,17 @@ Stated rather than omitted:
   item 6).
 - **The macOS release is ad-hoc signed, not notarized.** CI notarizes only when Apple Developer
   ID credentials exist, and none are configured.
-- **horde 2 has no plugin shell on `main` yet.** A playable preview around its current engine has
-  been built and played in a DAW on the maintainer's machine (ROADMAP B458); it is not on `main`
-  and is not distributed.
+- **horde 2 has no plugin shell on `main` yet.** A throwaway test plug-in that plays the
+  clean-room engine in Live is on `main` (`tools/engine-preview/`, B624, B632); it is not the
+  horde 2 shell, is deleted when that shell exists, and is not distributed
+  (`tools/engine-preview/README.md`).
 - **A parked engine's parameters exist in the parameter table but not in the shipped
   interface** — by ruling, not by accident (`docs/PARKED.md`; the engine source carries a
   STATUS header saying so). `gui_reach` is an either-GUI check and stays green across that
   gap; recorded here because a green gate is exactly where a gap like this hides.
-- **Sixteen test-table rows have no oracle yet** — counted by the gate rather than quietly
-  carried (`test_table_check` prints the number every run, which is why this line can be
-  trusted to be current rather than remembered).
+- **Some test-table rows have no oracle yet** (16 on 2026-12-15) — counted by the gate rather
+  than quietly carried: `test_table_check` prints the current number, "awaiting an oracle", on
+  every run, so trust its output over the figure here.
 - **A check that is not wired carries `UNWIRED: <reason>` in its header**, and `test_table_check`
   fails the build otherwise (ADR-180 §1, 2026-09-19). The list of exemptions is the enforcement's
   own output, not this file.
