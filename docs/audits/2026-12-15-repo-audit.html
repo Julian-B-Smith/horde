@@ -1,0 +1,175 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>horde repo audit 2026-12-15</title>
+<style>
+/* One light page: header, four figures, top ten, budget, the LEAD/HUMAN split, the batches.
+   Self-contained: no fonts, scripts or images fetched. */
+:root {
+  --bg: #f7f7f5; --surface: #ffffff; --ink: #1b1f24; --muted: #5d6670; --rule: #dcdfe3;
+  --high: #a3271f; --high-bg: #fbe7e5; --med: #8a5a00; --med-bg: #fdf1d8; --low: #49606f; --low-bg: #e9eef1;
+  --lead: #1f4f8f; --lead-bg: #e4eefb; --human: #7a3e00; --human-bg: #fbecd9;
+  --bar-out: #2e7d5b; --bar-in: #b7c3cc;
+  --sans: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  color-scheme: light;
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--ink); font: 15px/1.5 var(--sans); }
+.page { max-width: 1000px; margin: 0 auto; padding: 28px 18px 56px; display: flex; flex-direction: column; gap: 30px; }
+h1 { font-size: 26px; line-height: 1.2; margin: 0; }
+h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .08em; color: var(--muted); margin: 0 0 10px; font-weight: 600; }
+p { margin: 0; }
+.meta { font: 12px/1.5 var(--mono); color: var(--muted); }
+.lede { color: var(--muted); max-width: 70ch; margin-top: 8px; }
+.figures { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
+.fig { background: var(--surface); border: 1px solid var(--rule); border-radius: 6px; padding: 14px 16px; }
+.fig b { display: block; font-size: 28px; line-height: 1.1; font-variant-numeric: tabular-nums; }
+.fig span { display: block; color: var(--muted); font-size: 13px; margin-top: 4px; }
+table { width: 100%; border-collapse: collapse; background: var(--surface); border: 1px solid var(--rule); border-radius: 6px; overflow: hidden; }
+th, td { text-align: left; padding: 9px 12px; border-bottom: 1px solid var(--rule); vertical-align: top; }
+th { font-size: 12px; color: var(--muted); font-weight: 600; background: #fafafa; }
+tr:last-child td { border-bottom: 0; }
+td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.id { font: 12px/1.4 var(--mono); white-space: nowrap; }
+.why { color: var(--muted); font-size: 13px; display: block; margin-top: 3px; }
+.tag { display: inline-block; font-size: 11px; font-weight: 700; letter-spacing: .04em; padding: 2px 7px; border-radius: 10px; white-space: nowrap; }
+.HIGH { color: var(--high); background: var(--high-bg); }
+.MEDIUM { color: var(--med); background: var(--med-bg); }
+.LOW { color: var(--low); background: var(--low-bg); }
+.LEAD { color: var(--lead); background: var(--lead-bg); }
+.HUMAN { color: var(--human); background: var(--human-bg); }
+.split { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+.card { background: var(--surface); border: 1px solid var(--rule); border-radius: 6px; padding: 16px 18px; }
+.card h3 { margin: 0 0 6px; font-size: 16px; }
+.card ol, .card ul { margin: 8px 0 0; padding-left: 20px; }
+.card li { margin: 4px 0; }
+.bar { display: flex; height: 12px; border-radius: 3px; overflow: hidden; background: #eef0f2; margin-top: 4px; min-width: 120px; }
+.bar i { display: block; height: 100%; }
+.bar i.out { background: var(--bar-out); }
+.bar i.in { background: var(--bar-in); }
+.legend { font-size: 12px; color: var(--muted); margin-top: 8px; }
+.legend i { display: inline-block; width: 10px; height: 10px; border-radius: 2px; vertical-align: -1px; margin: 0 4px 0 10px; }
+.note { font-size: 13px; color: var(--muted); margin-top: 8px; }
+@media (max-width: 720px) { .figures { grid-template-columns: repeat(2, minmax(0, 1fr)); } .split { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body>
+<main class="page">
+
+<header>
+  <h1>horde repo audit, 2026-12-15</h1>
+  <p class="meta">main 952c3f7b · read-only · six class sweeps, each finding re-checked by an independent skeptic · full report: docs/audits/2026-12-15-repo-audit.md</p>
+  <p class="lede">You asked for an audit for messiness and a cleanup plan. The last repo audit was 47 days ago. Nothing is broken in what ships; the mess is mostly records that drifted, checks that print green without having run, and second copies. Below: the ten to act on first, how much the cleanup would remove, and which part needs your yes.</p>
+</header>
+
+<section class="figures" aria-label="Counts">
+  <div class="fig"><b>96</b><span>open findings (5 refuted, 2 fixed since last time)</span></div>
+  <div class="fig"><b>0 · 3 · 32 · 61</b><span>critical · high · medium · low</span></div>
+  <div class="fig"><b>64 / 32</b><span>the lead can just do / need your yes</span></div>
+  <div class="fig"><b>−8,579</b><span>net lines (10,171 out, 1,592 in)</span></div>
+</section>
+
+<section>
+  <h2>The top ten</h2>
+  <table>
+    <thead><tr><th>#</th><th>id</th><th>what is wrong</th><th>severity</th><th>who</th></tr></thead>
+    <tbody>
+      <tr><td>1</td><td class="id">S1</td><td>The two clean-room repos are 2 commits ahead of GitHub; the Dec 7 and Dec 10 spec deliveries exist on one disk.<span class="why">Fix: you push both. Spec text only; nothing to lose.</span></td><td><span class="tag HIGH">HIGH</span></td><td><span class="tag HUMAN">HUMAN</span></td></tr>
+      <tr><td>2</td><td class="id">DOC-3</td><td>The project description every session loads (CLAUDE.md) has at least 11 false statements, e.g. SCALPEL "a candidate".<span class="why">Fix: the lead refreshes the waiting proposal; you approve the words.</span></td><td><span class="tag HIGH">HIGH</span></td><td><span class="tag HUMAN">HUMAN</span></td></tr>
+      <tr><td>3</td><td class="id">DOC-2</td><td>README's horde 2 section describes the blade engine; "wavetable" appears 0 times; last verified 2026-10-17.<span class="why">Fix: rewrite from the plan of record (already ruled, ADR-398).</span></td><td><span class="tag HIGH">HIGH</span></td><td><span class="tag LEAD">LEAD</span></td></tr>
+      <tr><td>4</td><td class="id">G1</td><td>The 1.0 wavetable engine is outside every horde check and dashboard row; the nightly checks only engines that do not ship.<span class="why">Fix: one dashboard row naming its own repo's tests; you decide whether horde's full check runs them.</span></td><td><span class="tag MEDIUM">MEDIUM</span></td><td><span class="tag HUMAN">HUMAN</span></td></tr>
+      <tr><td>5</td><td class="id">C1</td><td>In the wavetable lab and the demo, a silent oscillator costs as much as a sounding one: about 46 % of the audio CPU.<span class="why">Fix: one line. Changes sound on return (phases freeze), so it is your call.</span></td><td><span class="tag MEDIUM">MEDIUM</span></td><td><span class="tag HUMAN">HUMAN</span></td></tr>
+      <tr><td>6</td><td class="id">G2</td><td>The Windows-portability check cannot catch <code>2 * M_PI</code>, the most common spelling; two live files pass it.<span class="why">Fix: move the rule into a tool with a test that proves it fires.</span></td><td><span class="tag MEDIUM">MEDIUM</span></td><td><span class="tag HUMAN">HUMAN</span></td></tr>
+      <tr><td>7</td><td class="id">G4</td><td>The sibling-mailbox check skips in 23 of 24 checkouts and records nothing.<span class="why">Fix: find siblings the way the private-name check already does.</span></td><td><span class="tag MEDIUM">MEDIUM</span></td><td><span class="tag LEAD">LEAD</span></td></tr>
+      <tr><td>8</td><td class="id">G3</td><td>The "every lab loads" sweep uses a hand list of folders; 8 pages are never loaded, including the wavetable lab and two protected references.<span class="why">Fix: a folder-prefix rule plus a count check.</span></td><td><span class="tag MEDIUM">MEDIUM</span></td><td><span class="tag LEAD">LEAD</span></td></tr>
+      <tr><td>9</td><td class="id">C2</td><td>One check re-reads the same Python files 6,800 times: about 60 CPU-seconds on every fast check run.<span class="why">Fix: a five-line cache; identical output.</span></td><td><span class="tag MEDIUM">MEDIUM</span></td><td><span class="tag LEAD">LEAD</span></td></tr>
+      <tr><td>10</td><td class="id">G6</td><td>A preset-only change runs the Linux CI job, but none of the four preset checks is built there; the same 19 checks unbuilt for 34 days.<span class="why">Fix: run the four on the macOS job when presets change.</span></td><td><span class="tag MEDIUM">MEDIUM</span></td><td><span class="tag LEAD">LEAD</span></td></tr>
+    </tbody>
+  </table>
+</section>
+
+<section>
+  <h2>Reduction budget</h2>
+  <table>
+    <thead><tr><th>class</th><th class="num">findings</th><th class="num">lines out</th><th class="num">lines in</th><th class="num">net</th><th>out vs in</th></tr></thead>
+    <tbody>
+      <tr><td>dead code and stale files</td><td class="num">14</td><td class="num">5,526</td><td class="num">34</td><td class="num">−5,492</td><td><div class="bar"><i class="out" style="width:99.4%"></i><i class="in" style="width:0.6%"></i></div></td></tr>
+      <tr><td>docs and records</td><td class="num">20</td><td class="num">3,443</td><td class="num">524</td><td class="num">−2,919</td><td><div class="bar"><i class="out" style="width:86.8%"></i><i class="in" style="width:13.2%"></i></div></td></tr>
+      <tr><td>second copies</td><td class="num">18</td><td class="num">1,070</td><td class="num">241</td><td class="num">−829</td><td><div class="bar"><i class="out" style="width:81.6%"></i><i class="in" style="width:18.4%"></i></div></td></tr>
+      <tr><td>checks (the harness)</td><td class="num">18</td><td class="num">63</td><td class="num">323</td><td class="num">+260</td><td><div class="bar"><i class="out" style="width:16.3%"></i><i class="in" style="width:83.7%"></i></div></td></tr>
+      <tr><td>save and load</td><td class="num">17</td><td class="num">64</td><td class="num">293</td><td class="num">+229</td><td><div class="bar"><i class="out" style="width:17.9%"></i><i class="in" style="width:82.1%"></i></div></td></tr>
+      <tr><td>cost</td><td class="num">9</td><td class="num">5</td><td class="num">177</td><td class="num">+172</td><td><div class="bar"><i class="out" style="width:2.7%"></i><i class="in" style="width:97.3%"></i></div></td></tr>
+      <tr><td><b>total</b></td><td class="num"><b>96</b></td><td class="num"><b>10,171</b></td><td class="num"><b>1,592</b></td><td class="num"><b>−8,579</b></td><td><div class="bar"><i class="out" style="width:86.5%"></i><i class="in" style="width:13.5%"></i></div></td></tr>
+    </tbody>
+  </table>
+  <p class="legend"><i style="background:var(--bar-out)"></i>lines out <i style="background:var(--bar-in)"></i>lines in</p>
+  <p class="note">"Out" includes 2,800 lines moved from ROADMAP.md into an archive (ruled by ADR-398). Waiting on an already-ruled trigger, and not counted: about 21,700 lines of h2/ and its tools. Checks: 2 removed (with your yes), about 5 new checks and 14 new must-fail tests added. Every addition tightens; nothing loosens.</p>
+</section>
+
+<section>
+  <h2>Who decides</h2>
+  <div class="split">
+    <div class="card">
+      <h3><span class="tag LEAD">LEAD</span> 64 findings · −4,628 lines</h3>
+      <p>Behaviour-preserving cleanups in 16 small PRs, each with its own check run.</p>
+      <ol>
+        <li>Checks that never ran (mailbox, lab sweep, census)</li>
+        <li>Oracles that could not fail (fixture floors, plant counting)</li>
+        <li>The 60-second cache</li>
+        <li>Comments that say the opposite of the code</li>
+        <li>Shared helpers in C++ (one test scaffold, not four)</li>
+        <li>Shared helpers in JS and Python (one RNG, one WAV writer)</li>
+        <li>The 5 dead files your ADR-427 already ruled</li>
+        <li>Preset checks in CI</li>
+        <li>Save-state declarations matched to code</li>
+        <li>Save-state code: loud refusals, alias round trips</li>
+        <li>Preview cost (proven bit-identical first)</li>
+        <li>Wavetable lane: TEST-PLAN K = 3, lab self-checks</li>
+        <li>Plan-map check</li>
+        <li>Records: README, landing page, ROADMAP status, SESSION, mailboxes</li>
+        <li>ROADMAP archive split</li>
+        <li>LIBRARY merge (you review the merge list)</li>
+      </ol>
+    </div>
+    <div class="card">
+      <h3><span class="tag HUMAN">HUMAN</span> 32 findings · 30 yes/no questions</h3>
+      <p>They delete files, touch a protected file, a check you co-own, or need a ruling. The full list is in the report; the biggest:</p>
+      <ul>
+        <li>Push the two clean-room repos (S1)</li>
+        <li>Approve a new short CLAUDE.md project section (DOC-3)</li>
+        <li>Put the 1.0 engine's tests on the dashboard; run them from horde? (G1)</li>
+        <li>Silent oscillators stop computing, at the cost of a different return (C1)</li>
+        <li>A CPU budget check with a margin you choose (C3)</li>
+        <li>A fingerprint list for protected references (G13)</li>
+        <li>Module cutoff passed: judge now, move, or suspend? (DOC-8)</li>
+        <li>Delete 15 legacy probes, SWARM-FX and two unused cores (D4, D5, D7)</li>
+        <li>Allow comment-only edits in frozen legacy source (D8, D9)</li>
+        <li>Eight tightenings of the save-state check you co-own (S3 to S18)</li>
+      </ul>
+    </div>
+  </div>
+</section>
+
+<section>
+  <h2>Since the last audits</h2>
+  <table>
+    <thead><tr><th>fixed</th><th>still open, carried three or more times</th><th>got worse</th></tr></thead>
+    <tbody><tr>
+      <td>The nightly is installed and runs. The admission budget has one copy. The sanitize not-built ratchet exists. Seven checks now report their skips.</td>
+      <td>CLAUDE.md project section (5th audit). Protected references by prose only. CMake "not wired" comments. Legacy probes and SWARM-FX. The stray August audits file.</td>
+      <td>The 60-second check (was 15 s). ROADMAP.md +133 KB since its archive was ruled. README and CLAUDE.md missed ADR-421 to ADR-430.</td>
+    </tr></tbody>
+  </table>
+</section>
+
+<section>
+  <h2>Not looked at</h2>
+  <p class="note" style="margin-top:0">No full check run, no plugin or preview build, no nightly, no browser checks; the preview's cost findings are estimates. The legacy shell's storage, the paused FX rack internals, and the clean-room engine itself were out of scope. Each class's gaps are listed in the report.</p>
+</section>
+
+</main>
+</body>
+</html>
