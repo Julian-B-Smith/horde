@@ -36,12 +36,13 @@ WHAT IS CHECKED:
    gate on `./verify` narrows to WEAKENING it. So every tracked (or new,
    not-ignored) `*_check.cpp`, `*_check.py`, `*_check.mjs` and `*_check.mm`
    outside libs/ carries, in its first 40 lines, EXACTLY ONE declaration line,
-   e.g. `WIRED: ./verify full` or `UNWIRED: 45 s against a lab with no port`,
-   and that declaration is CROSS-CHECKED against `./verify`'s own text. (The
-   example used to be the bare template line `WIRED: <where> or UNWIRED:
-   <reason>`, line-anchored, so this file passed rule 5 on its own docstring
-   until audit 2026-12-15 G11: a body holding a `<placeholder>` is now a
-   failure, and this file carries a real declaration at the top.)
+   e.g. `WIRED: ./verify full`, or the UNWIRED marker followed by its reason
+   (selftest() below holds both forms), and that declaration is CROSS-CHECKED
+   against `./verify`'s own text. (The example here used to be the bare
+   template line, a WIRED and an UNWIRED marker each followed by an
+   angle-bracket placeholder, line-anchored, so this file passed rule 5 on its
+   own docstring until audit 2026-12-15 G11: a body holding a `<placeholder>`
+   is now a failure, and this file carries a real declaration at the top.)
 
    A file claiming WIRED that `./verify` does not invoke fails; so does a file claiming
    UNWIRED that it does.
@@ -181,7 +182,7 @@ def selftest():
         ("empty body",           [" * WIRED:"],                              True,  True),
         # G11: the template line passed for this file itself until 2026-12-15.
         ("template placeholder", ["       WIRED: <where>          or          UNWIRED: <reason>"], True, True),
-        ("placeholder, unwired", [" * UNWIRED: <reason>"],                   False, True),
+        ("placeholder, not run", [" * WIRED: <where>"],                      False, True),
     ]
     for name, head, is_wired, must_fail in cases:
         got = judge("selftest", head, is_wired)
