@@ -9082,6 +9082,10 @@
       "reason": "Automatic gain staging across corners (the human's poll of 2026-12-11): WT-16's one gain for Linear in the wavetable lab and the level rulings are engine and lab rulings with nothing in the design master; the demo's items (drive auto-gain on as a demo default, the WT-16 counters, a per-corner loudness readout, the Match corners prototype) ride the GUI session's own GUI-n lines."
     },
     {
+      "adr": "ADR-431",
+      "reason": "The FM system as a routing grid, and bells by a Ratio tuning mode (the human's polls of 2026-12-15): the internal modulator parked, the noise column, Cross-mod with the swarm and Ratio tuning are engine and spec rulings with nothing in the design master; the design items (the routing grid card going from 3 x 3 to 3 x 4 on GUI-65's card, the Ratio tuning control and the mode's switch) ride the GUI session's own GUI-n lines; editing all corners at once, the same poll's second question, is a separate GUI ruling the GUI session records as its own GUI-n."
+    },
+    {
       "adr": "GUI-78",
       "reason": "A browser prototype for job applications (docs/design/demo/): GUI 3 patched at build time, the wavetable lab's engine, the FX modules' own DSP and the Arp's core. No design element enters the master; gui3.html is unchanged."
     }
