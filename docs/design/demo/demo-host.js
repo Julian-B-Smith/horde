@@ -234,6 +234,7 @@ registerProcessor('horde-fx', HordeFxProc);`;
     return on ? labX(ROW['mix.' + o], heard('mix.' + o)) + (w < 1 ? 20 * Math.log10(w) : 0) : -Infinity;
   }
   function tick() {
+    if (pendingWires) applyWires();
     if (!running) return;
     for (const k of LAB) {
       let x;
@@ -288,6 +289,41 @@ registerProcessor('horde-fx', HordeFxProc);`;
   }
 
   /* ---------- presets: four corners into the shell, the rest into the engine ---------- */
+  /* ---------- what a preset holds beyond the lab's corner values (GUI-87, demo-presets.js) ----------
+     The lab's presets only write the lab's rows. The Sub, the Noise, the FX rack and the FX wires are the shell's, so a preset
+     that uses them says so (`x`), and EVERY preset load first puts those back to their defaults (the rack's own: Scape on, the
+     rest off, the default chain), so one preset's FX never leaks into the next. */
+  const SHELL_KEYS = DATA.params.filter(r => /^(sub|noise)\./.test(r.key) || r.key === 'mix.sub' || r.key === 'mix.noise' || (r.target === 'rack' && r.fx_slot)).map(r => r.key);
+  function resetShell() {
+    for (const k of SHELL_KEYS) { const r = ROW[k]; if (!r || r.class === 'D' || r.default_v === undefined) continue;
+      for (let c = 0; c < 4; c++) if (Math.abs(dev.corner(k, c) - r.default_v) > 1e-9) dev.set(k, r.default_v, { corner: c }); }
+    pendingWires = { reset: true, wires: null };
+    applyWires();
+  }
+  let pendingWires = null;
+  function rowV(r, x) {
+    if (typeof x === 'string') { const i = (r.options || []).findIndex(o => String(o).toLowerCase() === x.toLowerCase()); if (i < 0) throw new Error('preset: no option ' + x + ' on ' + r.key); return toV(r, i); }
+    return toV(r, x);
+  }
+  function applyExtras(X, name) {
+    if (!X) return;
+    for (const k in X.rows || {}) { const r = ROW[k]; if (!r) { console.warn('[horde demo] preset row missing: ' + k); continue; }
+      const vals = Array.isArray(X.rows[k]) ? X.rows[k] : [0, 1, 2, 3].map(() => X.rows[k]);
+      for (let c = 0; c < 4; c++) dev.set(k, rowV(r, vals[c]), { corner: c, label: 'Preset: ' + name }); }
+    if (X.wires) { pendingWires = { reset: true, wires: X.wires }; applyWires(); }
+  }
+  // The routing model is the shell's (made with the FX page); set a preset's wires as soon as it exists. The default chain: every source
+  // to Filter 1, Filter 1 to Filter 2, Filter 2 through the modules in order to Out, 100 % at every corner.
+  function applyWires() {
+    const M = window.GUI3_DEMO_HOOK.fxModel(), p = pendingWires; if (!M || !p) return; pendingWires = null;
+    M.wires.slice().forEach(w => { for (let c = 0; c < 4; c++) M.setLevel(w.u, w.v, c, null); });
+    const put = (u, v, lv) => { for (let c = 0; c < 4; c++) M.setLevel(u, v, c, lv[c] > 0 ? lv[c] : null); };
+    const src = M.nodes.filter(n => n.kind === 'in').map(n => n.id), mods = M.nodes.filter(n => n.kind === 'mod' && !n.voice).map(n => n.id), all = [1, 1, 1, 1];
+    src.forEach(u => put(u, 'f1', all)); put('f1', 'f2', all);
+    if (p.wires) p.wires.forEach(([u, v, lv]) => put(u, v, lv));
+    else { const chain = ['f2'].concat(mods, ['out']); chain.slice(0, -1).forEach((u, i) => put(u, chain[i + 1], all)); }
+  }
+
   // GUI-78 A17: no preset moves the morph (ADR-425 R2, B737), so A2's "open still" handling is gone; the pad moves by hand.
   function loadPreset(id) {
     const P = W.load(id);
@@ -298,6 +334,7 @@ registerProcessor('horde-fx', HordeFxProc);`;
         const r = ROW[k]; if (!r) continue;
         for (let c = 0; c < 4; c++) dev.set(k, toV(r, P.cv[k][c]), { corner: c, label: 'Preset: ' + P.name });
       }
+      resetShell(); applyExtras(W.extras(id), P.name);   // GUI-87: the Sub, Noise, FX rows and FX wires a preset holds
       for (const o of SRC) {
         for (let c = 0; c < 4; c++) dev.set(o + '.mute', 0, { corner: c });
         if (o === 'osc1') for (let c = 0; c < 4; c++) dev.set('osc1.on', 1, { corner: c });
