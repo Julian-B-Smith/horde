@@ -101,6 +101,13 @@ const API = {
     const cv = {}; for (const k in P.cv) cv[k] = P.cv[k].slice();
     return { cv, puck: P.puck ? P.puck.slice() : [ST.morph.x, ST.morph.y], name: B.name };
   },
+  /* GUI-91: a bank preset read without loading it (PRESET is a pure builder): its four corner values and, per oscillator, its
+     four corner tables (null when the preset leaves the tables as they are). The corner library is built from these. */
+  peek(id) {
+    const B = bankOf(id), P = PRESET(B.id, false), cv = {};
+    for (const k in P.cv) cv[k] = P.cv[k].slice();
+    return { id: B.id, name: B.name, cv, tables: P.tables ? P.tables.map(row => row.map(tableIdOf)) : null };
+  },
   /* Four corner values, in the row's own units (the lab's), A B C D. */
   setCorners(key, four) { const cv = ST.cv[key]; if (!cv) return false; for (let c = 0; c < 4; c++) cv[c] = four[c]; return true; },
   corners: key => ST.cv[key] ? ST.cv[key].slice() : null,
