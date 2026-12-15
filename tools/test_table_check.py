@@ -116,7 +116,9 @@ DECL_HEAD = 40             # lines; a declaration buried below the header is not
 def wired_checks():
     """Check names ./verify actually INVOKES. The compiled half is
     known_oracles()'s parse (a quoted "$build_dir/name"); the lab half is a
-    `node tools/labharness/name.mjs` call. A mention does not count: ./verify
+    `node tools/labharness/name.mjs` call; `top` and `deep` add `node tools/name_check.mjs`
+    and any deeper `node <dir>/.../name_check.mjs` (the `deep` pattern also matches
+    the `lab` and `top` forms). A mention does not count: ./verify
     explains at length why cpu_check is NOT wired, and a substring grep would
     read that explanation as the wiring."""
     v = VERIFY.read_text(encoding="utf-8")
@@ -182,7 +184,9 @@ def selftest():
         ("empty body",           [" * WIRED:"],                              True,  True),
         # G11: the template line passed for this file itself until 2026-12-15.
         ("template placeholder", ["       WIRED: <where>          or          UNWIRED: <reason>"], True, True),
-        ("placeholder, not run", [" * WIRED: <where>"],                      False, True),
+        # The comment-led form on a check ./verify DOES run: only the placeholder rule
+        # can reject it (run with is_wired=False, the "claims WIRED" branch would).
+        ("placeholder, comment-led", [" * WIRED: <where>"],                  True,  True),
     ]
     for name, head, is_wired, must_fail in cases:
         got = judge("selftest", head, is_wired)

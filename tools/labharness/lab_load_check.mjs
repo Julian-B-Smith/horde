@@ -82,7 +82,9 @@ function checkFile(file) {
     // promise (the same reason as navigator below): QUADRANT and TABLECASTER call
     // `document.fonts.ready.then(...)` at setup (audit 2026-12-15 G3). Everything else,
     // document.fonts.load(...) included (the shriek wordmark lab chains .catch on it),
-    // stays the stub, so no page swept before G3 sees a different document.
+    // stays the stub. No page swept before G3 runs a path that reads fonts.ready:
+    // composition-lab-r2 and -r3 read it, but return early (their external scripts are
+    // not loaded) before reaching it. A page that does reach it now sees a thenable.
     document: new Proxy(stub(), { get: (t, p) => (p === 'fonts'
       ? new Proxy(stub(), { get: (f, q) => (q === 'ready' ? { then: () => ({ catch() {} }) } : f[q]) })
       : t[p]) }),

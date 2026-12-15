@@ -28,10 +28,11 @@ checkout exists, there is nothing to check and the gate says so rather than
 implying it verified something.
 
 KNOWN GAP, FIX HELD (audit 2026-12-15 G4, cleanup batch L1). `REPO.parent` is
-the siblings' folder only for the root checkout, so in every linked worktree
-this prints SKIPPED and exits 0 without checking anything. The fix (find the
-siblings through `git rev-parse --git-common-dir`, print `KIT-GATE skipped:`,
-and a must-fail control run from a linked worktree) was written and proven, then
+the siblings' folder only for the root checkout, so in any linked worktree
+outside the siblings' folder (all of them, today) this prints SKIPPED and
+exits 0 without checking anything. The fix (find the siblings through
+`git rev-parse --git-common-dir`, print `KIT-GATE skipped:`, and a must-fail
+control run from a linked worktree) was written and proven, then
 held: run from a worktree it went red on a real undelivered filing, so landing
 it would turn every worktree's verify red on a sibling's state. The red and the
 held change are recorded in traces/2026-12-15-cleanup-l1.md.
