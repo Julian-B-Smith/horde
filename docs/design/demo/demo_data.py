@@ -266,6 +266,22 @@ def make(out):
         nav["pages"] = [p for p in nav["pages"] if p != "ledger"]
     data["nav"] = [nav for nav in data["nav"] if nav["pages"]]
     # The pages the demo wires get notes that say what is live; the shell's own notes say MOCK, true of the shell alone
+    # GUI-90 (the human, 2026-12-15: "There needs to be a way to turn on chord without the chord being audible (i.e. have
+    # it just drive directly into the arp)"): Chord sound, a demo row beside the Arp's three switches. At "arp only" the
+    # host drops the chord stage's own notes (stream "chord", demo-host.js arpFire) while the arp still reads the chord
+    # set (the Arp's SPEC 14 H'). The Arp's core is not touched; the row is the demo's (target "demo", not the Arp's manifest).
+    ch = next(r for r in data["params"] if r["key"] == "arp.chord_enabled")
+    heard_row = dict(ch, key="arp.chord_heard", label="Chord sound", options=["heard", "arp only"], range_text="heard, arp only",
+                     default_index=0, default_text="heard", default_v=0.0, target="demo", host=False, source="demo",
+                     section="demo", desc_source="demo", order=ch["order"] + 0.5,
+                     spec="heard: the chord stage's notes sound; arp only: they feed the arp and are not played")
+    data["params"].insert(data["params"].index(ch) + 1, heard_row)
+    for g in pages["arp"]["groups"]:
+        ks = [x["key"] for x in g["controls"]]
+        if "arp.chord_enabled" in ks:
+            g["controls"].insert(ks.index("arp.chord_enabled") + 1, ctl("arp.chord_heard", "toggle", abbr="CSND"))
+    sw = pages["arp"]["form"]["switches"]
+    sw.insert(sw.index("arp.chord_enabled") + 1, "arp.chord_heard")
     pages["arp"]["note"] = ("Plays. Switch Arp module on, then hold a chord: your keys go through the Arp's own core (cut "
                             "from its lab at build time) and its notes play the wavetable engine at 120 bpm. The piano "
                             "roll above Order is still the shell's sample picture, not the notes you hear.")

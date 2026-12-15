@@ -61,6 +61,9 @@ CSS = """
 """
 
 PATCHES = [
+    # GUI-90: Randomize skips the rows the demo names (the Arp's switches and Latch, demo-host.js GUI3_RAND_SKIP)
+    ("  const usable = r => !r.reserved && r.class !== 'D' && !RAND_EXEMPT.concat(RAND_NEVER).includes(r.key.split('.').pop());",
+     "  const usable = r => !r.reserved && r.class !== 'D' && !RAND_EXEMPT.concat(RAND_NEVER).includes(r.key.split('.').pop()) && !(window.GUI3_RAND_SKIP && GUI3_RAND_SKIP(r));"),
     ('<script src="gui3/shell-data.js"></script>', '<script src="demo/build/demo-data.js"></script>'),
     ("} else if (v.kind === 'osc') {",
      "} else if (v.kind === 'wt') {\n      if (window.GUI3_DEMO) window.GUI3_DEMO.drawWt(main, v, pid, big);   // GUI-78: the job demo's wavetable\n    } else if (v.kind === 'osc') {"),
