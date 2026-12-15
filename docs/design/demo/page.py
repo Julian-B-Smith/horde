@@ -40,6 +40,8 @@ CSS = """
 .dm-vknob { --u: .9; width: 26px; height: 26px; border-radius: 50%; cursor: ns-resize; touch-action: none; background: radial-gradient(circle, var(--bg) 54%, transparent 56%), conic-gradient(from -135deg, var(--ink) calc(var(--u) * 270deg), var(--div) 0 270deg, transparent 0); }   /* GUI-78 A13 */
 .dm-vol b { min-width: 6ch; font: 600 11px var(--font-mono, monospace); }
 .dm-send { margin-left: auto; padding: 1px 8px; font-size: 11px; }   /* GUI-78 A12 */
+.dm-gainrow { margin: 4px 0 0; display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap; }   /* GUI-88 */
+.dm-gain { font: 12px/1.5 var(--font-mono); color: var(--ink); }
 .dm-smenu { position: fixed; z-index: 60; display: flex; flex-direction: column; min-width: 160px; padding: 4px; background: var(--panel); border: 1px solid var(--hint); border-radius: 6px; box-shadow: 0 8px 24px rgba(0,0,0,.45); }
 .dm-smenu button { text-align: left; padding: 5px 8px; background: none; border: 0; color: var(--ink); font: 12px var(--font-sans); cursor: pointer; border-radius: 4px; }
 .dm-smenu button:hover, .dm-smenu button:focus-visible { background: var(--div); outline: none; }
