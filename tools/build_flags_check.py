@@ -108,8 +108,9 @@ def python_strings(text):
     """The string literals of a Python file that are CODE: docstrings and comments excluded.
     (nan_latch_check.py writes -ffast-math in a comment explaining why it is not used.)"""
     # A fresh list per call over a cached tuple: the selftest re-extracts every tools/*.py once
-    # per plant (6,800 calls over 82 distinct texts, 98 % of the run when uncached; 2026-12-15
-    # audit C2). Keyed on the text itself, so a planted copy is its own entry, never a stale hit.
+    # per plant, so nearly every call repeats a text already seen (measured 2026-12-15, audit C2:
+    # 6,800 calls over 82 texts, 98 % of the run uncached; counts grow with plants and tools).
+    # Keyed on the text itself, so a planted copy is its own entry, never a stale hit.
     return list(_python_strings(text))
 
 
