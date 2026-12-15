@@ -28,9 +28,9 @@ Nothing of horde 2 is released yet. [Where it is going](#where-it-is-going--hord
 > the clips need a DAW and ears, and none must be fabricated. Wanted (the video plan these once
 > matched, ROADMAP B103, was superseded by ADR-395): (1) a **coupling sweep** on a held chord,
 > K from −1 through 0 to +1; (2) **gravity settling a chord** — strike, hold, and let the
-> beating stop; (3) a **morph patchwork** across the grid. Drop them under `docs/audio/`, name each with its patch and the
-> build stamp that rendered it (the corner of every GUI shot says which code drew it — the same
-> rule for sound), and link them here.
+> beating stop; (3) a **morph patchwork** across the grid. Drop them under `docs/audio/`, name
+> each with its patch and the build stamp that rendered it (the corner of every GUI shot says
+> which code drew it — the same rule for sound), and link them here.
 
 ### See it
 
@@ -424,7 +424,7 @@ listening checkpoints.
 |---|---|---|
 | S0, S1 | the repo, the harness and its tools; one member reading a static table | Closed (S0: ADR-407; S1: 2026-11-29, B705) |
 | S2, S3 | the four-corner blend; levels across pitch | Closed (S2: 2026-11-30; S3: 2026-12-06, ADR-421 A3). Checkpoint 1 heard: no click |
-| S4 | unison members, per-voice frames, frame spread, 8 voices | Open. The frame count is 64 (ADR-421 A7); the brief is issued for its first milestone only, and the rest waits on the level-spacing ruling (ADR-421 A8) |
+| S4 | unison members, per-voice frames, frame spread, 8 voices | Brief issued for milestone 0 only, the move to 64 frames (ADR-421 A7), which builds none of S4 itself; S4's own scope, milestones 1 to 4, waits on the level-spacing ruling (ADR-421 A8) |
 | S5a, S5b | sync, asym and bend; three oscillators with phase modulation between them | Not open yet: lane 1 reaches them after S4 (ADR-421 ruling 1) |
 | S6, S6b, S6c | the table library, presets and wavetable file import; the factory tables in C++; the keepers' bake from the blade engine | Lane 2's: S6b under way since 2026-11-30 (ADR-421 ruling 1); S6's brief is next (B728, 2026-12-07). The factory library is about 112 tables in twelve categories (ADR-428) |
 | S7, S8 | the wavetable wired into the clean-room engine at three oscillators; the morph's table blend, five sources, state, and the test plug-in under a new id | Waits for S5b, S6, S6b and the SPEC-ENGINE round (ADR-421 ruling 6), and for the round that removes the blade code (ADR-424 Q1). Checkpoint 4 is the plug-in played in Live |
@@ -614,10 +614,10 @@ To remove it, delete those three bundles and, if its presets are not wanted, the
 ## Status and known gaps
 
 *Last verified: **2026-12-15**, against main `952c3f7b` — the opening, the horde 2 section, the
-proof section's counts, the map and this list re-checked against the records on that date (the
-2026-12-15 repo audit, DOC-2). The legacy plugin's own sections were last re-checked on
-2026-10-17 (main `5613885`); it is frozen (ADR-186). If this date is old, trust `ROADMAP.md`
-over this file.*
+proof section's test-table line, the map and this list re-checked against the records on that date
+(the 2026-12-15 repo audit, DOC-2). The legacy plugin's own sections, including the proof
+section's parity block (156/156), were last re-checked on 2026-10-17 (main `5613885`); it is
+frozen (ADR-186). If this date is old, trust `ROADMAP.md` over this file.*
 
 Stated rather than omitted:
 
