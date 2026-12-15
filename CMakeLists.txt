@@ -705,9 +705,9 @@ endif()
 
 # intent_check: the intent-bus resolver's oracle (B89 phase 2a, ADR-176) --
 # parity against reference/intent-bus.html over generated fixtures, plus
-# invariants for the coupling blend the prototype does not span. Header-only
-# (src/intent_core.h). Runs in ./verify full after its generator (wired
-# b783f135, ADR-179 §4).
+# invariants for the coupling blend the prototype does not span. Its parity
+# half is header-only (src/intent_core.h). Runs in ./verify full after its
+# generator (wired b783f135, ADR-179 §4).
 add_executable(intent_check tools/intent_check.cpp)
 # Phase 2b added section S, which drives the SHIPPED PLUGIN (the seam, the
 # chunk, the bit-identity controls) — so the tool links the impl the way
