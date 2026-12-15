@@ -309,7 +309,7 @@ draft, not ratified;** nothing ratified is renumbered. Amended 2026-11-09 (ADR-3
 | 0x03A | `wt.pmB` (below) | PM from the second other oscillator | index | 0..10 | 0 | pow | M | A | yes | The matrix entry from the other one (WT-61). |
 | 0x042 | `wt.syncSoft` | Sync softness | % | 0..1 | 0 | lin | M | C | yes | The taper over the synced cycle's ends; nothing at 1×, engaged by ×1.25 (WT-33; ADR-389). |
 | 0x044 | `wt.pmNoise` (below) | PM from the noise | index | 0..10 | 0 | pow | M | A | yes | The matrix's noise column (WT-71; ADR-431). |
-| 0x045 | `wt.tuneRatio` | Ratio | × | 1/16..32 | 1 | log | M | C | yes | The oscillator's pitch as a ratio of the note, in Ratio mode (WT-72; ADR-431 ruling 4, R15). |
+| 0x045 | `wt.tuneRatio` | Ratio | × | 1/16..32 | 1 | log | M | C | yes | The oscillator's pitch as a ratio of the note, in Ratio mode (WT-72; ADR-431 ruling 4, R15). × 1 is exact: the default's v decodes to exactly 1 (R15). |
 
 **The matrix rows' keys are absolute** (the layout rule is "the other oscillators in ascending order"; the
 diagonal is each oscillator's `feedback`, WT-61). **All nine are live in 1.0** (three oscillators, ADR-387; the noise
@@ -340,8 +340,10 @@ not 1.0 rows.
 
 **Tuning** (ADR-431 ruling 4; WT-72; R14, the lead's reading, open to overrule): the mode is SPEC-ENGINE 5.3's own
 `pitchMode` (offset 0x02F, `kOscPitchMode` in the clean-room manifest), **no longer reserved on osc 1 to 3**, with
-values `normal` (v = 0, shown Semitones, unchanged) and `ratio` (v = 1, shown Ratio); no new id. The sub's and the
-noise's `pitchMode` stay reserved; 'harmonics' stays reserved, appended after 1.0 at v = 2.
+options `normal` (index 0, shown Semitones, unchanged) and `ratio` (index 1, shown Ratio; stored v = 1 by 5.1's `step`
+law at n = 2); no new id. The sub's and the noise's `pitchMode` stay reserved. 'harmonics' stays out of 1.0: appended
+later, it makes n = 3 and a stored v of 1 would read as it, so that append is RC-9.4's breaking change, with a
+`version` rise and a migration of stored `pitchMode` (R14).
 
 **Osc 3's block, 0x8000** (ADR-388 #4b): `osc3.on` at 0x8000 (osc 1's `on` is offset 0x00); its oscillator rows at
 osc 1's offsets, **without the six blade-only rows** (`baseWave`, `quantize`, `stacking`, `upperHears`,
@@ -374,7 +376,8 @@ unchanged. Until the removal they are retired as §2.4 says.
 Three sources, each checked for the new ranges (osc 1 and osc 2: offsets 0x030 to 0x045, ids 0x1030 to 0x1045 and
 0x2030 to 0x2045, 0x044 by item 4 and 0x045 by item 5; osc 3: 0x8000 to 0x8FFF; the voice: 0x0013):
 
-1. **The clean-room manifest** at `e72a092` (the engine is still at that commit), compiled on its own
+1. **The clean-room manifest** at `e72a092` (its `engine2` is unchanged through `104dd92`, the commit items 4 and 5
+   read: `git diff e72a092 104dd92 -- engine2` is empty), compiled on its own
    (`core/manifest/manifest.cpp` and `memory.cpp` against the harness header) into a scratch program that printed
    every row: **330 rows**, as 5.8 says. Voice 0x0001 to 0x0012; each oscillator block 0x000 to 0x02F (48 rows),
    0x100 to 0x11D (blade 1), 0x200 to 0x21F (blade 2), 0x300 (`stream`); sub 0x3000; noise 0x4000; ENV 2 to 4 0x5000
@@ -411,13 +414,16 @@ of theirs. A test that seeds or iterates by index must seed by key (WT-F36).
 ### 2.3 SPEC-ENGINE rows these touch
 
 - **5.1** gains the `retired` class (§2.4); **5.8** its counts.
-- **5.3**'s `pitchMode` is no longer reserved on the oscillators and gains `ratio` (v = 1); **C.3**'s f₀ reads
-  `wt.tuneRatio` in Ratio mode (WT-72; ADR-431 ruling 4).
+- **5.3**'s `pitchMode` is no longer reserved on the oscillators and gains `ratio` (option 1, stored v = 1 at n = 2; a
+  later 'harmonics' is RC-9.4's breaking change); **C.3**'s f₀ reads `wt.tuneRatio` in Ratio mode, the ratio
+  multiplying the exponential term, never folded into its exponent (WT-72; ADR-431 ruling 4, R14, R16).
 - **PA-4** gains `wt.sync`, `wt.syncHz` and the matrix rows, the noise column's included, as audio-rate destinations
   (`wt.modDepth` is parked with WT-70, ADR-431)
   (the engine path, MS-41); PF-2 is then re-measured (ADR-379 A1).
-- **PA-5** gains `wt.syncIn` (× pitch ↔ Hz), the oscillators' `pitchMode` (Semitones ↔ Ratio, WT-72) and the test switch `member`. **Not the law or the tables:** they
-  change by WT-15's rebuild crossfade (§1.8).
+- **PA-5** gains `wt.syncIn` (× pitch ↔ Hz) and the test switch `member`. **Not the law or the tables:** they
+  change by WT-15's rebuild crossfade (§1.8). Its exemption names the oscillators' `pitchMode` (Semitones ↔ Ratio)
+  beside `octave` and `semitone`: a switch changes f₀ at once with every phase continuous, so it takes no crossfade
+  (WT-72; ADR-431 R14).
 - **PA-7** refuses and counts a `Param` addressed to a retired row, as it does a reserved one, until the retired rows
   are removed before the first release (ADR-424, 2026-12-08).
 - **PA-8** gains the live conditions below; its rows for `crossMod`, `feedback` and `loopDrive` change (WT-31), and
@@ -1063,9 +1069,9 @@ manifest, the morph and modulation contracts, PF-1 and PF-2). This contract adds
 | row | change |
 |---|---|
 | 5.1, 5.8 | the `retired` class as §2.4 defines it; the counts of §2.1 |
-| 5.2, 5.3 | `mix.osc3` at 0x0013; the `wt.` rows of §2.1 on every oscillator, `wt.syncSoft` at 0x042, offset 0x036 left empty; `pitchMode` no longer reserved on the oscillators, its values `normal` and `ratio` (WT-72; ADR-431 R14) |
-| C.3 | f₀ in Ratio mode: the voice's sounding pitch × `wt.tuneRatio` × 2^(`pitch`/12 + `fine`/1200), `octave` and `semitone` inert (WT-72; ADR-431 R16, the lead's reading) |
-| PA-4, PA-5, PA-7, PA-8 | §2.3 |
+| 5.2, 5.3 | `mix.osc3` at 0x0013; the `wt.` rows of §2.1 on every oscillator, `wt.syncSoft` at 0x042, offset 0x036 left empty; `pitchMode` no longer reserved on the oscillators, its options `normal` (index 0) and `ratio` (index 1) (WT-72; ADR-431 R14) |
+| C.3 | f₀ in Ratio mode: the voice's sounding pitch × `wt.tuneRatio` × 2^(`pitch`/12 + `fine`/1200), the ratio multiplying the exponential term, never folded into its exponent; `octave` and `semitone` inert (WT-72; ADR-431 R16, the lead's reading, put to the human) |
+| PA-4, PA-5 (its exemption gains `pitchMode`), PA-7, PA-8 | §2.3 |
 | ED-1 | a table member's sync restart takes the plain residual, never filter E (WT-24; §7 J2) |
 | C.14, C.16 | the loop on table members (WT-31); the PM matrix (WT-61 to WT-66); the means of WT-25 |
 | SN-4, VO-9, RC-6.1, RC-6.2, MO-26 | the noise column (WT-71; ADR-431 R2, R5, the lead's reading): the voice renders the noise before osc K and hands the oscillators its tap m_N (§1.8); the noise's on-fade, which MO-26 keeps from Erode, now reaches PM |

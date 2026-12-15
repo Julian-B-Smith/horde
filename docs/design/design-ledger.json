@@ -9083,7 +9083,7 @@
     },
     {
       "adr": "ADR-431",
-      "reason": "The FM system as a routing grid, and bells by a Ratio tuning mode (the human's polls of 2026-12-15): the internal modulator parked, the noise column, Cross-mod with the swarm and Ratio tuning are engine and spec rulings with nothing in the design master; the design items (the routing grid card going from 3 x 3 to 3 x 4 on GUI-65's card, the Ratio tuning control, the all-corners held key) ride the GUI session's own GUI-n lines."
+      "reason": "The FM system as a routing grid, and bells by a Ratio tuning mode (the human's polls of 2026-12-15): the internal modulator parked, the noise column, Cross-mod with the swarm and Ratio tuning are engine and spec rulings with nothing in the design master; the design items (the routing grid card going from 3 x 3 to 3 x 4 on GUI-65's card, the Ratio tuning control and the mode's switch) ride the GUI session's own GUI-n lines; editing all corners at once, the same poll's second question, is a separate GUI ruling the GUI session records as its own GUI-n."
     },
     {
       "adr": "GUI-78",
