@@ -4,6 +4,7 @@
  * HYPERSAW, 2026-09-28. v1: ROADMAP B324 (records PR #819, branch lead-records-126), "Help me
  * organize the listening pass, please". v2: ROADMAP B340 (records PR #833, branch
  * lead-records-135), "I completed the listening pass but I don't entirely trust it".
+ * WIRED: ./verify full.
  *
  * WHAT IS PROVEN (the page's PURE block — docs/design/listening-pass.html between the
  * PURE-BEGIN / PURE-END markers — is sliced and run here, not re-implemented):
