@@ -15367,3 +15367,29 @@ The human, 2026-12-11, of GUI 3's Osc pages: "still no wavetable selector on the
 - **Engine impact:** GN-68, the `oscN.wt.*` rows and per-corner table ids GUI-84 already asks for. Nothing new.
 - **FX device:** none.
 - **Master:** none. The master's components are used as GUI-84 vendored them.
+
+## GUI-87 — The job demo's own presets: 22 sounds, ten new tables, and a preset load that resets the Sub, the Noise and the FX
+
+The human, 2026-12-10 and 2026-12-11: "I want some fresh presets in here, possibly with new wavetables, or borrowed from work with the main agent (we came up with a number of plinks and flute sounds and toy pianos)… greater diversity… presets that take advantage of the FX"; "Many presets will also need envelopes or lfos on the frame knob"; "please have the preset builder recreate classic synth sounds: rhodes keyboards, rnb keys, trance and synthwave and DnB synths, deep house sounds, hyperpop sounds, phonk sounds, techno sounds, resonant growls, reese basses and other modern sounds"; "Getting the full Bulwark interface running and incorporating ATM along with Shriek distortion will help in anything bassy".
+
+1. **22 presets** in four groups, spliced into the demo's bank after the lab's Start group (`docs/design/demo/demo-presets.js`):
+   - **Breath and plink (from the kit):** toy piano, music box, water drops, concert flute, two pan flutes.
+   - **Keys and stabs:** electric piano, R&B keys, deep house organ stab.
+   - **Bass and leads:** throat growl, trance lead, Reese DnB, electro bleeps, synthwave lead, hyperpop lead, phonk 808, acid line, neuro formant bass, wobble bass.
+   - **Pads and resonance:** metal and skin, glass choir, neon analog pad.
+
+   Many use envelopes or LFOs on Frame, and the bass presets use Bulwark and Shriek.
+2. **Ten tables** join the factory list, so every corner-table menu offers them:
+   - Seven come from the human's Breath and Plink kit (made with the lead, 2026-11-24): 16 frames each, in `kit-tables.json`.
+   - Three are generated from closed formulas: Throat formants, Struck metal, Glass choir.
+
+   The wavetable lab is not edited: `build.py` splices the file in beside the lab's code.
+3. **A preset holds what the lab's rows do not:** the Sub's rows, the Noise's rows, the FX rack's rows and the FX wires (`x` in `demo-presets.js`).
+4. **Every preset load first resets those to their defaults:** the rack's own (Scape on, the rest off) and the default chain. One preset's FX therefore never leaks into the next.
+5. **Levels, unchanged:** measured on a held C4 E4 G4 B4 chord at velocity 0.85 at the rack's peak meter, the 22 sit between −18.3 and −11.4 dB, inside the existing bank's −19.2 to −11.2 dB. No preset is trimmed.
+
+**State (GUI-27):** a preset load now also resets the Sub's rows, the Noise's rows, the rack's rows and the FX wires at all four corners, as one undo step with the rest of the load. Before this, those kept whatever the last sound had. This is demo-only: it matches ADR-418's absolute saves, where a load replaces the whole sound.
+- **Engine impact:** none: demo presets and the demo's load; the instrument's bank and load are the lead's (ADR-418).
+- **FX device:** none.
+- **Master:** none.
+
