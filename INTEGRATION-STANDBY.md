@@ -1,5 +1,10 @@
 # INTEGRATION-STANDBY — plugin-skeleton library (passive)
 
+> **Historical, not maintained** (banner added 2026-12-15, repo audit DOC-21). This file has not
+> changed since 2026-08-10 (`e0168dcf`), so the "kept cheap and current" line below no longer
+> holds: read it as the August record, not the present state. Whether to move it to an archive
+> folder is the human's call (the audit's human item 29); until then it stays here unchanged.
+
 > Standby artifact per the library's FOUNDATIONS notice (recorded in
 > DECISIONS.md, 2026-08-08). Kept cheap and current; becomes the first brief
 > when the mediator calls. No refactoring toward the library has occurred or
