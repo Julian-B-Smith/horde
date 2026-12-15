@@ -3,10 +3,9 @@
  * drives its engine, and the harness's own readings can be trusted. ROADMAP B448
  * phase 2, P2 (ADR-209). The static half is tools/engine_enrolment_check.py.
  *
- * NOT RUN BY ./verify YET. It needs the built render tool, and this package could
- * add neither a CMake target nor a compile line of its own (h2/harness/README.md,
- * "Wiring the selftest", says why and gives both ways to wire it). Until then it is
- * run by hand:
+ * Runs in ./verify full since c7dc9ab1 (2026-10-11), against the CMake target
+ * h2_harness_render that commit added (h2/harness/README.md, "Wiring the selftest",
+ * keeps the record of why it was not wired at first). To run it by hand:
  *   node h2/harness/selftest.mjs --bin <path to h2_harness_render>
  *
  * It prints one PASS or FAIL line per row and exits 1 on any FAIL. The rows:

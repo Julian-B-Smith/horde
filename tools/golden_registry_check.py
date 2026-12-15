@@ -132,7 +132,7 @@ EXCLUDED = [
     ("tools/license_inventory.json", "an inventory of dependency licences read by license_audit_check; not an expected result"),
     ("docs/port/divergences.json", "approval ledger: divergences from the prototype the human ratified (ADR-187 item 5); it explains golden changes, it is not one"),
     ("h2/cores/*/lift-ledger.json", "provenance ledger of a verbatim source lift (which blob, which edits); pins where code came from, not an output"),
-    ("engine2/data/bank/presets.json", "INPUT: the bank in the spec's input format (B.1), which the reference renders were made from; asserted equal to its source by engine2_reference_renders --static-check, it stores no result"),
+    ("engine2/data/bank/presets.json", "INPUT: the bank in the spec's input format (B.1), which the reference renders were made from; its sha256 is held to the one the reference renders' manifest records by engine2_reference_renders --static-check (no check compares it with reference/scalpel/data/presets.json, the file it was copied from; see engine2_cleanroom_check's DATA note), it stores no result"),
     ("engine2/data/envelopes/presets.json", "INPUT: the 12 envelope presets of Appendix A, equal to the spec on every verify; it stores no result"),
     ("engine2/data/phrases/phrases.json", "INPUT: the four phrases as event lists, shared by the renders and the tests; it stores no result"),
     ("engine2/data/version0-states/*.json", "INPUT: version-0 example states for the migration tests to translate; engine2/data/version0-states/README.md says \"no file says what it must become\", and no ./verify check reads them (there is no check to register them against)"),
