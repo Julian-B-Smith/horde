@@ -53,6 +53,10 @@
 > instance; a Retired slot returns for reuse only after its fade ends): §1.5's tables at 64 frames, §1.6's return
 > and Exhaustion, §2.1's `wt.frame` display, §3.2's file sizes, §3.4 IC-4's counts, §7 C4.
 
+> Amended 2026-12-15 on ADR-431 (the human, by poll: the FM system simplified to a routing grid of the oscillators
+> plus the noise; the internal modulator out of 1.0, parked, its ids held; Cross-mod stays with the swarm): §1.8,
+> §2.1 to §2.4, §4.1, §5.6's S5a, S5b and S7 rows and clips `s5a-3`, `s5a-6` and `s6c-4`, §7's ruled list, I8, I9, J4.
+
 **Status.** DRAFT for the lead and the human. The seam was read from the clean-room engine at commit `e72a092`
 (spec round 64, 2026-11-07) in `~/Documents/Claude/cleanroom-engine/engine2/`. Line numbers below are at that
 commit. That engine still has rounds 62 to 64 queued, so S7 re-reads the seam at its own pinned commit.
@@ -223,6 +227,10 @@ not a build path. The blade law survives only frozen inside the blade-bake gener
   order osc K, …, osc 1 (today it renders `osc_[0]` then `osc_[1]`, voice.cpp). Every modulator's taps carry its
   governing envelope and **its on-fade** (`osc_fade_[j]`) and, during its PA-5 crossfade, the copy's and live
   swarm's outputs mixed (WT-62); the order changes no other output, since the sources sum.
+- **The noise renders first** (WT-71; ADR-431). The voice renders the noise before osc K and hands each oscillator
+  m_N, one host-rate buffer per voice, read by both render modes. Today the clean-room voice renders the noise after
+  the oscillators (`voice.cpp` at `104dd92`, the block commented "The noise first: the sub's Erode reads it", after
+  the oscillator loop). The noise reads only the voice's pitch, so the move changes no output.
 - **Segment mode** (no back-edge live): each oscillator renders its whole segment in that order; forward
   modulators' member outputs wait in a shared scratch buffer, at most (K − 1) × 9 members × the segment at the
   internal rate: **144 KiB at High for K = 3** (72 KiB at Standard).
@@ -274,7 +282,7 @@ not a build path. The blade law survives only frozen inside the blade-bake gener
 
 ### 2.1 The new rows
 
-**Osc 1 and osc 2** gain eleven rows each (SPEC-ENGINE 5.1's format), keys `oscN.wt.…`, at the next free offsets of
+**Osc 1 and osc 2** gain twelve rows each (the twelfth, the noise column, by ADR-431) (SPEC-ENGINE 5.1's format), keys `oscN.wt.…`, at the next free offsets of
 their blocks; **osc 3** gets the same rows at the same offsets in its block, 0x8000 (ADR-388 #4b; §10). Ids below are
 offsets: osc 1's are 0x1000 + offset, osc 2's 0x2000 + offset, osc 3's 0x8000 + offset. **They are proposals in a
 draft, not ratified;** nothing ratified is renumbered. Amended 2026-11-09 (ADR-389): `wt.syncIn` loses "off",
@@ -294,18 +302,22 @@ draft, not ratified;** nothing ratified is renumbered. Amended 2026-11-09 (ADR-3
 | 0x039 | `wt.pmA` (below) | PM from the first other oscillator | index | 0..10 | 0 | pow | M | A | yes | The matrix entry from the lowest-numbered other oscillator (WT-61). |
 | 0x03A | `wt.pmB` (below) | PM from the second other oscillator | index | 0..10 | 0 | pow | M | A | yes | The matrix entry from the other one (WT-61). |
 | 0x042 | `wt.syncSoft` | Sync softness | % | 0..1 | 0 | lin | M | C | yes | The taper over the synced cycle's ends; nothing at 1×, engaged by ×1.25 (WT-33; ADR-389). |
+| 0x044 | `wt.pmN` (below) | PM from the noise | index | 0..10 | 0 | pow | M | A | yes | The matrix's noise column (WT-71; ADR-431). |
 
 **The matrix rows' keys are absolute** (the layout rule is "the other oscillators in ascending order"; the
-diagonal is each oscillator's `feedback`, WT-61). **All six are live in 1.0** (three oscillators, ADR-387):
+diagonal is each oscillator's `feedback`, WT-61). **All nine are live in 1.0** (three oscillators, ADR-387; the noise
+column, ADR-431):
 
-| block | 0x039 | 0x03A | diagonal |
-|---|---|---|---|
-| osc 1 | `osc1.wt.pm2` (the first draft's `osc1.wt.pm`: same id, same meaning) | `osc1.wt.pm3` | `osc1.feedback` |
-| osc 2 | `osc2.wt.pm1` (the first draft's `osc2.wt.pm`: same id, same meaning) | `osc2.wt.pm3` | `osc2.feedback` |
-| osc 3 | `osc3.wt.pm1` | `osc3.wt.pm2` | `osc3.feedback` |
+| block | 0x039 | 0x03A | 0x044 (noise) | diagonal |
+|---|---|---|---|---|
+| osc 1 | `osc1.wt.pm2` (the first draft's `osc1.wt.pm`: same id, same meaning) | `osc1.wt.pm3` | `osc1.wt.pmN` | `osc1.feedback` |
+| osc 2 | `osc2.wt.pm1` (the first draft's `osc2.wt.pm`: same id, same meaning) | `osc2.wt.pm3` | `osc2.wt.pmN` | `osc2.feedback` |
+| osc 3 | `osc3.wt.pm1` | `osc3.wt.pm2` | `osc3.wt.pmN` | `osc3.feedback` |
 
-**The internal modulator: PROPOSED, pending the lab** (B652; WT-70; §7 I8). Ids held at 0x03B to 0x041, not
-finalised. The lab's FM mix, if adopted (§7 I8), takes **0x043**; a further row takes 0x044 onward.
+**The internal modulator: PARKED, out of 1.0** (ADR-431; WT-70, its text in `docs/PARKED.md` entry 26; it was
+PROPOSED pending the lab, B652, §7 I8). Its ids stay held and are never reused: 0x03B to 0x041, and **0x043**, the
+lab's FM mix (§7 I8); a revisit takes them back. The noise column takes **0x044**, the next free offset (ADR-431); a
+further row takes 0x045 onward. The rows below are the held ids' record, not 1.0 rows.
 
 | offset | key | label | range | default | law | class | rate | PV |
 |---|---|---|---|---|---|---|---|---|
@@ -321,23 +333,27 @@ finalised. The lab's FM mix, if adopted (§7 I8), takes **0x043**; a further row
 **Osc 3's block, 0x8000** (ADR-388 #4b): `osc3.on` at 0x8000 (osc 1's `on` is offset 0x00); its oscillator rows at
 osc 1's offsets, **without the six blade-only rows** (`baseWave`, `quantize`, `stacking`, `upperHears`,
 `collisionPitch`, `collisionBite`) and without blade blocks or a `ratios` text, their offsets left empty; the `wt.`
-rows above at 0x8030 to 0x8042; the internal modulator from 0x803B; `stream` at 0x8300; its defaults are osc 1's except `seed`, **1236** (osc 1's 1234, osc 2's 1235, clean-room `manifest.cpp` line 100; §7 J11). **`mix.osc3`** is voice
+rows above at 0x8030 to 0x8044 (0x8044 the noise column, `osc3.wt.pmN`); the parked internal modulator's ids held at
+0x803B to 0x8041 and 0x8043; `stream` at 0x8300; its defaults are osc 1's except `seed`, **1236** (osc 1's 1234, osc 2's 1235, clean-room `manifest.cpp` line 100; §7 J11). **`mix.osc3`** is voice
 offset **0x0013** (`kQuality` is 0x0012). `osc3.on` defaults to off (§7 H3).
 
 **Not host parameters:** WT-19's test switch `member` (engine state through S8, gone in 1.0) and each corner's
 `oscN.wt.table` (morph corner state, WT-51).
 
-**Counts in 1.0** (three oscillators; the round re-derives them; they agree with INTEGRATION §2.2):
+**Counts in 1.0** (three oscillators; the round re-derives them; INTEGRATION §2.2's are the counts before ADR-431):
 
-| | today (5.8) | 1.0 without the internal modulator | with its 7 rows per oscillator | with `wt.modMix` too |
-|---|---|---|---|---|
-| manifest rows | 330 | **407** = 330 + 22 (`wt.` rows on osc 1 and 2) + 43 (osc 3's oscillator rows with `on` and `stream`) + 11 (osc 3's `wt.` rows) + 1 (`mix.osc3`) | 428 | 431 |
-| reserved | 13 | 15 (+ osc 3's `pitchMode` and `stream`) | 15 | 15 |
-| retired (new, §2.4) | 0 | 136 | 136 | 136 |
-| host parameters (rows − reserved − retired) | 317 | 256 | 277 | 280 |
+| | today (5.8) | 1.0 (ADR-431: the noise column in, the internal modulator parked) |
+|---|---|---|
+| manifest rows | 330 | **410** = 330 + 24 (`wt.` rows on osc 1 and 2) + 43 (osc 3's oscillator rows with `on` and `stream`) + 12 (osc 3's `wt.` rows) + 1 (`mix.osc3`) |
+| reserved | 13 | 15 (+ osc 3's `pitchMode` and `stream`) |
+| retired (new, §2.4) | 0 | 136 |
+| host parameters (rows − reserved − retired) | 317 | 259 |
+
+Before ADR-431 this column read 407 rows and 256 host parameters, and the internal modulator's rows would have made
+428 or 431 rows (277 or 280 host parameters).
 
 *Amended by ADR-424 (2026-12-08):* the 136 retired rows are removed before the first release, before the
-parameter-id lockfile freezes, so 1.0's manifest has 271, 292 or 295 rows and none retired; the host parameters are
+parameter-id lockfile freezes, so 1.0's manifest has 274 rows (ADR-431; 271, 292 or 295 before it) and none retired; the host parameters are
 unchanged. Until the removal they are retired as §2.4 says.
 
 ### 2.2 The ids: how they were verified free
@@ -361,9 +377,15 @@ Three sources, each checked for the new ranges (osc 1 and osc 2: offsets 0x030 t
    (Preset, `preview_gui.h` line 13): none in the new ranges. ADR-388 #4b's condition ("after the morph's and
    modulators' lockfile blocks are checked") is met as far as it can be today; **the round that numbers those
    blocks must keep them out of 0x8000 to 0x8FFF and off 0x0013**.
+4. **Offset 0x044, the noise column's (ADR-431), checked 2026-12-15 the same three ways.** The clean-room manifest at
+   `104dd92` ends each oscillator's rows at 0x02F (`kOscPitchMode`), with `stream` at 0x300
+   (`engine2/core/manifest/manifest.h`); `git grep` over horde's tree finds 0x1044, 0x2044 and 0x8044 nowhere, and
+   the lockfile's `h2` section is still a stub (its one 1044 is a decimal id in the `legacy` section); the build
+   repo's `main` names no offset 0x044.
 
 **Placement.** `manifest/manifest.h` (line 10) and 5.8 say a new key takes the next free offset of its block: 0x030
-onward on osc 1 and 2, and 0x042 for `wt.syncSoft`, the first offset not held by the internal modulator's proposal.
+onward on osc 1 and 2, and 0x042 for `wt.syncSoft`, the first offset not held by the internal modulator's proposal; 0x044 for the noise
+column, the first after `wt.modMix`'s held 0x043 (ADR-431).
 `stream` stays its block's last id. **A consequence:** `manifest_param(i)` is in ascending id order, so the rows at
 0x1030 and 0x2030 shift the index of every later row; osc 3 at 0x8000 sits above the test blocks and shifts nothing
 of theirs. A test that seeds or iterates by index must seed by key (WT-F36).
@@ -371,7 +393,8 @@ of theirs. A test that seeds or iterates by index must seed by key (WT-F36).
 ### 2.3 SPEC-ENGINE rows these touch
 
 - **5.1** gains the `retired` class (§2.4); **5.8** its counts.
-- **PA-4** gains `wt.sync`, `wt.syncHz`, the matrix rows and, if kept, `wt.modDepth` as audio-rate destinations
+- **PA-4** gains `wt.sync`, `wt.syncHz` and the matrix rows, the noise column's included, as audio-rate destinations
+  (`wt.modDepth` is parked with WT-70, ADR-431)
   (the engine path, MS-41); PF-2 is then re-measured (ADR-379 A1).
 - **PA-5** gains `wt.syncIn` (× pitch ↔ Hz) and the test switch `member`. **Not the law or the tables:** they
   change by WT-15's rebuild crossfade (§1.8).
@@ -406,8 +429,8 @@ freezes. Until then the table above holds.
 
 **The new rows** are live while their oscillator is on. `wt.frameSpread` needs Linear and `unison` > 1; `wt.sync`
 needs `wt.syncIn` at × pitch, `wt.syncHz` at Hz; `wt.syncSoft` needs a ratio above 1; a matrix row needs its
-modulator oscillator on; the internal modulator's rows need `wt.modDepth` above 0 (`wt.modRate` at × pitch,
-`wt.modRateHz` at Hz).
+modulator oscillator on, and a noise-column row the noise on (WT-71); the internal modulator's rows are parked
+(ADR-431).
 
 **The rows that stay live for table members:** `crossMod`, `feedback`, `loopDrive` (on the read phase, WT-31;
 PA-8's "a blade is on in Sync, FM or Ring" becomes "the oscillator is on"); `spreadLaw`, `spreadDrift`,
@@ -529,10 +552,10 @@ sentences ADR-421 A6 rulings 36 and 37 add, which are the human's):
 | destination | scope (MS-12) | path (MS-41) | notes |
 |---|---|---|---|
 | `wt.frame` | per-voice | outside | under Spectral log the newest held voice's (WT-22); the page warns as MS-46 has it; muted under MS-47's Refuse while Spectral log (WT-56). Moot if §7 I6 adopts the lab's per-voice model |
-| `wt.frameSpread`, `wt.syncSoft`, `wt.asym`, `wt.bend`, the internal modulator's continuous rows | per-voice | outside | |
-| `wt.sync`, `wt.syncHz`, the matrix rows, `wt.modDepth` | per-voice | engine path from ENV 1 to 4, velocity and per-note LFOs once PA-4 lists them; outside otherwise | |
+| `wt.frameSpread`, `wt.syncSoft`, `wt.asym`, `wt.bend` | per-voice | outside | |
+| `wt.sync`, `wt.syncHz`, the matrix rows, the noise column's included (WT-71) | per-voice | engine path from ENV 1 to 4, velocity and per-note LFOs once PA-4 lists them; outside otherwise | |
 | `morph.x`, `morph.y` | — | — | **not destinations** (ADR-425 R2, 2026-12-08: no modulation source moves the morph position, no global LFO and no 2-D random; MS-29, ruled by ADR-385, as amended by ADR-425 R2 refuses every route to it); X and Y move by the host and the pad, and stay route sources (MS-10); ADR-384 #9 is moot |
-| `wt.law`, `wt.syncIn`, the modulator's stepped rows, `member`, `oscN.wt.table`, every retired row | — | — | not destinations (stepped, state, or retired; MS-12) |
+| `wt.law`, `wt.syncIn`, `member`, `oscN.wt.table`, every retired row | — | — | not destinations (stepped, state, or retired; MS-12) |
 | osc 3's rows, `mix.osc3`; osc 3's swarm sources `osc3.R`, `osc3.psi`, `osc3.onset`, `osc3.gravity` (MS-8) | as osc 1's | as osc 1's | ADR-387; INTEGRATION §4 |
 
 ### 4.2 The morph's side
@@ -693,12 +716,12 @@ is in BRIEF.md. **A stage closes only by §6.1.**
 | **S2** | the four-corner blend, both laws and WT-3's frame rule, rebuild and crossfade (scheme (ii), ADR-415 A1; WT-F4's moving-phase probe judges it), WT-16's loudness | morph sweeps | WT-F4 (the moving-phase probe, differing corners, law switch, Quantum flip), WT-F6, WT-F7, WT-F10, WT-F5 at every block split | ≤ 55 % |
 | **S3** | levels across pitch, the pitch crossfade, WT-36's level choice; ρ a constant | glides at three spacings | WT-F1 at C1 to C8 at 44.1, 48, 96 kHz; WT-F2 (the design figure); WT-F4 over glides | ≤ 65 % |
 | **S4** | U members of the stand-in, per-voice frame under Linear (the declared strategy; the other measured and one fixed: C9), frame spread, Spectral log's newest-voice frame, 8 voices | unison and scanned plucks | WT-F4, WT-F5, WT-F7 at U = 9; WT-P4; memory against WT-8 | ≤ 85 % |
-| **S5a** | the internal modulator (if the lab has ruled, else it moves to the first unstarted stage after the ruling), always-on sync with its softness taper and the plain restart correction (WT-24, WT-32, WT-33), asym and bend, the loop on table members, DC removal, High; one oscillator | sync leads, soft formants, jitter | WT-F3, WT-F8 with every transformation, WT-F12, WT-F4 with each amount swept, WT-F26, WT-F38 to WT-F41; sync's edges by QS-1's method at r = 2.5, **reported** (QS-3's rule), not judged against QS-1's floors (ADR-390, P3: S0 read 51 to 71 dB on bright tables under either correction, E included); the loop's stability map (WT-31) | ≤ 100 % of 5 % |
-| **S5b** | K = 3; the PM matrix, every modulator's taps and fades (WT-62), the two render modes (WT-64), the back-edge clamp (WT-65), the PM buffers | operator stacks: EP, bell, growl, feedback | WT-F14; WT-F4 with depths swept and a modulator switched off; WT-F12 with every entry fuzzed; WT-F3 for the matrix; the back-edge stability map (WT-65) | ≤ 100 % of 15 % |
+| **S5a** | always-on sync with its softness taper and the plain restart correction (WT-24, WT-32, WT-33), asym and bend, the loop on table members, DC removal, High; one oscillator (the internal modulator left this stage: parked, ADR-431) | sync leads, soft formants | WT-F3, WT-F8 with every transformation, WT-F12, WT-F4 with each amount swept, WT-F26, WT-F38 to WT-F41; sync's edges by QS-1's method at r = 2.5, **reported** (QS-3's rule), not judged against QS-1's floors (ADR-390, P3: S0 read 51 to 71 dB on bright tables under either correction, E included); the loop's stability map (WT-31) | ≤ 100 % of 5 % |
+| **S5b** | K = 3; the PM matrix, every modulator's taps and fades (WT-62), the noise column (WT-71) on a seeded stand-in for m_N in the harness until S7 wires the voice's noise (ADR-431 R9), the two render modes (WT-64), the back-edge clamp (WT-65), the PM buffers | operator stacks: EP, bell, growl, feedback | WT-F14; WT-F4 with depths swept and a modulator switched off; WT-F12 with every entry fuzzed; WT-F3 for the matrix; the back-edge stability map (WT-65) | ≤ 100 % of 15 % |
 | **S6** | recipes, the dictionary and its bounds, capture, the library, the slot handoff (§1.6), state, the random slot, built empty (ADR-421 A5 ruling 32; its generator, TABLECASTER, is not in 1.0: ADR-421, §7 I18), wavetable file import (§3.4's ingest contract; ADR-421 A1 ruling 8), the table preset (§3.4, I20) | captures against live blends | WT-F11, WT-F5's load and mid-render cases, WT-F13 (TSan plant), WT-F22, WT-F29's state leg, WT-F30; recipe round trip byte-identical; bounds refused at assignment; fallbacks reported; the import's gate (TEST-PLAN §4.6), every IC refusal named | within 2 % |
 | **S6b** | the C++ generators (INTEGRATION §11 step 8): the eight factory tables and "Basic shapes" only, each frozen by goldens (TABLECASTER is not in 1.0, ADR-421, §7 I18) | factory tables | WT-F15, WT-F29, WT-41, WT-43, WT-47 for every generator | within 2 % |
 | **S6c** (lead; ADR-406) | the blade bake (BLADE-BAKE.md), run once, offline, by the lead on the frozen clean-room engine, in the build repo's tools beside `s0-1` to `s0-3`; no port, nothing in the build: the tap (BB-12), the render, the frame axis, the mappings, the report; since ADR-424 and ADR-406 A3 (2026-12-08) the keepers only, which start from six, not every bank and demo corner (Bamboo Flute and Rainglass have no blade rows and enter as patches, ADR-428 T4); bake-1's three tables are heard as they are and re-baked only if the human rejects them (ADR-428 T5 (c), 2026-12-08) | the keepers baked into tables (a bake A/B, the exemption below); the good ones enter the factory library (ADR-424) | the bake's own gates, on its outputs: BB-F13 first, then BB-F1, F2, F3 (a), F5, F6, F7, F8 (BB-F9 and BB-F12 deleted, ADR-406) | — (offline; nothing at load) |
-| **S7** | the seam in `seam/` (§5.8) **at K = 3** (ADR-388 #4a): the table member in `Swarm::render`, the table sets in `HordeEngine`, osc 3 (its block, `mix.osc3`, the five-source arrays), the voice's render order, both render modes and PM buffers, the loop amendment, the retired class | the table member in the real swarm, three oscillators | WT-P4 (every `member` at `base`, bit-identical to the pinned commit; its 83-bank-preset bar is dropped, ADR-424, 2026-12-08); the clean-room suite green, by-index tests reseeded by key (WT-F36); WT-F1, WT-F4, WT-F5, WT-F14 (a), WT-F35 in the engine; BB-F11 by ear, reported: the real swarm plays the baked tables at the preset's U (ADR-406) | cells in the engine |
+| **S7** | the seam in `seam/` (§5.8) **at K = 3** (ADR-388 #4a): the table member in `Swarm::render`, the table sets in `HordeEngine`, osc 3 (its block, `mix.osc3`, the five-source arrays), the voice's render order (the noise first, WT-71), both render modes and PM buffers, the loop amendment, the retired class | the table member in the real swarm, three oscillators | WT-P4 (every `member` at `base`, bit-identical to the pinned commit; its 83-bank-preset bar is dropped, ADR-424, 2026-12-08); the clean-room suite green, by-index tests reseeded by key (WT-F36); WT-F1, WT-F4, WT-F5, WT-F14 (a), WT-F35 in the engine; BB-F11 by ear, reported: the real swarm plays the baked tables at the preset's U (ADR-406) | cells in the engine |
 | **S8** | the spectral-blend class in the resolver, `set_corner_tables`, five sources in the shared switch pick (the modulation destinations are their own row after S8, §6.1), the engine's `wt` state and IF-4 version 2 (its migration from 1 as §1.9 says, no bake), the GUI observations (GN-57 to GN-60), the test plug-in under a new plug-in id (ADR-406; the blade preview keeps `com.mindlathe.horde-engine-preview`, so the archived build installs beside it) | morphing tables, the baked keepers loading (ADR-424; written as version-2 states by the lead's bake, ADR-406), the human playing it | the morph rows the class touches (WT-F31); RC-9 round trips; IF-4 version 2's migration (§1.9, no bake); BB-F3 (b) and BB-F4 (re-aimed per frame) on the baked presets, now states with their routes (ADR-406; whether they load without them before step 11b is not ruled, §6.1; BB-F9 deleted, BB-F11 at S7); rtsan and TSan on the plug-in render. **MS-29's refusals (since ADR-425 R2, 2026-12-08, of every route to `morph.x` and `morph.y`) and BB-F10's routes are the destinations' row's gates, not S8's** (§6.1, the lead's reading) | cells, timed |
 | **Factory tables** (lead; ADR-428, 2026-12-08) | the factory library's tables, about 112 in twelve categories: Primitives; Partials & combs; Breath & flute; Plinks, bells & strikes; Voices; Drive & fold; Digital & grit; Ensembles; Journeys; Reeds, brass & bowed (optional, last); Bass & growl; Resonance & metal. Genre tags (trance, DnB, dubstep, electro) on every table; no detune or beating tables (the swarm detunes). The breath and flute bench's eight final tables enter (ADR-428 T5 (b)); Journeys may hold rolls the human keeps in TABLECASTER's own page, as fixed tables, none keyed `random` (T2). Run offline by the lead in lane 3, after each next stage's gate preparation; nothing in the build | batches at the checkpoints, at most two per checkpoint, each showing its genre coverage; Ensembles at checkpoint 3; the overflow at the factory patch session, where Bamboo Flute and Rainglass enter as patches (T4) | WT-47 on every table (the lead's reading, open to overrule); the human's ear keeps or drops each | — (offline; nothing at load) |
 
@@ -731,10 +754,10 @@ is in BRIEF.md. **A stage closes only by §6.1.**
 | | `s4-6-full-shape` | XY under an LFO plus per-voice scanning | Does it feel like discovery? |
 | S5a | `s5a-1-sync-lead` | sync swept by an envelope, × pitch | Does it replace a Sync blade lead? |
 | | `s5a-2-formant` | sync in Hz, softness 1, swept 300 → 3,000 Hz, a chord; then a ratio swept 1 → 3 with softness 0.5 (always-on sync's continuous morph) | Does it replace a formant blade? Does the sweep out of 1× sound continuous? |
-| | `s5a-3-jitter` | the internal modulator's noise shapes, decorrelated across 9 members | Does it carry SCALPEL's jitter? |
+| | `s5a-3-jitter` | **parked with the internal modulator** (ADR-431); the id is not reused | — |
 | | `s5a-4-swarm-fm` | feedback and cross-mod on a 9-member table swarm | Usable, or chaos? |
 | | `s5a-5-warps` | asym and bend on Pulse and Sine → saw | Distinct enough to keep both? |
-| | `s5a-6-quality` | a high-index internal-modulator lead, Standard then High | Is High needed? |
+| | `s5a-6-quality` | a high-index lead on the loop's `feedback` near its map's limit (WT-31), Standard then High (it was an internal-modulator lead; ADR-431 R10) | Is High needed? |
 | S5b | `s5b-1-ep` | an electric piano: osc 3 sine at ratio 14 (coarse +45.7 st) → osc 1 for the tine, osc 2 sine at ratio 1 → osc 1 for the body, each index on its own decaying envelope | Is it a convincing EP? |
 | | `s5b-2-bell` | a bell: 3 → 2 → 1, ratios 3.5 and 1, a long decay | Bell-like, or metallic noise? |
 | | `s5b-3-growl` | a growl: 3 → 2 → 1 with osc 1's feedback at 0.4, Vowel on osc 1, a bass line | Does it beat the blade growls? |
@@ -747,7 +770,7 @@ is in BRIEF.md. **A stage closes only by §6.1.**
 | S6c | `s6c-1-static-blades` | four static-blade bank presets, old engine then baked | Close enough? |
 | | `s6c-2-blade-envelopes` | two blade-envelope presets (Blade pluck, Zap bass), old then baked with the frame route | Does the frame sweep carry the pluck? |
 | | `s6c-3-rotation` | a rotating-blade preset, old then baked with the frame LFO | Is 16 positions per turn acceptable? |
-| | `s6c-4-jitter` | Trance and Operator jitter, old then baked with the internal modulator | Same jitter? |
+| | `s6c-4-jitter` | Trance and Operator jitter, old then baked at rest (BB-32; the internal modulator is parked, ADR-431) | Is the loss acceptable? |
 | | `s6c-5-sync-formant` | a whole-cycle Sync blade and a fixed-Hz formant, old then baked as sync | Same? |
 | | `s6c-6-not-carried` | a cross-mod and a noise-blade preset, old then baked, with the bake report on the page (ADR-406) | Is the loss acceptable, and is the report clear? |
 | S7 | `s7-1-coupling` | coupling −1 → +1 on a table swarm | Does the swarm's physics still read? |
@@ -921,6 +944,10 @@ answered it.
   the independent spec-only check once per checkpoint (§6.1); tier 1 narrowed to block above −90 dB below peak and
   print from −120 dB (§5.4).
 - **ADR-428 (2026-12-08):** the factory-table stage (§5.6's Factory tables row).
+- **ADR-431 (2026-12-15):** the FM system is a routing grid, the PM matrix's page: osc 1 to 3 and the noise as
+  sources, self-feedback on the diagonal (WT-61, WT-71); the internal modulator is out of 1.0, parked, its ids held
+  (WT-70, §2.1, I8); Cross-mod stays with the swarm's controls (WT-31). The lead's readings, open to overrule, are
+  ADR-431's R1 to R10.
 
 **The decisions, in one table.** Each row: its id (never renumbered), the question, the drafter's recommendation
 (or the ADR that answered it), and the stage before which it is needed. Duplicates are merged under one id: F3 is
@@ -973,8 +1000,8 @@ I23, H4 is I10, H8 is I8. The PROPOSED numbers are listed by gate (C3a to C3k), 
 | H9 | The real engine's third oscillator | **Answered: in 1.0** (ADR-387); the seam at three from S7 (ADR-388 #4a). | — |
 | I1–I5, I7, I14 | INTEGRATION §12.2's seam at K = 3, osc 3's ids, the retired class, old patches, the switch, the budget, five sources | **Answered** by ADR-388 (#4a, #4b, #3, #1 (baked, not flagged), #4c, #2, #4d). | — |
 | I6 | Spectral log's frame per voice (the lab's model) | Adopt on S4's timed evidence; WT-22's shared frame otherwise. S4's timed run is now checkpoint 2's night (ADR-421), after S4 closes; whether I6 holds S5a until then or is adopted on S4's instruction count is not ruled. | S4 |
-| I8 (= H8) | The internal modulator's rows: WT-70's set, `wt.modMix` at 0x043, the lab's ranges (×1/16..×32, 0.1..20,000 Hz), decorrelation continuous with an A/B against the lab's switch | **Answered** (ADR-390): Approve. | S5a (and S6c, J4) |
-| I9 | The internal modulator is not a modulation source | **Answered** (ADR-390): Approve. | S5a |
+| I8 (= H8) | The internal modulator's rows: WT-70's set, `wt.modMix` at 0x043, the lab's ranges (×1/16..×32, 0.1..20,000 Hz), decorrelation continuous with an A/B against the lab's switch | **Answered** (ADR-390): Approve. **Superseded by ADR-431** (2026-12-15): the internal modulator is parked, out of 1.0; its ids, 0x043 included, stay held. | S5a (and S6c, J4) |
+| I9 | The internal modulator is not a modulation source | **Answered** (ADR-390): Approve. Moot while it is parked (ADR-431). | S5a |
 | I10 (= H4) | Self-PM is C.14's `feedback`, the matrix's diagonal | **Answered** (ADR-390): Reuse; make `feedback` audio-rate if `s5b-4` shows it too narrow. | S5b |
 | I11 | MO-27 for tables: one-hot weights publish the corner's own level sets | **Answered** (ADR-390): Approve. | the round |
 | I12 | No waypoints or region locks on table keys in 1.0 | **Answered** (ADR-390): Approve; refused and counted. | the round |
@@ -992,7 +1019,7 @@ I23, H4 is I10, H8 is I8. The PROPOSED numbers are listed by gate (C3a to C3k), 
 | J1 | The bake's frame axis (BB-20) | **Answered** (ADR-390): Approve: static corners single-frame; one moving parameter swept across the frames, its route or LFO moved to `wt.frame` at depth 1. | S6c |
 | J2 | **The sync restart's smooth part** (WT-24). ED-1 delays each step's correction by τ (about 2.4 samples) while an undelayed curved smooth part between steps gets none: that is B-51, which round 42's filter E fixed for DT-3 (ADR-289), not for QS-1. A synced table read is a curved smooth part with steps; and before round 42, ED-6 left curved corners uncorrected because a corner residual's tail ends only on a delayed smooth part. So a correction with no delay of the smooth part fails DT-3 at every ratio that is not whole. | **Answered** (ADR-390, P1): the delayed read is the restart correction, proven engine-free by S0 item 1 (DT-3 within 0.17 dB on every case; as band-limited as E within 0.4 dB by QS-1's meter; B-51's control fails by 14.6 to 40.4 dB; r = 1 and 2 exact). **Delay the table read itself by τ** (read at θᵢ − τ·fᵢ/f_int, on every path, at every ratio): exact for a table, not a filter, nothing switches as the ratio crosses an integer, so ADR-389 holds; the step and corner residuals then meet the delayed smooth part ED-1 assumes (the B661 lab already runs every member a sample late). WT-F42 judges the build. Not recommended: E with a PA-5 crossfade at integer crossings (switching ADR-389 removed, combing during the fade, a 33- to 65-tap filter per member-sample). | S0, then S5a |
 | J3 | Short tapers (WT-37) | **Answered** (ADR-390): A minimum taper half-width of 2 internal samples; ED-7's correction of the leftover step as the alternative; measured by WT-F40. | S5a |
-| J4 | The bake needs the internal modulator for jitter presets (BB-32) | **Answered** (ADR-390): Rule I8 before S6c, so `genV` 1 carries jitter. | S6c |
+| J4 | The bake needs the internal modulator for jitter presets (BB-32) | **Answered** (ADR-390): Rule I8 before S6c, so `genV` 1 carries jitter. **Superseded by ADR-431:** the modulator is parked, so BB-32 bakes whole-cycle FM free at rest and reports it. | S6c |
 | J5 | The bake's reference pitch and rate (BB-13) | **Answered** (ADR-390): C4 and 44.1 kHz for every pitch- or rate-dependent law. | S6c |
 | J6 | The stages: S6b the C++ generators, S6c the bake | **Answered** (ADR-390): Approve. Amended by ADR-406: the bake left the build; S6c stays, now the lead's stage (as S0 is), which runs the bake once, offline, on the frozen clean-room engine in the build repo's tools (§5.6). | S6 |
 | J7 | `wt.syncSoft` at control rate | **Answered** (ADR-390): Approve. | S5a |

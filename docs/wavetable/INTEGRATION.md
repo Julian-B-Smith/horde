@@ -28,6 +28,11 @@ hears the bakes and the good ones enter the factory library. No modulation sourc
 R2). Where this draft says otherwise (§1, §1a, §2.2, §2.3, §2.8, §4, §6.4, §6.5, §7.1, §11, §12 decisions 3, 21 and 22),
 these rule.
 
+**Superseded in part, 2026-12-15 (ADR-431).** The internal modulator is out of 1.0, parked (SPEC-WAVETABLE WT-70,
+`docs/PARKED.md` entry 26), and the matrix gains a noise column (WT-71): its sources are osc 1 to 3 and the noise,
+self-feedback on the diagonal. Where this draft plans the internal modulator, its rows or its scope, or counts 428
+or 431 rows (§1a, §2.1, §2.2, §2.7, §2.8, §4, §5, §7.2, §9, §12 decisions 8 and 9), ADR-431 and CONTRACT §2.1's counts rule.
+
 **What was read.** SPEC-ENGINE (sections 4, 5, 6.6 to 6.8, 7, 9, Appendices B, D, E) and SPEC-WAVETABLE on
 origin/main (c85c5e03); CONTRACT in full; DECISIONS ADR-247, ADR-254, ADR-374 (A1, A2), ADR-376 to ADR-387, GUI-30,
 GUI-38, GUI-55; the lab `docs/wavetable/lab/wavetable-lab.html` and its traces (B650, B651, B652); the B648 cost bench

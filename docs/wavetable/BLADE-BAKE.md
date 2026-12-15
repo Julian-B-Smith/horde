@@ -8,6 +8,8 @@
 > Amended 2026-11-09 (B666) on ADR-390: the recipe bound 2.5 KiB (BB-41, BB-F8; S0 item 4) and J9 (BB-11, BB-20,
 > BB-F11).
 > Amended 2026-11-24 (B706) on ADR-406: option 2, once offline, nothing blade-era loads.
+> Amended 2026-12-15 (B750) on ADR-431: the internal modulator (WT-70) is parked, out of 1.0, so BB-32's whole-cycle
+> FM free is baked at rest and reported.
 
 **Status.** PROPOSED, for the lead's review and the human's, except where ADR-406 ruled: option 2 (BB-11, BB-20 (a))
 and once, offline, with nothing shipped (BB-50, BB-60). Nothing here is built. Its requirements are `BB-n`, its gates
@@ -81,7 +83,7 @@ SCALPEL's 83 presets (`traces/2026-11-08-b652-wavetable-lab-fm.md`):
 | blade envelopes (7) | frame axis over the swept row; the route moved to `wt.frame` (BB-20 (b)) | carried by the frame route (approximate: the frame axis samples the sweep at 16 points) |
 | rotation, moving blades (part of 10) | frame axis plus an LFO (BB-20 (b), BB-21) | approximate |
 | a whole-cycle Sync blade (`width` ≥ 0.999, `depth` 1) | **BB-31:** the table is the carrier wave; `wt.syncIn` takes the blade's unit (× pitch, or Hz), `wt.sync` its `cut` or `wt.syncHz` its `cutHz`; `wt.syncSoft` takes the blade's `edges` | carried by sync (exact at × pitch; at Hz the formant stays fixed, as it was) |
-| FM free and pitch jitter over the whole cycle (10) | **BB-32:** the table is the carrier wave; the internal modulator (WT-70) takes the blade's mod shape, rate unit and rate, FM type and index, and the blade's `depth` as the modulator's mix, per B652's mapping (Trance, Operator, Jitter swarm) | carried by the internal modulator; **not carried while WT-70 is unruled** (CONTRACT §7 J4) |
+| FM free and pitch jitter over the whole cycle (10) | **BB-32:** the table is the carrier wave, baked at rest (Trance, Operator, Jitter swarm); the internal modulator (WT-70) that would have taken the blade's FM by B652's mapping is parked (ADR-431) | **not carried**: WT-70 is parked, out of 1.0 (ADR-431; CONTRACT §7 J4) |
 | FM free inside a partial window, noise blades (part of 10, 2) | baked with the modulator and the noise frozen at the taken cycle's draws (BB-11) | approximate: "frozen into one cycle" |
 | fixed-Hz formants in a partial window (part of 7) | baked at f_ref (BB-13) | approximate: "now tracks the pitch" |
 | cross-mod and feedback (14) | the rows stay live and now push the table read (WT-31) | approximate: "the loop now moves the table read, not the blade's carrier" |
@@ -94,7 +96,7 @@ Roughly, as B652 estimated: a third of the bank carried closely, a third approxi
 |---|---|
 | BB-30 | **The bake report is complete.** Every retired row the source preset set away from its default **and that was live under PA-8 in the source preset** (a blade row with its blade off is not reported) appears in the report, per oscillator, under exactly one of the three verdicts, deduplicated across corners that agree. **`baseWave` is always considered**: it is retired, so a non-saw base wave is reported (carried exactly, in the baked cycle). A patch with every blade off and a saw base wave has an empty report. |
 | BB-31 | **Whole-cycle Sync blades become sync**, as the table above says, because the wavetable member's sync on the carrier wave is the same sound (a Sync blade over the whole cycle at depth 1 restarts its carrier every member cycle). |
-| BB-32 | **Whole-cycle FM free becomes the internal modulator** once WT-70 is ruled; until then it is baked at rest and reported. |
+| BB-32 | **Whole-cycle FM free is baked at rest and reported.** The internal modulator it would have become (WT-70) is parked, out of 1.0 (ADR-431). |
 | BB-33 | **Between corners.** Each corner bakes alone. Where the old patch blended blade rows parametrically between corners (MO-9), the pad now blends the corners' tables (WT-11): the report says so once per patch. Under Quantum the corners flip as before. Corners whose recipes are identical share one id and pool (WT-53). |
 
 ---
