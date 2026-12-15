@@ -148,6 +148,12 @@ def extract_wt():
                        ("showWarn", "function showWarn(", "const dbLin")]:
         block_b = block_b.replace(cut(block_b, s, e, what), "")
     api = (HERE / "wt-api.js").read_text()
+    # GUI-87: the demo's own presets and tables, spliced in beside the lab's code (demo-presets.js says what and why)
+    kit = (HERE / "kit-tables.json").read_text().strip()
+    presets = (HERE / "demo-presets.js").read_text()
+    if presets.count("/*KIT_TABLES*/null") != 1:
+        sys.exit("build.py: demo-presets.js lost its KIT_TABLES marker")
+    api = presets.replace("/*KIT_TABLES*/null", kit) + "\n" + api
     out = ("/* The wavetable engine: horde's wavetable lab's engine (docs/wavetable/lab/wavetable-lab.html, cut by build.py)"
            " wrapped by docs/design/demo/wt-api.js. Generated: do not edit. */\nwindow.HordeWT = (function () {\n"
            + block_a + "\n" + block_b + "\n" + api + "\n})();\n")

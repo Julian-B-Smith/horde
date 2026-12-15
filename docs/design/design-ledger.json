@@ -7819,6 +7819,21 @@
       "state": "ruled",
       "master_version": null,
       "note": "Demo only (GUI-78). Corner tables stay engine state, not saved (GUI-78 A8). Engine: GN-68."
+    },
+    {
+      "id": "gui87-demo-presets",
+      "adr": "GUI-87",
+      "clause": "the job demo's 22 own presets and ten tables (seven from the Breath and Plink kit, three generated); a preset holds Sub, Noise, FX rows and wires, and every load resets them first",
+      "port_tab": null,
+      "component": null,
+      "bundle": null,
+      "shell": null,
+      "lab": null,
+      "via": null,
+      "superseded_by": null,
+      "state": "ruled",
+      "master_version": null,
+      "note": "Demo only (GUI-78). Levels measured inside the existing bank's range; none trimmed."
     }
   ],
   "not_design": [
@@ -9067,6 +9082,10 @@
       "reason": "Automatic gain staging across corners (the human's poll of 2026-12-11): WT-16's one gain for Linear in the wavetable lab and the level rulings are engine and lab rulings with nothing in the design master; the demo's items (drive auto-gain on as a demo default, the WT-16 counters, a per-corner loudness readout, the Match corners prototype) ride the GUI session's own GUI-n lines."
     },
     {
+      "adr": "ADR-431",
+      "reason": "The FM system as a routing grid, and bells by a Ratio tuning mode (the human's polls of 2026-12-15): the internal modulator parked, the noise column, Cross-mod with the swarm and Ratio tuning are engine and spec rulings with nothing in the design master; the design items (the routing grid card going from 3 x 3 to 3 x 4 on GUI-65's card, the Ratio tuning control and the mode's switch) ride the GUI session's own GUI-n lines; editing all corners at once, the same poll's second question, is a separate GUI ruling the GUI session records as its own GUI-n."
+    },
+    {
       "adr": "GUI-78",
       "reason": "A browser prototype for job applications (docs/design/demo/): GUI 3 patched at build time, the wavetable lab's engine, the FX modules' own DSP and the Arp's core. No design element enters the master; gui3.html is unchanged."
     }
@@ -9316,7 +9335,8 @@
     ],
     "GUI-86": [
       "GN-68"
-    ]
+    ],
+    "GUI-87": "none: demo presets and the demo's load; the instrument's bank and load are the lead's (ADR-418)"
   },
   "audit_notes": [
     "[A] Counts: 33 design ADRs with 56 rows (ruled 31, of which 6 superseded and 7 legacy-only; wired 9; in-shell 7; vendored 4; in-master 4; unknown 1); 79 not_design. Every primary heading ADR-001..ADR-112 appears exactly once. Headings out of numeric order (ADR-052, ADR-053 before ADR-051; ADR-095, 094, 093, 092; ADR-091 A1-A4 after ADR-112 A3) were all covered. One non-ADR heading sits in range: 'NOTICE · Library standby (plugin-skeleton FOUNDATIONS)', line 661, not design and not listed.",

@@ -42,6 +42,8 @@ const API = {
   ready: false,
   PDEF, BANK, DESTS, NR,
   bankList: () => BANK.map(b => ({ id: b.id, group: b.group, name: b.name, desc: (b.filt && b.fdesc) || b.desc })),
+  // GUI-87: what a demo preset holds beyond the lab's corner values (Sub, Noise, FX rows, FX wires), or null
+  extras: id => DEMO_X[id] || null,
   tables: () => FACTORY.map((f, i) => ({ id: FACT_IDS[i], gen: f.gen, name: f.name })),
   table: id => DICT.get(id),
   /* The factory tables (WT-40): built once, a few hundred ms, yielding between tables so the page keeps drawing. */

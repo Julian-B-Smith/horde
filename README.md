@@ -391,7 +391,7 @@ section, `DECISIONS.md` is the record. The short version:
   the new engine before the wavetable is wired in (stage S7 below), the 136 blade parameters are
   removed before the first release, and the old 83-preset bank is no longer the yardstick. A few
   sounds survive: the keepers start from six, heard by the human before any enters the factory
-  library (ADR-424 Q2). `docs/PARKED.md` entry 26 records it.
+  library (ADR-424 Q2). `docs/PARKED.md` entry 27 records it.
 - **The engine underneath: rebuilt from a ratified spec, in a clean room** (ADR-223 to ADR-231).
   A spec written from the user's side ([`specs/SPEC-ENGINE.md`](specs/SPEC-ENGINE.md)),
   acceptance tests written from it by a different agent, then a build from the spec and the tests
