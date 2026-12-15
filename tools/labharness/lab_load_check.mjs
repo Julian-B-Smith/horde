@@ -42,7 +42,8 @@ import vm from 'node:vm';
 
 const LOAD_TIMEOUT_MS = 120000;   // a watchdog, not a bar: see THE TIME LIMIT above (ADR-214)
 
-// The sweep's directories live in sandboxed_node.mjs (LAB_HTML_DIRS), which owns
+// The sweep's roots live in sandboxed_node.mjs (LAB_HTML_ROOTS, every tracked HTML under them,
+// recursively, since 2026-12-15 G3; LAB_HTML_EXCLUDE names any page left out), which owns
 // the tracked-file list. History of why each is swept:
 // B138 (2026-09-16): the reference prototypes were never in the sweep — the
 // 2026-09-07 layout move put the spec-in-code labs under reference/ and this
@@ -77,7 +78,15 @@ function checkFile(file) {
   const blocks = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].map(m => m[1]);
   if (!blocks.length) return { file, skipped: 'no inline script' };
   const sandbox = {
-    document: stub(), window: stub(), location: stub(),
+    // document is the universal stub EXCEPT document.fonts.ready, which must look like a
+    // promise (the same reason as navigator below): QUADRANT and TABLECASTER call
+    // `document.fonts.ready.then(...)` at setup (audit 2026-12-15 G3). Everything else,
+    // document.fonts.load(...) included (the shriek wordmark lab chains .catch on it),
+    // stays the stub, so no page swept before G3 sees a different document.
+    document: new Proxy(stub(), { get: (t, p) => (p === 'fonts'
+      ? new Proxy(stub(), { get: (f, q) => (q === 'ready' ? { then: () => ({ catch() {} }) } : f[q]) })
+      : t[p]) }),
+    window: stub(), location: stub(),
     // navigator is a stub EXCEPT requestMIDIAccess, which must look like a
     // promise: the generic stub deliberately has no `then` (so an awaited stub
     // resolves instead of hanging), and `.then(...)` on it is a TypeError the
@@ -104,6 +113,11 @@ function checkFile(file) {
     Option: class { constructor(text, value) { this.text = text; this.value = value; } },
     getComputedStyle: () => stub(), devicePixelRatio: 1,
     matchMedia: () => ({ matches: false, addEventListener() {}, addListener() {} }),
+    // Two observers every browser has, read at setup by the QUADRANT and TABLECASTER
+    // references once the sweep reached them (audit 2026-12-15 G3): without these the
+    // checker blamed both pages for its OWN missing globals — the cry-wolf case again.
+    MutationObserver: class { observe() {} disconnect() {} takeRecords() { return []; } },
+    ResizeObserver: class { observe() {} unobserve() {} disconnect() {} },
   };
   sandbox.globalThis = sandbox; sandbox.self = sandbox;
   sandbox.window = sandbox;

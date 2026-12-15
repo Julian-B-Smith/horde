@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """test_table_check — the feature test table cannot claim coverage it lacks.
 
+WIRED: ./verify fast
+
 A table of tests is a claim about what is verified, and a claim about coverage is
 exactly the kind that rots invisibly: a row naming an oracle nobody wrote reads as
 green forever, and a feature with no row at all reads as nothing to test. Both
@@ -31,14 +33,17 @@ WHAT IS CHECKED:
 5. EVERY CHECK DECLARES ITS WIRING, AND THE DECLARATION IS TRUE (B190 layer 1).
    The human inverted the wiring default on 2026-09-19 (ADR-179 §4): a new
    `*_check` is WIRED into `./verify` in the PR that creates it, and the human
-   gate on `./verify` narrows to WEAKENING it. So every `tools/*_check.cpp`,
-   every `tools/*_check.py` and every `tools/labharness/*_check.mjs` carries, in its first 40 lines, EXACTLY
-   ONE declaration line:
+   gate on `./verify` narrows to WEAKENING it. So every tracked (or new,
+   not-ignored) `*_check.cpp`, `*_check.py`, `*_check.mjs` and `*_check.mm`
+   outside libs/ carries, in its first 40 lines, EXACTLY ONE declaration line,
+   e.g. `WIRED: ./verify full` or `UNWIRED: 45 s against a lab with no port`,
+   and that declaration is CROSS-CHECKED against `./verify`'s own text. (The
+   example used to be the bare template line `WIRED: <where> or UNWIRED:
+   <reason>`, line-anchored, so this file passed rule 5 on its own docstring
+   until audit 2026-12-15 G11: a body holding a `<placeholder>` is now a
+   failure, and this file carries a real declaration at the top.)
 
-       WIRED: <where>          or          UNWIRED: <reason>
-
-   and that declaration is CROSS-CHECKED against `./verify`'s own text. A file
-   claiming WIRED that `./verify` does not invoke fails; so does a file claiming
+   A file claiming WIRED that `./verify` does not invoke fails; so does a file claiming
    UNWIRED that it does.
 
    WHY THE CROSS-CHECK, not just the presence of a marker: the presence rule
@@ -102,6 +107,8 @@ def known_oracles():
 # the marker and a non-empty body. Anchoring is what separates the declaration
 # from prose ABOUT declarations — see rule 5 in the module docstring.
 DECL_RE = re.compile(r"^[ \t]*(?:/\*+|\*+|//+|#+)?[ \t]*(UN)?WIRED:[ \t]*(\S.*)$")
+# A body that is still a template (`<where>`, `<reason>`) declares nothing (G11).
+PLACEHOLDER_RE = re.compile(r"<[a-z][a-z _-]*>")
 DECL_HEAD = 40             # lines; a declaration buried below the header is not a header
 
 
@@ -118,7 +125,10 @@ def wired_checks():
     # it, so its WIRED claim was cross-checked by nothing (a critic deleted its verify line
     # in a scratch clone and every gate stayed green).
     top = set(re.findall(r"node tools/([a-z_0-9]+_check)\.mjs", v))
-    return known_oracles() | lab | top
+    # Any deeper `node <dir>/.../name_check.mjs` joined 2026-12-15 (audit G9): the four
+    # tools/patchspace/ checks are invoked that way, and the census could not see them.
+    deep = set(re.findall(r"node (?:[a-z_0-9-]+/)+([a-z_0-9]+_check)\.mjs", v))
+    return known_oracles() | lab | top | deep
 
 
 def declarations(head):
@@ -142,6 +152,10 @@ def judge(rel, head, is_wired):
                 f"{DECL_HEAD} lines; exactly one is required (B190 layer 1). "
                 f"./verify {'runs' if is_wired else 'does not run'} it.")
     kind, body = decls[0]
+    if PLACEHOLDER_RE.search(body):
+        return (f"{rel}: its declaration `{kind}: {body}` is a template, not a "
+                f"declaration (a `<placeholder>` body, audit 2026-12-15 G11). "
+                f"./verify {'runs' if is_wired else 'does not run'} it.")
     if kind == "WIRED" and not is_wired:
         return (f"{rel}: declares `WIRED: {body}` but ./verify invokes no such "
                 f"check — the declaration is false, and a false one is worse "
@@ -165,6 +179,9 @@ def selftest():
         ("two declarations",     [" * WIRED: a", " * UNWIRED: b"],           True,  True),
         ("marker only in prose", [' * had been "UNWIRED: reason not stated"'], True, True),
         ("empty body",           [" * WIRED:"],                              True,  True),
+        # G11: the template line passed for this file itself until 2026-12-15.
+        ("template placeholder", ["       WIRED: <where>          or          UNWIRED: <reason>"], True, True),
+        ("placeholder, unwired", [" * UNWIRED: <reason>"],                   False, True),
     ]
     for name, head, is_wired, must_fail in cases:
         got = judge("selftest", head, is_wired)
@@ -175,16 +192,38 @@ def selftest():
     return None
 
 
+CENSUS_EXT = ("cpp", "py", "mjs", "mm")
+
+
+def census_files():
+    """Every check file the declaration rule covers: `*_check.{cpp,py,mjs,mm}`
+    anywhere in the repo outside libs/ (vendored submodules), tracked or new.
+
+    A glob of the whole tree, not a list of directories: the census was a hand
+    list three times over. `*_check.py` joined 2026-09-23 (six Python checks,
+    four undeclared, were invisible), top-level `tools/*_check.mjs` 2026-10-12,
+    and on 2026-12-15 (audit G9) 8 of 167 check files were still outside it:
+    tools/patchspace/, the two .mm checks, docs/design/demo/. `--others
+    --exclude-standard` is load-bearing: a check written but not yet `git add`ed
+    must be censused on the run that would let it land."""
+    import subprocess
+    pats = [f"*_check.{e}" for e in CENSUS_EXT]
+    r = subprocess.run(["git", "-C", str(ROOT), "ls-files", "-z", "--cached", "--others",
+                        "--exclude-standard", "--", *pats],
+                       capture_output=True, text=True)
+    if r.returncode != 0:
+        raise SystemExit(f"test_table_check: FAILED — git ls-files for the check census failed "
+                         f"(exit {r.returncode}); refusing a census of nothing")
+    rels = sorted({p for p in r.stdout.split("\0")
+                   if p and not p.startswith("libs/") and (ROOT / p).is_file()})
+    return [ROOT / p for p in rels]
+
+
 def declaration_rule():
     """B190 layer 1: every check declares its wiring and the declaration is
     TRUE. -> (failures, n_wired, n_unwired)."""
     wired = wired_checks()
-    # `*_check.py` joined 2026-09-23: the census scanned only .cpp and .mjs, so
-    # six Python checks — four of them without a declaration — were invisible
-    # to the rule that exists to make every check declare itself. Found when an
-    # agent's new check sat UNWIRED and the census count did not move.
-    files = (sorted(ROOT.glob("tools/*_check.cpp")) + sorted(ROOT.glob("tools/*_check.py"))
-             + sorted(ROOT.glob("tools/labharness/*_check.mjs")) + sorted(ROOT.glob("tools/*_check.mjs")))
+    files = census_files()
     bad, n_unwired, n_wired = [], 0, 0
     for f in files:
         rel = f.relative_to(ROOT).as_posix()

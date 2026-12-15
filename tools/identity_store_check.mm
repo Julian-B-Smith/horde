@@ -4,6 +4,8 @@
  *
  *   identity_store_check real|test      (macOS only)
  *
+ * WIRED: ./verify full (macOS only; `real` there).
+ *
  * WHY. The same sources build as the real plugin or as a side-by-side TEST
  * identity (CMake option HORDE_TEST_IDENTITY, src/plugin_identity.h). The test
  * build exists so unmerged code can run in a host next to the real plugin, and
