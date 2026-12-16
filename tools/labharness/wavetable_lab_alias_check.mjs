@@ -26,7 +26,8 @@
  *      just under c (c·(1 − 1e-6)) differs from the weight just over it by under 1e-9.
  *   D. PROCESS() GOES SILENT: the real worklet plays a held note on osc 1 alone (osc 2 off, filter off) for 100 blocks; after
  *      block 40 (the parameter smoothing has settled) every output sample is exactly 0 for C7 at sync ×16 and for syncHz 12 kHz
- *      with the warp at full slope (1.9), at 44.1 and 48 kHz.
+ *      with the warp at full slope (1.9), at 44.1 and 48 kHz; and C7 at sync ×16 at 2x oversampling too (OS 2), since
+ *      levelFor's c comes from the base rate and the oversampled read must not escape it.
  * CONTROLS (must read as stated, or red):
  *   E. BELOW c NOTHING CHANGED: the pre-B752 levelFor (the plant text below) and the lab's agree bit for bit (mi[k..k+9] and the
  *      read scale) at every grid rate where the old one chose a level above H = 1, or H = 1 below its upper third, i.e. every
@@ -163,13 +164,15 @@ function run(html, old) {
     { name: 'C7 sync x16 (33.5 kHz)', note: 96, p: { SYNCIN: 1, SYNC: 16 }, silent: true },
     { name: 'C7 syncHz 12 kHz, warp slope 1.9 (22.8 kHz)', note: 96, p: { SYNCIN: 2, SYNCHZ: 12000, ASYM: 1 }, silent: true },
     { name: 'C4 sync x16 (4.2 kHz, control)', note: 60, p: { SYNCIN: 1, SYNC: 16 }, silent: false },
+    // levelFor's c comes from the base rate, not the oversampled one, so OS 2 must be silent above c too; one case pins it
+    { name: 'C7 sync x16 (33.5 kHz), OS 2', note: 96, p: { SYNCIN: 1, SYNC: 16 }, silent: true, osx: 2 },
   ];
   for (const sr of [44100, 48000]) for (const cs of cases) {
     const { wk: w2 } = worklet(M, sr);
     w2.onSet(0, linearSet(M));
     const o2 = new Float64Array(2 * M.NPS), base = Object.assign({ ON: 1, LVL: 1, FRAME: 0.5, UNI: 1, SEED: 1234 }, cs.p);
     M.SLOT_NAMES.forEach((n, i) => { o2[i] = base[n] || 0; });
-    const gv = { A1: 0.004, D1: 0.4, S1: 0.85, R1: 0.28, R2: 0.3, D2: 0.4, A2: 0.001, OUT: 1, POLY: 8, INTERP: 6, XF: 128, OSX: 1, SFADE: 0.25 };
+    const gv = { A1: 0.004, D1: 0.4, S1: 0.85, R1: 0.28, R2: 0.3, D2: 0.4, A2: 0.001, OUT: 1, POLY: 8, INTERP: 6, XF: 128, OSX: cs.osx || 1, SFADE: 0.25 };
     w2.port.onmessage({ data: { type: 'params', osc: o2, glob: new Float64Array(M.GLOB_NAMES.map(n => gv[n] || 0)), rs: new Int8Array(M.NR),
       rd: new Int16Array(M.NR).fill(-1), rk: new Float64Array(M.NR), filt: new Float64Array(M.NFP) } });
     w2.port.onmessage({ data: { type: 'on', id: 1, note: cs.note, vel: 0.85 } });
