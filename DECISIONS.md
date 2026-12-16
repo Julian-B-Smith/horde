@@ -15482,3 +15482,17 @@ H3 (R1's scale) and H4 (R13) stay the lead's readings, open to overrule; the hum
 **Not decided here:** editing all corners at once (the human: "an easily accessible button/shortcut for editing all corners at once, which would collapse all corners on the edited parameter to a single value"; ruled the same day by the same poll's second question) is a GUI ruling, gone to the GUI session, which records it as its own GUI-n; the grid's look and the Ratio control's, in the lab and in GUI 3 (GUI-65's card is the GUI session's); a timed cell for the noise column (WT-P2's cells are unchanged but for the modulator leaving cell 3); per-member decorrelation of the noise column (R3), which the human did not ask for; the internal modulator's revisit after 1.0.
 
 **FX-device consequence (ADR-254):** none. The FX device hosts the rack, not the oscillators.
+
+## GUI-93 — A preset load in the job demo benches every FX module the preset does not turn on (2026-12-16)
+
+The human, 2026-12-16: "Can we also rework the presets so they bench all the FX modules that aren't in use in any corner instead of leaving the full bypassed progression?"
+
+1. **The default chain runs only through modules in use.** A preset with no wires of its own gets the default chain: the sources to Filter 1, Filter 1 to Filter 2, then Filter 2 through the modules in rack order to Out. Only modules whose power row is on at one corner or more join it. The others get no wires at any corner, so the board shows them in its bank (GUI-80), not as a row of bypassed boxes.
+2. **The chain is worked out after the preset's rows land.** Before this, the chain was built when the load reset the rack, before the preset turned its modules on. It is now rebuilt once the preset's own rows are set, in the same undo step as the rest of the load.
+3. **Wires a preset spells out stay as written.** Only Electro bleeps has its own, and every module it wires is one it turns on.
+4. **A module you turn on later** is still dragged from the bank onto the board, as with any benched module.
+
+**State (GUI-27):** a preset load now leaves the modules it does not use unwired at all four corners, where before it wired all nine in series, bypassed. Nothing else about the load changes; the rack rows reset as before (GUI-87).
+- **Engine impact:** none: demo presets and the demo's load; the instrument's preset format and load are the lead's (ADR-418).
+- **FX device:** an FX-device preset would follow the same rule: wire only the modules a preset uses, and leave the rest in the bank.
+- **Master:** none.

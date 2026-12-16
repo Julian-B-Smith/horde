@@ -310,10 +310,15 @@ registerProcessor('horde-fx', HordeFxProc);`;
     for (const k in X.rows || {}) { const r = ROW[k]; if (!r) { console.warn('[horde demo] preset row missing: ' + k); continue; }
       const vals = Array.isArray(X.rows[k]) ? X.rows[k] : [0, 1, 2, 3].map(() => X.rows[k]);
       for (let c = 0; c < 4; c++) dev.set(k, rowV(r, vals[c]), { corner: c, label: 'Preset: ' + name }); }
-    if (X.wires) { pendingWires = { reset: true, wires: X.wires }; applyWires(); }
+    // GUI-93: with no wires of its own the preset still gets the default chain again, now that its module switches are set,
+    // so the chain runs through the modules it turns on and benches the rest
+    pendingWires = { reset: true, wires: X.wires || null }; applyWires();
   }
   // The routing model is the shell's (made with the FX page); set a preset's wires as soon as it exists. The default chain: every source
-  // to Filter 1, Filter 1 to Filter 2, Filter 2 through the modules in order to Out, 100 % at every corner.
+  // to Filter 1, Filter 1 to Filter 2, Filter 2 through the modules in order to Out, 100 % at every corner. GUI-93 (the human: "bench
+  // all the FX modules that aren't in use in any corner instead of leaving the full bypassed progression"): only the modules whose
+  // power row is on at one corner or more join the chain; the others get no wires, so the board shows them in its bank (GUI-80). FX_ON is the module's power row (above).
+  const inUse = id => !FX_ON[id] || [0, 1, 2, 3].some(c => dev.corner(FX_ON[id], c) > 0.5);
   function applyWires() {
     const M = window.GUI3_DEMO_HOOK.fxModel(), p = pendingWires; if (!M || !p) return; pendingWires = null;
     M.wires.slice().forEach(w => { for (let c = 0; c < 4; c++) M.setLevel(w.u, w.v, c, null); });
@@ -321,7 +326,7 @@ registerProcessor('horde-fx', HordeFxProc);`;
     const src = M.nodes.filter(n => n.kind === 'in').map(n => n.id), mods = M.nodes.filter(n => n.kind === 'mod' && !n.voice).map(n => n.id), all = [1, 1, 1, 1];
     src.forEach(u => put(u, 'f1', all)); put('f1', 'f2', all);
     if (p.wires) p.wires.forEach(([u, v, lv]) => put(u, v, lv));
-    else { const chain = ['f2'].concat(mods, ['out']); chain.slice(0, -1).forEach((u, i) => put(u, chain[i + 1], all)); }
+    else { const chain = ['f2'].concat(mods.filter(inUse), ['out']); chain.slice(0, -1).forEach((u, i) => put(u, chain[i + 1], all)); }
   }
 
   // GUI-78 A17: no preset moves the morph (ADR-425 R2, B737), so A2's "open still" handling is gone; the pad moves by hand.
