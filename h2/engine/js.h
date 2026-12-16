@@ -31,6 +31,13 @@
 
 namespace horde2::engine {
 
+// TWIN (audit 2026-12-15, CP-14): namespace js, Mulberry32 and EventLog below are
+// written a second time in h2/cores/scalpel/razor_core.h (namespace
+// horde2::scalpel). The code is the same; only comments differ, and toInt32 is
+// here alone. Nothing holds the two equal: each copy is held only by its own
+// parity check in ./verify full (h2_engine_parity_check here,
+// h2_scalpel_parity_check there). An edit to one is not an edit to the other. The
+// SCALPEL copy retires with SCALPEL's core (ADR-424).
 namespace js {
 inline double round(double x) { return std::floor(x + 0.5); }
 inline double max(double a, double b) {
