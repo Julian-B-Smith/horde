@@ -15461,3 +15461,63 @@ H3 (R1's scale) and H4 (R13) stay the lead's readings, open to overrule; the hum
 **Not decided here:** editing all corners at once (the human: "an easily accessible button/shortcut for editing all corners at once, which would collapse all corners on the edited parameter to a single value"; ruled the same day by the same poll's second question) is a GUI ruling, gone to the GUI session, which records it as its own GUI-n; the grid's look and the Ratio control's, in the lab and in GUI 3 (GUI-65's card is the GUI session's); a timed cell for the noise column (WT-P2's cells are unchanged but for the modulator leaving cell 3); per-member decorrelation of the noise column (R3), which the human did not ask for; the internal modulator's revisit after 1.0.
 
 **FX-device consequence (ADR-254):** none. The FX device hosts the rack, not the oscillators.
+## ADR-432 — RULED by the human: Make blendable. A morph-panel procedure that leaves source and FX module on/off to the existing fade; turns a switch inside a source or module on at 0 at its off corners through a review sheet, ticked only where a check proves it exactly silent; fills a newly-on corner from the on corners' blend; normalise-to-corner refuses a row whose locked corner it would change (B751; 2026-12-16)
+
+**Context.** The human, 2026-12-15: "Idea: a process called "make blendable" or something that goes through a procedure to prepare any possible parameters for blending. Essentially, it analyzes whether blocking modules (like FX modules) are turned on or off in different corners, and replaces a value of "off" with an "on" plus 0% mix. The procedure also can list in the morph panel how many and which parameters couldn't be made blendable, and offers an option for each to be normalized to any of the four corners."
+
+**What already exists** (the lead's study of 2026-12-15, read at `origin/main` 59eb9e62, each claim checked by two critics):
+- **The on/off fade is ruled, and the human has asked for it six times:**
+  - B49, 2026-08-26 (ROADMAP.md:7307): FX slots get the oscillators' on/off ramp.
+  - B65, 2026-08-27 (ROADMAP.md:7296): "weighted average of only the on corners sounds right". SUPERSEDED with the other pre-horde-2 rows by ADR-395 (DECISIONS.md:13615); its rule is carried forward by ADR-376.
+  - B232, 2026-09-23 (ROADMAP.md:7187): "the blend effectively treats corner 1 as if it has corner 2's osc 2 with the level at 0".
+  - ADR-376 r1, 2026-11-06 (DECISIONS.md:13221): "it fades in, but with the values of the corner it's headed to".
+  - ADR-410 r1, 2026-11-25 (DECISIONS.md:14101): FX on/off "follows MO-26's on-switch law".
+  - GUI-82, 2026-12-11 (DECISIONS.md:15273): "fade the volume or dry/wet from 0 with the settings of the 'on' corner instead of just flipping on".
+- **The law in the spec.** MO-26 (`specs/SPEC-ENGINE.md`:2137) fades a source from silence by its on corners' total weight under Blend and Stepped, its other keys blending over the on corners only, and switches it under Quantum by one shared pick (ADR-383). MO-29 (:2162) applies that law to an FX slot. RC-5.2 (:741) makes a fading slot's output g·m + (1 − g)·x, a fade from dry. The demo scales the module's own dry/wet instead (GUI-82; GN-66, `docs/design/gui3/ENGINE-NEEDS.md`:63).
+- **Switches inside a source or module flip.** They are Structural and follow their quantum boundaries under every law (MO-13 :2050; MO-28 :2161).
+- **"On + 0 % mix" is not "off" on every module.** Kiln Drive, Shriek and Sluice keep latency or their own gains in the path at mix 0; Kiln EQ and Bulwark carry no mix key. A source or slot that is off costs nothing (RC-6.3 :753). This is the evidence behind ruling 1's option text.
+
+**Rulings** (the human, 2026-12-16, by poll, each the recommended option):
+1. **Q1, sources and modules on at some corners.** Asked: "Make blendable, part 1. A source or FX module that's on at some corners and off at others ALREADY fades in as you morph (rulings B232, ADR-376, ADR-410, GUI-82): a source from silence, a module from dry, with the on corners' settings. Rewriting the patch to 'on + 0% mix' instead would make those modules use CPU at every pad position, let the off corner's leftover settings be heard, and isn't exact on Kiln Drive, Shriek or Sluice. Should Make blendable rewrite these anyway?" Answer: **"Leave them to the fade (Recommended)"**. The option read: "Make blendable leaves module and source on/off alone; the existing fade already blends them, at no CPU cost."
+2. **Q2, switches inside a source or module.** Asked: "Make blendable, part 2. Switches INSIDE a source or module (e.g. the noise's Resonator, a Shriek stage, a Kiln EQ band) don't fade today; they flip. What should Make blendable do with them?" Answer: **"Turn on at 0, via a review sheet (Recommended)"**. The option read: "As you described: at each off corner the switch goes on with its partner (mix, level, depth) at 0. A row is ticked only if a check proves that's exactly silent; others are offered unticked. GUI work plus a small table. Today only two rows qualify; Shriek and Kiln rows wait on those modules."
+3. **Q3, a newly-on corner's other settings.** Asked: "Make blendable, part 3. When a switch is turned on at a corner where it was off, that corner's other settings for it (its knobs) become audible as it fades in. Where should they come from?" Answer: **"Blend of the on corners (Recommended)"**. The option read: "Their average for knobs, most common value for menus. Closest to what you hear today, though not exact when the on corners differ."
+4. **Q4, normalise and a locked corner.** Asked: "Make blendable, part 4. 'Normalise to corner A/B/C/D' copies one corner's value into the other three for a setting that can't blend. If one of those corners is locked, what should happen?" Answer: **"Refuse the row, name the lock (Recommended)"**. The option read: "As the existing Set all four button does: the row is left as is and the locked corner is named, so a normalised row never flips."
+
+**Rejected:**
+- Q1: "Rewrite as on + 0% mix" ("Stored in the patch as you first described. Costs CPU everywhere, inexact on three modules, and Save would turn a near-silent source back off.").
+- Q2: "Exact rows only" ("Same, but only rows proven exactly silent are changed; everything else goes to the 'couldn't' list."); "Make them fade at play time" ("No stored change: extend the existing fade law to inner switches. Corners stay exact and nothing runs where it's off, but it's an engine and spec change for the build."); "Report only" ("Make blendable turns nothing on; it lists what can't blend and offers 'normalise to a corner'.").
+- Q3: "Copy from a corner I pick" ("One more choice per row in the sheet."); "Keep that corner's own" ("Whatever is stored there emerges, including defaults you never set.").
+- Q4: "Skip the locked corner" ("As Edit All does: write the unlocked corners and name the skipped one. The row may still flip where the locked corner wins.").
+
+**What follows, by owner.**
+- **(a) The GUI session** (to route; its own GUI-n line and an ENGINE-NEEDS row, ADR-336):
+  - the Make blendable button in the morph panel and its review sheet;
+  - the sheet's groups and per-row ticks: a row is ticked only once its entry has passed (b)'s check, and every other offered row is unticked (ruling 2); source and module on/off are listed as already fading and left alone (ruling 1);
+  - the "couldn't be made blendable" list, with how many and which, and a normalise-to-corner A, B, C or D on each row;
+  - normalise reuses the master's SET ALL FOUR refusal (`docs/design-system/master/components/MorphInspector/README.md`:12: "refused whole if any corner it would change is locked"; ADR-320 r4's set button, `docs/design/gui3.html`:729): a row whose normalise would change a locked corner is left as is and the locked corner is named (ruling 4);
+  - one undo step for an apply;
+  - an ENGINE-NEEDS row asking for (b)'s table.
+- **(b) The lead, in the next SPEC-ENGINE round:**
+  - **A silent-partner table:** each switch key → its partner key and the partner's silent value. Today's two candidates (ruling 2's "only two rows"): the noise's Resonator → `feedback` 0 (SN-9 :666) and the 2-D random's bias → `xy.biasAmount` 0 (MR-4 :2407). The table is data the GUI reads, never a guess the GUI makes.
+  - **A Layer-0 bit-identity check** before any row may be ticked: every corner rendered before and after an entry's rewrite, bit-identical, with a must-fail plant (a deliberately non-silent entry turns it red). Whether the bias's γ rounds back exactly in the build is unconfirmed until this check runs.
+- **(c) The FX rows wait for FX to resume** (ADR-421 ruling 3, DECISIONS.md:14442).
+  - An optional silent-partner field for FX modules in the rack-slot contract's §4 (RS-4, `docs/proposals/rack-slot-contract.md`:184) changes a public interface, so it needs the human's gate (the charter's Human gates), put when FX resumes.
+  - The questions to Shriek (a stage on at mix 0 and level 0 dB against off: its latency, ecology and flux), Kiln (an EQ band on at 0 dB gain, across its 20 ms switch crossfade) and Echo (its filters' end stops) are queued until then, not filed now.
+
+**The lead's readings, open to overrule.**
+- **R1. Ruling 3's blend.** Over the corners where the switch is on: knobs take their average; menus take their most common value, ties going to the lowest corner (A before B), as MO-7's pick breaks a tie (:2039). Where two or more on corners differ, this stored value differs between corners from ADR-376's renormalising law, as the chosen option said.
+- **R2. Under Quantum** a rewritten row's switch no longer flips; its partner key changes at its own pick (MO-7) instead. Make blendable moves which key's boundary decides where the stage is heard; under Quantum it does not turn a flip into a fade.
+
+**CPU:** not measured. After an apply, a switched-on inner stage runs at every pad position (the noise's Resonator per voice wherever the noise is on). Source and module on/off are untouched (ruling 1), so nothing new runs where a source or module is off. Measured at the stage that builds it.
+
+**State:** no migration. Make blendable is an edit the user starts: nothing new is saved, and it never runs at load or by default, so Blind-Spot Armor's default-change rule (ADR-197) does not apply.
+
+**FX-device consequence (ADR-254):** the same button, sheet and normalise apply to its modules, whose silent partners wait on (c).
+
+**Not decided here** (open, not ruled):
+- **The GUI-82 own-mix gap, a hypothesis for the GUI session (to route).** Read from the code, not tested: `docs/design/demo/demo-host.js`:270-275 scales by the on-weight only the rows the host mixes; a module that mixes itself (`docs/design/demo/fx-chain.js`:127-135, its host mix held at 1) gets its settings blended over the on corners but its own mix is not scaled, so it may switch in at full wet in the demo. GUI-82's own check covered osc 2 only.
+- **The seams the study's §1 found** (the lead's; Make blendable needs none of them settled first):
+  - how a module fades: the demo's dry/wet (GN-66) against the spec's crossfade (RC-5.2, MO-29);
+  - a multiband Bulwark: presence flip-only (ADR-195 r2, DECISIONS.md:7092) against MO-29's Blend fade, which states no exception;
+  - partial wires: ADR-410 r3 (a wire present at only some corners flips at the quantum boundary, DECISIONS.md:14107) against GUI-80 r7 (it fades from 0 under Blend, DECISIONS.md:15182; GN-65);
+  - a bypassed latent slot: whether RC-5.2's x is delayed to the module's latency. ADR-343 has "A bypassed slot keeps its full declared delay" (DECISIONS.md:10688) for when the rack is built; the spec does not say so yet.
