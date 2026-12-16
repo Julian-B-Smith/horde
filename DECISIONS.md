@@ -15394,6 +15394,23 @@ The human, 2026-12-10 and 2026-12-11: "I want some fresh presets in here, possib
 - **Master:** none.
 
 
+## GUI-88 — The job demo's gain staging: Match corners, a per-corner trim after the rack, its loudness readout, WT-16's counters, and drive auto-gain on (ADR-430, B748)
+
+The human, 2026-12-11: "there's no kind of automatic normalization across corners so they come through at vastly different levels when different FX are on". ADR-430 ruled the demo items by poll (Match-corners button, matched to the patch's median corner; drive auto-gain on, demo only) and routed them here; on 2026-12-15 the human said "start the gain staging next".
+
+1. **Match corners** (a button under the status line). Each corner is played alone, with the pad on it, through the rack, on OU-2's chord (C4 E4 G4 B4, velocity 0.85, 3 s held), with the output muted, and measured at the rack's output before the trim: ITU-R BS.1770-4 K-weighted, stereo, ungated (the lead's reading R1). It takes about 15 s; the keys and the Arp wait, and the pad, the volume and the notes are put back after.
+   - **Target:** the median of the corners that sound, the mean of the middle two (R2).
+   - **Trims are one-shot** (R3): each unlocked sounding corner's trim is written once, as one undo step ("Match corners"); nothing follows the signal afterwards.
+   - **Silent corners** (R5): below −70 LUFS, BS.1770's own absolute gate, a corner is silent: no trim, and left out of the median. This is the threshold R5 left to this session.
+   - **A locked corner** is measured but not trimmed, and named (GUI-81's rule 4).
+   - **Morph off:** the button says it needs morph on, since each corner is played with the pad on it.
+   - **It runs live, not offline:** the engine is one worklet with its own table workers, so the measure borrows it.
+2. **The corner trim** (`out.trim`, Main → Voice, beside Level): a Morphable gain per corner, −24 to +24 dB, after the rack and before the volume, glided over about 20 ms. It blends between corners by the morph weights like any level (R4), and it is a knob, so it can be edited, reset or Edit-All'd.
+3. **The readout** (beside the button): each corner's last measured loudness after the rack, its trim now, and the target.
+4. **WT-16's counters** (under the readout): for each oscillator's last table set, the frames peak-limited and capped at +24 dB, and under Linear the frame pairs whose one gain (ruling 13) meets either between frames. They come from the lab's own worker report (`workerInfo`), so nothing is recomputed.
+5. **Drive auto-gain on** (ruling 2, demo only): Shriek's Auto-Gain (`fx.shriek.auto`) opens at 1 and Kiln Drive's (`fx.drive.drive.autogain`) at on. A preset that sets either keeps its own value. No module's default changes.
+
+**State (GUI-27):** `out.trim` is a demo row: presets don't set it, so it opens at 0 dB at every corner, and a preset load leaves it as it was. The readout is page state. **Engine impact:** none: demo only. The instrument's trim waits for the human's listen and then needs a key, a migration at 0 dB and a home, per ADR-430 (c), which is the lead's; no GN row yet. **FX device (ADR-254):** a trim after the rack carries over directly (ADR-430). **Master:** none.
 ## GUI-81 — RULED by the human: Edit All, an ALL chip in the morph panel plus a held key and a button on each parameter; one edit lands on all four corners as one value (GUI-78 queue; ADR-431's poll; 2026-12-10 and 2026-12-15)
 
 The human, 2026-12-10, asking for "an Edit All selector in the morph panel so groups of edits can be made to all parameters", then answering four questions: all means the four corners (as Sluice's ALL chip does); an edit sets the same value in every corner; a locked corner is skipped; Exempt and Structural settings don't conflict with it. On 2026-12-15, through the lead's poll (ADR-431, B750): "I want there to be an easily accessible button/shortcut for editing all corners at once, which would collapse all corners on the edited parameter to a single value", answered "Hold a modifier key (e.g. Option) while you drag or type: the value lands on all four corners as one undo step. The parameter stays morphable, so you can spread the corners apart again later. Plus a button on the parameter for the same thing." Asked whether the key and the button replace the chip or add to it: "Add to the chip".

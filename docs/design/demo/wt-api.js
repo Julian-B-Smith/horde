@@ -141,6 +141,9 @@ const API = {
       ph1: s.subarray(o + 10, o + 19), U1: s[o + 19], ph2: s.subarray(o + 20, o + 29), U2: s[o + 29], age: s[o + 31], gate: s[o + 32] > 0 }); }
     return out.sort((a, b) => a.age - b.age); },
   peak: () => VSTAT.out[3],
+  // GUI-88 (ADR-430): WT-16's counters from the lab's own worker report for the oscillator's last table set: frames peak-limited
+  // and capped at +24 dB, and under Linear the frame pairs whose one gain meets either somewhere between them (sampled at eighths)
+  wt16: o => { const w = workerInfo[o]; return w ? { lim: w.lim, cap: w.cap, limB: w.limB, capB: w.capB, mode: w.mode, frames: w.frames } : null; },
   polls: () => VSTAT.at,
 };
 const VSTAT = { buf: new Float32Array(STATS_LEN), out: new Float32Array(STATS_LEN), at: 0 };
