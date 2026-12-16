@@ -33,3 +33,19 @@
   - The GUI-82 own-mix gap is a hypothesis read from the demo's code, not tested; it goes to the GUI session.
 - **Verify:** `nice -n 10 ./verify fast` runs on the committed tree under the shared verify lock; its summary is
   quoted in the PR body, since this line cannot carry the hash of the commit that contains it.
+
+## Review round 1 (2026-12-16): an independent critic's review of 4a8cb9fa, applied
+
+- **Verdict:** PASS, no must-fix. Its script matched all 26 quoted strings against ADR-432 verbatim, and it re-read
+  every cited line at `origin/main` 59eb9e62. `design_chain_check`, `roadmap_check` and `private_name_check` were green
+  on the branch.
+- **Applied (should-fix 1):** ADR-432's "On + 0 % mix" bullet said a source *or slot* that is off costs nothing and
+  cited only RC-6.3, which covers sources. It now cites RC-6.3 :753 for sources and RC-5.2 :741 (off is true bypass:
+  the module and every I/O gain leave the path) for slots.
+- **Applied (should-fix 2):** the blank line before the `## ADR-432` heading, as every other ADR heading has.
+- **Applied in part (should-fix 3):** the critic asked for the verify result in this trace. The push gate (`act push`)
+  checks the verify record's tree fingerprint against the tree pushed, so a result written into this file would
+  change the tree it describes. The result goes in the PR body, as this trace's Verify line says and as
+  2026-12-15-fm-grid-adr431.md round 3 did.
+- **Verify, round 1:** `nice -n 10 ./verify fast` on the committed tree with these edits, under the shared verify
+  lock, before the push; quoted verbatim in the PR body.
