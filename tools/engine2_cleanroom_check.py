@@ -16,6 +16,14 @@ WHAT IT CHECKS.
   2. DATA. engine2/data/envelopes/presets.json is the spec's Appendix A, exactly (12 presets: name, shape,
      every listed key and value), and engine2/data/bank/presets.json holds the 83 presets of B.1 in the
      bank format.
+     The bank's SOURCE is recorded here, not inside engine2/ (the clean-room tree stays free of the old
+     engine's paths): it is a byte-identical copy of reference/scalpel/data/presets.json, git blob
+     7b9d55efd7db217c5c881f6644519dbf137af19a, sha256
+     2c2b58b58c77f67617257e9bca76fd515de5b51d840a8971b01d05ed8e728061 (both files, measured 2026-12-15;
+     provenance in traces/2026-10-16-b497-reference-renders.md). No check compares the copy with its
+     source: this check counts the presets and their format, and engine2_reference_renders
+     --static-check holds the bank's sha256 to the one its renders' manifest records. A change to either
+     file is not seen in the other (audit 2026-12-15, CP-20).
   3. THE RECIPE'S TREE. tools/engine2_cleanroom.sh --snapshot makes a fresh sparse worktree (local, no
      network). In it: (a) every path is under engine2/ or is the spec (an allow-list: a path the
      recipe was never meant to carry is red whatever it is); (b) none is under a denied top-level

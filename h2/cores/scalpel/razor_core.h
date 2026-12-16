@@ -76,6 +76,13 @@
 namespace horde2::scalpel {
 
 // ---- JavaScript number semantics (ADR-187 item 6) ---------------------------
+// TWIN (audit 2026-12-15, CP-14): namespace js, Mulberry32 and EventLog below are
+// written a second time in h2/engine/js.h (namespace horde2::engine), which the
+// composed engine uses. The code is the same; only comments differ, and js.h
+// alone adds toInt32. Nothing holds the two equal: each copy is held only by its
+// own parity check in ./verify full (h2_scalpel_parity_check here,
+// h2_engine_parity_check there). An edit to one is not an edit to the other.
+// This copy retires with SCALPEL's core (ADR-424).
 namespace js {
 inline double round(double x) { return std::floor(x + 0.5); }
 inline double max(double a, double b) {

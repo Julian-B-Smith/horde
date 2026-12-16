@@ -63,11 +63,15 @@ const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
 // sibling it imports) and the lab trees the harnesses legitimately parse.
 const BASE_READ = ['tools/labharness', 'docs/design', 'reference', 'src/gui'];
 
-// Lab-tree directories whose *.html files lab_load_check sweeps (non-recursive,
-// as before the move to git ls-files).
-const LAB_HTML_DIRS = new Set([
-  'docs/design', 'reference', 'reference/maw', 'reference/scalpel/prototype', 'src/gui',
-]);
+// Lab trees whose tracked *.html files lab_load_check sweeps: EVERY tracked HTML under
+// these prefixes, recursively. Until 2026-12-15 this was an exact-directory list, and 8
+// tracked pages (the wavetable lab, the QUADRANT and TABLECASTER references, the
+// kuramoto LFO prototypes, the logo page) were never loaded while the sweep printed GREEN
+// (audit 2026-12-15 G3; B138 was the same failure in September). A page that genuinely
+// cannot load goes in LAB_HTML_EXCLUDE with its reason, never silently out of the list.
+const LAB_HTML_ROOTS = ['docs/design', 'docs/wavetable', 'reference', 'src/gui'];
+// repo-relative path -> reason. Empty today: every tracked page under the roots loads.
+const LAB_HTML_EXCLUDE = new Map([]);
 
 // A row's fields (all optional). Paths are repo-relative, or `~/` for the home dir.
 //   read      extra READ grants beyond BASE_READ (a per-file exception each)
@@ -234,12 +238,29 @@ const flagValue = f => { const i = scriptArgs.indexOf(f); return i >= 0 && i + 1
 
 let args = scriptArgs;
 if (!args.length && profile.tracked) {
-  const r = spawnSync('git', ['ls-files', '-z', '--', 'docs/design', 'reference', 'src/gui'],
+  const r = spawnSync('git', ['ls-files', '-z', '--', ...LAB_HTML_ROOTS],
     { cwd: ROOT, encoding: 'utf8' });
   if (r.status !== 0) die('git ls-files failed; cannot build the tracked lab list');
-  args = r.stdout.split('\0').filter(f => f.endsWith('.html')
-    && LAB_HTML_DIRS.has(dirname(f)) && existsSync(resolve(ROOT, f))).sort();
+  const tracked = r.stdout.split('\0').filter(f => f.endsWith('.html'));
+  for (const f of LAB_HTML_EXCLUDE.keys())
+    if (!tracked.includes(f)) die(`LAB_HTML_EXCLUDE names ${f}, which is not a tracked HTML under the lab roots; remove the stale exclusion`);
+  args = tracked.filter(f => !LAB_HTML_EXCLUDE.has(f) && existsSync(resolve(ROOT, f))).sort();
   if (!args.length) die('git ls-files returned no lab HTML; refusing to report a vacuous green');
+  // COUNT CONTROL (G3): an independent count of tracked HTML under the roots, by a glob
+  // pathspec rather than the filter above, must equal swept + excluded. A filter that
+  // drops a page (a hand list creeping back, a tracked file missing from the disk) is red
+  // here, by name, instead of a smaller GREEN count nobody compares.
+  const c = spawnSync('git', ['ls-files', '-z', '--', ...LAB_HTML_ROOTS.map(d => `:(glob)${d}/**/*.html`)],
+    { cwd: ROOT, encoding: 'utf8' });
+  if (c.status !== 0) die('git ls-files (count control) failed');
+  const all = c.stdout.split('\0').filter(Boolean);
+  if (all.length !== args.length + LAB_HTML_EXCLUDE.size) {
+    const dropped = all.filter(f => !args.includes(f) && !LAB_HTML_EXCLUDE.has(f));
+    die(`lab sweep count control: ${all.length} tracked HTML under ${LAB_HTML_ROOTS.join(', ')}, `
+      + `but ${args.length} swept + ${LAB_HTML_EXCLUDE.size} excluded; dropped without a reason: ${dropped.join(', ') || '(none; the counts disagree)'}`);
+  }
+  console.error(`sandboxed_node: lab sweep ${args.length} of ${all.length} tracked lab HTML`
+    + (LAB_HTML_EXCLUDE.size ? `, ${LAB_HTML_EXCLUDE.size} excluded by name` : ', none excluded'));
 }
 
 const reads = new Set([...BASE_READ, ...(profile.read || []), script].flatMap(p => grant(p)));

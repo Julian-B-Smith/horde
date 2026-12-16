@@ -64,5 +64,5 @@ above, never in place of these.
   libm may differ in the last bit. If the check ever runs on CI, that is a
   measurement to make first, not an assumption to carry.
 
-Not wired into `./verify` — that is a protected path and a human decision.
-Run by hand: `build-release/statefix_check tests/state_fixtures`.
+Runs in `./verify full` (wired 87b678ef, ADR-171). Run by hand:
+`build-release/statefix_check tests/state_fixtures`.
