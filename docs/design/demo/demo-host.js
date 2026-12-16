@@ -735,6 +735,72 @@ registerProcessor('horde-fx', HordeFxProc);`;
     });
   }
   setInterval(sendButtons, 500);
+
+  /* GUI-81 (the human's Edit All rulings, 2026-12-10, and ADR-431's poll, 2026-12-15): one edit lands on all four corners
+     as the same value, collapsing the corners on that parameter; the parameter stays morphable, so the corners can be
+     spread apart again later. Three ways in, all the same write:
+     - the ALL chip beside the corner chips latches it, for every edit until it is clicked off;
+     - holding ⌘ (Ctrl on Windows) while you drag, scroll or type. NOT Option, the poll's example: on GUI 3's knobs Option
+       already drives a mapping's depth, cycles its focus and makes the wheel edit (Knob README), so it is taken;
+     - the ALL button on a knob (hover it) and "Set all corners to this value" in its right-click menu: all four corners take
+       the value you hear now.
+     A locked corner is skipped and named (rule 4), never refusing the whole edit. Exempt rows already hold one value
+     (MO-12) and Device rows have no corners, so both take their ordinary write. With morph off only the audible corner
+     takes edits (ADR-319 item 1), so ALL waits for morph on. The shell's write funnel (gui3.html write, writeStep,
+     S.writable and the menu's reset) calls window.GUI3_EDIT_ALL, patched in by page.py; each edit is one undo step. */
+  let allLatched = false, allHeld = false;
+  const say = t => setStatus(t);
+  const eligible = r => !!r && r.class !== 'D' && dev.mode(r.key) !== 'exempt';
+  const locksNow = () => (window.GUI3_DEMO_HOOK.locks && window.GUI3_DEMO_HOOK.locks()) || [];
+  function collapse(r, v, label) {
+    const locks = locksNow(), go = [0, 1, 2, 3].filter(c => !locks[c]), held = [0, 1, 2, 3].filter(c => locks[c]);
+    if (!go.length) { say('Every corner is locked: nothing written'); return null; }
+    const own = !dev.inTx(); if (own) dev.begin(label || (r.label + ' → all corners'));
+    let out = null; for (const c of go) { const x = dev.set(r.key, v, { corner: c }); if (out === null) out = x; }
+    if (own) dev.end();
+    if (held.length) say(r.label + ': written to corner ' + go.map(c => 'ABCD'[c]).join(', ') + ' (locked, skipped: ' + held.map(c => 'ABCD'[c]).join(', ') + ')');
+    return out;
+  }
+  window.GUI3_EDIT_ALL = {
+    on: r => (allLatched || allHeld) && dev.morph().on && eligible(r),
+    write: (r, v) => collapse(r, v),
+    writable: () => locksNow().filter(Boolean).length < 4,
+    collapseHeard: key => { const r = ROW[key]; if (!eligible(r)) return null; if (!dev.morph().on) { say('Morph is off: only the audible corner takes edits (ADR-319)'); return null; }
+      const v = dev.shown(key), out = collapse(r, v, r.label + ' → all corners'); if (out !== null) say(r.label + ': all corners set to the value you hear'); return out; },
+    latched: () => allLatched, held: () => allHeld
+  };
+  let chip = null;
+  function paintChip() {
+    if (!chip) return; const live = allLatched || allHeld;
+    chip.setAttribute('aria-pressed', String(allLatched)); chip.classList.toggle('dm-all-on', live); chip.classList.toggle('dm-all-held', allHeld && !allLatched);
+    chip.title = 'Edit all corners at once: every edit lands on all four corners as one value (hold ⌘ / Ctrl for one edit). '
+      + (dev.morph().on ? 'A locked corner is skipped.' : 'Waits for morph on: with morph off only the audible corner takes edits.');
+  }
+  function mountChip() {
+    const host = $('cornersHost'); if (!host || (chip && chip.isConnected)) return;
+    chip = document.createElement('button'); chip.type = 'button'; chip.className = 'hd-btn hd-focus dm-all'; chip.textContent = 'ALL corners';
+    chip.addEventListener('click', () => { allLatched = !allLatched; paintChip(); say(allLatched ? 'ALL: every edit lands on all four corners' : 'ALL off: edits land on the editing corner'); });
+    host.append(chip); paintChip();
+  }
+  const heldKey = e => e.metaKey || (e.ctrlKey && !/Mac/.test(navigator.platform));
+  const track = e => { const h = heldKey(e); if (h !== allHeld) { allHeld = h; paintChip(); } };
+  addEventListener('keydown', track, true); addEventListener('keyup', track, true);
+  addEventListener('pointerdown', track, true); addEventListener('wheel', track, { capture: true, passive: true });
+  addEventListener('blur', () => { if (allHeld) { allHeld = false; paintChip(); } });
+  // the ALL button on each knob that has corners: shown on hover or focus, it collapses the corners to what you hear
+  function knobButtons() {
+    document.querySelectorAll('[data-key]').forEach(cell => {
+      if (cell.querySelector(':scope > .dm-kall') || !cell.querySelector('.mk-face')) return;
+      const k = cell.dataset.key; if (!eligible(ROW[k])) return;
+      const b = document.createElement('button'); b.type = 'button'; b.className = 'dm-kall'; b.textContent = 'ALL';
+      b.title = 'Set all four corners to the value you hear now'; b.setAttribute('aria-label', 'Set all corners of ' + ROW[k].label + ' to the value you hear');
+      b.addEventListener('pointerdown', e => e.stopPropagation()); b.addEventListener('click', e => { e.stopPropagation(); window.GUI3_EDIT_ALL.collapseHeard(k); });
+      if (getComputedStyle(cell).position === 'static') cell.style.position = 'relative';
+      cell.append(b);
+    });
+    mountChip(); paintChip();
+  }
+  setInterval(knobButtons, 500);
   function buildDock() {
     const bar = $('bar'); if (!bar) return;
     const dock = document.createElement('div'); dock.id = 'dmDock'; dock.className = 'dm-dock';

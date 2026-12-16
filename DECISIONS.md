@@ -15393,27 +15393,27 @@ The human, 2026-12-10 and 2026-12-11: "I want some fresh presets in here, possib
 - **FX device:** none.
 - **Master:** none.
 
-## GUI-91 — The job demo's morph corner library: every preset's four corners, loadable one corner at a time (2026-12-15)
 
-**The human, 2026-12-15:** "Important note: each time a preset enters the system, I want all four of its corners to enter the the morph corner library, so you can load corners from different presets independently."
+## GUI-81 — RULED by the human: Edit All, an ALL chip in the morph panel plus a held key and a button on each parameter; one edit lands on all four corners as one value (GUI-78 queue; ADR-431's poll; 2026-12-10 and 2026-12-15)
 
-1. **The library** holds four corners for every preset in the bank: A, B, C and D of each. They are read from the bank without loading anything (`HordeWT.peek`). The presets you have loaded this session are listed first.
-2. **Loading a corner:** click a corner's name in the morph panel (or focus it and press Enter). A list opens with a search box and each preset's A B C D. Pick one, and that preset's corner goes into this corner only; the other three corners are untouched.
-3. **What a corner carries:** everything the preset defines at that corner:
-   - the wavetable lab's rows;
-   - the Sub's, the Noise's and the FX rack's rows (their defaults, overlaid with the preset's own);
-   - its two corner tables;
-   - its FX wires at that corner.
+The human, 2026-12-10, asking for "an Edit All selector in the morph panel so groups of edits can be made to all parameters", then answering four questions: all means the four corners (as Sluice's ALL chip does); an edit sets the same value in every corner; a locked corner is skipped; Exempt and Structural settings don't conflict with it. On 2026-12-15, through the lead's poll (ADR-431, B750): "I want there to be an easily accessible button/shortcut for editing all corners at once, which would collapse all corners on the edited parameter to a single value", answered "Hold a modifier key (e.g. Option) while you drag or type: the value lands on all four corners as one undo step. The parameter stays morphable, so you can spread the corners apart again later. Plus a button on the parameter for the same thing." Asked whether the key and the button replace the chip or add to it: "Add to the chip".
 
-   The values are one undo step. The tables and wires are engine and routing state and are not on Undo, as a table pick and a wire edit are not today.
-4. **Not carried:** Exempt rows (one value at every corner: the Arp's switches, Blend) keep their value, and a locked corner refuses the load. The preset's mod routes and drawn LFO shapes belong to the whole patch, not to a corner.
-5. **Corner names and Revert:** a preset load now names its four corners "Reese, drum and bass · A" to D through the device's own Save all four (ADR-320 r4), and a corner load names that corner through Save preset to corner. Each becomes the corner's saved baseline, so the edited mark and Revert work against what was loaded. Before this, the demo left all four reading "Empty", with nothing to revert to. Both ride the load's own undo step.
-6. **"Enters the system":** in the demo every preset is in the bank from the start, so the whole bank is in the library from the start. A future way in (Save, import) adds its four corners the same way.
+1. **Three ways in, one write.** While Edit All is on, an edit to a parameter with corners lands on all four corners as the same value. The parameter stays morphable, so its corners can be spread apart again later.
+   - **The ALL corners chip** under the four corner chips latches it, for every edit until it is clicked off.
+   - **Holding ⌘ (Ctrl on Windows)** turns it on for as long as the key is held: drag, scroll or type. The chip shows a dashed outline while the key is held.
+   - **The ALL button on a knob** (shown when you hover it, above its top-left corner, never on the face) and **"Set all corners to this value"** in its right-click menu set all four corners to the value you hear now.
+2. **The key is ⌘, not Option.** The poll gave Option as an example; on GUI 3's knobs Option already sets a mapping's depth, cycles its focus and makes the wheel edit the value (Knob README), so it is taken.
+3. **One undo step** per edit: a drag is one step, as any drag is; the button is one step.
+4. **A locked corner is skipped and named** (rule 4): "written to corner A, C, D (locked, skipped: B)". All four locked: nothing is written, and it says so. This replaces, for Edit All, the refusal an Exempt write gets (MO-12), which stays as it was.
+5. **Rows it leaves alone:** an Exempt row already holds one value at every position (MO-12), and a Device row has no corners, so both take their ordinary write and get no button. A Structural row takes Edit All like any other: its four corners become one value, so it no longer flips.
+6. **Morph off:** only the audible corner takes edits (ADR-319 item 1), so Edit All waits for morph on; the button says why.
 
-**State (GUI-27):** none new. The names and saved baselines are the device's existing corner names and saved corners (`saveAll`, `savePreset`).
-- **Engine impact:** none: demo only. The instrument's corner library, its storage and what a corner carries are a ruling for the lead (ADR-418 holds absolute saves of the whole sound).
-- **FX device:** a library corner carries the rack's rows and the FX wires at that corner, so the FX device's own corner library, if it gets one, would carry those.
-- **Master:** none.
+**Where:** the job demo (GUI-78): `docs/design/demo/demo-host.js` holds the chip, the key, the buttons and `window.GUI3_EDIT_ALL`; `page.py` routes the shell's write funnel through it (`write`, `writeStep`, `S.writable`, the menu's reset) and adds the menu item. GUI 3 itself is unchanged.
+- **GUI 3:** the chip belongs with the master's CornerChips and the button with its Knob, so the port goes through the master as a ruling of its own, after the human has used it in the demo.
+- **State (GUI-27):** the chip is page state, never saved, and off at load. Edit All writes the same corner values a knob writes; nothing new is saved.
+- **Engine impact:** none: four corner writes in one undo step, through the existing corner messages.
+- **FX device (ADR-254):** the same chip, key and button on its corner-capable knobs.
+- **Master:** none yet (above).
 ## ADR-431 — RULED by the human: the FM system simplified to a routing grid. The internal modulator is out of 1.0, parked; the grid is the PM matrix's page, osc 1 to 3 with self-feedback on the diagonal, plus a noise column; Cross-mod stays on the phase ring (B750; amends ADR-385 A1's matrix; supersedes ADR-390's approval of CONTRACT §7 I8 and J4, the lead's reading; ruling 4: bells by the grid and a Ratio tuning mode; 2026-12-15)
 
 **Context.** The human, 2026-12-15, in chat: "I think maybe we should simplify the FM system so a user can only pick from oscillator sources, and then we can make a routing grid for it. Right now it's a little messy."
@@ -15482,3 +15482,25 @@ H3 (R1's scale) and H4 (R13) stay the lead's readings, open to overrule; the hum
 **Not decided here:** editing all corners at once (the human: "an easily accessible button/shortcut for editing all corners at once, which would collapse all corners on the edited parameter to a single value"; ruled the same day by the same poll's second question) is a GUI ruling, gone to the GUI session, which records it as its own GUI-n; the grid's look and the Ratio control's, in the lab and in GUI 3 (GUI-65's card is the GUI session's); a timed cell for the noise column (WT-P2's cells are unchanged but for the modulator leaving cell 3); per-member decorrelation of the noise column (R3), which the human did not ask for; the internal modulator's revisit after 1.0.
 
 **FX-device consequence (ADR-254):** none. The FX device hosts the rack, not the oscillators.
+
+## GUI-91 — The job demo's morph corner library: every preset's four corners, loadable one corner at a time (2026-12-15)
+
+**The human, 2026-12-15:** "Important note: each time a preset enters the system, I want all four of its corners to enter the the morph corner library, so you can load corners from different presets independently."
+
+1. **The library** holds four corners for every preset in the bank: A, B, C and D of each. They are read from the bank without loading anything (`HordeWT.peek`). The presets you have loaded this session are listed first.
+2. **Loading a corner:** click a corner's name in the morph panel (or focus it and press Enter). A list opens with a search box and each preset's A B C D. Pick one, and that preset's corner goes into this corner only; the other three corners are untouched.
+3. **What a corner carries:** everything the preset defines at that corner:
+   - the wavetable lab's rows;
+   - the Sub's, the Noise's and the FX rack's rows (their defaults, overlaid with the preset's own);
+   - its two corner tables;
+   - its FX wires at that corner.
+
+   The values are one undo step. The tables and wires are engine and routing state and are not on Undo, as a table pick and a wire edit are not today.
+4. **Not carried:** Exempt rows (one value at every corner: the Arp's switches, Blend) keep their value, and a locked corner refuses the load. The preset's mod routes and drawn LFO shapes belong to the whole patch, not to a corner.
+5. **Corner names and Revert:** a preset load now names its four corners "Reese, drum and bass · A" to D through the device's own Save all four (ADR-320 r4), and a corner load names that corner through Save preset to corner. Each becomes the corner's saved baseline, so the edited mark and Revert work against what was loaded. Before this, the demo left all four reading "Empty", with nothing to revert to. Both ride the load's own undo step.
+6. **"Enters the system":** in the demo every preset is in the bank from the start, so the whole bank is in the library from the start. A future way in (Save, import) adds its four corners the same way.
+
+**State (GUI-27):** none new. The names and saved baselines are the device's existing corner names and saved corners (`saveAll`, `savePreset`).
+- **Engine impact:** none: demo only. The instrument's corner library, its storage and what a corner carries are a ruling for the lead (ADR-418 holds absolute saves of the whole sound).
+- **FX device:** a library corner carries the rack's rows and the FX wires at that corner, so the FX device's own corner library, if it gets one, would carry those.
+- **Master:** none.
