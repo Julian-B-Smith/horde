@@ -55,11 +55,11 @@ tool it renders every reference patch of every enrolled engine and holds each to
 its `expect`, with its own controls (an adapter that returns silence must FAIL
 must-read-loud; each loud patch must read exact zero with no note played; a tone
 of known level must read that level).
-  THE SELFTEST IS NOT RUN BY ./verify YET, and this check's green line says so on
-  every run. It needs a compiled binary, and this file may not build one: a compile
-  line in a tools/ script is a `direct_compiles` entry of tools/build_flags_check.py,
-  which only the human's approval can pin, and CMakeLists.txt was outside this
-  package's brief. h2/harness/README.md gives the two ways to wire it.
+  The selftest runs in ./verify full since c7dc9ab1 (2026-10-11), and this check's
+  green line points there on every run. It needs a compiled binary, which this file
+  does not build (a compile line in a tools/ script would be a `direct_compiles`
+  entry of tools/build_flags_check.py); the CMake target h2_harness_render supplies
+  it. h2/harness/README.md, "Wiring the selftest", keeps the record.
 Also not proved: a new engine entered as `test-reference` on the day it is created
 is not caught unless something enrolled includes it. The registry is an approval
 ledger and belongs under the same code-owner review as the others.

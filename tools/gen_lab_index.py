@@ -162,8 +162,8 @@ the Archive at the bottom. Each card's text is the lab's own tagline, read from 
 file at generation time — not a description written here, which would be a second
 copy free to drift. Regenerate with <code>python3 tools/gen_lab_index.py</code>.</div>
 <div class="gui"><b>The instrument:</b>
-  <a href="../../src/gui/gui2.html">gui2 (in development)</a>
-  <a href="../../src/gui/gui.html">gui1 (shipped default)</a></div>
+  <a href="../../src/gui/gui2.html">gui2 (shipped default)</a>
+  <a href="../../src/gui/gui.html">gui1 (legacy, ADR-113)</a></div>
 """
 
 FOOT = "</body></html>\n"

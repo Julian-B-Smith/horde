@@ -53,6 +53,7 @@ COPIES of the real sources; each must read red / be refused, and the untouched c
 """
 import ast
 import copy
+import functools
 import io
 import json
 import pathlib
@@ -106,6 +107,15 @@ def strip_hash_comments(text, cmake=False):
 def python_strings(text):
     """The string literals of a Python file that are CODE: docstrings and comments excluded.
     (nan_latch_check.py writes -ffast-math in a comment explaining why it is not used.)"""
+    # A fresh list per call over a cached tuple: the selftest re-extracts every tools/*.py once
+    # per plant, so nearly every call repeats a text already seen (measured 2026-12-15, audit C2:
+    # 6,800 calls over 82 texts, 98 % of the run uncached; counts grow with plants and tools).
+    # Keyed on the text itself, so a planted copy is its own entry, never a stale hit.
+    return list(_python_strings(text))
+
+
+@functools.lru_cache(maxsize=None)
+def _python_strings(text):
     try:
         doc_lines = set()
         for node in ast.walk(ast.parse(text)):
@@ -121,9 +131,9 @@ def python_strings(text):
                     out.append(ast.literal_eval(tok.string))
                 except (ValueError, SyntaxError):
                     out.append(tok.string)
-        return [s for s in out if isinstance(s, str)]
+        return tuple(s for s in out if isinstance(s, str))
     except (SyntaxError, tokenize.TokenError):
-        return [text]
+        return (text,)
 
 
 def read_sources(root=ROOT):
