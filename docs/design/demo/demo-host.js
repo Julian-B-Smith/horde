@@ -110,12 +110,34 @@ class HordeFxProc extends AudioWorkletProcessor {
       else if (m.type === 'patch') c.patch(m.id, m.p, m.glide);
       else if (m.type === 'tempo') c.tempo(m.bpm);
       else if (m.type === 'watch') { c.watch(m.ids); this.watched = m.ids.length; }
-      else if (m.type === 'graph') c.setGraph(m.g); };
+      else if (m.type === 'graph') c.setGraph(m.g);
+      else if (m.type === 'trim') this.tg = m.g;
+      else if (m.type === 'meas') { if (m.on) { this.ms = [0, 0]; this.mn = 0; this.kz = [0, 0, 0, 0, 0, 0, 0, 0]; this.meas = true; }
+        else { this.meas = false; this.port.postMessage({ type: 'meas', ms: this.ms, n: this.mn }); } } };
+    // GUI-88 (ADR-430): ITU-R BS.1770-4's K-weighting at this sample rate (the standard's two biquads, their analogue
+    // prototypes as libebur128 derives them), so the meter reads at 44.1 kHz what it would at 48 kHz.
+    const fs = sampleRate; let K = Math.tan(Math.PI * 1681.974450955533 / fs), Q = 0.7071752369554196, Vh = Math.pow(10, 3.999843853973347 / 20), Vb = Math.pow(Vh, 0.4996667741545416), a0 = 1 + K / Q + K * K;
+    this.k1 = [(Vh + Vb * K / Q + K * K) / a0, 2 * (K * K - Vh) / a0, (Vh - Vb * K / Q + K * K) / a0, 2 * (K * K - 1) / a0, (1 - K / Q + K * K) / a0];
+    K = Math.tan(Math.PI * 38.13547087602444 / fs); Q = 0.5003270373238773; a0 = 1 + K / Q + K * K;
+    this.k2 = [1, -2, 1, 2 * (K * K - 1) / a0, (1 - K / Q + K * K) / a0];
+    this.tg = 1; this.tc = 1; this.meas = false;
   }
   process(inputs, outputs) {
     const i = inputs[0], o = outputs[0], n = o[0].length, L = this.L, R = this.R;
     if (i && i.length) { L.set(i[0].subarray(0, n)); R.set((i[1] || i[0]).subarray(0, n)); } else { L.fill(0); R.fill(0); }
     this.chain.process(L, R, n);
+    // GUI-88 (ADR-430): the meter reads the rack's output BEFORE the corner trim, so Match corners measures what it trims;
+    // the sum of each channel's K-weighted mean square, ungated, as OU-2 measures (loudness = -0.691 + 10 log10(sum)).
+    if (this.meas) { const a = this.k1, b = this.k2, z = this.kz;
+      for (let ch = 0; ch < 2; ch++) { const X = ch ? R : L, o = ch * 4; let s1 = z[o], s2 = z[o + 1], t1 = z[o + 2], t2 = z[o + 3], acc = 0;
+        for (let k = 0; k < n; k++) { const x = X[k], y = a[0] * x + s1; s1 = a[1] * x - a[3] * y + s2; s2 = a[2] * x - a[4] * y;
+          const w = y + t1; t1 = -2 * y - b[3] * w + t2; t2 = y - b[4] * w; acc += w * w; }
+        z[o] = s1; z[o + 1] = s2; z[o + 2] = t1; z[o + 3] = t2; this.ms[ch] += acc; }
+      this.mn += n; }
+    // the corner trim, a gain after the rack, glided over about 20 ms so a morph or a Match never clicks
+    { const r = 1 - Math.exp(-1 / (0.02 * sampleRate)); let g = this.tc; const t = this.tg;
+      if (g !== t || t !== 1) for (let k = 0; k < n; k++) { g += (t - g) * r; L[k] *= g; R[k] *= g; }
+      this.tc = Math.abs(g - t) < 1e-6 ? t : g; }
     // Ear safety, last in the chain: an instant-attack peak limiter at -1 dBFS with a 150 ms release. A random draw can
     // switch on a feedback stage; this keeps that bearable. It reports every block it acts in (shown under the keys), so it
     // never reshapes the sound silently.
@@ -216,6 +238,7 @@ registerProcessor('horde-fx', HordeFxProc);`;
     };
   }
   function onFx(m) {
+    if (m.type === 'meas') { if (measResolve) { const r = measResolve; measResolve = null; r(m); } return; }
     if (m.type === 'peak') { peakShown = m.v; const el = $('dmMeter'); if (el) { const db = 20 * Math.log10(Math.max(m.v, 1e-6)); el.style.width = Math.max(0, Math.min(100, (db + 60) / 66 * 100)) + '%'; el.classList.toggle('hot', db > -0.5 || m.limited > 0); el.title = m.limited ? 'The safety limiter is acting: the rack is louder than full scale' : ''; }
       if (m.limited && !limitSaid) { limitSaid = true; setStatus('The safety limiter at the output is acting: something in the rack is louder than full scale. Turn a module down, or Undo.'); }
       if (!m.limited) limitSaid = false; }
@@ -253,6 +276,8 @@ registerProcessor('horde-fx', HordeFxProc);`;
         : labX(ROW[k], heard(k))));
     W.setDevice('poly', Math.min(8, labX(ROW['voice.polyphony'], heard('voice.polyphony')) + 1));
     W.setDevice('out', labX(ROW['out.level'], heard('out.level')));
+    // GUI-88: the corner trim after the rack (out.trim, dB), blended by the morph like any level
+    { const g = Math.pow(10, labX(ROW['out.trim'], heard('out.trim')) / 20); if (sent['out.trim'] !== g) { sent['out.trim'] = g; fxNode.port.postMessage({ type: 'trim', g }); } }
     // the morph: the pad's position (or the audible corner while morph is off) centres the engine's motion
     const m = dev.morph();
     if (!m.on) { base = { x: m.audible & 1, y: m.audible >> 1 }; lastSet = null; }
@@ -363,12 +388,75 @@ registerProcessor('horde-fx', HordeFxProc);`;
     el.textContent = rs.length ? 'Routes: ' + rs.map((r, i) => `R${i + 1} ${r.srcName} → ${r.label}`).join(' · ') : 'No routes.';
   }
 
+  /* ---------- gain staging (GUI-88; ADR-430, B748) ----------
+     MATCH CORNERS (ruling 1, the lead's readings R1 to R5): each corner is played alone (the pad on it) through the rack
+     on OU-2's chord (C4 E4 G4 B4, velocity 0.85, 3 s held), with the output muted, and measured at the rack's output
+     before the trim: BS.1770-4 K-weighted, stereo, ungated (the FX worklet's meter). The target is the median of the
+     corners that sound (the mean of the middle two); a corner below -70 LUFS (BS.1770's own absolute gate) is silent,
+     gets no trim and is left out of the median, so the button never makes a silent corner loud. Each unlocked sounding
+     corner's out.trim is written once, as one undo step; nothing follows the signal afterwards (R3), so a corner turned
+     down after a press stays down until the next press. A locked corner is measured, not trimmed, and named.
+     It runs live rather than offline: the engine is one worklet with its own table workers, so the measure borrows it,
+     about 3.5 s a corner, and puts the pad, the volume and the notes back after. */
+  const SILENT = -70, CHORD = [60, 64, 67, 71];
+  let measuring = false, lastMatch = null, measResolve = null;
+  const sleep = ms => new Promise(r => setTimeout(r, ms));
+  function lufsOf(m) { const t = m.n ? (m.ms[0] + m.ms[1]) / m.n : 0; return t > 0 ? -0.691 + 10 * Math.log10(t) : -Infinity; }
+  function median(xs) { const a = xs.slice().sort((p, q) => p - q), n = a.length; return n % 2 ? a[(n - 1) / 2] : (a[n / 2 - 1] + a[n / 2]) / 2; }
+  async function measureCorner(c) {
+    dev.setMorph({ x: c & 1, y: c >> 1 }); await sleep(120);                 // two ticks: the rows and the tables reach the sound
+    fxNode.port.postMessage({ type: 'meas', on: true });
+    CHORD.forEach((k, i) => W.noteOn('gm' + i, k, 0.85));
+    await sleep(3000);
+    const got = new Promise(r => { measResolve = r; }); fxNode.port.postMessage({ type: 'meas', on: false });
+    const m = await got; CHORD.forEach((k, i) => W.noteOff('gm' + i));
+    for (let t = 0; t < 40 && peakShown > 1e-4; t++) await sleep(60);       // the tail dies before the next corner (2.4 s at most)
+    return lufsOf(m);
+  }
+  async function matchCorners() {
+    if (measuring) return;
+    if (!running && !(await start())) return;
+    const m0 = dev.morph(); if (!m0.on) { setStatus('Match corners needs morph on: each corner is played alone, with the pad on it'); return; }
+    measuring = true; paintGain();
+    const pos = { x: m0.x, y: m0.y }, vol = volDb; if (master) master.gain.setTargetAtTime(0, ctx.currentTime, 0.01);
+    panicAll(); await sleep(200);
+    const lu = [];
+    try { for (let c = 0; c < 4; c++) { setStatus('Match corners: measuring corner ' + 'ABCD'[c] + ' (output muted)…'); lu.push(await measureCorner(c)); } }
+    finally { dev.setMorph({ x: pos.x, y: pos.y }); setVol(vol); measuring = false; }
+    const sound = [0, 1, 2, 3].filter(c => lu[c] > SILENT), locks = (window.GUI3_DEMO_HOOK.locks && window.GUI3_DEMO_HOOK.locks()) || [];
+    const pre = lu;   // the meter reads before the trim, so these are the corners untrimmed and the new trim replaces the old
+    if (!sound.length) { lastMatch = { lu: pre, target: null, trims: [null, null, null, null] }; paintGain(); setStatus('Match corners: every corner is silent at the rack’s output; nothing written'); return; }
+    const target = median(sound.map(c => pre[c])), r = ROW['out.trim'], trims = [null, null, null, null], skipped = [];
+    dev.begin('Match corners');
+    for (const c of sound) { const d = Math.max(r.lo, Math.min(r.hi, target - pre[c])); if (locks[c]) { skipped.push(c); continue; } trims[c] = d; dev.set('out.trim', toV(r, d), { corner: c }); }
+    dev.end();
+    lastMatch = { lu: pre, target, trims }; paintGain();
+    setStatus('Match corners: target ' + target.toFixed(1) + ' LUFS (the median corner); trims written as one undo step'
+      + (skipped.length ? ' · locked, not trimmed: ' + skipped.map(c => 'ABCD'[c]).join(', ') : '')
+      + ([0, 1, 2, 3].some(c => !(lu[c] > SILENT)) ? ' · silent, left alone: ' + [0, 1, 2, 3].filter(c => !(lu[c] > SILENT)).map(c => 'ABCD'[c]).join(', ') : ''));
+  }
+  // what the gain panel shows: each corner's measured loudness after the rack and its trim now, and WT-16's counters
+  function paintGain() {
+    const el = $('dmGain'), b = $('dmMatch'); if (!el) return;
+    if (b) { b.disabled = measuring; b.textContent = measuring ? 'Measuring…' : 'Match corners'; }
+    const r = ROW['out.trim'], f = x => (x > 0 ? '+' : '') + x.toFixed(1);
+    const cells = [0, 1, 2, 3].map(c => { const lu = lastMatch && lastMatch.lu[c], t = labX(r, dev.corner('out.trim', c));
+      return '<b style="color:var(--c' + 'ABCD'[c] + ')">' + 'ABCD'[c] + '</b> ' + (lu === undefined || lu === null ? '—' : lu > SILENT ? lu.toFixed(1) + ' LUFS' : 'silent') + ' · trim ' + f(t) + ' dB'; });
+    const wt = [0, 1].map(o => { const k = W.wt16 && W.wt16(o); return k ? 'Osc ' + (o + 1) + ' ' + k.lim + ' limited, ' + k.cap + ' capped' + (k.mode === 'lin' ? ' (between frames ' + k.limB + ', ' + k.capB + ')' : '') : ''; }).filter(Boolean);
+    el.innerHTML = cells.join(' &nbsp; ') + (lastMatch && lastMatch.target !== null ? ' &nbsp;→ target ' + lastMatch.target.toFixed(1) + ' LUFS' : '')
+      + (wt.length ? '<br><span class="hd-hint">WT-16 (each oscillator’s loudness levelling, last table set): ' + wt.join(' · ') + '</span>' : '');
+  }
+  setInterval(() => { if (!measuring) paintGain(); }, 500);
+  // before a measure: every key, every arp voice and every timed event let go (the Arp waits while measuring, below)
+  function panicAll() { for (const [k, n] of held) noteOff('k' + k, n); held.clear(); W.clearTimed(); for (const v of arpVoices) W.noteOff(v); arpVoices.clear(); }
+
   /* ---------- notes ---------- */
   const KEYS = 'awsedftgyhujkolp;\''.split(''), held = new Map();
   let octave = 4, playKeys = false, vel = 0.85;
   // A key the player presses goes to the Arp while its module is on (the shell's Arp page, arp.enabled), else straight
   // to the voices.
   function noteOn(id, note, v) {
+    if (measuring) return;   // GUI-88: Match corners has the voices
     if (!running) { start().then(ok => ok && noteOn(id, note, v)); return; }
     keyLit(note, true);
     if (arpOn()) arpIn({ t: 'on', s: 0, ref: id, key: note, vel: Math.max(1, Math.round((v || vel) * 127)), ch: 0 });
@@ -408,7 +496,7 @@ registerProcessor('horde-fx', HordeFxProc);`;
     else if (e.t === 'panic') { W.clearTimed(); for (const v of arpVoices) W.noteOff(v); arpVoices.clear(); }
   }
   function arpPump() {
-    if (!running) return;
+    if (!running || measuring) return;   // GUI-88: the Arp waits while Match corners measures
     const on = arpOn();
     if (!arp.core) { arp.sr = Math.round(ctx.sampleRate); arp.core = new AR.ArpCore(); arp.core.prepare(arp.sr, ARB);
       arp.host = AR.simHost({ sr: arp.sr, bpm: 120, playing: false }); arp.t0 = ctx.currentTime + 0.05; arp.next = 0; }
@@ -735,6 +823,7 @@ registerProcessor('horde-fx', HordeFxProc);`;
       <div class="dm-keys" id="dmKeys" role="group" aria-label="On-screen keyboard"></div>
       <p class="dm-desc"><span id="dmDesc"></span> <span class="hd-hint" id="dmRoutes"></span></p>
       <p class="hd-msg dm-status" id="dmStatus" role="status">Building the factory wavetables…</p>
+      <p class="dm-gainrow"><button class="hd-btn hd-focus" id="dmMatch" type="button" title="Play each corner alone through the FX (output muted, about 15 s), then trim every corner to the median corner's loudness. One undo step.">Match corners</button> <span id="dmGain" class="dm-gain"></span></p>
       <div class="dm-about" id="dmAboutBox" hidden></div>`;
     bar.after(dock);
     const sel = $('dmPreset'); let grp = null, og = null;
@@ -747,6 +836,7 @@ registerProcessor('horde-fx', HordeFxProc);`;
     $('dmStart').addEventListener('click', () => start());
     $('dmPlay').addEventListener('click', () => { playKeys = !playKeys; $('dmPlay').setAttribute('aria-pressed', playKeys); $('dmPlay').textContent = 'Play keys: ' + (playKeys ? 'on' : 'off'); if (playKeys) start(); });
     $('dmMidi').addEventListener('click', () => { start(); midi(); });
+    $('dmMatch').addEventListener('click', () => matchCorners());   // GUI-88
     $('dmAbout').addEventListener('click', () => { const b = $('dmAboutBox'), open = b.hidden; b.hidden = !open; $('dmAbout').setAttribute('aria-expanded', open); });
     $('dmAboutBox').innerHTML = window.HORDE_DEMO_ABOUT || '';
     buildKeys(); setOct();
