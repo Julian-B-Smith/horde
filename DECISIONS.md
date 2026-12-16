@@ -15499,3 +15499,17 @@ H3 (R1's scale) and H4 (R13) stay the lead's readings, open to overrule; the hum
 **Not decided here:** editing all corners at once (the human: "an easily accessible button/shortcut for editing all corners at once, which would collapse all corners on the edited parameter to a single value"; ruled the same day by the same poll's second question) is a GUI ruling, gone to the GUI session, which records it as its own GUI-n; the grid's look and the Ratio control's, in the lab and in GUI 3 (GUI-65's card is the GUI session's); a timed cell for the noise column (WT-P2's cells are unchanged but for the modulator leaving cell 3); per-member decorrelation of the noise column (R3), which the human did not ask for; the internal modulator's revisit after 1.0.
 
 **FX-device consequence (ADR-254):** none. The FX device hosts the rack, not the oscillators.
+
+## GUI-96 — The job demo's Osc pages get their wavetable viewer, corner tables and phase ring back
+
+The human, 2026-12-16: "The oscillator pages aren't caught up to the oscillator tabs in terms of UI and visualizers". Main's deck tabs for Osc 1 and Osc 2 showed GUI-86's viewer (Frame, Sync ratio, Bend), the four corner tables and the phase ring; the Osc pages showed only the small table stack.
+
+1. **Cause.** The demo kept one ring, viewer and corner-table set per oscillator. Both places that draw an oscillator's picture (its Osc page and Main's deck tab) asked for it, and whichever drew first kept it. Main draws first, so each Osc page fell back to its plain picture.
+2. **Fix.** One set per place: the key is the oscillator and the page. Each Osc page shows the viewer, the corner tables and the ring above its controls, as GUI-86 ruled, and Main's tab keeps its own.
+3. **Nothing else lagged.** The Sub and Noise pages draw the same pictures as their tabs, larger; Filters has no picture on either. The Dashboard's oscillator cards keep the small table stack, a summary by design.
+
+**State (GUI-27):** no change. Both sets read and write the same rows and the same engine corner tables, as GUI-86 has them.
+- **Engine impact:** none (demo only).
+- **FX device:** none.
+- **Master:** none.
+

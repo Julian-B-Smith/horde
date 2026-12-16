@@ -568,7 +568,10 @@ registerProcessor('horde-fx', HordeFxProc);`;
   }
   function ringFrame(cv, v, pid) {
     const o = v.osc, src = 'osc' + (o + 1), kd = v.keys.detune, kc = v.keys.coupling, ku = v.keys.unison;
-    let R = RINGS[src];
+    // GUI-96: one ring, viewer and corner tables per PLACE (the Osc page and Main's deck tab both draw an oscillator's picture).
+    // Keyed by the oscillator alone, whichever drew first kept them, and the Osc page fell back to its plain picture.
+    const rk = src + '@' + pid;
+    let R = RINGS[rk];
     if (!R || !R.cv.isConnected) {
       const well = cv.closest('.vz-well') || cv.parentElement; if (!well || !well.parentElement) return;
       const box = document.createElement('div'); box.className = 'dm-ring';
@@ -577,7 +580,7 @@ registerProcessor('horde-fx', HordeFxProc);`;
       const wt = window.GUI3_WT && window.GUI3_WT.mount ? window.GUI3_WT.mount(src, pid) : null;   // GUI-86: GUI 3's own viewer and corner tables, bound to the engine
       box.append(rc, cap); well.parentElement.insertBefore(box, well.nextSibling);
       if (wt) { well.parentElement.insertBefore(wt.el, well); well.hidden = true; }
-      R = RINGS[src] = { cv: rc, cap, st: { x: 0, y: 0, sx: 0 }, live: { drag: false, hover: false }, held: false, sw: null, n: 0, last: null };
+      R = RINGS[rk] = { cv: rc, cap, st: { x: 0, y: 0, sx: 0 }, live: { drag: false, hover: false }, held: false, sw: null, n: 0, last: null };
       HZ.RingXY(rc, R.st, (s, info) => {
         R.live = info;
         if (info.drag && !R.held) { R.held = true; dev.begin('Osc ' + (o + 1) + ' · ring (drag)'); }
