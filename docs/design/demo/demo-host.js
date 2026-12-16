@@ -252,6 +252,11 @@ registerProcessor('horde-fx', HordeFxProc);`;
       'noise.spread'].map(k => k === 'mix.sub' || k === 'mix.noise' ? Math.pow(10, levelOf(k.slice(4)) / 20)
         : labX(ROW[k], heard(k))));
     W.setDevice('poly', Math.min(8, labX(ROW['voice.polyphony'], heard('voice.polyphony')) + 1));
+    // GUI-92: the voicing and the glide, in wt_voice.py's GLIDE_KEYS order (steps go as their index), and the scale's mask
+    const sc = Math.round(labX(ROW['glide.scale'], heard('glide.scale'))), mk = ROW['glide.scale'].masks[sc] || [];
+    W.setGlide(['voice.mode', 'glide.law', 'glide.time', 'glide.rate', 'glide.lag', 'glide.spring', 'glide.damping',
+      'glide.distance', 'glide.from', 'glide.quantize', 'glide.hysteresis', 'glide.stepTime', 'glide.root']
+      .map(k => labX(ROW[k], heard(k))), Array.from({ length: 12 }, (_, i) => mk.includes(i) ? 1 : 0));
     W.setDevice('out', labX(ROW['out.level'], heard('out.level')));
     // the morph: the pad's position (or the audible corner while morph is off) centres the engine's motion
     const m = dev.morph();

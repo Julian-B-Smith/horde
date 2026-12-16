@@ -19,6 +19,7 @@ What changes, and why (each is the smallest change that keeps a control from lyi
     human, 2026-12-09); History stays, marked as a prototype page.
 """
 import json
+import math
 import subprocess
 import sys
 from pathlib import Path
@@ -177,6 +178,87 @@ def make(out):
 
     # Main: ENV 1's four stages and the level; the deck's tabs that the demo's engine plays
     main = pages["main"]
+    # GUI-92: voicing and glide. voice.mode is the instrument's own row (SPEC-ENGINE VO-6); the glide rows are the demo's,
+    # the legacy glide core's parameters (src/glide_core.h, ADR-103, ADR-111) under demo keys, because horde's pitch system
+    # (B504, RC-3) has no rows yet. wt_voice.py plays them. They hold a value per corner like every other row (S steps,
+    # M blends), so a patch can glide at one corner and not another; no preset sets them, so a load leaves them as they are.
+    def demo_row(key, label, cls, spec, options=None, default=0, law="lin", lo=0.0, hi=1.0, unit="", fmt=None, order=0):
+        r = {"advanced": False, "block": "glide", "class": cls, "desc_source": "demo", "host": False, "key": key,
+             "label": label, "label_declared": True, "law_declared": True, "order": order, "pv": False, "rate": "C",
+             "reserved": False, "section": "demo", "see": None, "source": "demo", "spec": spec, "target": "demo", "unit": unit}
+        if options:
+            r.update(law="step", n=len(options), options=options, default_index=default, default_text=options[default],
+                     default_v=default / (len(options) - 1), range_text=", ".join(options))
+        else:
+            v = {"log": lambda x: math.log(x / lo) / math.log(hi / lo), "pow": lambda x: math.sqrt((x - lo) / (hi - lo))}.get(
+                law, lambda x: (x - lo) / (hi - lo))(default)
+            r.update(law=law, lo=lo, hi=hi, default_x=default, default_v=v, neg_inf=False,
+                     default_text=(fmt or "{:g}").format(default) + (" " + unit if unit else ""),
+                     range_text=f"{lo:g} to {hi:g}{' ' + unit if unit else ''}, {law}")
+        return r
+
+    names = ["C", "C♯", "D", "E♭", "E", "F", "F♯", "G", "A♭", "A", "B♭", "B"]
+    # the legacy scale list, names and masks as src/gui/gui2.html's SCALES (copied from bend-lab.html)
+    scales = [("major (ionian)", [0, 2, 4, 5, 7, 9, 11]), ("natural minor", [0, 2, 3, 5, 7, 8, 10]),
+              ("harmonic minor", [0, 2, 3, 5, 7, 8, 11]), ("melodic minor", [0, 2, 3, 5, 7, 9, 11]),
+              ("dorian", [0, 2, 3, 5, 7, 9, 10]), ("phrygian", [0, 1, 3, 5, 7, 8, 10]), ("lydian", [0, 2, 4, 6, 7, 9, 11]),
+              ("mixolydian", [0, 2, 4, 5, 7, 9, 10]), ("locrian", [0, 1, 3, 5, 6, 8, 10]),
+              ("major pentatonic", [0, 2, 4, 7, 9]), ("minor pentatonic", [0, 3, 5, 7, 10]), ("blues", [0, 3, 5, 6, 7, 10]),
+              ("whole tone", [0, 2, 4, 6, 8, 10]), ("diminished (h-w)", [0, 1, 3, 4, 6, 7, 9, 10]),
+              ("phrygian dominant", [0, 1, 4, 5, 7, 8, 10]), ("hirajoshi", [0, 2, 3, 7, 8]), ("in-sen", [0, 1, 5, 7, 10])]
+    glide_rows = [
+        demo_row("glide.law", "Glide", "S", "How a note's pitch travels to it: off (it jumps), constant time (every glide "
+                 "takes the same time), constant rate (semitones per second, so a far note takes longer), lag (a one-pole, "
+                 "fast then slow) or spring (true inertia: it overshoots and rings). The legacy instrument's four laws.",
+                 options=["off", "time", "rate", "lag", "spring"]),
+        demo_row("glide.time", "Time", "M", "Constant time: how long every glide takes.", law="log", lo=5, hi=1500,
+                 default=120, unit="ms"),
+        demo_row("glide.rate", "Rate", "M", "Constant rate: semitones per second.", law="log", lo=0.5, hi=200, default=24,
+                 unit="st/s"),
+        demo_row("glide.lag", "Lag", "M", "Lag: the one-pole's time constant (63 % of the way there).", law="log", lo=1,
+                 hi=2000, default=60, unit="ms"),
+        demo_row("glide.spring", "Spring", "M", "Spring: how fast it rings.", law="log", lo=0.5, hi=20, default=4,
+                 unit="Hz"),
+        demo_row("glide.damping", "Damping", "M", "Spring: 0 rings on, 1 arrives with no overshoot.", default=0.6),
+        demo_row("glide.distance", "Distance", "M", "Spring: how the overshoot grows with the distance travelled; 1 is "
+                 "the same overshoot for every interval, above 1 a far leap overshoots more.", hi=2, default=1),
+        demo_row("glide.from", "From", "S", "When a note glides: held (only while another key is down, classic legato), "
+                 "ringing (while another note still sounds, its release included) or always (from the last note, after "
+                 "silence too). In poly every new note glides from the nearest note of the one before.",
+                 options=["held", "ringing", "always"]),
+        demo_row("glide.quantize", "Quantize", "S", "Snaps the pitch you hear to steps while the glide travels underneath: "
+                 "chromatic (semitones) or the scale. A spring with quantize lands its overshoot on the grid.",
+                 options=["off", "chromatic", "scale"]),
+        demo_row("glide.scale", "Scale", "S", "The scale Quantize uses. The note you play is always allowed, so a note "
+                 "outside the scale is never retuned.", options=[n for n, _ in scales]),
+        demo_row("glide.root", "Root", "S", "The scale's root.", options=names),
+        demo_row("glide.hysteresis", "Stick", "M", "How many cents the next step must win by before the pitch moves to "
+                 "it, so a glide resting near a boundary does not flicker.", hi=50, default=8, unit="c"),
+        demo_row("glide.stepTime", "Step time", "M", "The shortest time between two steps: 0 follows the glide; longer "
+                 "turns it into a run of notes.", law="pow", hi=500, default=0, unit="ms"),
+    ]
+    for i, r in enumerate(glide_rows):
+        r["order"] = i
+    glide_rows[9]["masks"] = [m for _, m in scales]
+    data["params"].extend(glide_rows)
+    by.update({r["key"]: r for r in glide_rows})
+    law_is = lambda *opts: {"key": "glide.law", "is": list(opts)}
+    quant_on = {"all": [{"key": "glide.law", "not": ["off"]}, {"key": "glide.quantize", "not": ["off"]}]}
+    glide_group = group("settings/glide", "Glide", [c("voice.mode", "Voicing", abbr="VOIC"),
+                          c("glide.law", "Travel", abbr="LAW"), c("glide.time", "Travel", abbr="TIME", live=law_is("time")),
+                          c("glide.rate", "Travel", abbr="RATE", live=law_is("rate")),
+                          c("glide.lag", "Travel", abbr="LAG", live=law_is("lag")),
+                          c("glide.spring", "Travel", abbr="HZ", live=law_is("spring")),
+                          c("glide.damping", "Travel", abbr="DAMP", live=law_is("spring")),
+                          c("glide.distance", "Travel", abbr="DIST", live=law_is("spring")),
+                          c("glide.from", "From", abbr="FROM", live={"key": "glide.law", "not": ["off"]}),
+                          c("glide.quantize", "Quantize", abbr="QNT", live={"key": "glide.law", "not": ["off"]}),
+                          c("glide.scale", "Quantize", abbr="SCL",
+                            live={"all": [{"key": "glide.law", "not": ["off"]}, {"key": "glide.quantize", "is": ["scale"]}]}),
+                          c("glide.root", "Quantize", abbr="ROOT",
+                            live={"all": [{"key": "glide.law", "not": ["off"]}, {"key": "glide.quantize", "is": ["scale"]}]}),
+                          c("glide.hysteresis", "Quantize", abbr="STCK", live=quant_on),
+                          c("glide.stepTime", "Quantize", abbr="STEP", live=quant_on)], tag="legacy laws")
     main["groups"] = [group("main/voice", "Voice", [c("out.level"), c("voice.polyphony")]),
                       group("main/env1", "ENV 1", adsr("env1"))]
     tabs = []
@@ -194,6 +276,16 @@ def make(out):
             t = {"id": "filter", "label": "Filter", "source": "filters",
                  "rows": [["filter.mode", "filter.cutoff", "filter.resonance", "filter.ring"],
                           ["filter.keytrack", "filter.envAmt", "filter.velocity"]]}
+        elif t["id"] == "bend":
+            # GUI-92: GUI 3's Bend tab is a mock until the pitch system's rows land (B504, B586); the demo has no pitch wheel,
+            # so the tab carries the voicing and the glide, and says so in its label. A deck row is the control its source page's groups
+            # hold, and the deck shows that page's first picture: Settings holds the Glide group and has no picture.
+            t = {"id": "bend", "label": "Glide", "source": "settings",
+                 "rows": [["voice.mode", "glide.law", "glide.from"],
+                          ["glide.time", "glide.rate", "glide.lag", "glide.spring", "glide.damping", "glide.distance"]]}
+        elif t["id"] == "scale":
+            t = {"id": "scale", "label": "Scale", "source": "settings",
+                 "rows": [["glide.quantize", "glide.scale", "glide.root"], ["glide.hysteresis", "glide.stepTime"]]}
         elif t["id"] == "voice":
             t = dict(t, rows=[["mix.osc1", "mix.osc2", "mix.sub", "mix.noise"]])
         tabs.append(t)
@@ -239,6 +331,7 @@ def make(out):
 
     # (Mix: its meters stay the stub's, labelled MOCK by the page itself)
     pages["settings"]["groups"][0]["controls"] = [c("voice.polyphony")]
+    pages["settings"]["groups"].insert(1, glide_group)   # GUI-92: also the Glide and Scale tabs' rows on Main
 
     # FX: the demo's rack, in the order it plays
     fxp = pages["fx"]

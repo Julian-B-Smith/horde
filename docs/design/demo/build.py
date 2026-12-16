@@ -158,6 +158,7 @@ def extract_wt():
            " wrapped by docs/design/demo/wt-api.js. Generated: do not edit. */\nwindow.HordeWT = (function () {\n"
            + block_a + "\n" + block_b + "\n" + api + "\n})();\n")
     from wt_sources import patch; out = patch(out)   # the Sub and the Noise, added to the worklet (wt_sources.py)
+    from wt_voice import patch as vpatch; out = vpatch(out)   # GUI-92: mono, legato and glide (wt_voice.py)
     (OUT / "wt-engine.js").write_text(out)
     return len(out)
 

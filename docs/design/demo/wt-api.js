@@ -18,6 +18,7 @@
 // What the cut-out lab code still names from its page, answered quietly.
 let vizDirty = false, stackDirty = false;
 let srcKey = '';   // the last Sub/Noise values posted (setSources)
+let glideKey = '';   // GUI-92: the last voicing and glide values posted (setGlide)
 function showWarn(id, t) { API.warnings.push(t); console.warn('[horde demo]', t); }
 function changed() {}
 // The lab's generic-controls section (not cut: it builds sliders) holds these two laws the resolver reads.
@@ -84,7 +85,7 @@ const API = {
     node.port.postMessage({ type: 'ports', p1: ch[0].port1, p2: ch[1].port1 }, [ch[0].port1, ch[1].port1]);
     for (let o = 0; o < 2; o++) workers[o].postMessage({ type: 'port', port: ch[o].port2 }, [ch[o].port2]);
     for (let o = 0; o < 2; o++) ST.osc[o].corners.forEach(id => sendTable(o, id));
-    srcKey = ''; lastParamKey = ''; lfoKey = ['', '']; lastWorkerKey = ['', ''];
+    srcKey = ''; glideKey = ''; lastParamKey = ''; lfoKey = ['', '']; lastWorkerKey = ['', ''];
     API.tick();
     return true;
   },
@@ -111,6 +112,9 @@ const API = {
   weights: o => TW[o].slice(),
   /* The Sub's and Noise's values (wt_sources.py's SOURCE_KEYS order), posted to the worklet when they change. */
   setSources(values) { const key = values.join(','); if (!node || key === srcKey) return; srcKey = key; node.port.postMessage({ type: 'src', v: values }); },
+  /* GUI-92: the voicing and the glide (wt_voice.py's GLIDE_KEYS order) and the scale's 12-entry mask, posted when they change. */
+  setGlide(values, mask) { const key = values.join(',') + '|' + mask.join(''); if (!node || key === glideKey) return; glideKey = key;
+    node.port.postMessage({ type: 'glide', v: values, mask }); },
   setDevice(k, v) { if (k === 'poly') ST.poly = Math.max(1, Math.min(8, Math.round(v))); else if (k === 'out') ST.out.level = v; else if (k === 'vel') ST.vel = v; },
   routes: () => ST.routes.map((R, r) => ({ src: R.src, dst: R.dst, label: (destOf(R.dst) || {}).label || R.dst, srcName: SRC_NAMES[R.src] })),
   resolved: key => RES[key],
