@@ -7849,6 +7849,21 @@
       "state": "ruled",
       "master_version": null,
       "note": "Demo only (GUI-78). Option is taken on GUI 3's knobs, so the key is ⌘ / Ctrl. The GUI 3 port goes through the master (CornerChips, Knob) as its own ruling."
+    },
+    {
+      "id": "gui95-demo-make-blendable",
+      "adr": "GUI-95",
+      "clause": "Make blendable in the job demo (ADR-432's GUI half): the morph panel's button and review sheet (already fade; turn on at 0, ticked only when proven silent; couldn't be made blendable, with normalise to A to D refused on a locked corner), one undo step per apply",
+      "port_tab": null,
+      "component": null,
+      "bundle": null,
+      "shell": null,
+      "lab": null,
+      "via": null,
+      "superseded_by": null,
+      "state": "ruled",
+      "master_version": null,
+      "note": "Demo only (GUI-78). demo-host.js GUI3_MAKE_BLENDABLE; page.py .mb-* CSS; the silent-partner table is GN-69 (ADR-432 (b)), mocked with the Resonator unproven."
     }
   ],
   "not_design": [
@@ -9352,7 +9367,10 @@
       "GN-68"
     ],
     "GUI-87": "none: demo presets and the demo's load; the instrument's bank and load are the lead's (ADR-418)",
-    "GUI-81": "none: four corner writes in one undo step, through the existing corner messages"
+    "GUI-81": "none: four corner writes in one undo step, through the existing corner messages",
+    "GUI-95": [
+      "GN-69"
+    ]
   },
   "audit_notes": [
     "[A] Counts: 33 design ADRs with 56 rows (ruled 31, of which 6 superseded and 7 legacy-only; wired 9; in-shell 7; vendored 4; in-master 4; unknown 1); 79 not_design. Every primary heading ADR-001..ADR-112 appears exactly once. Headings out of numeric order (ADR-052, ADR-053 before ADR-051; ADR-095, 094, 093, 092; ADR-091 A1-A4 after ADR-112 A3) were all covered. One non-ADR heading sits in range: 'NOTICE · Library standby (plugin-skeleton FOUNDATIONS)', line 661, not design and not listed.",

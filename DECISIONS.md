@@ -15482,3 +15482,25 @@ H3 (R1's scale) and H4 (R13) stay the lead's readings, open to overrule; the hum
 **Not decided here:** editing all corners at once (the human: "an easily accessible button/shortcut for editing all corners at once, which would collapse all corners on the edited parameter to a single value"; ruled the same day by the same poll's second question) is a GUI ruling, gone to the GUI session, which records it as its own GUI-n; the grid's look and the Ratio control's, in the lab and in GUI 3 (GUI-65's card is the GUI session's); a timed cell for the noise column (WT-P2's cells are unchanged but for the modulator leaving cell 3); per-member decorrelation of the noise column (R3), which the human did not ask for; the internal modulator's revisit after 1.0.
 
 **FX-device consequence (ADR-254):** none. The FX device hosts the rack, not the oscillators.
+
+## GUI-95 — Make blendable in the job demo: the morph panel's review sheet (ADR-432's GUI half, 2026-12-16)
+
+ADR-432 (the human's four rulings by poll, 2026-12-16; the lead's PR #1585) hands the GUI session the button, the review sheet, its groups and ticks, the "couldn't be made blendable" list, normalise to a corner, one undo step and an ENGINE-NEEDS row. This builds them in the job demo, the GUI session's current bench (GUI-78). The master and the shell follow, as Edit All (GUI-81) is to.
+
+1. **The button.** *Make blendable* sits under the morph panel's corners, beside ALL corners. It opens a sheet over the corners as they stand; nothing changes until Apply.
+2. **Already fade** (ruling 1). A source or FX module on at some corners and off at others is listed with its on corners and left alone. GUI-82 already fades it from silence or from dry.
+3. **Turn on at 0** (ruling 2). A switch inside a source or module that differs across the corners and has a silent partner. Apply turns it on at its off corners with the partner at its silent value there. A row is ticked only when its entry is proven exactly silent; the others are offered unticked, the user's call. The table is the lead's (ADR-432 (b), GN-69): until it lands the demo holds the one candidate it has, the noise's Resonator → Feedback 0 (SN-9), marked unproven. The 2-D random's bias is not in the demo.
+4. **The knobs that become audible** (ruling 3, the lead's R1) take the blend of the on corners: a knob their mean in its own travel, a menu their most common value, ties to the lowest corner (MO-7).
+5. **Couldn't be made blendable.** How many and which: every other stepped (Structural) row that differs across the corners, with its four values and Normalise to A, B, C or D. Normalise copies that corner's value into the others. A row whose normalise would change a locked corner is refused whole and the lock is named (ruling 4, as SET ALL FOUR, ADR-320 r4). The header names the locked corners.
+6. **Undo.** An Apply is one undo step, and so is each Normalise.
+
+**My readings (open to overrule):**
+- **R1.** A row is listed only where it can be heard. Its source or module (or the Arp) is on at the corner and its live-when holds there. A difference only at corners nobody hears has nothing to blend.
+- **R2.** "The knobs that become audible" are the rows whose live-when names the switch: the Resonator's Pitch and Feedback. They are filled only at a corner where they were not live before, so a corner already using them (Pitch under LFSR) sounds as it did.
+- **R3.** An Apply writes only the corners where the switch would be heard. A corner whose source is off keeps its switch as stored.
+- **R4.** An Apply that would write a locked corner is refused for that row and names the lock, as Normalise is (ruling 4 named only normalise).
+
+**State (GUI-27):** an Apply and a Normalise are ordinary corner edits: saved with the sound, one undo step each, nothing new stored. The sheet itself keeps nothing; it reads the corners each time it opens. Nothing runs at load or by default (ADR-432, State).
+- **Engine impact:** GN-69 (the silent-partner table and its bit-identity check, ADR-432 (b)).
+- **FX device:** the same button and sheet. Its modules' partners wait on ADR-432 (c).
+- **Master:** not yet. The MorphInspector gains the button and sheet when the human has seen the demo's.
