@@ -40,6 +40,13 @@ CSS = """
 .dm-vknob { --u: .9; width: 26px; height: 26px; border-radius: 50%; cursor: ns-resize; touch-action: none; background: radial-gradient(circle, var(--bg) 54%, transparent 56%), conic-gradient(from -135deg, var(--ink) calc(var(--u) * 270deg), var(--div) 0 270deg, transparent 0); }   /* GUI-78 A13 */
 .dm-vol b { min-width: 6ch; font: 600 11px var(--font-mono, monospace); }
 .dm-send { margin-left: auto; padding: 1px 8px; font-size: 11px; }   /* GUI-78 A12 */
+.dm-all { margin-left: 6px; padding: 1px 8px; font-size: 11px; letter-spacing: .06em; }   /* GUI-81: Edit All */
+.dm-all.dm-all-on { background: var(--accent); color: var(--bg); border-color: var(--accent); }
+.dm-all.dm-all-held { outline: 1px dashed var(--accent); outline-offset: 1px; }
+/* above the cell's top-left corner, never on the face: a press on the face must stay a drag (the utility knob puts its face at the right) */
+.dm-kall { position: absolute; top: -12px; left: 0; z-index: 3; padding: 0 3px; font: 600 9px/12px var(--font-mono); letter-spacing: .04em;
+  color: var(--ink); background: var(--panel, var(--bg)); border: 1px solid var(--line, currentColor); border-radius: 3px; cursor: pointer; opacity: 0; }
+[data-key]:hover > .dm-kall, .dm-kall:focus-visible { opacity: .9; }
 .dm-smenu { position: fixed; z-index: 60; display: flex; flex-direction: column; min-width: 160px; padding: 4px; background: var(--panel); border: 1px solid var(--hint); border-radius: 6px; box-shadow: 0 8px 24px rgba(0,0,0,.45); }
 .dm-smenu button { text-align: left; padding: 5px 8px; background: none; border: 0; color: var(--ink); font: 12px var(--font-sans); cursor: pointer; border-radius: 4px; }
 .dm-smenu button:hover, .dm-smenu button:focus-visible { background: var(--div); outline: none; }
@@ -88,6 +95,19 @@ PATCHES = [
      "drag a wire up or down to set its level (0 removes it), and drag a module back to the bank to remove it. A wire that would close a loop is refused, and a box always keeps a way out. "
      "Blend fades wires and slides modules with the pad; Quantum picks one corner’s whole routing. A grey module has no heard wire reaching it where you are. "
      "In this demo the voices (both oscillators, the sub, the noise and Weir’s filter) are one signal, so a module that any source or filter box feeds hears the voices at the highest of those levels."),
+    # GUI-81: Edit All. The shell's write funnel asks the demo's window.GUI3_EDIT_ALL (demo-host.js) first: while ALL is on
+    # (the chip latched, or ⌘ / Ctrl held) a write to a row with corners lands on every unlocked corner as one value,
+    # and S.writable lets the edit through unless all four corners are locked (rule 4: skip a locked corner, name it).
+    ("  return dev.set(row.key, v, { corner });\n}",
+     "  return (window.GUI3_EDIT_ALL && GUI3_EDIT_ALL.on(row)) ? GUI3_EDIT_ALL.write(row, v) : dev.set(row.key, v, { corner });   // GUI-81\n}"),
+    ("  if (dev.set(row.key, v, { corner: ai, label: path + ' → ' + optLabel(row, v) }) !== null) S.say(path + ' → ' + optLabel(row, v));",
+     "  if (((window.GUI3_EDIT_ALL && GUI3_EDIT_ALL.on(row)) ? GUI3_EDIT_ALL.write(row, v) : dev.set(row.key, v, { corner: ai, label: path + ' → ' + optLabel(row, v) })) !== null) S.say(path + ' → ' + optLabel(row, v));   // GUI-81"),
+    ("S.writable = function (p, i) { const m = dev.morph();\n",
+     "S.writable = function (p, i) { const m = dev.morph();\n  if (window.GUI3_EDIT_ALL && ROW[p.key] && GUI3_EDIT_ALL.on(ROW[p.key])) { if (GUI3_EDIT_ALL.writable()) return true; this.say('Every corner is locked'); return false; }   // GUI-81\n"),
+    ("if (!(m.on && S.locks[ai]) && dev.set(r.key, r.default_v, { corner: ai, label: 'Reset ' + r.label }) !== null)",
+     "if ((window.GUI3_EDIT_ALL && GUI3_EDIT_ALL.on(r)) ? GUI3_EDIT_ALL.write(r, r.default_v) !== null : !(m.on && S.locks[ai]) && dev.set(r.key, r.default_v, { corner: ai, label: 'Reset ' + r.label }) !== null)"),
+    ("      modeHost,\n      ctl && ctl.live",
+     "      window.GUI3_EDIT_ALL && r.class !== 'D' && dev.mode(key) !== 'exempt' ? item('Set all corners to this value', () => GUI3_EDIT_ALL.collapseHeard(key)) : null,   // GUI-81\n      modeHost,\n      ctl && ctl.live"),
     # GUI-86: the demo mounts GUI 3's own wavetable viewer and corner tables (GUI-84) on its Osc pages and binds them to the
     # engine (demo-host.js); GUI 3 builds them only for its own SCALPEL-era pictures, so the demo asks for them by page.
     ("window.GUI3_WT = {\n  bound: null,", "window.GUI3_WT = {\n  bound: null,\n  mount: (src, pid) => wtPictures(src, pid),   // GUI-86: the job demo mounts the viewer on its own Osc pages"),
