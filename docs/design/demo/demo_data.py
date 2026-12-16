@@ -114,6 +114,23 @@ def make(out):
     # every other slot starts off. This is the demo page's default only: no module's default changes.
     scape_on = next(r for r in fx["rows"] if r["key"] == "fx.scape.on")
     scape_on.update(default_index=1, default_v=1, default_text="1")
+    # ADR-430 ruling 2 (demo only): the drive modules open with their own auto-gain on, so turning up drive stops making a
+    # corner much louder. A step row's on is its second option; a preset that sets the row keeps its own value.
+    for k in ("fx.shriek.auto", "fx.drive.drive.autogain"):
+        r = next(r for r in fx["rows"] if r["key"] == k)
+        if r["law"] == "step":   # Kiln's: off | on
+            r.update(default_index=1, default_v=1, default_text=r["options"][1])
+        else:                    # Shriek's: 0..1, its own full auto-gain at 1
+            r.update(default_v=1, default_x=r["hi"], default_text="1")
+    # ADR-430 ruling 1 (GUI-88): the corner trim, a Morphable gain after the rack and before the volume, written by Match
+    # corners and editable like any knob. Demo only: the instrument's key waits for the human's listen (ADR-430 (c)).
+    # The dB law here is linear in dB over lo..hi, as out.level's is, so 0 dB sits at v = 0.5.
+    data["params"].append({"advanced": False, "block": "out", "class": "M", "default_text": "0", "default_v": 0.5,
+        "default_x": 0.0, "desc_source": "demo", "hi": 24.0, "host": False, "key": "out.trim", "label": "Corner trim",
+        "label_declared": True, "law": "dB", "law_declared": True, "lo": -24.0, "neg_inf": False, "order": 17, "pv": False,
+        "range_text": "−24..+24", "rate": "C", "reserved": False, "section": None, "see": None, "source": "ADR-430 (demo)",
+        "spec": "A gain per corner after the FX rack, before the volume. Match corners writes it so each corner plays at the "
+                "patch's median corner loudness; it morphs between corners like any level.", "target": "demo", "unit": "dB"})
     by = {r["key"]: r for r in data["params"]}
 
     def c(key, sub=None, **k):
@@ -259,7 +276,7 @@ def make(out):
                             live={"all": [{"key": "glide.law", "not": ["off"]}, {"key": "glide.quantize", "is": ["scale"]}]}),
                           c("glide.hysteresis", "Quantize", abbr="STCK", live=quant_on),
                           c("glide.stepTime", "Quantize", abbr="STEP", live=quant_on)], tag="legacy laws")
-    main["groups"] = [group("main/voice", "Voice", [c("out.level"), c("voice.polyphony")]),
+    main["groups"] = [group("main/voice", "Voice", [c("out.level"), c("out.trim"), c("voice.polyphony")]),
                       group("main/env1", "ENV 1", adsr("env1"))]
     tabs = []
     for t in main["deck"]["tabs"]:
