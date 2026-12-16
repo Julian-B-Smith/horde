@@ -7851,6 +7851,21 @@
       "note": "Demo only (GUI-78). Option is taken on GUI 3's knobs, so the key is ⌘ / Ctrl. The GUI 3 port goes through the master (CornerChips, Knob) as its own ruling."
     },
     {
+      "id": "gui88-demo-gain-staging",
+      "adr": "GUI-88",
+      "clause": "the job demo's gain staging (ADR-430): Match corners measures each corner alone after the rack (BS.1770-4, OU-2's chord) and writes a one-shot per-corner trim to the median sounding corner; out.trim is a Morphable gain after the rack; a readout of each corner's loudness and WT-16's counters; Shriek and Kiln Drive auto-gain on by default",
+      "port_tab": null,
+      "component": null,
+      "bundle": null,
+      "shell": null,
+      "lab": null,
+      "via": null,
+      "superseded_by": null,
+      "state": "ruled",
+      "master_version": null,
+      "note": "Demo only (GUI-78). Silent below -70 LUFS (R5's threshold, proposed here). The instrument feature waits for the human's listen (ADR-430 (c))."
+    },
+    {
       "id": "gui95-demo-make-blendable",
       "adr": "GUI-95",
       "clause": "Make blendable in the job demo (ADR-432's GUI half): the morph panel's button and review sheet (already fade; turn on at 0, ticked only when proven silent; couldn't be made blendable, with normalise to A to D refused on a locked corner), one undo step per apply",
@@ -9368,6 +9383,7 @@
     ],
     "GUI-87": "none: demo presets and the demo's load; the instrument's bank and load are the lead's (ADR-418)",
     "GUI-81": "none: four corner writes in one undo step, through the existing corner messages",
+    "GUI-88": "none: demo only; the instrument's trim (its key, migration and home) waits for the human's listen and is the lead's (ADR-430 (c))",
     "GUI-95": [
       "GN-69"
     ]
