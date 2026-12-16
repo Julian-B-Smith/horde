@@ -500,21 +500,20 @@ endif()
 
 # B100 state-fixture corpus (tests/state_fixtures): gen_state_fixtures writes
 # blobs + goldens (append-only, never overwrites); statefix_check loads every
-# fixture and requires a bit-identical render. Not in ./verify — that is a
-# protected path and a human decision (see the corpus README).
+# fixture and requires a bit-identical render. statefix_check runs in ./verify
+# full (wired 87b678ef, ADR-171); gen_state_fixtures is the generator and is
+# run by hand, never by ./verify.
 # undo_check: the B84/ADR-160 history oracle. Reuses the fixture corpus above
-# for its bit-identity half, which is why it sits here. NOT in ./verify —
-# standing ruling: wiring a gate is the human's decision (charter), proposed in
-# the PR that adds this.
+# for its bit-identity half, which is why it sits here. Runs in ./verify full
+# (wired 97b012f6 by the human's ruling of 2026-09-13).
 add_executable(undo_check tools/undo_check.cpp)
 target_link_libraries(undo_check PRIVATE ${PROJECT_NAME}-impl)
 if(NOT MSVC)
   target_compile_options(undo_check PRIVATE -O2)
 endif()
 
-# B134 per-route modulation polarity (polarity_check). STANDALONE and NOT in
-# ./verify — wiring a gate is the human's decision (charter), proposed in the
-# PR that adds it. Reuses statefix_common.h's stub host + render.
+# B134 per-route modulation polarity (polarity_check). Runs in ./verify full
+# (wired 87b678ef, ADR-171). Reuses statefix_common.h's stub host + render.
 add_executable(polarity_check tools/polarity_check.cpp)
 target_link_libraries(polarity_check PRIVATE ${PROJECT_NAME}-impl)
 if(NOT MSVC)
@@ -524,8 +523,7 @@ endif()
 # B148 the swarm size never indexes past kMaxV (ncap_check). Core-direct — it
 # includes swarm_core.h and links nothing, because the defect it pins is
 # exactly the one the SHELL's param row hid from every core-direct tool.
-# STANDALONE and NOT in ./verify — wiring a gate is the human's decision
-# (charter), proposed in the PR that adds it.
+# Runs in ./verify full (wired b783f135, ADR-179 §4).
 add_executable(ncap_check tools/ncap_check.cpp)
 if(NOT MSVC)
   target_compile_options(ncap_check PRIVATE -O2)
@@ -545,19 +543,18 @@ endif()
 # B149 the ensemble-timing stream is seeded and survives the chunk
 # (tseed_check). Links the impl because sections D-E assert on the SHIPPED
 # state extension — the chunk is the shell's, so a core-only stand-in would
-# certify the wrong thing. STANDALONE and NOT in ./verify — wiring a gate is
-# the human's decision (charter), proposed in the PR that adds it.
+# certify the wrong thing. Runs in ./verify full (wired b783f135, ADR-179 §4).
 add_executable(tseed_check tools/tseed_check.cpp)
 target_link_libraries(tseed_check PRIVATE ${PROJECT_NAME}-impl)
 if(NOT MSVC)
   target_compile_options(tseed_check PRIVATE -O2)
 endif()
 
-# B89 phase 1 parameter classification (paramclass_check). STANDALONE and NOT
-# in ./verify — wiring a gate is the human's decision, proposed in the PR that
-# adds it. Prints the full class table before it asserts: the classification is
-# a judgement the human reviews, and a green exit says only that the rule is
-# self-consistent. Reuses statefix_common.h's stub host.
+# B89 phase 1 parameter classification (paramclass_check). Runs in ./verify
+# full (wired e37fdbc0, the B159 backlog ruling; verify captures its output and
+# echoes the last line). Prints the full class table before it asserts: the
+# classification is a judgement the human reviews, and a green exit says only
+# that the rule is self-consistent. Reuses statefix_common.h's stub host.
 add_executable(paramclass_check tools/paramclass_check.cpp)
 target_link_libraries(paramclass_check PRIVATE ${PROJECT_NAME}-impl)
 if(NOT MSVC)
@@ -660,12 +657,13 @@ endif()
 add_executable(ratchet_probe tools/ratchet_probe.cpp)
 target_link_libraries(ratchet_probe PRIVATE ${PROJECT_NAME}-impl)
 # combguard_check: a second Comb slot is impossible by construction (rack
-# instance caps, refused at the shell's choke point). Standalone, unwired.
+# instance caps, refused at the shell's choke point). Runs in ./verify full
+# (wired e37fdbc0, the B159 backlog ruling).
 add_executable(combguard_check tools/combguard_check.cpp)
 target_link_libraries(combguard_check PRIVATE ${PROJECT_NAME}-impl)
 # fxxfade_check: B117/ADR-163 FX presence crossfade — the default is inert, a
 # tail is faded rather than cut, one switch makes one fade, and the singleton
-# guard counts a fading shadow. Standalone, unwired (the rack-probe ruling).
+# guard counts a fading shadow. Runs in ./verify full (wired 87b678ef, ADR-171).
 add_executable(fxxfade_check tools/fxxfade_check.cpp)
 target_link_libraries(fxxfade_check PRIVATE ${PROJECT_NAME}-impl)
 if(NOT MSVC)
@@ -697,9 +695,9 @@ if(NOT MSVC)
   target_compile_options(ratchet_probe PRIVATE -O2)
 endif()
 
-# mod_check: matrix increment 1 invariants (mod_core.h). Core + oracle land
-# together, unwired -- the glide_core order. NOT yet run by ./verify: adding a
-# gate is a human decision (charter), proposed in the PR that adds this.
+# mod_check: matrix increment 1 invariants (mod_core.h). Core + oracle landed
+# together, unwired at first -- the glide_core order. Runs in ./verify full
+# (wired e37fdbc0, the B159 backlog ruling).
 add_executable(mod_check tools/mod_check.cpp)
 if(NOT MSVC)
   target_compile_options(mod_check PRIVATE -O2)
@@ -707,8 +705,9 @@ endif()
 
 # intent_check: the intent-bus resolver's oracle (B89 phase 2a, ADR-176) --
 # parity against reference/intent-bus.html over generated fixtures, plus
-# invariants for the coupling blend the prototype does not span. Header-only
-# (src/intent_core.h), links nothing. Unwired, same standing ruling as the rest.
+# invariants for the coupling blend the prototype does not span. Its parity
+# half is header-only (src/intent_core.h). Runs in ./verify full after its
+# generator (wired b783f135, ADR-179 §4).
 add_executable(intent_check tools/intent_check.cpp)
 # Phase 2b added section S, which drives the SHIPPED PLUGIN (the seam, the
 # chunk, the bit-identity controls) — so the tool links the impl the way
@@ -720,7 +719,8 @@ if(NOT MSVC)
 endif()
 
 # voicetap_check: the per-voice seam's bit-identity proof (B81/B82 inc 1,
-# ADR-148). Core-direct, like mod_check. Wiring into ./verify: human decision.
+# ADR-148). Core-direct, like mod_check. Runs in ./verify full (wired
+# e37fdbc0, the B159 backlog ruling).
 add_executable(voicetap_check tools/voicetap_check.cpp)
 if(NOT MSVC)
   target_compile_options(voicetap_check PRIVATE -O2)
@@ -734,7 +734,8 @@ if(NOT MSVC)
 endif()
 
 # svf_check: SvfCore's oracle-as-spec (B81 inc 2 — no reference lab exists on
-# purpose; the suite IS the spec). Unwired, same standing ruling as the rest.
+# purpose; the suite IS the spec). Runs in ./verify full (wired e37fdbc0, the
+# B159 backlog ruling).
 add_executable(svf_check tools/svf_check.cpp)
 if(NOT MSVC)
   target_compile_options(svf_check PRIVATE -O2)
@@ -780,11 +781,11 @@ endif()
 
 # ---- B147 layer 2: the SWARM SAW engine fidelity suite --------------------
 # Six checks closing the six oracle gaps docs/audits/2026-09-18-saw-engine-audit.md
-# §3 enumerated. ALL SIX ARE STANDALONE AND UNWIRED: ./verify is a protected
-# path and wiring a gate is the human's decision (charter; the route is
-# ADR-171), proposed in the PR that adds them. `subdiv_check` and
-# `samplerate_check` — the two gates whose blind spots these cover — are not
-# touched.
+# §3 enumerated. Five run in ./verify full (alias, sr, blocksize, stability at
+# 60 s, denormal; wired 2d95f49a, ADR-171 A1). cpu_check is the one left
+# standalone: a timing measurement must not gate, so it is run by hand.
+# `subdiv_check` and `samplerate_check` — the two gates whose blind spots
+# these cover — are not touched.
 #
 # alias_check and cpu_check are the SAME SOURCE as measure_alias / measure_cpu,
 # built a second time with the judging section switched on. The audit's
@@ -822,8 +823,9 @@ foreach(t sr_check blocksize_check stability_check denormal_check)
 endforeach()
 
 # strata_check: STRATA's six properties, as the human's own spec states them
-# (B77 increment 1). Core + oracle land together, unwired -- the glide_core /
-# mod_core order. Wiring it into ./verify is a human decision (charter).
+# (B77 increment 1). Core + oracle landed together, unwired at first -- the
+# glide_core / mod_core order. Runs in ./verify full (wired e37fdbc0, the B159
+# backlog ruling).
 add_executable(strata_check tools/strata_check.cpp)
 if(NOT MSVC)
   target_compile_options(strata_check PRIVATE -O2)
@@ -831,8 +833,8 @@ endif()
 
 # delay_check: the standard delay's SPEC (ADR-142). Not a parity test -- this
 # core has no HTML lab on purpose, so the impulse-response invariants in the
-# oracle are the definition of correct. Wiring it into ./verify is a human
-# decision (charter); proposed in the PR that adds it.
+# oracle are the definition of correct. Runs in ./verify full (wired e37fdbc0,
+# the B159 backlog ruling).
 add_executable(delay_check tools/delay_check.cpp)
 if(NOT MSVC)
   target_compile_options(delay_check PRIVATE -O2)
@@ -842,8 +844,8 @@ endif()
 # against goldens sliced live from reference/station.html, plus the behavioural
 # rows parity structurally cannot see and the five SPEC-STATION §11 divergences.
 # Core-direct (no shell link): the shell has no STATION seam yet, and a shell
-# layer between the probe and the quantity would only add noise. UNWIRED in
-# ./verify -- that is a gate edit and a human decision (charter).
+# layer between the probe and the quantity would only add noise. Runs in
+# ./verify full after its golden generator (wired b783f135, ADR-179 §4).
 add_executable(station_check tools/station_check.cpp)
 target_include_directories(station_check PRIVATE src)
 if(NOT MSVC)
@@ -1152,8 +1154,8 @@ if(NOT MSVC)
 endif()
 
 # anchor_check: the wheel lane must not transpose held notes when its anchor
-# (lastNoteKey) moves — the 2026-09-11 chord-transposition report. Standalone,
-# unwired (human gate).
+# (lastNoteKey) moves — the 2026-09-11 chord-transposition report. Runs in
+# ./verify full (wired 87b678ef, ADR-171).
 add_executable(anchor_check tools/anchor_check.cpp)
 target_link_libraries(anchor_check PRIVATE ${PROJECT_NAME}-impl)
 
@@ -1168,7 +1170,8 @@ target_link_libraries(preset_pitch_check PRIVATE ${PROJECT_NAME}-impl)
 add_executable(morphlayout_check tools/morphlayout_check.cpp)
 target_link_libraries(morphlayout_check PRIVATE ${PROJECT_NAME}-impl)
 
-# penv_check: ENV 2 restarts its attack on every strike (ADR-161). Standalone, unwired.
+# penv_check: ENV 2 restarts its attack on every strike (ADR-161). Runs in
+# ./verify full (wired 87b678ef, ADR-171).
 add_executable(penv_check tools/penv_check.cpp)
 target_link_libraries(penv_check PRIVATE ${PROJECT_NAME}-impl)
 
@@ -1198,11 +1201,13 @@ if(NOT MSVC)
   target_compile_options(modreadback_check PRIVATE -O2)
 endif()
 
-# fxxfade_plugin_check: B117 through the plugin param path (2026-09-14). Standalone, unwired.
+# fxxfade_plugin_check: B117 through the plugin param path (2026-09-14). Runs
+# in ./verify full (wired e37fdbc0, the B159 backlog ruling).
 add_executable(fxxfade_plugin_check tools/fxxfade_plugin_check.cpp)
 target_link_libraries(fxxfade_plugin_check PRIVATE ${PROJECT_NAME}-impl)
 
-# twocluster_check: negative K in two-cluster mode (ADR-164). Standalone, unwired.
+# twocluster_check: negative K in two-cluster mode (ADR-164). Runs in ./verify
+# full (wired 87b678ef, ADR-171).
 add_executable(twocluster_check tools/twocluster_check.cpp)
 target_link_libraries(twocluster_check PRIVATE ${PROJECT_NAME}-impl)
 
@@ -1210,7 +1215,8 @@ target_link_libraries(twocluster_check PRIVATE ${PROJECT_NAME}-impl)
 # per-platform roots, first open installs, second open writes nothing, a user's
 # edit or deletion survives a newer bank. Links nothing (preset_store.h is
 # header-only and choc-free) but DOES consume the generated bank, so it also
-# proves the real embedded array installs. Standalone, unwired (human gate).
+# proves the real embedded array installs. Runs in ./verify full (wired
+# 87b678ef, ADR-171).
 add_executable(presetstore_check tools/presetstore_check.cpp)
 add_dependencies(presetstore_check factory_bank_gen)
 target_include_directories(presetstore_check PRIVATE src ${CMAKE_CURRENT_BINARY_DIR}/generated)
@@ -1221,8 +1227,9 @@ endif()
 # B130 factory bank. gen_factory_bank WRITES docs/presets/factory/** from the
 # table held in its own source; bank_check reads the SHIPPED FILES back and
 # asserts the acceptance contract (loads, re-saves identically, makes sound, and
-# the named exemplars still demonstrate the coupling laws). Both standalone and
-# unwired — the standing ruling: wiring a gate is the human's decision.
+# the named exemplars still demonstrate the coupling laws). bank_check runs in
+# ./verify full (wired 87b678ef, ADR-171); gen_factory_bank is the generator
+# and is run by hand, never by ./verify.
 add_executable(gen_factory_bank tools/gen_factory_bank.cpp)
 target_link_libraries(gen_factory_bank PRIVATE ${PROJECT_NAME}-impl)
 add_executable(bank_check tools/bank_check.cpp)

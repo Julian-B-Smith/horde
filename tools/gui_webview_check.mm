@@ -3,6 +3,8 @@
  *
  *   gui_webview_check [-v]       (macOS only; -v prints every row, not only failures)
  *
+ * WIRED: ./verify full (macOS only).
+ *
  * WHY. Three properties of the GUI's web view hold only at run time, inside the
  * browser engine, so no text scan can establish them:
  *   - the view shows its embedded page and nothing else (no navigation away,
