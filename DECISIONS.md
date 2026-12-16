@@ -15411,6 +15411,26 @@ The human, 2026-12-11: "there's no kind of automatic normalization across corner
 5. **Drive auto-gain on** (ruling 2, demo only): Shriek's Auto-Gain (`fx.shriek.auto`) opens at 1 and Kiln Drive's (`fx.drive.drive.autogain`) at on. A preset that sets either keeps its own value. No module's default changes.
 
 **State (GUI-27):** `out.trim` is a demo row: presets don't set it, so it opens at 0 dB at every corner, and a preset load leaves it as it was. The readout is page state. **Engine impact:** none: demo only. The instrument's trim waits for the human's listen and then needs a key, a migration at 0 dB and a home, per ADR-430 (c), which is the lead's; no GN row yet. **FX device (ADR-254):** a trim after the rack carries over directly (ADR-430). **Master:** none.
+## GUI-81 — RULED by the human: Edit All, an ALL chip in the morph panel plus a held key and a button on each parameter; one edit lands on all four corners as one value (GUI-78 queue; ADR-431's poll; 2026-12-10 and 2026-12-15)
+
+The human, 2026-12-10, asking for "an Edit All selector in the morph panel so groups of edits can be made to all parameters", then answering four questions: all means the four corners (as Sluice's ALL chip does); an edit sets the same value in every corner; a locked corner is skipped; Exempt and Structural settings don't conflict with it. On 2026-12-15, through the lead's poll (ADR-431, B750): "I want there to be an easily accessible button/shortcut for editing all corners at once, which would collapse all corners on the edited parameter to a single value", answered "Hold a modifier key (e.g. Option) while you drag or type: the value lands on all four corners as one undo step. The parameter stays morphable, so you can spread the corners apart again later. Plus a button on the parameter for the same thing." Asked whether the key and the button replace the chip or add to it: "Add to the chip".
+
+1. **Three ways in, one write.** While Edit All is on, an edit to a parameter with corners lands on all four corners as the same value. The parameter stays morphable, so its corners can be spread apart again later.
+   - **The ALL corners chip** under the four corner chips latches it, for every edit until it is clicked off.
+   - **Holding ⌘ (Ctrl on Windows)** turns it on for as long as the key is held: drag, scroll or type. The chip shows a dashed outline while the key is held.
+   - **The ALL button on a knob** (shown when you hover it, above its top-left corner, never on the face) and **"Set all corners to this value"** in its right-click menu set all four corners to the value you hear now.
+2. **The key is ⌘, not Option.** The poll gave Option as an example; on GUI 3's knobs Option already sets a mapping's depth, cycles its focus and makes the wheel edit the value (Knob README), so it is taken.
+3. **One undo step** per edit: a drag is one step, as any drag is; the button is one step.
+4. **A locked corner is skipped and named** (rule 4): "written to corner A, C, D (locked, skipped: B)". All four locked: nothing is written, and it says so. This replaces, for Edit All, the refusal an Exempt write gets (MO-12), which stays as it was.
+5. **Rows it leaves alone:** an Exempt row already holds one value at every position (MO-12), and a Device row has no corners, so both take their ordinary write and get no button. A Structural row takes Edit All like any other: its four corners become one value, so it no longer flips.
+6. **Morph off:** only the audible corner takes edits (ADR-319 item 1), so Edit All waits for morph on; the button says why.
+
+**Where:** the job demo (GUI-78): `docs/design/demo/demo-host.js` holds the chip, the key, the buttons and `window.GUI3_EDIT_ALL`; `page.py` routes the shell's write funnel through it (`write`, `writeStep`, `S.writable`, the menu's reset) and adds the menu item. GUI 3 itself is unchanged.
+- **GUI 3:** the chip belongs with the master's CornerChips and the button with its Knob, so the port goes through the master as a ruling of its own, after the human has used it in the demo.
+- **State (GUI-27):** the chip is page state, never saved, and off at load. Edit All writes the same corner values a knob writes; nothing new is saved.
+- **Engine impact:** none: four corner writes in one undo step, through the existing corner messages.
+- **FX device (ADR-254):** the same chip, key and button on its corner-capable knobs.
+- **Master:** none yet (above).
 ## ADR-431 — RULED by the human: the FM system simplified to a routing grid. The internal modulator is out of 1.0, parked; the grid is the PM matrix's page, osc 1 to 3 with self-feedback on the diagonal, plus a noise column; Cross-mod stays on the phase ring (B750; amends ADR-385 A1's matrix; supersedes ADR-390's approval of CONTRACT §7 I8 and J4, the lead's reading; ruling 4: bells by the grid and a Ratio tuning mode; 2026-12-15)
 
 **Context.** The human, 2026-12-15, in chat: "I think maybe we should simplify the FM system so a user can only pick from oscillator sources, and then we can make a routing grid for it. Right now it's a little messy."
