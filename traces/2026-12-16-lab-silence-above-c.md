@@ -46,7 +46,7 @@ reached by WT-5's crossfade as the C++ does. Before the fix the lab gave H = 1 f
   CLAIM.md / CHECK.md of 2026-12-16, not tracked in this repo; the critic reproduced them.
 
 **Not done here (B752's next round, not ruled):** WT-36 against PA-4 and the C1 spacing; the H = 1,024 level's −70.9 dB
-images; |p| in the choice; S7's seam obligations (monotone counter, ramp targets as interval ends, `start_voice` on slot
+images; the absolute value of p in the choice; S7's seam obligations (monotone counter, ramp targets as interval ends, `start_voice` on slot
 reuse, the build repo's F-2); the lab's FM-aware estimate underestimating (escape 7); the Lean compile. Also seen and not
 changed: the lab's brightest level's range bottom is c/(2·H) where the C++'s is top/ρ (they differ at ρ = 2^½ only, notes
 under about 19 Hz), and the lab tests H ≤ c/rr where the C++ tests H·rr ≤ c (they can differ by an ulp at a level top;
