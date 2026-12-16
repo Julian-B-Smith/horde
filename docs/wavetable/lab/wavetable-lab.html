@@ -802,18 +802,24 @@ class WT extends AudioWorkletProcessor{
      this.scLo[o]=1e9;this.scHi[o]=-1e9;}}
  // level choice for one set (WT-4, WT-5, WT-36): the brightest level whose top harmonic stays under c at this read rate,
  // and in the upper third of its range (log read rate) a raised-cosine mix toward its darker neighbour.
+ // B752 (the anti-aliasing probe, 2026-12-16): no level fits once even H = 1 is over c/rr, so the read is SILENT there (WT-4),
+ // as the C++ member is (horde-wavetable core/api/pitch_member.h, choose()). Before B752 kk started at 0 and H = 1 was always
+ // admitted, so any read rate at or over sr/2 (sync x16, the warp's slope, syncHz) aliased. H = 1's darker neighbour is silence:
+ // in the upper third of H = 1's range it fades by the same raised cosine to weight 0 at c exactly (sil, folded into the read
+ // scale ks so rdF and the sync edge need no new branch), so a rate rising through c reaches silence with no step. Every rate
+ // where a brighter level is chosen, or H = 1 below its upper third, reads bit for bit as before (wavetable_lab_alias_check).
  // B748 (ruling 13): a Linear set (set.q) reads between frames at one gain: ks gets the read's scale s, and ff becomes ff' (L.linFrac).
  // Every other set, and every integer frame, gets s = 1 and its own ff: bit for bit the read before B748.
  levelFor(set,rr,c,pi,mi,k,ks){const lay=set.lay,H=lay.H,nL=H.length;const hmax=c/rr;let kk=0;while(kk+1<nL&&H[kk+1]<=hmax)kk++;
-   let kb=kk,mix=0;if(kk>0&&H[kk]<=hmax){const hiH=kk+1<nL?H[kk+1]:H[kk]*2;const lo=c/hiH,hi=c/H[kk];const t=Math.log(rr/lo)/Math.log(hi/lo);
-     if(t>2/3){const x=Math.min(1,(t-2/3)*3);mix=0.5-0.5*Math.cos(Math.PI*x);kb=kk-1;}}
+   let kb=kk,mix=0,sil=0;if(H[kk]<=hmax){sil=1;const hiH=kk+1<nL?H[kk+1]:H[kk]*2;const lo=c/hiH,hi=c/H[kk];const t=Math.log(rr/lo)/Math.log(hi/lo);
+     if(t>2/3){const x=Math.min(1,(t-2/3)*3),m=0.5-0.5*Math.cos(Math.PI*x);if(kk>0){mix=m;kb=kk-1;}else sil=1-m;}}
    let f0=0,f1=0,ff=0,sc=1;if(set.nF===16){const u=15*pi;f0=Math.min(14,Math.floor(u));ff=u-f0;
      if(set.q&&ff>0){const o=this.lf;L.linFrac(set.q,f0,ff,o,null);sc=o[0];ff=o[1];}
      f1=set.near[f0+1];f0=set.near[f0];}
    const S=lay.stride,g=L.G;mi[k]=f0*S+lay.off[kk]+g;mi[k+1]=f1*S+lay.off[kk]+g;mi[k+2]=lay.N[kk];
-   mi[k+3]=f0*S+lay.off[kb]+g;mi[k+4]=f1*S+lay.off[kb]+g;mi[k+5]=lay.N[kb];mi[k+6]=mix;mi[k+7]=ff;mi[k+8]=H[kk];mi[k+9]=H[kb];mi[ks]=sc;}
- // the level a read rate picks, without the mix (the mip ladder's "without FM" marker)
- hOf(lay,rr,c){const H=lay.H;const hmax=c/rr;let kk=0;while(kk+1<H.length&&H[kk+1]<=hmax)kk++;return H[kk];}
+   mi[k+3]=f0*S+lay.off[kb]+g;mi[k+4]=f1*S+lay.off[kb]+g;mi[k+5]=lay.N[kb];mi[k+6]=mix;mi[k+7]=ff;mi[k+8]=sil>0?H[kk]:0;mi[k+9]=H[kb];mi[ks]=sc*sil;}
+ // the level a read rate picks, without the mix (the mip ladder's "without FM" marker); 0: none fits, silent (B752)
+ hOf(lay,rr,c){const H=lay.H;const hmax=c/rr;let kk=0;while(kk+1<H.length&&H[kk+1]<=hmax)kk++;return H[kk]<=hmax?H[kk]:0;}
  // one member read at phase p: the level and its darker neighbour (WT-5) at the set's read scale (1, or Linear's one gain between
  // frames: B748), then the published-set crossfade (WT-15) at gain g
  rdF(RD,cb,ob,mi,k,p,g){let y=RD(cb,mi[k],mi[k+1],mi[k+7],mi[k+2],p);const mx=mi[k+6];if(mx>0)y+=(RD(cb,mi[k+3],mi[k+4],mi[k+7],mi[k+5],p)-y)*mx;y*=mi[k+27];
@@ -2384,7 +2390,7 @@ function drawMip(){
       // B652: where this voice would read without FM, outlined when FM's raised read rate moved it darker (WT-36)
       if (Hn && Hn !== H1 && h === Hn){ c.strokeStyle = T["--value"]; c.lineWidth = 1.5; c.strokeRect(x + 1.5, y + .5, cw - 3, rh - 4); } } });
   const last = vs[vs.length - 1]; const H1 = o === 0 ? last.H1 : last.H2, m = o === 0 ? last.m1 : last.m2, Hn = o === 0 ? last.Hn1 : last.Hn2;
-  $("mipRead").textContent = `newest ${noteName(last.note)}: H ${H1}${m > 0.001 ? ` → ${Math.round(m*100)} % toward the darker level` : ""}${Hn && Hn !== H1 ? ` · FM moved it from H ${Hn} (pink outline)` : ""}`;
+  $("mipRead").textContent = !H1 ? `newest ${noteName(last.note)}: silent, its read rate is over c (no level fits, WT-4)` : `newest ${noteName(last.note)}: H ${H1}${m > 0.001 ? ` → ${Math.round(m*100)} % toward the darker level` : ""}${Hn && Hn !== H1 ? ` · FM moved it from H ${Hn} (pink outline)` : ""}`;
 }
 function drawPhase(){
   const [c, W, H] = fit($("phase")); c.clearRect(0, 0, W, H); const vs = voices().slice(-8), o = ST.vizOsc;
