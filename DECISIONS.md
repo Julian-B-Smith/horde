@@ -15482,3 +15482,15 @@ H3 (R1's scale) and H4 (R13) stay the lead's readings, open to overrule; the hum
 **Not decided here:** editing all corners at once (the human: "an easily accessible button/shortcut for editing all corners at once, which would collapse all corners on the edited parameter to a single value"; ruled the same day by the same poll's second question) is a GUI ruling, gone to the GUI session, which records it as its own GUI-n; the grid's look and the Ratio control's, in the lab and in GUI 3 (GUI-65's card is the GUI session's); a timed cell for the noise column (WT-P2's cells are unchanged but for the modulator leaving cell 3); per-member decorrelation of the noise column (R3), which the human did not ask for; the internal modulator's revisit after 1.0.
 
 **FX-device consequence (ADR-254):** none. The FX device hosts the rack, not the oscillators.
+
+## GUI-94 — GUI-82's Blend fade reaches the FX modules that mix themselves (2026-12-16)
+
+The lead found this by reading the code (2026-12-16) and asked for a probe. GUI-82 fades a module in from 0 under Blend by the on-corners' weight, but in the job demo that fade rode only on a host mix row: Weir's and Bulwark's mix and Sluice's Dry/Wet. The six modules that mix themselves (Shriek, Mangle, Kiln Drive, Kiln EQ, Echo, Scape) have no such row. The chain held their wet at 1, so they switched in at full wet, which GUI-82 was meant to stop.
+
+1. **Each of these slots gets its own fade.** The chain multiplies a self-mixing slot's wet by a host fade (default 1, ramped like the mix). The host sends the fade as the on-corners' total weight, the same GUI-82 weight the other modules' mix already carries. Quantum still flips, and a module on or off at all four corners gets 1.
+2. **Nothing else changes.** Weir, Bulwark and Sluice keep their existing fade, which rides on their mix, so no module is faded twice.
+
+**State (GUI-27):** none stored. The fade is worked out from the corners and the pad each tick, as GUI-82's is; nothing new is saved, undone or reset.
+- **Engine impact:** none: demo only; the instrument's fade is MO-26, MO-29 and RC-5.2, the lead's.
+- **FX device:** none beyond GUI-82's.
+- **Master:** none.

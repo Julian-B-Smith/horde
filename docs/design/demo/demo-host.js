@@ -69,6 +69,8 @@
     return w > 1e-9 && w < 1 - 1e-9 ? { w, on, wt: m.weights } : null;
   }
   const fadeW = key => { const g = GATE[key], f = g && fadeOf(g); return f ? f.w : 1; };
+  // GUI-94: the modules whose fade has no host mix or dry/wet row to ride on (Shriek, Mangle, Kiln Drive, Kiln EQ, Echo, Scape)
+  const FADE_ONLY = Object.keys(FX_ON).filter(id => !DATA.params.some(r => r.fx_slot === id && (r.fx_host === 'mix' || r.fx_host === 'dryWet')));
   function heard(key) {
     const r = ROW[key], g = GATE[key], f = g && r ? fadeOf(g) : null;
     if (f) {
@@ -107,6 +109,7 @@ class HordeFxProc extends AudioWorkletProcessor {
       if (m.type === 'set') { if (!c.set(m.id, m.k, m.v)) this.port.postMessage({ type: 'refused', id: m.id, k: m.k }); }
       else if (m.type === 'on') c.on(m.id, m.on);
       else if (m.type === 'mix') c.mix(m.id, m.v);
+      else if (m.type === 'fade') c.fade(m.id, m.v);
       else if (m.type === 'patch') c.patch(m.id, m.p, m.glide);
       else if (m.type === 'tempo') c.tempo(m.bpm);
       else if (m.type === 'watch') { c.watch(m.ids); this.watched = m.ids.length; }
@@ -276,6 +279,9 @@ registerProcessor('horde-fx', HordeFxProc);`;
       else if (r.fx_host === 'preset' || r.fx_host === 'dryWet') sluicePatch();
       else fxNode.port.postMessage({ type: 'set', id, k: r.fx_key, v: r.law === 'step' ? r.fx_values[ENG.lawX(r, v)] : ENG.lawX(r, v) });
     }
+    // GUI-94 (the lead's probe of GUI-82): a module that mixes itself has no host mix row, so its fade goes on its own.
+    for (const id of FADE_ONLY) { const w = fadeW(FX_ON[id]), sv = w.toFixed(4); if (fxSent['fade:' + id] === sv) continue;
+      fxSent['fade:' + id] = sv; fxNode.port.postMessage({ type: 'fade', id, v: w }); }
   }
   // Sluice's Dry/Wet is relative to the preset's own mix (Sluice D-178): heard = g + (m − ½)(3u − 4u³), u = min(g, 1 − g).
   let sluiceLast = -1;
