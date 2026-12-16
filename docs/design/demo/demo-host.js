@@ -825,7 +825,7 @@ registerProcessor('horde-fx', HordeFxProc);`;
        source is off keeps its switch as it was, so turning the source on there later brings back what was stored;
      - an Apply that would write a locked corner is refused for that row and names the lock, the same as Normalise. */
   // ADR-432 (b): the silent-partner table is the lead's, data the GUI reads and never a guess the GUI makes. Until the
-  // engine's table and its Layer-0 bit-identity check land (GN-33), the demo carries the one candidate ADR-432 names that the
+  // engine's table and its Layer-0 bit-identity check land (GN-69), the demo carries the one candidate ADR-432 names that the
   // demo has (the noise's Resonator, SN-9; the 2-D random's bias, MR-4, is not in the demo), marked unproven so it is
   // offered unticked. `proven` turns true only from that check's result.
   const SILENT_PARTNERS = [
@@ -844,6 +844,15 @@ registerProcessor('horde-fx', HordeFxProc);`;
   const C4 = [0, 1, 2, 3], L4 = c => 'ABCD'[c];
   const gateOf = key => GATE[key] || (/^arp\./.test(key) && key !== 'arp.enabled' && ROW['arp.enabled'] ? 'arp.enabled' : null);
   const onAt = (g, c) => isOn(g, dev.corner(g, c));
+  // PA-8 (SPEC-ENGINE's live-when table): every noise row but spread, pan, mute, solo and env is also heard where the noise
+  // is off but the sub is on with Erode above 0 (SN-14 reads the noise before its envelope, level and pan). The demo plays
+  // Erode (wt_sources.py), so such a corner counts as heard.
+  const ERODE_READS = k => /^noise\./.test(k) && !/^noise\.(spread|pan|mute|solo|env|on)$/.test(k);
+  const heardAt = (key, c) => { const g = gateOf(key); if (!g || onAt(g, c)) return true;
+    return g === 'noise.on' && ERODE_READS(key) && ROW['sub.on'] && ROW['sub.erode'] && onAt('sub.on', c) && dev.corner('sub.erode', c) > 0; };
+  // the retired blade rows (ADR-387; removed before the first release, ADR-424 Q4) are still Structural in params.json; the
+  // demo plays no blades, so a blade row that differs across corners is nothing to make blendable
+  const RETIRED = k => /^osc[12]\.(blade[12]\.|baseWave$|quantize$|stacking$)/.test(k);
   const nameOf = key => { const r = ROW[key], b = (r && r.block) || key.split('.')[0];
     const blk = { osc1: 'Osc 1', osc2: 'Osc 2', sub: 'Sub', noise: 'Noise', arp: 'Arp', glide: 'Glide' }[b]
       || (/^fx\./.test(b) ? ({ shriek: 'Shriek', mangle: 'Mangle', drive: 'Kiln Drive', filter: 'Weir', eq: 'Kiln EQ', bulwark: 'Bulwark', echo: 'Echo', sluice: 'Sluice', scape: 'Scape' }[b.split('.')[1]] || b) : b);
@@ -852,9 +861,9 @@ registerProcessor('horde-fx', HordeFxProc);`;
     const gates = new Set(Object.values(GATE)), fades = [], offer = [], cant = [];
     for (const g of gates) { const on = C4.filter(c => onAt(g, c)); if (on.length && on.length < 4) fades.push({ key: g, on }); }
     for (const r of DATA.params) {
-      if (r.class !== 'S' || !r.options || gates.has(r.key) || dev.mode(r.key) === 'exempt') continue;
+      if (r.class !== 'S' || !r.options || gates.has(r.key) || RETIRED(r.key) || dev.mode(r.key) === 'exempt') continue;
       // only the corners where it can be heard count: its source or module (or the Arp) on there, its live-when holding
-      const g = gateOf(r.key), hc = C4.filter(c => (!g || onAt(g, c)) && liveAt(LIVE[r.key], c)); if (!hc.length) continue;
+      const hc = C4.filter(c => heardAt(r.key, c) && liveAt(LIVE[r.key], c)); if (!hc.length) continue;
       const vs = C4.map(c => dev.corner(r.key, c)); if (hc.every(c => Math.abs(vs[c] - vs[hc[0]]) < 1e-9)) continue;
       const p = SILENT_PARTNERS.find(e => e.sw === r.key && ROW[e.partner]);
       if (p) offer.push({ r, p, off: hc.filter(c => !isOn(r.key, vs[c])), on: hc.filter(c => isOn(r.key, vs[c])) });

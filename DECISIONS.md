@@ -15516,6 +15516,7 @@ ADR-432 (the human's four rulings by poll, 2026-12-16; the lead's PR #1585) hand
 - **R2.** "The knobs that become audible" are the rows whose live-when names the switch: the Resonator's Pitch and Feedback. They are filled only at a corner where they were not live before, so a corner already using them (Pitch under LFSR) sounds as it did.
 - **R3.** An Apply writes only the corners where the switch would be heard. A corner whose source is off keeps its switch as stored.
 - **R4.** An Apply that would write a locked corner is refused for that row and names the lock, as Normalise is (ruling 4 named only normalise).
+- **A1 (the lead's silent-partner survey, 2026-12-16).** Three corrections. (1) R1 and R3 also count a noise row as heard where the noise is off but the sub is on with Erode above 0: PA-8 makes every noise row but spread, pan, mute, solo and env live there (SN-14), and the demo plays Erode. (2) The retired blade rows (ADR-387; removed before the first release, ADR-424 Q4) are not listed: they are still Structural in params.json, and the demo plays no blades, so they only filled "couldn't be made blendable". (3) The code's comment cites GN-69, not GN-33.
 
 **State (GUI-27):** an Apply and a Normalise are ordinary corner edits: saved with the sound, one undo step each, nothing new stored. The sheet itself keeps nothing; it reads the corners each time it opens. Nothing runs at load or by default (ADR-432, State).
 - **Engine impact:** GN-69 (the silent-partner table and its bit-identity check, ADR-432 (b)).
