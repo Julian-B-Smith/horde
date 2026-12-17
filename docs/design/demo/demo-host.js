@@ -823,6 +823,34 @@ registerProcessor('horde-fx', HordeFxProc);`;
     });
   }
   setInterval(sendButtons, 500);
+  /* GUI-89: the FX board's switch lamps and mix bars (fx-board.js ctlFace) read and write the module's own rows here. `cs` is the corners
+     the board shows (A to D, or all four); null is the Heard view, which writes where the module card's switch writes: the pinned corner,
+     else the owner, and with morph off the audible corner (ADR-319). A locked corner is skipped and named (GUI-81's rule 4). Each click is
+     one undo step; a mix drag is one step from press to release (begin/end). */
+  // the host's mix (Weir, Bulwark) or Sluice's dry/wet where the rack has one, else the module's own Mix row; Kiln EQ has neither
+  const FX_MIX = { shriek: 'fx.shriek.wet', mangle: 'fx.mangle.mangle.mix', drive: 'fx.drive.drive.mix', echo: 'fx.echo.mix', scape: 'fx.scape.verb.mix' };
+  DATA.params.forEach(r => { if (r.target === 'rack' && r.fx_slot && (r.fx_host === 'mix' || r.fx_host === 'dryWet')) FX_MIX[r.fx_slot] = r.key; });
+  for (const id in FX_MIX) if (!ROW[FX_MIX[id]]) delete FX_MIX[id];
+  window.GUI3_FXCTL = {
+    has: id => !!FX_ON[id],
+    read(id, c) {
+      const val = k => c === null || c === undefined ? heard(k) : dev.corner(k, c), mk = FX_MIX[id];
+      return { on: val(FX_ON[id]) >= 0.5, mix: mk ? val(mk) : null, mixText: mk ? Math.round(val(mk) * 100) + ' %' : '' };
+    },
+    begin: label => dev.begin(label), end: () => dev.end(),
+    write(id, what, v, cs, label) {
+      const k = what === 'on' ? FX_ON[id] : FX_MIX[id]; if (!k) return null;
+      const m = dev.morph(), p = window.GUI3_DEMO_HOOK.pinned(), locks = (window.GUI3_DEMO_HOOK.locks && window.GUI3_DEMO_HOOK.locks()) || [];
+      const want = !m.on ? [m.audible] : cs || [p !== null ? p : dev.owner(k)], go = want.filter(c => !locks[c]), held = want.filter(c => locks[c]);
+      if (!go.length) return 'Corner ' + held.map(c => 'ABCD'[c]).join(', ') + ' is locked: nothing changed';
+      const own = !dev.inTx(); if (own) dev.begin(label || k);
+      go.forEach(c => dev.set(k, v, { corner: c }));
+      if (own) dev.end();
+      const name = ROW[k].label, where = 'corner ' + go.map(c => 'ABCD'[c]).join(', ');
+      return (what === 'on' ? (v ? 'On' : 'Off') + ' at ' + where : name + ' ' + Math.round(v * 100) + ' % at ' + where)
+        + (held.length ? ' (locked, skipped: ' + held.map(c => 'ABCD'[c]).join(', ') + ')' : '') + (!m.on ? ' (morph is off: the audible corner)' : '');
+    }
+  };
 
   /* GUI-81 (the human's Edit All rulings, 2026-12-10, and ADR-431's poll, 2026-12-15): one edit lands on all four corners
      as the same value, collapsing the corners on that parameter; the parameter stays morphable, so the corners can be
