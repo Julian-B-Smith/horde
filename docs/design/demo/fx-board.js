@@ -254,7 +254,8 @@
     var bar = document.createElement('div'); bar.className = 'fb-bar';
     bar.innerHTML = '<b>Show / edit</b><span class="fb-seg" role="group" aria-label="Which corner’s wires to show and edit, or what you hear"><button data-v="0">A</button><button data-v="1">B</button><button data-v="2">C</button><button data-v="3">D</button><button data-v="5" title="Edit all four corners at once (the board shows the last corner you picked)">All</button><button data-v="4">Heard</button></span>'
       + '<span class="fb-seg" data-redraw style="visibility:hidden"><button>Redraw the pick</button></span>'
-      + '<span class="fb-seg"><button data-mx aria-pressed="false">Matrix</button></span><span class="fb-law"></span>';
+      + '<span class="fb-seg"><button data-mx aria-pressed="false">Matrix</button></span>'
+      + '<span class="fb-seg"><button data-clear title="Every module back to the bank at all four corners: the sources run through the filters straight to Out">Clear all</button></span><span class="fb-law"></span>';
     var board = el('svg', { viewBox: '0 0 ' + W_ + ' ' + H_, class: 'fb-board' }), bank = document.createElement('div'), status = document.createElement('div'), mxHost = document.createElement('div');
     bank.className = 'fb-bank'; status.className = 'fb-status'; status.setAttribute('role', 'status'); mxHost.className = 'fb-mx'; mxHost.style.display = 'none';
     root.appendChild(bar); root.appendChild(board); root.appendChild(bank); root.appendChild(status); root.appendChild(mxHost);
@@ -287,7 +288,27 @@
       if (m.face === 'logo') { var im = el('image', { x: Math.round(cx - 48), y: gy + Math.round((gh - 24) / 2), width: 96, height: 24, style: 'image-rendering: pixelated' }, g); im.setAttributeNS('http://www.w3.org/1999/xlink', 'href', m.logo); im.setAttribute('href', m.logo); }
       else { var t = el('text', { x: cx, y: nameY, 'text-anchor': 'middle', fill: v('ink'), style: 'font-family: ' + FACE[m.face] + '; font-size: ' + (m.face === 'pixel' ? 9 : m.face === 'print' ? 14 : 12) + 'px; font-weight: ' + (m.face === 'glass' ? 400 : 700) + (m.face === 'print' ? '; font-style: italic' : '') + '; letter-spacing: ' + (m.face === 'glass' ? 2 : m.face === 'pixel' ? 0 : 1) + 'px' }, g);
         t.textContent = m.face === 'print' ? m.name : m.name.toUpperCase(); }
-      if (m.sub) el('text', { x: cx, y: gy + gh - 4, 'text-anchor': 'middle', fill: v('ink'), 'fill-opacity': .72, style: 'font: 600 8.5px var(--font-sans); letter-spacing: .5px' }, g).textContent = m.sub; }
+      if (m.sub) el('text', { x: cx, y: gy + gh - 4, 'text-anchor': 'middle', fill: v('ink'), 'fill-opacity': .72, style: 'font: 600 8.5px var(--font-sans); letter-spacing: .5px' }, g).textContent = m.sub;
+      ctlFace(g, id, gx, gy, gw, gh, v); }
+    /* GUI-89 (the human, 2026-12-15: "add on/off toggles (/bypass, or even mix knobs) to the FX routing modules; it makes it much easier
+       to see what feeds into what"): each module box carries its own On switch as a lamp in the glass's top-left corner, and its Mix (Sluice:
+       its dry/wet) as a bar along the glass's foot. They read and write the module's own rows through the demo's window.GUI3_FXCTL, at the
+       corner the board shows (All: all four; Heard: the shell's editing corner, as the module card's own switch writes). An off module's
+       glass is shaded and says OFF. Inside the box because the lanes are 49 px apart and the box is 40: a strip under it would collide. */
+    function ctlFace(g, id, gx, gy, gw, gh, v) { var C = window.GUI3_FXCTL; if (!C || !C.has(id)) return; var st = C.read(id, S.show === HEARD ? null : S.show);
+      if (!st.on) { el('rect', { x: gx, y: gy, width: gw, height: gh, rx: 3, fill: '#000', 'fill-opacity': .55, 'pointer-events': 'none' }, g);
+        el('text', { x: gx + gw - 4, y: gy + 10, 'text-anchor': 'end', fill: 'var(--ink)', style: 'font: 700 8px var(--font-mono); letter-spacing: .5px', 'pointer-events': 'none' }, g).textContent = 'OFF'; }
+      el('circle', { cx: gx + 6, cy: gy + 6, r: 3.4, fill: st.on ? v('ink') : 'var(--well)', stroke: st.on ? v('ink') : 'var(--ink)', 'stroke-width': 1, 'pointer-events': 'none' }, g);
+      var lamp = el('rect', { x: gx - 3, y: gy - 3, width: 18, height: 18, fill: 'transparent', class: 'fb-pow', 'data-pow': id }, g);
+      el('title', {}, lamp).textContent = (st.on ? 'On' : 'Off') + ': click to switch ' + (st.on ? 'off' : 'on') + ' at ' + ctlAt();
+      if (st.mix === null) return;
+      el('rect', { x: gx + 2, y: gy + gh - 3, width: gw - 4, height: 2, fill: v('ink'), 'fill-opacity': .22, 'pointer-events': 'none' }, g);
+      el('rect', { x: gx + 2, y: gy + gh - 3, width: Math.max(0, (gw - 4) * st.mix), height: 2, fill: v('ink'), 'fill-opacity': st.on ? .95 : .4, 'pointer-events': 'none' }, g);
+      var hit = el('rect', { x: gx, y: gy + gh - 8, width: gw, height: 11, fill: 'transparent', class: 'fb-mix', 'data-mix': id }, g);
+      el('title', {}, hit).textContent = 'Mix ' + st.mixText + ': drag sideways to set it at ' + ctlAt(); }
+    function ctlCorners() { return S.show === HEARD ? null : cs(); }
+    function ctlAt() { return S.show === HEARD ? 'the editing corner' : at(); }
+    function mixAt(id, pt) { var d = S.disp[id]; return Math.max(0, Math.min(1, (pt.x - (d.x - NW / 2 + 9)) / (NW - 15))); }
     function draw() { board.textContent = '';
       var defs = el('defs', {}, board), pat = el('pattern', { id: 'fbscan', width: 4, height: 3, patternUnits: 'userSpaceOnUse' }, defs);
       el('rect', { width: 4, height: 1, fill: '#000', 'fill-opacity': .28 }, pat); var es = edges(S.model, S.show, Wt(), motion());
@@ -353,7 +374,11 @@
       S.sel = { u: u, v: v }; var auto = healAll(S.model), flips = isLoop(loopSet(S.model), S.model.find(u, v));
       say('Wire made at ' + LET[c] + ': ' + S.model.node(u).name + ' → ' + S.model.node(v).name + ', 100 %.' + (flips ? ' It makes a loop with another corner’s wires, so it flips with the quantum pick (dashed) rather than fading.' : '') + (auto.length ? ' ' + auto.map(function (n) { return S.model.node(n).name; }).join(', ') + ' → Out added, so it has a way out.' : ''));
       changed('FX wire ' + u + ' → ' + v); }
-    board.addEventListener('pointerdown', function (e) { var pt = svgPt(e), t = e.target;
+    board.addEventListener('pointerdown', function (e) { var pt = svgPt(e), t = e.target, C = window.GUI3_FXCTL;
+      if (C && t.dataset && t.dataset.pow) { var on0 = C.read(t.dataset.pow, S.show === HEARD ? null : S.show).on, r0 = C.write(t.dataset.pow, 'on', on0 ? 0 : 1, ctlCorners(), isModule[t.dataset.pow].name + (on0 ? ' off' : ' on'));
+        if (r0) say(isModule[t.dataset.pow].name + ': ' + r0.charAt(0).toLowerCase() + r0.slice(1)); draw(); e.preventDefault(); return; }
+      if (C && t.dataset && t.dataset.mix) { var mid = t.dataset.mix; C.begin(isModule[mid].name + ' mix'); S.drag = { kind: 'mix', id: mid }; var r1 = C.write(mid, 'mix', mixAt(mid, pt), ctlCorners()); if (r1) say(isModule[mid].name + ': ' + r1);
+        board.setPointerCapture(e.pointerId); draw(); e.preventDefault(); return; }
       if (t.dataset && t.dataset.port) { S.drag = { kind: 'wire', u: t.dataset.port, x: pt.x, y: pt.y }; }
       else if (t.classList && t.classList.contains('wire')) { var w = S.model.find(t.dataset.u, t.dataset.v); S.sel = { u: t.dataset.u, v: t.dataset.v };
         if (S.show !== HEARD) S.drag = { kind: 'level', w: w, y0: pt.y, L0: w.lv[S.show], moved: false }; else needCorner(); }
@@ -362,6 +387,7 @@
     board.addEventListener('pointermove', function (e) { var pt = svgPt(e);
       if (!S.drag) { var t = e.target, h = t.classList && t.classList.contains('wire') ? { u: t.dataset.u, v: t.dataset.v } : null;
         if ((h && (!S.hover || S.hover.u !== h.u || S.hover.v !== h.v)) || (!h && S.hover)) { S.hover = h; draw(); } return; }
+      if (S.drag.kind === 'mix') { var r2 = window.GUI3_FXCTL.write(S.drag.id, 'mix', mixAt(S.drag.id, pt), ctlCorners()); if (r2) say(isModule[S.drag.id].name + ': ' + r2); draw(); return; }
       if (S.drag.kind === 'wire') { S.drag.x = pt.x; S.drag.y = pt.y; draw(); }
       else if (S.drag.kind === 'level') { var L = Math.round(Math.min(1, S.drag.L0 + (S.drag.y0 - pt.y) / 150) * 100) / 100, w = S.drag.w, c = S.show;
         var held = !(L > 0) ? cs().filter(function (k) { return lastWayOut(S.model, w.u, w.v, k); }) : [];
@@ -370,6 +396,7 @@
       else if (S.drag.kind === 'node') { var d = S.disp[S.drag.id]; d.y = Math.max(20, Math.min(H_ - 20, pt.y - S.drag.dy)); bank.classList.toggle('drop', overBank(e)); draw(); } });
     board.addEventListener('pointerup', function (e) { var pt = svgPt(e), dr = S.drag; S.drag = null; bank.classList.remove('drop');
       if (!dr) return;
+      if (dr.kind === 'mix') { window.GUI3_FXCTL.end(); draw(); return; }
       if (dr.kind === 'wire') { var v = nodeAt(pt); if (v && v !== dr.u) tryWire(dr.u, v); else say('No wire: drop on a module, a filter or Out.'); }
       else if (dr.kind === 'level') { if (dr.moved) changed('FX wire level'); }
       else if (dr.kind === 'node') { var id = dr.id;
@@ -401,8 +428,26 @@
       if (t.dataset && t.dataset.v !== undefined) { var v = +t.dataset.v;
         if (v === 5) { S.all = true; if (S.show === HEARD) { var w5 = Wt(); S.show = w5.indexOf(Math.max.apply(null, w5)); } } else { S.all = false; S.show = v; }
         syncUi(); sync(); kick(); draw(); }
+      else if (t.dataset && t.dataset.clear !== undefined) clearAll(t);
       else if (t.closest && t.closest('[data-redraw]')) { QU = RNG(); say('New quantum draw: threshold ' + QU.toFixed(3) + '.'); kick(); draw(); }
       else if (t.dataset && t.dataset.mx !== undefined) toggleMatrix(t); });
+    /* GUI-89 (the human, 2026-12-15: "Let's add a 'clear all' button to the FX routing as well"): every module wire goes at all four corners,
+       every module goes back to the bank, and the sources run through both filters to Out (the default chain without its modules). The
+       board's wires are not on the shell's undo stack, so the button turns into Restore, which puts the cleared wires back, until the next
+       routing edit (the wires change). Module switches and settings are not touched: only the routing is cleared. */
+    var cleared = null;
+    function clearAll(btn) {
+      if (cleared && JSON.stringify(S.model.wires) === cleared.sig) { S.model.wires.slice().forEach(function (w) { for (var c = 0; c < 4; c++) S.model.setLevel(w.u, w.v, c, null); });
+        cleared.wires.forEach(function (w) { for (var c = 0; c < 4; c++) if (w.lv[c] !== null) S.model.setLevel(w.u, w.v, c, w.lv[c]); });
+        S.placed = cleared.placed; cleared = null; btn.textContent = 'Clear all'; say('Routing restored.'); changed('FX routing restored'); sync(); kick(); draw(); return; }
+      var keep = { wires: S.model.wires.map(function (w) { return { u: w.u, v: w.v, lv: w.lv.slice() }; }), placed: S.placed };
+      S.model.wires.slice().forEach(function (w) { for (var c = 0; c < 4; c++) S.model.setLevel(w.u, w.v, c, null); });
+      var srcs = S.model.nodes.filter(function (n) { return n.kind === 'in'; }).map(function (n) { return n.id; });
+      for (var c = 0; c < 4; c++) { srcs.forEach(function (u) { S.model.setLevel(u, 'f1', c, 1); }); S.model.setLevel('f1', 'f2', c, 1); S.model.setLevel('f2', 'out', c, 1); }
+      healAll(S.model); S.placed = {}; S.sel = null; changed('FX routing cleared'); sync(); kick(); draw();
+      keep.sig = JSON.stringify(S.model.wires); cleared = keep; btn.textContent = 'Restore';
+      say('Cleared at all four corners: every module is back in the bank, and the sources run through the filters to Out. Restore puts it back until your next routing edit.'); }
+    function clearWatch() { if (cleared && JSON.stringify(S.model.wires) !== cleared.sig) { cleared = null; var b = bar.querySelector('[data-clear]'); if (b) b.textContent = 'Clear all'; } }
     /* THE MATRIX ON DEMAND (GUI-80 r9): GUI-75's send matrix, for exact percentages. FxRouting draws the ladder over it; the ladder is hidden
        (.fb-mx .fr-wires), since it is superseded. A matrix edit isn't loop-checked by the matrix itself, so a way out is healed after it. */
     function toggleMatrix(btn) { var on = mxHost.style.display === 'none'; mxHost.style.display = on ? '' : 'none'; btn.setAttribute('aria-pressed', on ? 'true' : 'false');
@@ -412,9 +457,11 @@
       if (on && mx) mx.redraw(); }
     /* signature of everything the picture depends on, polled each frame: the pad and the law move from outside, and Randomize, copy, undo and the
        matrix write the model without the board knowing */
-    function sig() { var p = pad(); return p.weights.map(function (x) { return x.toFixed(4); }).join() + (p.quantum ? 'q' : 'b') + QU + S.show + JSON.stringify(S.model.wires); }
+    function sig() { var p = pad(), C = window.GUI3_FXCTL; return p.weights.map(function (x) { return x.toFixed(4); }).join() + (p.quantum ? 'q' : 'b') + QU + S.show + JSON.stringify(S.model.wires)
+      + (C ? MODULES.map(function (m) { var r = C.has(m.id) ? C.read(m.id, S.show === HEARD ? null : S.show) : null; return r ? (r.on ? 1 : 0) + ':' + (r.mix === null ? '' : r.mix.toFixed(3)) : ''; }).join() : ''); }
     function sync() { lastSig = sig(); }
     function poll() { if (!host.isConnected) { document.removeEventListener('keydown', onKey); ghost.remove(); return; }
+      clearWatch();
       if (visible()) { var s = sig(); if (s !== lastSig) { lastSig = s; syncUi(); kick(); if (!anim) draw(); if (mx && mxHost.style.display !== 'none') mx.step(); } }
       requestAnimationFrame(poll); }
 
