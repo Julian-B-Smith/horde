@@ -7834,6 +7834,36 @@
       "state": "ruled",
       "master_version": null,
       "note": "Demo only (GUI-78). Levels measured inside the existing bank's range; none trimmed."
+    },
+    {
+      "id": "gui81-demo-edit-all",
+      "adr": "GUI-81",
+      "clause": "Edit All in the job demo: an ALL corners chip under the corner chips, ⌘/Ctrl held, and an ALL button and menu item on each knob; one edit lands on all four corners as one value, one undo step; a locked corner is skipped and named; Exempt and Device rows take their ordinary write",
+      "port_tab": null,
+      "component": null,
+      "bundle": null,
+      "shell": null,
+      "lab": null,
+      "via": null,
+      "superseded_by": null,
+      "state": "ruled",
+      "master_version": null,
+      "note": "Demo only (GUI-78). Option is taken on GUI 3's knobs, so the key is ⌘ / Ctrl. The GUI 3 port goes through the master (CornerChips, Knob) as its own ruling."
+    },
+    {
+      "id": "gui88-demo-gain-staging",
+      "adr": "GUI-88",
+      "clause": "the job demo's gain staging (ADR-430): Match corners measures each corner alone after the rack (BS.1770-4, OU-2's chord) and writes a one-shot per-corner trim to the median sounding corner; out.trim is a Morphable gain after the rack; a readout of each corner's loudness and WT-16's counters; Shriek and Kiln Drive auto-gain on by default",
+      "port_tab": null,
+      "component": null,
+      "bundle": null,
+      "shell": null,
+      "lab": null,
+      "via": null,
+      "superseded_by": null,
+      "state": "ruled",
+      "master_version": null,
+      "note": "Demo only (GUI-78). Silent below -70 LUFS (R5's threshold, proposed here). The instrument feature waits for the human's listen (ADR-430 (c))."
     }
   ],
   "not_design": [
@@ -9340,7 +9370,9 @@
     "GUI-86": [
       "GN-68"
     ],
-    "GUI-87": "none: demo presets and the demo's load; the instrument's bank and load are the lead's (ADR-418)"
+    "GUI-87": "none: demo presets and the demo's load; the instrument's bank and load are the lead's (ADR-418)",
+    "GUI-81": "none: four corner writes in one undo step, through the existing corner messages",
+    "GUI-88": "none: demo only; the instrument's trim (its key, migration and home) waits for the human's listen and is the lead's (ADR-430 (c))"
   },
   "audit_notes": [
     "[A] Counts: 33 design ADRs with 56 rows (ruled 31, of which 6 superseded and 7 legacy-only; wired 9; in-shell 7; vendored 4; in-master 4; unknown 1); 79 not_design. Every primary heading ADR-001..ADR-112 appears exactly once. Headings out of numeric order (ADR-052, ADR-053 before ADR-051; ADR-095, 094, 093, 092; ADR-091 A1-A4 after ADR-112 A3) were all covered. One non-ADR heading sits in range: 'NOTICE · Library standby (plugin-skeleton FOUNDATIONS)', line 661, not design and not listed.",
