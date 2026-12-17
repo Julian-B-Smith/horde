@@ -1,0 +1,43 @@
+{
+  "provenance": "Generated from specs/SPEC-ENGINE.md PA-9's table (round 71; ADR-432, ADR-432 A1; B751; GN-69) by tools/silent_partners_check.py --write; held to it by that check in ./verify fast. The lead's file: the GUI session reads it and does not edit it. An entry is `proven` only with an engine_result from the lead's run of the test author's item 42 on a clean export.",
+  "spec": "specs/SPEC-ENGINE.md",
+  "clause": "PA-9",
+  "entries": [
+    {
+      "switch": "noise.resonator",
+      "option": "on",
+      "partner": "noise.feedback",
+      "silent_v": 0.0,
+      "silent_x": 0.0,
+      "status": "not run",
+      "engine_result": null
+    },
+    {
+      "switch": "xy.bias",
+      "option": "Corners",
+      "partner": "xy.biasAmount",
+      "silent_v": 0.0,
+      "silent_x": 0.0,
+      "status": "not run",
+      "engine_result": null
+    },
+    {
+      "switch": "xy.bias",
+      "option": "Edges",
+      "partner": "xy.biasAmount",
+      "silent_v": 0.0,
+      "silent_x": 0.0,
+      "status": "not run",
+      "engine_result": null
+    },
+    {
+      "switch": "xy.bias",
+      "option": "Centre",
+      "partner": "xy.biasAmount",
+      "silent_v": 0.0,
+      "silent_x": 0.0,
+      "status": "not run",
+      "engine_result": null
+    }
+  ]
+}
