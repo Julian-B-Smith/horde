@@ -824,13 +824,21 @@ registerProcessor('horde-fx', HordeFxProc);`;
      - an Apply writes only the corners where the switch would be heard (its source or module on there); a corner where the
        source is off keeps its switch as it was, so turning the source on there later brings back what was stored;
      - an Apply that would write a locked corner is refused for that row and names the lock, the same as Normalise. */
-  // ADR-432 (b): the silent-partner table is the lead's, data the GUI reads and never a guess the GUI makes. Until the
-  // engine's table and its Layer-0 bit-identity check land (GN-69), the demo carries the one candidate ADR-432 names that the
-  // demo has (the noise's Resonator, SN-9; the 2-D random's bias, MR-4, is not in the demo), marked unproven so it is
-  // offered unticked. `proven` turns true only from that check's result.
-  const SILENT_PARTNERS = [
-    { sw: 'noise.resonator', partner: 'noise.feedback', silent: 0, proven: false, cite: 'SN-9' },
-  ];
+  // ADR-432 (b), A1: the silent-partner table is the lead's (specs/silent-partners.json, PA-9, GN-69), data the GUI reads and
+  // never a guess the GUI makes. The build embeds it (demo_data.py); until it reaches main the demo falls back to a mirror of
+  // its one entry the demo has (the noise's Resonator, SN-9; the 2-D random's bias is not in the demo). A row is ticked only
+  // on status "proven", which the lead's run of item 42 on a clean export writes; every entry ships "not run".
+  // A switch with more than one entry (xy.bias: Corners, Edges, Centre) asks which option to turn on, a choice the sheet
+  // does not make yet, so it is skipped; the demo has no such switch.
+  const SP_FILE = DATA.silentPartners;
+  const SILENT_PARTNERS = (SP_FILE ? SP_FILE.entries
+      : [{ switch: 'noise.resonator', option: 'on', partner: 'noise.feedback', silent_v: 0, silent_x: 0, status: 'not run' }])
+    .map(e => ({ sw: e.switch, option: e.option, partner: e.partner, silent: e.silent_x, status: e.status, proven: e.status === 'proven',
+      cite: SP_FILE ? SP_FILE.source : 'PA-9 (mirror)' }))
+    .filter((e, i, all) => all.filter(x => x.sw === e.sw).length === 1 && /^on$/i.test(e.option));
+  // PA-9: the partner's heard value must be exactly its silent value at that corner. In the demo only a mod route can move
+  // it (routes are the whole patch's, so one moves it at every corner); the demo has no macros, intent offsets or Control.
+  const partnerMoved = p => W.routes().some(R => R.dst === p.partner);
   const LIVE = Object.create(null);   // a control's live-when, by key, from the pages
   (function walk(o) { if (!o || typeof o !== 'object') return; if (o.key && o.live && !LIVE[o.key]) LIVE[o.key] = o.live; for (const k in o) walk(o[k]); })(DATA.pages);
   const mentions = (c, key) => !!c && (c.key === key || (c.all || c.any || []).some(x => mentions(x, key)));
@@ -876,7 +884,7 @@ registerProcessor('horde-fx', HordeFxProc);`;
         if (diff.length && diff.every(c => inertAt(r.key, c))) inert.push({ r, v: vs[hc[0]], at: diff, heard: hc });
         continue;
       }
-      const p = SILENT_PARTNERS.find(e => e.sw === r.key && ROW[e.partner]);
+      const p = SILENT_PARTNERS.find(e => e.sw === r.key && ROW[e.partner] && !partnerMoved(e));
       if (p) offer.push({ r, p, off: hc.filter(c => !isOn(r.key, vs[c])), on: hc.filter(c => isOn(r.key, vs[c])) });
       else cant.push({ r, vs });
     }
@@ -946,7 +954,7 @@ registerProcessor('horde-fx', HordeFxProc);`;
       + (nOff ? '<ul>' + A.offer.map((o, i) => { const n = nameOf(o.r.key), pl = ROW[o.p.partner].label, lk = o.off.filter(c => locks[c]);
           return '<li><label><input type="checkbox" class="hd-focus" data-i="' + i + '"' + (o.p.proven && !lk.length ? ' checked' : '') + (lk.length ? ' disabled' : '') + '> <span>' + esc(n.blk) + ' · ' + esc(n.label) + '</span></label>'
             + '<span class="mb-on">off at ' + chips(o.off) + ' → on, ' + esc(pl) + ' ' + esc(o.p.silent) + '</span>'
-            + '<span class="mb-st ' + (o.p.proven ? 'ok' : 'wait') + '">' + (lk.length ? 'corner ' + lk.map(L4).join(', ') + ' locked' : o.p.proven ? 'proven silent' : 'not yet proven silent') + '</span></li>'; }).join('') + '</ul>' : '<p class="mb-none">None.</p>') + '</section>'
+            + '<span class="mb-st ' + (o.p.proven ? 'ok' : 'wait') + '">' + (lk.length ? 'corner ' + lk.map(L4).join(', ') + ' locked' : o.p.proven ? 'proven silent' : 'not yet proven silent (' + esc(o.p.status) + ')') + '</span></li>'; }).join('') + '</ul>' : '<p class="mb-none">None.</p>') + '</section>'
       + '<section><h4>Differ only where unheard · ' + nIn + '</h4><p class="mb-note">Alike at every corner where they can be heard, different where they can’t (their source off, or their own condition unmet). They still flip partway through the morph. Filling those corners with the heard value is silent there; turning the source on there later brings the heard value.</p>'
       + (nIn ? '<ul>' + A.inert.map((x, i) => { const n = nameOf(x.r.key), lk = x.at.filter(c => locks[c]);
           return '<li><label><input type="checkbox" class="hd-focus" data-n="' + i + '"' + (lk.length ? ' disabled' : ' checked') + '> <span>' + esc(n.blk) + ' · ' + esc(n.label) + '</span></label>'
