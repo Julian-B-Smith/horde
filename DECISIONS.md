@@ -15560,3 +15560,44 @@ H3 (R1's scale) and H4 (R13) stay the lead's readings, open to overrule; the hum
   - a multiband Bulwark: presence flip-only (ADR-195 r2, DECISIONS.md:7092) against MO-29's Blend fade, which states no exception;
   - partial wires: ADR-410 r3 (a wire present at only some corners flips at the quantum boundary, DECISIONS.md:14107) against GUI-80 r7 (it fades from 0 under Blend, DECISIONS.md:15182; GN-65);
   - a bypassed latent slot: whether RC-5.2's x is delayed to the module's latency. ADR-343 has "A bypassed slot keeps its full declared delay" (DECISIONS.md:10688) for when the rack is built; the spec does not say so yet.
+
+### ADR-432 A1 — RULED by the human: the Resonator's level match holds unity gain at feedback 0; the bias skipped at γ = 1, so all three biases are silent at amount 0; mode swaps recorded for later; rows unused at some corners offered in their own group; spec round 71 writes PA-9's silent-partner table and item 42 (B751; GN-69; 2026-12-16)
+
+**Context.** ADR-432 (b) gave the lead a silent-partner table and a Layer-0 check before any Make blendable row is ticked; the GUI session's GN-69 (PR #1589) asked for the table. The lead's scoping (read-only, at horde `origin/main` a756e756, PR #1589's branch and both clean-room repos) found: the Resonator at feedback 0 exact at a corner rendered from a load, but its level match carrying history on arrival after a sweep through feedback above 0; the 2-D random's bias at amount 0 exact only for Centre; three mode swaps with a neutral setting that are not on/off switches; and rows that differ only at corners where they are inert. A critic reviewed the scoping; its must-fix findings are resolved in the readings below. Four questions went to the human.
+
+**Rulings** (the human, 2026-12-16, by poll, each the recommended option; numbered on from ADR-432's 1 to 4):
+5. **Q1, the Resonator's arrival.** Asked: "Make blendable, the Resonator: when a morph sweeps from a corner where the noise Resonator's feedback is up into a corner where Make blendable turned it on at feedback 0, the Resonator's level matching takes about 0.3 s to settle. The noise may dip and recover on arrival. This is read from the spec's equations, not heard. Today the stage switches off there with a 5 ms crossfade instead. What should happen?" Answer: **"Hold level at 0 feedback (Recommended)"**. The option read: "Amend the spec so the level match holds unity gain whenever feedback is 0: no dip, and the silent pairing stays exact."
+6. **Q2, the 2-D random's bias.** Asked: "Make blendable, the 2-D random's bias: setting bias amount to 0 gives exactly the original output only for the Centre bias. Corners and Edges are off by one rounding step on some points (roughly 3% at the default home and radius), so Make blendable can't tick them. One sentence in the spec (when the bias exponent is 1, skip the bias step) makes all three exact. Adopt it?" Answer: **"Adopt the pin (Recommended)"**. The option read: "All three bias shapes become exactly silent at amount 0 and can be ticked. A one-sentence law change; there is no audible difference."
+7. **Q3, mode swaps.** Asked: "Make blendable: should the sheet also offer mode switches that have an exact neutral setting? The candidates are: oscillator Normal → Ratio pitch mode with ratio ×1 (exact where Octave and Semitone are 0); sub Sine → Bump with both bump amounts at 0 (needs a check); and the sub's bump harmonics when their amount is 0. One caveat: Ratio mode at ×1 turns a pitch jump at the boundary into a glide across the pad." Answer: **"Not now (Recommended)"**. The option read: "Keep Make blendable to on/off switches as ruled; record these as candidates for later."
+8. **Q4, rows unused at some corners.** Asked: "Make blendable: some rows differ across corners only at corners where they do nothing, for example the sub's Character at a corner whose Drive is 0. Overwriting it there with the on corners' value changes no sound at that corner, but the row stops flipping partway through the morph. The GUI session's current reading hides these rows. Should the sheet offer them?" Answer: **"Offer them (Recommended)"**. The option read: "List them in the sheet under their own group; filling an unused corner is silent by the spec's live-when rule and its check."
+
+**Rejected:** the poll's other options.
+
+**Law changes, ruled by the human.** Rulings 5 and 6 change laws: SN-9's Resonator holds g = 1 while β is 0 (ruling 5), and MR-4 skips the bias step where γ = 1, under every bias (ruling 6). Neither is a reading of the lead's.
+
+**Spec round 71** (this PR; the number: round 70 was ADR-421 A6's, SPEC-WAVETABLE only): `specs/SPEC-ENGINE.md` PA-9 and its table, after PA-8's live-when table; SN-9's Resonator (ruling 5); MR-4 (1) (ruling 6, and `xy.biasAmount`'s liveness, R3 below); item 42 (10.1). Ruling 7 adds no spec text. Ruling 8 needs none: PA-8 already makes a fill at a corner where the row is inert silent, and item 11 tests every manifest row against PA-8. The spec has no revision log; round 71 is marked inline, as rounds 68 and 69 are. `engine2/structure/engine-structure.json`'s `spec.blob` moves to the new spec after review: PA-9, SN-9's sentence and MR-4's add no block, slot, edge or §4.2 stage.
+
+**The table's data.** `specs/silent-partners.json`, the lead's, generated from PA-9's table by `tools/silent_partners_check.py --write` and held to it by that check in `./verify fast` (wired in this PR, ADR-180 §1): four entries, the Resonator and the bias's Corners, Edges and Centre, each `not run`. An entry becomes `proven` only with an `engine_result` {item, engine_commit, tests_commit, date}, from the lead's run of the test author's item 42 on a clean export; the check refuses `proven` without one. The GUI session reads the file and does not edit it; a row is ticked only as ADR-432 ruling 2 says.
+
+**The lead's readings** (the critic's must-fix findings, resolved; open to overrule):
+- **R3. `xy.biasAmount`'s liveness** (must-fix 1). PA-9 (1) needs the partner inert wherever the switch is off, and PA-8 had no row for `xy.biasAmount`. PA-8's table and its readers (`tools/patch_check.py`, `tools/param_contract_check.py`) hold section 5's keys only, so the sentence went into MR-4 ("inert while `xy.bias` is None"), the critic's alternative, and PA-9 cites MR-4 for that key.
+- **R4. The partner's heard value** (must-fix 2). PA-9 holds at a corner only where P's heard value is exactly v_s: no route, macro or intent offset and no Control input on P there. The sheet checks that before it ticks a row at a corner; item 42 must fail on a route on P at a rewritten corner.
+- **R5. The fill** (must-fix 3). Ruling 3's blend fills only the keys inert at that corner before the rewrite. A key the switch makes live that another condition already makes live there keeps its own value (`noise.pitch` under LFSR, or with the filter on and keytrack above 0).
+- **R6. Where the data lives** (must-fix 4). Under `specs/`, the lead's, not `docs/design/**`, so the lead writes it and the GUI session reads it (ADR-336).
+- **R7.** Without the pin, Corners and Edges can differ from c at the unit point by one rounding step; whether that survives to the pad depends on home and radius (MR-4 (3)). Ruling 6 makes it moot.
+- **R8.** Item 42 has one form, every corner rendered before and after the rewrite, and names the replay's c = (0, 0), where m = 0 and a bias computed rather than skipped meets 0⁰ (an exp/log build of m^(γ − 1) gets NaN there).
+- **R9.** The demo ticking a row only when the engine result and the demo's own mirror check both pass is the GUI session's rule to state, not the spec's.
+
+**Recorded for later (ruling 7):** oscillator Normal → Ratio pitch mode at ratio ×1 (exact where that corner's Octave and Semitone are 0; a pitch jump at the boundary becomes a glide across the pad); sub Sine → Bump with both bump amounts at 0 (needs a check); the sub's bump harmonics at amount 0. The scoping also found sub Square → Pulse at width 0.5 not exact (v 0.5 decodes to 0.49999999999999994 in double), so it would need a decode pin first.
+
+**Routed to the GUI session** (GN-69): ruling 8's group of rows that differ only at corners where they are inert, offered in the sheet under their own group; the sheet reading `specs/silent-partners.json` in place of the demo's hard-coded table; R4's check before a tick; R9.
+
+**Open, not ruled here:**
+- At the instant β reaches 0 (PA-1's snap), g steps to 1 from its running value. Where g stood far from 1 that is a level step. Read from the equations, not rendered; QS-4's detector would judge it.
+- BD-8 does not yet name the stage that judges item 42.
+
+**CPU:** none new. Ruling 5 makes g a constant while β is 0; ruling 6 skips work.
+
+**State:** no migration. No saved value or default changes.
+
+**FX-device consequence (ADR-254):** none from this round. The FX modules' silent partners still wait on ADR-432 (c).
