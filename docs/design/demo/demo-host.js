@@ -20,7 +20,7 @@
   'use strict';
   const ENG = window.GUI3Engine, DATA = window.GUI3_DATA, W = window.HordeWT, dev = window.GUI3_DEMO_HOOK.dev;
   const ROW = Object.fromEntries(DATA.params.map(r => [r.key, r]));
-  const ARP_SWITCHES = ['arp.enabled', 'arp.arp_enabled', 'arp.chord_enabled'];   // GUI-78 A6: Exempt at every preset load
+  const ARP_SWITCHES = ['arp.enabled', 'arp.arp_enabled', 'arp.chord_enabled', 'arp.chord_heard'];   // GUI-78 A6: Exempt at every preset load (GUI-90 adds Chord sound)
   const LAB = DATA.demo.lab_keys.filter(k => ROW[k]);
   const HOOK = window.GUI3_DEMO_HOOK;
   let libRecent = [];   // GUI-91: preset ids loaded this session, newest first (the corner library lists them first)
@@ -577,8 +577,16 @@ registerProcessor('horde-fx', HordeFxProc);`;
   }
   const arpOn = () => !!(ROW['arp.enabled'] && optOf('arp.enabled') === 'on');
   function arpIn(ev) { if (ev.t === 'on') arpRefs.add(ev.ref); arp.q.push(ev); if (arp.q.length > 512) arp.q.splice(0, 256); }
+  /* GUI-90: Chord sound at "arp only" drops the chord stage's own notes (the core tags them stream "chord") at this door;
+     the arp still reads the chord set inside the core. A dropped note's id is remembered so its off is dropped too; a
+     switch flipped while chord notes sound lets those end normally (their ids are in arpVoices, not chordMuted). */
+  const chordMuted = new Set();
+  const chordHeard = () => !(ROW['arp.chord_heard'] && optOf('arp.chord_heard') === 'arp only');
   function arpFire(e, when) {   // GUI-78 A14: `when` (audio-clock seconds) goes to the worklet's queue; without it, now
     const id = 'a' + e.ref.id;
+    if (e.t === 'on' && e.stream === 'chord' && !chordHeard()) { chordMuted.add(id); return; }
+    if (e.t === 'off' && chordMuted.delete(id)) return;
+    if (e.t === 'panic') chordMuted.clear();
     if (e.t === 'on') { arpVoices.add(id); when === undefined ? W.noteOn(id, e.key, e.vel / 127) : W.noteAt(id, e.key, e.vel / 127, when); }
     else if (e.t === 'off') { arpVoices.delete(id); when === undefined ? W.noteOff(id) : W.noteOffAt(id, when); }
     else if (e.t === 'panic') { W.clearTimed(); for (const v of arpVoices) W.noteOff(v); arpVoices.clear(); }
@@ -590,7 +598,7 @@ registerProcessor('horde-fx', HordeFxProc);`;
       arp.host = AR.simHost({ sr: arp.sr, bpm: 120, playing: false }); arp.t0 = ctx.currentTime + 0.05; arp.next = 0; }
     if (!on && arp.on) {   // the module switched off: every note it holds ends now (the Arp's T4)
       W.clearTimed(); for (const e of arp.core.reset()) arpFire(e);
-      for (const v of arpVoices) W.noteOff(v); arpVoices.clear(); arpRefs.clear(); arp.q.length = 0;
+      for (const v of arpVoices) W.noteOff(v); arpVoices.clear(); arpRefs.clear(); arp.q.length = 0; chordMuted.clear();
     }
     arp.on = on;
     if (!on) { arp.t0 = ctx.currentTime + 0.05; arp.next = 0; return; }
@@ -856,6 +864,10 @@ registerProcessor('horde-fx', HordeFxProc);`;
         + (held.length ? ' (locked, skipped: ' + held.map(c => 'ABCD'[c]).join(', ') + ')' : '') + (!m.on ? ' (morph is off: the audible corner)' : '');
     }
   };
+  /* GUI-90: Randomize never draws the Arp's switches or Latch. The human's never-ending corner (2026-12-15) was a draw of
+     Chord on with Latch on: latched chord notes get no key-up, so they sound until the Arp is switched off. The shell's
+     own skip list matches the key's last part (gui3.html RAND_NEVER), so the demo names these rows here (page.py patch). */
+  window.GUI3_RAND_SKIP = r => ARP_SWITCHES.includes(r.key) || r.key === 'arp.latch';
 
   /* GUI-81 (the human's Edit All rulings, 2026-12-10, and ADR-431's poll, 2026-12-15): one edit lands on all four corners
      as the same value, collapsing the corners on that parameter; the parameter stays morphable, so the corners can be
