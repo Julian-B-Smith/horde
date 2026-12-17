@@ -7881,6 +7881,21 @@
       "note": "Demo only (GUI-78). Writes existing rack rows and FX wires."
     },
     {
+      "id": "gui91-demo-corner-library",
+      "adr": "GUI-91",
+      "clause": "the job demo's morph corner library: every bank preset's four corners, loaded one corner at a time from a corner's name in the morph panel (rows as one undo step, plus its tables and FX wires); corner chips name each corner's source",
+      "port_tab": null,
+      "component": null,
+      "bundle": null,
+      "shell": null,
+      "lab": null,
+      "via": null,
+      "superseded_by": null,
+      "state": "ruled",
+      "master_version": null,
+      "note": "Demo only (GUI-78). Bank read with HordeWT.peek, no load."
+    },
+    {
       "id": "gui94-demo-fade-ownmix",
       "adr": "GUI-94",
       "clause": "GUI-82's Blend fade reaches the job demo's self-mixing FX modules (Shriek, Mangle, Kiln Drive, Kiln EQ, Echo, Scape) through a per-slot host fade, so they fade in from 0 instead of switching in at full wet",
@@ -9400,6 +9415,7 @@
     "GUI-81": "none: four corner writes in one undo step, through the existing corner messages",
     "GUI-88": "none: demo only; the instrument's trim (its key, migration and home) waits for the human's listen and is the lead's (ADR-430 (c))",
     "GUI-89": "none: demo only; the switches and mix bars write existing rack rows, and Clear all writes the existing FX wire model",
+    "GUI-91": "none: demo only; the instrument's corner library, its storage and what a corner carries are the lead's ruling (ADR-418)",
     "GUI-94": "none: demo only; GUI-82's rule is already the instrument's (MO-26/MO-29/RC-5.2)"
   },
   "audit_notes": [
