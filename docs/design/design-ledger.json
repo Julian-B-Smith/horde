@@ -9167,6 +9167,10 @@
     {
       "adr": "GUI-78",
       "reason": "A browser prototype for job applications (docs/design/demo/): GUI 3 patched at build time, the wavetable lab's engine, the FX modules' own DSP and the Arp's core. No design element enters the master; gui3.html is unchanged."
+    },
+    {
+      "adr": "ADR-433",
+      "reason": "The band-limit proof wired into ./verify (the human, 2026-12-17): an oracle and tooling ruling with nothing in the design master."
     }
   ],
   "engine_impact": {

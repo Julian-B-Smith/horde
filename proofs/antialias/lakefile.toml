@@ -1,0 +1,20 @@
+# The Lean project for ReadPath.lean (ADR-433). tools/lean_proof_check.py copies this file, lean-toolchain and
+# lake-manifest.json into a build folder OUTSIDE the repo ($HORDE_LEAN_DIR, default ~/.cache/horde-lean/antialias),
+# because Mathlib's build cache is about 7.6 GB and would otherwise land in every worktree.
+name = "horde_antialias"
+version = "0.1.0"
+defaultTargets = ["ReadPath"]
+
+[leanOptions]
+pp.unicode.fun = true
+relaxedAutoImplicit = false
+weak.linter.mathlibStandardSet = true
+maxSynthPendingDepth = 3
+
+[[require]]
+name = "mathlib"
+scope = "leanprover-community"
+rev = "v4.37.0"
+
+[[lean_lib]]
+name = "ReadPath"

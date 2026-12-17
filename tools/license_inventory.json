@@ -338,6 +338,7 @@
     "Whether an id is acceptable. The allow list is the human's, and it is proposed, not ratified.",
     "Toolchain and platform runtimes: the MSVC static runtime, the C++ standard library, Apple's system frameworks, and the WebView2 runtime on the user's machine.",
     "The GitHub Actions CI uses. They are pinned by commit in .github/workflows/ (tools/workflow_pin_check.py), they build, and they never ship.",
+    "The Lean 4 toolchain and Mathlib (with the packages its manifest pins) that tools/lean_proof_check.py uses to compile proofs/antialias/ReadPath.lean (ADR-433). They are installed outside the tree (elan, and a build folder under $HORDE_LEAN_DIR), they check a proof, and they never build into or ship with the plugin.",
     "Fonts and scripts that lab pages and prototypes load at run time from fonts.googleapis.com and unpkg.com (docs/design/, reference/). None is in the repository, and no shipped GUI page loads one; the check fails if one does.",
     "Third-party code pasted into one of our files with no license marker. The marker scan cannot see it.",
     "Code embedded in a submodule file outside a vendor directory, unless choc registers it. choc also embeds FLAC, Ogg Vorbis, minimp3, zlib, QuickJS, Duktape, RtAudio and RtMidi, in headers this project does not include.",
