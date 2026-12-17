@@ -15393,6 +15393,20 @@ The human, 2026-12-10 and 2026-12-11: "I want some fresh presets in here, possib
 - **FX device:** none.
 - **Master:** none.
 
+## GUI-89 — The job demo's FX board: an On switch and a Mix bar on every module box, and Clear all (2026-12-15)
+
+**The human, 2026-12-15:** "Please add on/off toggles (/bypass, or even mix knobs) to the FX routing modules; it makes it much easier to see what feeds into what"; "Let's add a 'clear all' button to the FX routing as well".
+
+1. **On switch:** each module box (GUI-80's board, `docs/design/demo/fx-board.js`) has a lamp in its glass's top-left corner. Click it to switch the module on or off. An off module's glass is shaded and reads OFF, so what actually processes the signal is visible on the board.
+2. **Mix bar:** a bar along the glass's foot shows the module's mix; drag it sideways to set it. The row it drives is the rack's host mix where there is one (Weir, Bulwark), Sluice's Dry/Wet, else the module's own Mix row (Shriek's Mix, Mangle, Kiln Drive, Echo and Scape's mix). Kiln EQ has no mix, so it gets the switch only.
+3. **Which corner:** both write at the corner the board shows (A to D), or at all four with All. In the Heard view they write where the module card's own switch writes: the pinned corner, else the row's owner, and with morph off the audible corner (ADR-319). A locked corner is skipped and named (GUI-81's rule). A click is one undo step; a mix drag is one step from press to release.
+4. **Clear all** (the board's bar): every module wire goes at all four corners, every module goes back to the bank, and the sources run through both filters straight to Out. Module switches and settings are not touched. The board's wires are not on the shell's undo stack, so the button becomes **Restore**, which puts the cleared wiring back, until the next routing edit.
+5. **Placement:** inside the box, not in a strip under it, because the lanes are 49 px apart and a box is 40 px tall.
+
+**State (GUI-27):** none new. The switch and the mix bar write the rack's existing rows through the device; Clear all writes the existing FX wire model.
+- **Engine impact:** none: demo only; the rows and wires already exist.
+- **FX device:** the board is the FX device's routing view, so its switches, mix bars and Clear all carry over when the board is ported (ADR-254).
+- **Master:** none.
 
 ## GUI-88 — The job demo's gain staging: Match corners, a per-corner trim after the rack, its loudness readout, WT-16's counters, and drive auto-gain on (ADR-430, B748)
 
@@ -15605,3 +15619,24 @@ H3 (R1's scale) and H4 (R13) stay the lead's readings, open to overrule; the hum
 **State:** no migration. No saved value or default changes.
 
 **FX-device consequence (ADR-254):** none from this round. The FX modules' silent partners still wait on ADR-432 (c).
+## GUI-91 — The job demo's morph corner library: every preset's four corners, loadable one corner at a time (2026-12-15)
+
+**The human, 2026-12-15:** "Important note: each time a preset enters the system, I want all four of its corners to enter the the morph corner library, so you can load corners from different presets independently."
+
+1. **The library** holds four corners for every preset in the bank: A, B, C and D of each. They are read from the bank without loading anything (`HordeWT.peek`). The presets you have loaded this session are listed first.
+2. **Loading a corner:** click a corner's name in the morph panel (or focus it and press Enter). A list opens with a search box and each preset's A B C D. Pick one, and that preset's corner goes into this corner only; the other three corners are untouched.
+3. **What a corner carries:** everything the preset defines at that corner:
+   - the wavetable lab's rows;
+   - the Sub's, the Noise's and the FX rack's rows (their defaults, overlaid with the preset's own);
+   - its two corner tables;
+   - its FX wires at that corner.
+
+   The values are one undo step. The tables and wires are engine and routing state and are not on Undo, as a table pick and a wire edit are not today.
+4. **Not carried:** Exempt rows (one value at every corner: the Arp's switches, Blend) keep their value, and a locked corner refuses the load. The preset's mod routes and drawn LFO shapes belong to the whole patch, not to a corner.
+5. **Corner names and Revert:** a preset load now names its four corners "Reese, drum and bass · A" to D through the device's own Save all four (ADR-320 r4), and a corner load names that corner through Save preset to corner. Each becomes the corner's saved baseline, so the edited mark and Revert work against what was loaded. Before this, the demo left all four reading "Empty", with nothing to revert to. Both ride the load's own undo step.
+6. **"Enters the system":** in the demo every preset is in the bank from the start, so the whole bank is in the library from the start. A future way in (Save, import) adds its four corners the same way.
+
+**State (GUI-27):** none new. The names and saved baselines are the device's existing corner names and saved corners (`saveAll`, `savePreset`).
+- **Engine impact:** none: demo only. The instrument's corner library, its storage and what a corner carries are a ruling for the lead (ADR-418 holds absolute saves of the whole sound).
+- **FX device:** a library corner carries the rack's rows and the FX wires at that corner, so the FX device's own corner library, if it gets one, would carry those.
+- **Master:** none.
