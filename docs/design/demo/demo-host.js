@@ -20,8 +20,10 @@
   'use strict';
   const ENG = window.GUI3Engine, DATA = window.GUI3_DATA, W = window.HordeWT, dev = window.GUI3_DEMO_HOOK.dev;
   const ROW = Object.fromEntries(DATA.params.map(r => [r.key, r]));
-  const ARP_SWITCHES = ['arp.enabled', 'arp.arp_enabled', 'arp.chord_enabled'];   // GUI-78 A6: Exempt at every preset load
+  const ARP_SWITCHES = ['arp.enabled', 'arp.arp_enabled', 'arp.chord_enabled', 'arp.chord_heard'];   // GUI-78 A6: Exempt at every preset load (GUI-90 adds Chord sound)
   const LAB = DATA.demo.lab_keys.filter(k => ROW[k]);
+  const HOOK = window.GUI3_DEMO_HOOK;
+  let libRecent = [];   // GUI-91: preset ids loaded this session, newest first (the corner library lists them first)
   const FXK = DATA.params.filter(r => r.target === 'rack' && r.fx_slot).map(r => r.key);
   const $ = id => document.getElementById(id);
   const clamp01 = v => v < 0 ? 0 : v > 1 ? 1 : v;
@@ -110,12 +112,34 @@ class HordeFxProc extends AudioWorkletProcessor {
       else if (m.type === 'patch') c.patch(m.id, m.p, m.glide);
       else if (m.type === 'tempo') c.tempo(m.bpm);
       else if (m.type === 'watch') { c.watch(m.ids); this.watched = m.ids.length; }
-      else if (m.type === 'graph') c.setGraph(m.g); };
+      else if (m.type === 'graph') c.setGraph(m.g);
+      else if (m.type === 'trim') this.tg = m.g;
+      else if (m.type === 'meas') { if (m.on) { this.ms = [0, 0]; this.mn = 0; this.kz = [0, 0, 0, 0, 0, 0, 0, 0]; this.meas = true; }
+        else { this.meas = false; this.port.postMessage({ type: 'meas', ms: this.ms, n: this.mn }); } } };
+    // GUI-88 (ADR-430): ITU-R BS.1770-4's K-weighting at this sample rate (the standard's two biquads, their analogue
+    // prototypes as libebur128 derives them), so the meter reads at 44.1 kHz what it would at 48 kHz.
+    const fs = sampleRate; let K = Math.tan(Math.PI * 1681.974450955533 / fs), Q = 0.7071752369554196, Vh = Math.pow(10, 3.999843853973347 / 20), Vb = Math.pow(Vh, 0.4996667741545416), a0 = 1 + K / Q + K * K;
+    this.k1 = [(Vh + Vb * K / Q + K * K) / a0, 2 * (K * K - Vh) / a0, (Vh - Vb * K / Q + K * K) / a0, 2 * (K * K - 1) / a0, (1 - K / Q + K * K) / a0];
+    K = Math.tan(Math.PI * 38.13547087602444 / fs); Q = 0.5003270373238773; a0 = 1 + K / Q + K * K;
+    this.k2 = [1, -2, 1, 2 * (K * K - 1) / a0, (1 - K / Q + K * K) / a0];
+    this.tg = 1; this.tc = 1; this.meas = false;
   }
   process(inputs, outputs) {
     const i = inputs[0], o = outputs[0], n = o[0].length, L = this.L, R = this.R;
     if (i && i.length) { L.set(i[0].subarray(0, n)); R.set((i[1] || i[0]).subarray(0, n)); } else { L.fill(0); R.fill(0); }
     this.chain.process(L, R, n);
+    // GUI-88 (ADR-430): the meter reads the rack's output BEFORE the corner trim, so Match corners measures what it trims;
+    // the sum of each channel's K-weighted mean square, ungated, as OU-2 measures (loudness = -0.691 + 10 log10(sum)).
+    if (this.meas) { const a = this.k1, b = this.k2, z = this.kz;
+      for (let ch = 0; ch < 2; ch++) { const X = ch ? R : L, o = ch * 4; let s1 = z[o], s2 = z[o + 1], t1 = z[o + 2], t2 = z[o + 3], acc = 0;
+        for (let k = 0; k < n; k++) { const x = X[k], y = a[0] * x + s1; s1 = a[1] * x - a[3] * y + s2; s2 = a[2] * x - a[4] * y;
+          const w = y + t1; t1 = -2 * y - b[3] * w + t2; t2 = y - b[4] * w; acc += w * w; }
+        z[o] = s1; z[o + 1] = s2; z[o + 2] = t1; z[o + 3] = t2; this.ms[ch] += acc; }
+      this.mn += n; }
+    // the corner trim, a gain after the rack, glided over about 20 ms so a morph or a Match never clicks
+    { const r = 1 - Math.exp(-1 / (0.02 * sampleRate)); let g = this.tc; const t = this.tg;
+      if (g !== t || t !== 1) for (let k = 0; k < n; k++) { g += (t - g) * r; L[k] *= g; R[k] *= g; }
+      this.tc = Math.abs(g - t) < 1e-6 ? t : g; }
     // Ear safety, last in the chain: an instant-attack peak limiter at -1 dBFS with a 150 ms release. A random draw can
     // switch on a feedback stage; this keeps that bearable. It reports every block it acts in (shown under the keys), so it
     // never reshapes the sound silently.
@@ -216,6 +240,7 @@ registerProcessor('horde-fx', HordeFxProc);`;
     };
   }
   function onFx(m) {
+    if (m.type === 'meas') { if (measResolve) { const r = measResolve; measResolve = null; r(m); } return; }
     if (m.type === 'peak') { peakShown = m.v; const el = $('dmMeter'); if (el) { const db = 20 * Math.log10(Math.max(m.v, 1e-6)); el.style.width = Math.max(0, Math.min(100, (db + 60) / 66 * 100)) + '%'; el.classList.toggle('hot', db > -0.5 || m.limited > 0); el.title = m.limited ? 'The safety limiter is acting: the rack is louder than full scale' : ''; }
       if (m.limited && !limitSaid) { limitSaid = true; setStatus('The safety limiter at the output is acting: something in the rack is louder than full scale. Turn a module down, or Undo.'); }
       if (!m.limited) limitSaid = false; }
@@ -253,6 +278,8 @@ registerProcessor('horde-fx', HordeFxProc);`;
         : labX(ROW[k], heard(k))));
     W.setDevice('poly', Math.min(8, labX(ROW['voice.polyphony'], heard('voice.polyphony')) + 1));
     W.setDevice('out', labX(ROW['out.level'], heard('out.level')));
+    // GUI-88: the corner trim after the rack (out.trim, dB), blended by the morph like any level
+    { const g = Math.pow(10, labX(ROW['out.trim'], heard('out.trim')) / 20); if (sent['out.trim'] !== g) { sent['out.trim'] = g; fxNode.port.postMessage({ type: 'trim', g }); } }
     // the morph: the pad's position (or the audible corner while morph is off) centres the engine's motion
     const m = dev.morph();
     if (!m.on) { base = { x: m.audible & 1, y: m.audible >> 1 }; lastSet = null; }
@@ -346,8 +373,11 @@ registerProcessor('horde-fx', HordeFxProc);`;
       // GUI-78 A16 (the human: "blend mode (linear/spectral log) should probably be a global setting instead of per-corner"):
       // each oscillator's Blend (oscN.wt.law) is made Exempt the same way, one value at every corner (corner A's, MO-12).
       for (const k of ['osc1.wt.law', 'osc2.wt.law']) if (ROW[k] && dev.mode(k) !== 'exempt') dev.setMode(k, 'exempt');
+      // GUI-91: the four corners are named "<preset> · A" to D and become the saved baseline (Revert, the edited mark), in the load's step
+      if (!dev.saveAll(P.name).ok) dev.saveAll(P.name.slice(0, 20));
     } finally { dev.end(); }
     base = { x: P.puck[0], y: P.puck[1] }; lastSet = null;
+    libRecent = [id].concat(libRecent.filter(x => x !== id));
     const d = W.bankList().find(b => b.id === id);
     $('dmDesc').textContent = (d ? d.desc : '');
     showRoutes();
@@ -358,12 +388,158 @@ registerProcessor('horde-fx', HordeFxProc);`;
     el.textContent = rs.length ? 'Routes: ' + rs.map((r, i) => `R${i + 1} ${r.srcName} → ${r.label}`).join(' · ') : 'No routes.';
   }
 
+  /* ---------- GUI-91: the morph corner library ----------
+     The human, 2026-12-15: "each time a preset enters the system, I want all four of its corners to enter the morph corner
+     library, so you can load corners from different presets independently". Every preset in the bank is in the library as
+     four corners, read with HordeWT.peek (no load); the presets you have loaded come first. Click a corner's name in the
+     morph panel, then a preset's A B C D, to load that one corner into it. A library corner is what the preset defines at
+     that corner: the lab's rows, the Sub, the Noise and the rack's rows (defaults overlaid with the preset's own), its corner
+     tables and its FX wires at that corner. The values are one undo step; the tables and wires are engine and routing state,
+     not on Undo (as a table pick and a wire edit are today). Exempt rows (one value at every corner) and a locked corner are
+     left alone. The preset's mod routes and drawn LFO shapes belong to the whole patch, not a corner, so they do not come. */
+  function libCorners(id) {
+    const P = W.peek(id), X = W.extras(P.id) || {}, out = [];
+    for (let c = 0; c < 4; c++) {
+      const rows = {};
+      for (const k of SHELL_KEYS) { const r = ROW[k]; if (r && r.class !== 'D' && r.default_v !== undefined) rows[k] = r.default_v; }
+      for (const k in P.cv) { const r = ROW[k]; if (r && r.class !== 'D') rows[k] = toV(r, P.cv[k][c]); }
+      for (const k in X.rows || {}) { const r = ROW[k]; if (!r || r.class === 'D') continue;
+        const vals = Array.isArray(X.rows[k]) ? X.rows[k] : [0, 1, 2, 3].map(() => X.rows[k]); rows[k] = rowV(r, vals[c]); }
+      for (const o of SRC) if (ROW[o + '.mute']) rows[o + '.mute'] = 0;   // as loadPreset: every source unmuted, Osc 1 on
+      if (ROW['osc1.on']) rows['osc1.on'] = 1;
+      out.push({ pid: P.id, preset: P.name, c, rows, tables: P.tables ? P.tables.map(row => row[c]) : null,
+        wires: X.wires ? X.wires.map(([u, v, lv]) => [u, v, lv[c]]) : null });
+    }
+    return out;
+  }
+  // one corner's FX wires, as applyWires lays a whole preset's: sources to Filter 1, Filter 1 to Filter 2, then the preset's own
+  // wires, else the default chain through every module to Out
+  function putCornerWires(t, wires) {
+    const M = HOOK.fxModel(); if (!M) return false;
+    M.wires.slice().forEach(w => M.setLevel(w.u, w.v, t, null));
+    const src = M.nodes.filter(n => n.kind === 'in').map(n => n.id), mods = M.nodes.filter(n => n.kind === 'mod' && !n.voice).map(n => n.id);
+    src.forEach(u => M.setLevel(u, 'f1', t, 1)); M.setLevel('f1', 'f2', t, 1);
+    if (wires) wires.forEach(([u, v, L]) => { if (L > 0) M.setLevel(u, v, t, L); });
+    else { const chain = ['f2'].concat(mods, ['out']); chain.slice(0, -1).forEach((u, i) => M.setLevel(u, chain[i + 1], t, 1)); }
+    return true;
+  }
+  function loadCorner(id, c, t) {
+    const L = 'ABCD', locks = HOOK.locks() || [];
+    if (locks[t]) { setStatus('Corner ' + L[t] + ' is locked: nothing loaded.'); return null; }
+    const e = libCorners(id)[c], name = e.preset + ' · ' + L[c];
+    let n = 0, kept = 0;
+    dev.begin('Corner ' + L[t] + ': ' + name);
+    try { for (const k in e.rows) { if (dev.mode(k) === 'exempt') { kept++; continue; } dev.set(k, e.rows[k], { corner: t }); n++; }
+      if (!dev.savePreset(t, name).ok) dev.savePreset(t, name.slice(-24));   // names the corner and makes it its saved baseline, in this step
+    } finally { dev.end(); }
+    if (e.tables) e.tables.forEach((tid, o) => { if (tid) W.setTable(o, t, tid); });
+    putCornerWires(t, e.wires);
+    setStatus('Corner ' + L[t] + ' is now ' + name + ': ' + n + ' values (one undo step' + (kept ? '; ' + kept + ' global rows kept' : '') + '), its tables and its FX wires.');
+    return { n, kept };
+  }
+  let libPop = null;
+  function closeLib() { if (libPop) { libPop.remove(); libPop = null; document.removeEventListener('pointerdown', libOutside, true); document.removeEventListener('keydown', libKey, true); } }
+  function libOutside(e) { if (libPop && !libPop.contains(e.target)) closeLib(); }
+  function libKey(e) { if (e.key === 'Escape') { e.stopPropagation(); closeLib(); } }
+  function openLib(t, anchor) {
+    closeLib();
+    const all = W.bankList(), order = libRecent.map(id => all.find(b => b.id === id)).filter(Boolean).concat(all.filter(b => !libRecent.includes(b.id)));
+    const pop = libPop = document.createElement('div'); pop.className = 'dm-lib'; pop.setAttribute('role', 'dialog'); pop.setAttribute('aria-label', 'Corner library: load into corner ' + 'ABCD'[t]);
+    pop.innerHTML = '<p class="dm-lib-h">Load into corner <b>' + 'ABCD'[t] + '</b> <span>' + all.length * 4 + ' corners from ' + all.length + ' presets</span></p>'
+      + '<input type="search" class="dm-lib-q" placeholder="Search presets" aria-label="Search presets"><div class="dm-lib-list"></div>';
+    const list = pop.querySelector('.dm-lib-list'), q = pop.querySelector('.dm-lib-q');
+    function fill() { const f = q.value.trim().toLowerCase(); list.textContent = '';
+      order.filter(b => !f || b.name.toLowerCase().includes(f)).forEach(b => { const r = document.createElement('div'); r.className = 'dm-lib-row';
+        const nm = document.createElement('span'); nm.textContent = b.name + (libRecent.includes(b.id) ? ' ·  loaded' : ''); r.appendChild(nm);
+        for (let c = 0; c < 4; c++) { const k = document.createElement('button'); k.type = 'button'; k.textContent = 'ABCD'[c]; k.dataset.pid = b.id; k.dataset.c = c;
+          k.title = 'Load ' + b.name + ', corner ' + 'ABCD'[c] + ', into corner ' + 'ABCD'[t]; r.appendChild(k); }
+        list.appendChild(r); }); }
+    q.addEventListener('input', fill); fill();
+    list.addEventListener('click', e => { const k = e.target.closest('button[data-pid]'); if (!k) return; loadCorner(k.dataset.pid, +k.dataset.c, t); closeLib(); });
+    document.body.appendChild(pop);
+    const a = anchor.getBoundingClientRect(); pop.style.left = Math.max(8, Math.min(innerWidth - pop.offsetWidth - 8, a.left)) + 'px';
+    pop.style.top = Math.max(8, Math.min(innerHeight - pop.offsetHeight - 8, a.bottom + 4)) + 'px';
+    q.focus();
+    document.addEventListener('pointerdown', libOutside, true); document.addEventListener('keydown', libKey, true);
+  }
+  { const host = $('cornersHost');
+    if (host) host.addEventListener('click', e => { const nm = e.target.closest('.cname'); if (!nm) return; const row = nm.closest('.hd-crow');
+      const t = [...host.querySelectorAll('.hd-crow')].indexOf(row); if (t >= 0) openLib(t, nm); });
+    const titles = () => host && host.querySelectorAll('.hd-crow .cname').forEach((nm, i) => { if (!nm.dataset.lib) { nm.dataset.lib = '1'; nm.setAttribute('role', 'button'); nm.tabIndex = 0;
+      nm.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openLib(i, nm); } }); }
+      nm.title = (nm.textContent || 'Empty') + ' · click to load a corner from the library'; });
+    titles(); setInterval(titles, 1000); }
+  window.GUI3_CORNER_LIB = { open: openLib, load: loadCorner, corners: libCorners, size: () => W.bankList().length * 4 };
+
+  /* ---------- gain staging (GUI-88; ADR-430, B748) ----------
+     MATCH CORNERS (ruling 1, the lead's readings R1 to R5): each corner is played alone (the pad on it) through the rack
+     on OU-2's chord (C4 E4 G4 B4, velocity 0.85, 3 s held), with the output muted, and measured at the rack's output
+     before the trim: BS.1770-4 K-weighted, stereo, ungated (the FX worklet's meter). The target is the median of the
+     corners that sound (the mean of the middle two); a corner below -70 LUFS (BS.1770's own absolute gate) is silent,
+     gets no trim and is left out of the median, so the button never makes a silent corner loud. Each unlocked sounding
+     corner's out.trim is written once, as one undo step; nothing follows the signal afterwards (R3), so a corner turned
+     down after a press stays down until the next press. A locked corner is measured, not trimmed, and named.
+     It runs live rather than offline: the engine is one worklet with its own table workers, so the measure borrows it,
+     about 3.5 s a corner, and puts the pad, the volume and the notes back after. */
+  const SILENT = -70, CHORD = [60, 64, 67, 71];
+  let measuring = false, lastMatch = null, measResolve = null;
+  const sleep = ms => new Promise(r => setTimeout(r, ms));
+  function lufsOf(m) { const t = m.n ? (m.ms[0] + m.ms[1]) / m.n : 0; return t > 0 ? -0.691 + 10 * Math.log10(t) : -Infinity; }
+  function median(xs) { const a = xs.slice().sort((p, q) => p - q), n = a.length; return n % 2 ? a[(n - 1) / 2] : (a[n / 2 - 1] + a[n / 2]) / 2; }
+  async function measureCorner(c) {
+    dev.setMorph({ x: c & 1, y: c >> 1 }); await sleep(120);                 // two ticks: the rows and the tables reach the sound
+    fxNode.port.postMessage({ type: 'meas', on: true });
+    CHORD.forEach((k, i) => W.noteOn('gm' + i, k, 0.85));
+    await sleep(3000);
+    const got = new Promise(r => { measResolve = r; }); fxNode.port.postMessage({ type: 'meas', on: false });
+    const m = await got; CHORD.forEach((k, i) => W.noteOff('gm' + i));
+    for (let t = 0; t < 40 && peakShown > 1e-4; t++) await sleep(60);       // the tail dies before the next corner (2.4 s at most)
+    return lufsOf(m);
+  }
+  async function matchCorners() {
+    if (measuring) return;
+    if (!running && !(await start())) return;
+    const m0 = dev.morph(); if (!m0.on) { setStatus('Match corners needs morph on: each corner is played alone, with the pad on it'); return; }
+    measuring = true; paintGain();
+    const pos = { x: m0.x, y: m0.y }, vol = volDb; if (master) master.gain.setTargetAtTime(0, ctx.currentTime, 0.01);
+    panicAll(); await sleep(200);
+    const lu = [];
+    try { for (let c = 0; c < 4; c++) { setStatus('Match corners: measuring corner ' + 'ABCD'[c] + ' (output muted)…'); lu.push(await measureCorner(c)); } }
+    finally { dev.setMorph({ x: pos.x, y: pos.y }); setVol(vol); measuring = false; }
+    const sound = [0, 1, 2, 3].filter(c => lu[c] > SILENT), locks = (window.GUI3_DEMO_HOOK.locks && window.GUI3_DEMO_HOOK.locks()) || [];
+    const pre = lu;   // the meter reads before the trim, so these are the corners untrimmed and the new trim replaces the old
+    if (!sound.length) { lastMatch = { lu: pre, target: null, trims: [null, null, null, null] }; paintGain(); setStatus('Match corners: every corner is silent at the rack’s output; nothing written'); return; }
+    const target = median(sound.map(c => pre[c])), r = ROW['out.trim'], trims = [null, null, null, null], skipped = [];
+    dev.begin('Match corners');
+    for (const c of sound) { const d = Math.max(r.lo, Math.min(r.hi, target - pre[c])); if (locks[c]) { skipped.push(c); continue; } trims[c] = d; dev.set('out.trim', toV(r, d), { corner: c }); }
+    dev.end();
+    lastMatch = { lu: pre, target, trims }; paintGain();
+    setStatus('Match corners: target ' + target.toFixed(1) + ' LUFS (the median corner); trims written as one undo step'
+      + (skipped.length ? ' · locked, not trimmed: ' + skipped.map(c => 'ABCD'[c]).join(', ') : '')
+      + ([0, 1, 2, 3].some(c => !(lu[c] > SILENT)) ? ' · silent, left alone: ' + [0, 1, 2, 3].filter(c => !(lu[c] > SILENT)).map(c => 'ABCD'[c]).join(', ') : ''));
+  }
+  // what the gain panel shows: each corner's measured loudness after the rack and its trim now, and WT-16's counters
+  function paintGain() {
+    const el = $('dmGain'), b = $('dmMatch'); if (!el) return;
+    if (b) { b.disabled = measuring; b.textContent = measuring ? 'Measuring…' : 'Match corners'; }
+    const r = ROW['out.trim'], f = x => (x > 0 ? '+' : '') + x.toFixed(1);
+    const cells = [0, 1, 2, 3].map(c => { const lu = lastMatch && lastMatch.lu[c], t = labX(r, dev.corner('out.trim', c));
+      return '<b style="color:var(--c' + 'ABCD'[c] + ')">' + 'ABCD'[c] + '</b> ' + (lu === undefined || lu === null ? '—' : lu > SILENT ? lu.toFixed(1) + ' LUFS' : 'silent') + ' · trim ' + f(t) + ' dB'; });
+    const wt = [0, 1].map(o => { const k = W.wt16 && W.wt16(o); return k ? 'Osc ' + (o + 1) + ' ' + k.lim + ' limited, ' + k.cap + ' capped' + (k.mode === 'lin' ? ' (between frames ' + k.limB + ', ' + k.capB + ')' : '') : ''; }).filter(Boolean);
+    el.innerHTML = cells.join(' &nbsp; ') + (lastMatch && lastMatch.target !== null ? ' &nbsp;→ target ' + lastMatch.target.toFixed(1) + ' LUFS' : '')
+      + (wt.length ? '<br><span class="hd-hint">WT-16 (each oscillator’s loudness levelling, last table set): ' + wt.join(' · ') + '</span>' : '');
+  }
+  setInterval(() => { if (!measuring) paintGain(); }, 500);
+  // before a measure: every key, every arp voice and every timed event let go (the Arp waits while measuring, below)
+  function panicAll() { for (const [k, n] of held) noteOff('k' + k, n); held.clear(); W.clearTimed(); for (const v of arpVoices) W.noteOff(v); arpVoices.clear(); }
+
   /* ---------- notes ---------- */
   const KEYS = 'awsedftgyhujkolp;\''.split(''), held = new Map();
   let octave = 4, playKeys = false, vel = 0.85;
   // A key the player presses goes to the Arp while its module is on (the shell's Arp page, arp.enabled), else straight
   // to the voices.
   function noteOn(id, note, v) {
+    if (measuring) return;   // GUI-88: Match corners has the voices
     if (!running) { start().then(ok => ok && noteOn(id, note, v)); return; }
     keyLit(note, true);
     if (arpOn()) arpIn({ t: 'on', s: 0, ref: id, key: note, vel: Math.max(1, Math.round((v || vel) * 127)), ch: 0 });
@@ -396,20 +572,28 @@ registerProcessor('horde-fx', HordeFxProc);`;
   }
   const arpOn = () => !!(ROW['arp.enabled'] && optOf('arp.enabled') === 'on');
   function arpIn(ev) { if (ev.t === 'on') arpRefs.add(ev.ref); arp.q.push(ev); if (arp.q.length > 512) arp.q.splice(0, 256); }
+  /* GUI-90: Chord sound at "arp only" drops the chord stage's own notes (the core tags them stream "chord") at this door;
+     the arp still reads the chord set inside the core. A dropped note's id is remembered so its off is dropped too; a
+     switch flipped while chord notes sound lets those end normally (their ids are in arpVoices, not chordMuted). */
+  const chordMuted = new Set();
+  const chordHeard = () => !(ROW['arp.chord_heard'] && optOf('arp.chord_heard') === 'arp only');
   function arpFire(e, when) {   // GUI-78 A14: `when` (audio-clock seconds) goes to the worklet's queue; without it, now
     const id = 'a' + e.ref.id;
+    if (e.t === 'on' && e.stream === 'chord' && !chordHeard()) { chordMuted.add(id); return; }
+    if (e.t === 'off' && chordMuted.delete(id)) return;
+    if (e.t === 'panic') chordMuted.clear();
     if (e.t === 'on') { arpVoices.add(id); when === undefined ? W.noteOn(id, e.key, e.vel / 127) : W.noteAt(id, e.key, e.vel / 127, when); }
     else if (e.t === 'off') { arpVoices.delete(id); when === undefined ? W.noteOff(id) : W.noteOffAt(id, when); }
     else if (e.t === 'panic') { W.clearTimed(); for (const v of arpVoices) W.noteOff(v); arpVoices.clear(); }
   }
   function arpPump() {
-    if (!running) return;
+    if (!running || measuring) return;   // GUI-88: the Arp waits while Match corners measures
     const on = arpOn();
     if (!arp.core) { arp.sr = Math.round(ctx.sampleRate); arp.core = new AR.ArpCore(); arp.core.prepare(arp.sr, ARB);
       arp.host = AR.simHost({ sr: arp.sr, bpm: 120, playing: false }); arp.t0 = ctx.currentTime + 0.05; arp.next = 0; }
     if (!on && arp.on) {   // the module switched off: every note it holds ends now (the Arp's T4)
       W.clearTimed(); for (const e of arp.core.reset()) arpFire(e);
-      for (const v of arpVoices) W.noteOff(v); arpVoices.clear(); arpRefs.clear(); arp.q.length = 0;
+      for (const v of arpVoices) W.noteOff(v); arpVoices.clear(); arpRefs.clear(); arp.q.length = 0; chordMuted.clear();
     }
     arp.on = on;
     if (!on) { arp.t0 = ctx.currentTime + 0.05; arp.next = 0; return; }
@@ -647,6 +831,38 @@ registerProcessor('horde-fx', HordeFxProc);`;
     });
   }
   setInterval(sendButtons, 500);
+  /* GUI-89: the FX board's switch lamps and mix bars (fx-board.js ctlFace) read and write the module's own rows here. `cs` is the corners
+     the board shows (A to D, or all four); null is the Heard view, which writes where the module card's switch writes: the pinned corner,
+     else the owner, and with morph off the audible corner (ADR-319). A locked corner is skipped and named (GUI-81's rule 4). Each click is
+     one undo step; a mix drag is one step from press to release (begin/end). */
+  // the host's mix (Weir, Bulwark) or Sluice's dry/wet where the rack has one, else the module's own Mix row; Kiln EQ has neither
+  const FX_MIX = { shriek: 'fx.shriek.wet', mangle: 'fx.mangle.mangle.mix', drive: 'fx.drive.drive.mix', echo: 'fx.echo.mix', scape: 'fx.scape.verb.mix' };
+  DATA.params.forEach(r => { if (r.target === 'rack' && r.fx_slot && (r.fx_host === 'mix' || r.fx_host === 'dryWet')) FX_MIX[r.fx_slot] = r.key; });
+  for (const id in FX_MIX) if (!ROW[FX_MIX[id]]) delete FX_MIX[id];
+  window.GUI3_FXCTL = {
+    has: id => !!FX_ON[id],
+    read(id, c) {
+      const val = k => c === null || c === undefined ? heard(k) : dev.corner(k, c), mk = FX_MIX[id];
+      return { on: val(FX_ON[id]) >= 0.5, mix: mk ? val(mk) : null, mixText: mk ? Math.round(val(mk) * 100) + ' %' : '' };
+    },
+    begin: label => dev.begin(label), end: () => dev.end(),
+    write(id, what, v, cs, label) {
+      const k = what === 'on' ? FX_ON[id] : FX_MIX[id]; if (!k) return null;
+      const m = dev.morph(), p = window.GUI3_DEMO_HOOK.pinned(), locks = (window.GUI3_DEMO_HOOK.locks && window.GUI3_DEMO_HOOK.locks()) || [];
+      const want = !m.on ? [m.audible] : cs || [p !== null ? p : dev.owner(k)], go = want.filter(c => !locks[c]), held = want.filter(c => locks[c]);
+      if (!go.length) return 'Corner ' + held.map(c => 'ABCD'[c]).join(', ') + ' is locked: nothing changed';
+      const own = !dev.inTx(); if (own) dev.begin(label || k);
+      go.forEach(c => dev.set(k, v, { corner: c }));
+      if (own) dev.end();
+      const name = ROW[k].label, where = 'corner ' + go.map(c => 'ABCD'[c]).join(', ');
+      return (what === 'on' ? (v ? 'On' : 'Off') + ' at ' + where : name + ' ' + Math.round(v * 100) + ' % at ' + where)
+        + (held.length ? ' (locked, skipped: ' + held.map(c => 'ABCD'[c]).join(', ') + ')' : '') + (!m.on ? ' (morph is off: the audible corner)' : '');
+    }
+  };
+  /* GUI-90: Randomize never draws the Arp's switches or Latch. The human's never-ending corner (2026-12-15) was a draw of
+     Chord on with Latch on: latched chord notes get no key-up, so they sound until the Arp is switched off. The shell's
+     own skip list matches the key's last part (gui3.html RAND_NEVER), so the demo names these rows here (page.py patch). */
+  window.GUI3_RAND_SKIP = r => ARP_SWITCHES.includes(r.key) || r.key === 'arp.latch';
 
   /* GUI-81 (the human's Edit All rulings, 2026-12-10, and ADR-431's poll, 2026-12-15): one edit lands on all four corners
      as the same value, collapsing the corners on that parameter; the parameter stays morphable, so the corners can be
@@ -730,6 +946,7 @@ registerProcessor('horde-fx', HordeFxProc);`;
       <div class="dm-keys" id="dmKeys" role="group" aria-label="On-screen keyboard"></div>
       <p class="dm-desc"><span id="dmDesc"></span> <span class="hd-hint" id="dmRoutes"></span></p>
       <p class="hd-msg dm-status" id="dmStatus" role="status">Building the factory wavetables…</p>
+      <p class="dm-gainrow"><button class="hd-btn hd-focus" id="dmMatch" type="button" title="Play each corner alone through the FX (output muted, about 15 s), then trim every corner to the median corner's loudness. One undo step.">Match corners</button> <span id="dmGain" class="dm-gain"></span></p>
       <div class="dm-about" id="dmAboutBox" hidden></div>`;
     bar.after(dock);
     const sel = $('dmPreset'); let grp = null, og = null;
@@ -742,6 +959,7 @@ registerProcessor('horde-fx', HordeFxProc);`;
     $('dmStart').addEventListener('click', () => start());
     $('dmPlay').addEventListener('click', () => { playKeys = !playKeys; $('dmPlay').setAttribute('aria-pressed', playKeys); $('dmPlay').textContent = 'Play keys: ' + (playKeys ? 'on' : 'off'); if (playKeys) start(); });
     $('dmMidi').addEventListener('click', () => { start(); midi(); });
+    $('dmMatch').addEventListener('click', () => matchCorners());   // GUI-88
     $('dmAbout').addEventListener('click', () => { const b = $('dmAboutBox'), open = b.hidden; b.hidden = !open; $('dmAbout').setAttribute('aria-expanded', open); });
     $('dmAboutBox').innerHTML = window.HORDE_DEMO_ABOUT || '';
     buildKeys(); setOct();

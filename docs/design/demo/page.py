@@ -40,6 +40,8 @@ CSS = """
 .dm-vknob { --u: .9; width: 26px; height: 26px; border-radius: 50%; cursor: ns-resize; touch-action: none; background: radial-gradient(circle, var(--bg) 54%, transparent 56%), conic-gradient(from -135deg, var(--ink) calc(var(--u) * 270deg), var(--div) 0 270deg, transparent 0); }   /* GUI-78 A13 */
 .dm-vol b { min-width: 6ch; font: 600 11px var(--font-mono, monospace); }
 .dm-send { margin-left: auto; padding: 1px 8px; font-size: 11px; }   /* GUI-78 A12 */
+.dm-gainrow { margin: 4px 0 0; display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap; }   /* GUI-88 */
+.dm-gain { font: 12px/1.5 var(--font-mono); color: var(--ink); }
 .dm-all { margin-left: 6px; padding: 1px 8px; font-size: 11px; letter-spacing: .06em; }   /* GUI-81: Edit All */
 .dm-all.dm-all-on { background: var(--accent); color: var(--bg); border-color: var(--accent); }
 .dm-all.dm-all-held { outline: 1px dashed var(--accent); outline-offset: 1px; }
@@ -65,9 +67,21 @@ CSS = """
 .dm-about h3 { font-size: 14px; margin: 10px 0 4px; }
 .dm-about ul { margin: 2px 0 6px 18px; padding: 0; }
 .dm-about code { font: 12px var(--font-mono); }
+.dm-lib { position: fixed; z-index: 60; width: 300px; max-height: 360px; display: flex; flex-direction: column; gap: 6px; padding: 8px; background: var(--panel); color: var(--ink); border: 1px solid var(--ink); border-radius: 6px; box-shadow: 0 6px 24px rgba(0,0,0,.35); font: 12px/1.35 var(--font-sans) }
+.dm-lib-h { margin: 0; } .dm-lib-h span { color: var(--hint); font-size: 11px; margin-left: 4px }
+.dm-lib-q { font: inherit; padding: 3px 6px; border: 1px solid var(--div); border-radius: 4px; background: var(--well); color: var(--ink) }
+.dm-lib-list { overflow: auto; display: flex; flex-direction: column; gap: 2px }
+.dm-lib-row { display: grid; grid-template-columns: 1fr repeat(4, 24px); gap: 3px; align-items: center }
+.dm-lib-row span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
+.dm-lib-row button { font: 600 11px var(--font-mono); padding: 2px 0; border: 1px solid var(--div); border-radius: 3px; background: var(--well); color: var(--ink); cursor: pointer }
+.dm-lib-row button:hover, .dm-lib-row button:focus-visible { border-color: var(--ink) }
+#cornersHost .cname { cursor: pointer } #cornersHost .cname:hover { text-decoration: underline }
 """
 
 PATCHES = [
+    # GUI-90: Randomize skips the rows the demo names (the Arp's switches and Latch, demo-host.js GUI3_RAND_SKIP)
+    ("  const usable = r => !r.reserved && r.class !== 'D' && !RAND_EXEMPT.concat(RAND_NEVER).includes(r.key.split('.').pop());",
+     "  const usable = r => !r.reserved && r.class !== 'D' && !RAND_EXEMPT.concat(RAND_NEVER).includes(r.key.split('.').pop()) && !(window.GUI3_RAND_SKIP && GUI3_RAND_SKIP(r));"),
     ('<script src="gui3/shell-data.js"></script>', '<script src="demo/build/demo-data.js"></script>'),
     ("} else if (v.kind === 'osc') {",
      "} else if (v.kind === 'wt') {\n      if (window.GUI3_DEMO) window.GUI3_DEMO.drawWt(main, v, pid, big);   // GUI-78: the job demo's wavetable\n    } else if (v.kind === 'osc') {"),

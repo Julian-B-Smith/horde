@@ -113,6 +113,23 @@ def make(out):
     # every other slot starts off. This is the demo page's default only: no module's default changes.
     scape_on = next(r for r in fx["rows"] if r["key"] == "fx.scape.on")
     scape_on.update(default_index=1, default_v=1, default_text="1")
+    # ADR-430 ruling 2 (demo only): the drive modules open with their own auto-gain on, so turning up drive stops making a
+    # corner much louder. A step row's on is its second option; a preset that sets the row keeps its own value.
+    for k in ("fx.shriek.auto", "fx.drive.drive.autogain"):
+        r = next(r for r in fx["rows"] if r["key"] == k)
+        if r["law"] == "step":   # Kiln's: off | on
+            r.update(default_index=1, default_v=1, default_text=r["options"][1])
+        else:                    # Shriek's: 0..1, its own full auto-gain at 1
+            r.update(default_v=1, default_x=r["hi"], default_text="1")
+    # ADR-430 ruling 1 (GUI-88): the corner trim, a Morphable gain after the rack and before the volume, written by Match
+    # corners and editable like any knob. Demo only: the instrument's key waits for the human's listen (ADR-430 (c)).
+    # The dB law here is linear in dB over lo..hi, as out.level's is, so 0 dB sits at v = 0.5.
+    data["params"].append({"advanced": False, "block": "out", "class": "M", "default_text": "0", "default_v": 0.5,
+        "default_x": 0.0, "desc_source": "demo", "hi": 24.0, "host": False, "key": "out.trim", "label": "Corner trim",
+        "label_declared": True, "law": "dB", "law_declared": True, "lo": -24.0, "neg_inf": False, "order": 17, "pv": False,
+        "range_text": "−24..+24", "rate": "C", "reserved": False, "section": None, "see": None, "source": "ADR-430 (demo)",
+        "spec": "A gain per corner after the FX rack, before the volume. Match corners writes it so each corner plays at the "
+                "patch's median corner loudness; it morphs between corners like any level.", "target": "demo", "unit": "dB"})
     by = {r["key"]: r for r in data["params"]}
 
     def c(key, sub=None, **k):
@@ -177,7 +194,7 @@ def make(out):
 
     # Main: ENV 1's four stages and the level; the deck's tabs that the demo's engine plays
     main = pages["main"]
-    main["groups"] = [group("main/voice", "Voice", [c("out.level"), c("voice.polyphony")]),
+    main["groups"] = [group("main/voice", "Voice", [c("out.level"), c("out.trim"), c("voice.polyphony")]),
                       group("main/env1", "ENV 1", adsr("env1"))]
     tabs = []
     for t in main["deck"]["tabs"]:
@@ -266,6 +283,22 @@ def make(out):
         nav["pages"] = [p for p in nav["pages"] if p != "ledger"]
     data["nav"] = [nav for nav in data["nav"] if nav["pages"]]
     # The pages the demo wires get notes that say what is live; the shell's own notes say MOCK, true of the shell alone
+    # GUI-90 (the human, 2026-12-15: "There needs to be a way to turn on chord without the chord being audible (i.e. have
+    # it just drive directly into the arp)"): Chord sound, a demo row beside the Arp's three switches. At "arp only" the
+    # host drops the chord stage's own notes (stream "chord", demo-host.js arpFire) while the arp still reads the chord
+    # set (the Arp's SPEC 14 H'). The Arp's core is not touched; the row is the demo's (target "demo", not the Arp's manifest).
+    ch = next(r for r in data["params"] if r["key"] == "arp.chord_enabled")
+    heard_row = dict(ch, key="arp.chord_heard", label="Chord sound", options=["heard", "arp only"], range_text="heard, arp only",
+                     default_index=0, default_text="heard", default_v=0.0, target="demo", host=False, source="demo",
+                     section="demo", desc_source="demo", order=ch["order"] + 0.5,
+                     spec="heard: the chord stage's notes sound; arp only: they feed the arp and are not played")
+    data["params"].insert(data["params"].index(ch) + 1, heard_row)
+    for g in pages["arp"]["groups"]:
+        ks = [x["key"] for x in g["controls"]]
+        if "arp.chord_enabled" in ks:
+            g["controls"].insert(ks.index("arp.chord_enabled") + 1, ctl("arp.chord_heard", "toggle", abbr="CSND"))
+    sw = pages["arp"]["form"]["switches"]
+    sw.insert(sw.index("arp.chord_enabled") + 1, "arp.chord_heard")
     pages["arp"]["note"] = ("Plays. Switch Arp module on, then hold a chord: your keys go through the Arp's own core (cut "
                             "from its lab at build time) and its notes play the wavetable engine at 120 bpm. The piano "
                             "roll above Order is still the shell's sample picture, not the notes you hear.")
