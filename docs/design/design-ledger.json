@@ -7894,6 +7894,21 @@
       "state": "ruled",
       "master_version": null,
       "note": "Demo only (GUI-78). Bank read with HordeWT.peek, no load."
+    },
+    {
+      "id": "gui90-demo-chord-sound",
+      "adr": "GUI-90",
+      "clause": "the job demo's Arp: Chord sound (heard | arp only: the chord drives the arp without sounding), Exempt; Randomize never draws the Arp's switches or Latch",
+      "port_tab": null,
+      "component": null,
+      "bundle": null,
+      "shell": null,
+      "lab": null,
+      "via": null,
+      "superseded_by": null,
+      "state": "ruled",
+      "master_version": null,
+      "note": "Demo only (GUI-78). The Arp core is not edited; chord notes are dropped at the demo host."
     }
   ],
   "not_design": [
@@ -9146,6 +9161,10 @@
       "reason": "The FM system as a routing grid, and bells by a Ratio tuning mode (the human's polls of 2026-12-15): the internal modulator parked, the noise column, Cross-mod with the swarm and Ratio tuning are engine and spec rulings with nothing in the design master; the design items (the routing grid card going from 3 x 3 to 3 x 4 on GUI-65's card, the Ratio tuning control and the mode's switch) ride the GUI session's own GUI-n lines; editing all corners at once, the same poll's second question, is a separate GUI ruling the GUI session records as its own GUI-n."
     },
     {
+      "adr": "ADR-432",
+      "reason": "Make blendable (the human's poll of 2026-12-16): source and module on/off left to the existing fade, the silent-partner table, its Layer-0 bit-identity check and the RS-4 field are engine and spec rulings, the lead's, with nothing in the design master; the design items (the review sheet in the morph panel, its groups and ticks, the 'couldn't be made blendable' list, the normalise-to-corner buttons, the one undo step) ride the GUI session's own GUI-n line."
+    },
+    {
       "adr": "GUI-78",
       "reason": "A browser prototype for job applications (docs/design/demo/): GUI 3 patched at build time, the wavetable lab's engine, the FX modules' own DSP and the Arp's core. No design element enters the master; gui3.html is unchanged."
     },
@@ -9404,7 +9423,8 @@
     "GUI-81": "none: four corner writes in one undo step, through the existing corner messages",
     "GUI-88": "none: demo only; the instrument's trim (its key, migration and home) waits for the human's listen and is the lead's (ADR-430 (c))",
     "GUI-89": "none: demo only; the switches and mix bars write existing rack rows, and Clear all writes the existing FX wire model",
-    "GUI-91": "none: demo only; the instrument's corner library, its storage and what a corner carries are the lead's ruling (ADR-418)"
+    "GUI-91": "none: demo only; the instrument's corner library, its storage and what a corner carries are the lead's ruling (ADR-418)",
+    "GUI-90": "none: demo only; the instrument's Arp has no Chord sound row, and whether it gets one is the Arp's and the lead's"
   },
   "audit_notes": [
     "[A] Counts: 33 design ADRs with 56 rows (ruled 31, of which 6 superseded and 7 legacy-only; wired 9; in-shell 7; vendored 4; in-master 4; unknown 1); 79 not_design. Every primary heading ADR-001..ADR-112 appears exactly once. Headings out of numeric order (ADR-052, ADR-053 before ADR-051; ADR-095, 094, 093, 092; ADR-091 A1-A4 after ADR-112 A3) were all covered. One non-ADR heading sits in range: 'NOTICE · Library standby (plugin-skeleton FOUNDATIONS)', line 661, not design and not listed.",

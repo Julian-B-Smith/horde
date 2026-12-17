@@ -348,6 +348,13 @@ fast() {
   # clean room's spec copy (delivery lag; a HOLE when absent) and the wavetable lab's routes to the morph position
   # (B737's to fix). The human's two open questions print as NOTE lines. Python only, under 2 s.
   python3 tools/modsource_contract_check.py || ok=1
+  # THE SILENT-PARTNER DATA IS PA-9'S TABLE AND CLAIMS NO PROOF IT LACKS (ADR-432 (b) and A1, B751, GN-69; added
+  # under ADR-180 §1). tools/silent_partners_check.py holds specs/silent-partners.json, the lead's file the GUI's Make
+  # blendable sheet reads, to SPEC-ENGINE PA-9's table: same entries in order; every silent value decodes through its
+  # partner's law to exactly the stated x in double and single (a mid-range lin point does not: sub.pulseWidth 0.5);
+  # `proven` only with an engine_result from item 42's run. Seven must-fail plants every run; `--plant NAME` shows
+  # one red. Engine-free: it proves the data, item 42 the sound. Python only, well under 1 s.
+  python3 tools/silent_partners_check.py || ok=1
   # EVERY SAVED FIELD IS DECLARED (MODULARITY.md section 5, ADR-429 M1, B745; added under ADR-180 §1).
   # tools/state_contract_check.py reads every writer of horde 2's saved state (the preview's chunk and the plug-in's
   # state_save, the morph's lines, the rack's fx section) by its declared signature and attributes every write, in any
