@@ -22,6 +22,8 @@
   const ROW = Object.fromEntries(DATA.params.map(r => [r.key, r]));
   const ARP_SWITCHES = ['arp.enabled', 'arp.arp_enabled', 'arp.chord_enabled'];   // GUI-78 A6: Exempt at every preset load
   const LAB = DATA.demo.lab_keys.filter(k => ROW[k]);
+  const HOOK = window.GUI3_DEMO_HOOK;
+  let libRecent = [];   // GUI-91: preset ids loaded this session, newest first (the corner library lists them first)
   const FXK = DATA.params.filter(r => r.target === 'rack' && r.fx_slot).map(r => r.key);
   const $ = id => document.getElementById(id);
   const clamp01 = v => v < 0 ? 0 : v > 1 ? 1 : v;
@@ -371,8 +373,11 @@ registerProcessor('horde-fx', HordeFxProc);`;
       // GUI-78 A16 (the human: "blend mode (linear/spectral log) should probably be a global setting instead of per-corner"):
       // each oscillator's Blend (oscN.wt.law) is made Exempt the same way, one value at every corner (corner A's, MO-12).
       for (const k of ['osc1.wt.law', 'osc2.wt.law']) if (ROW[k] && dev.mode(k) !== 'exempt') dev.setMode(k, 'exempt');
+      // GUI-91: the four corners are named "<preset> · A" to D and become the saved baseline (Revert, the edited mark), in the load's step
+      if (!dev.saveAll(P.name).ok) dev.saveAll(P.name.slice(0, 20));
     } finally { dev.end(); }
     base = { x: P.puck[0], y: P.puck[1] }; lastSet = null;
+    libRecent = [id].concat(libRecent.filter(x => x !== id));
     const d = W.bankList().find(b => b.id === id);
     $('dmDesc').textContent = (d ? d.desc : '');
     showRoutes();
@@ -382,6 +387,89 @@ registerProcessor('horde-fx', HordeFxProc);`;
     const rs = W.routes(), el = $('dmRoutes'); if (!el) return;
     el.textContent = rs.length ? 'Routes: ' + rs.map((r, i) => `R${i + 1} ${r.srcName} → ${r.label}`).join(' · ') : 'No routes.';
   }
+
+  /* ---------- GUI-91: the morph corner library ----------
+     The human, 2026-12-15: "each time a preset enters the system, I want all four of its corners to enter the morph corner
+     library, so you can load corners from different presets independently". Every preset in the bank is in the library as
+     four corners, read with HordeWT.peek (no load); the presets you have loaded come first. Click a corner's name in the
+     morph panel, then a preset's A B C D, to load that one corner into it. A library corner is what the preset defines at
+     that corner: the lab's rows, the Sub, the Noise and the rack's rows (defaults overlaid with the preset's own), its corner
+     tables and its FX wires at that corner. The values are one undo step; the tables and wires are engine and routing state,
+     not on Undo (as a table pick and a wire edit are today). Exempt rows (one value at every corner) and a locked corner are
+     left alone. The preset's mod routes and drawn LFO shapes belong to the whole patch, not a corner, so they do not come. */
+  function libCorners(id) {
+    const P = W.peek(id), X = W.extras(P.id) || {}, out = [];
+    for (let c = 0; c < 4; c++) {
+      const rows = {};
+      for (const k of SHELL_KEYS) { const r = ROW[k]; if (r && r.class !== 'D' && r.default_v !== undefined) rows[k] = r.default_v; }
+      for (const k in P.cv) { const r = ROW[k]; if (r && r.class !== 'D') rows[k] = toV(r, P.cv[k][c]); }
+      for (const k in X.rows || {}) { const r = ROW[k]; if (!r || r.class === 'D') continue;
+        const vals = Array.isArray(X.rows[k]) ? X.rows[k] : [0, 1, 2, 3].map(() => X.rows[k]); rows[k] = rowV(r, vals[c]); }
+      for (const o of SRC) if (ROW[o + '.mute']) rows[o + '.mute'] = 0;   // as loadPreset: every source unmuted, Osc 1 on
+      if (ROW['osc1.on']) rows['osc1.on'] = 1;
+      out.push({ pid: P.id, preset: P.name, c, rows, tables: P.tables ? P.tables.map(row => row[c]) : null,
+        wires: X.wires ? X.wires.map(([u, v, lv]) => [u, v, lv[c]]) : null });
+    }
+    return out;
+  }
+  // one corner's FX wires, as applyWires lays a whole preset's: sources to Filter 1, Filter 1 to Filter 2, then the preset's own
+  // wires, else the default chain through every module to Out
+  function putCornerWires(t, wires) {
+    const M = HOOK.fxModel(); if (!M) return false;
+    M.wires.slice().forEach(w => M.setLevel(w.u, w.v, t, null));
+    const src = M.nodes.filter(n => n.kind === 'in').map(n => n.id), mods = M.nodes.filter(n => n.kind === 'mod' && !n.voice).map(n => n.id);
+    src.forEach(u => M.setLevel(u, 'f1', t, 1)); M.setLevel('f1', 'f2', t, 1);
+    if (wires) wires.forEach(([u, v, L]) => { if (L > 0) M.setLevel(u, v, t, L); });
+    else { const chain = ['f2'].concat(mods, ['out']); chain.slice(0, -1).forEach((u, i) => M.setLevel(u, chain[i + 1], t, 1)); }
+    return true;
+  }
+  function loadCorner(id, c, t) {
+    const L = 'ABCD', locks = HOOK.locks() || [];
+    if (locks[t]) { setStatus('Corner ' + L[t] + ' is locked: nothing loaded.'); return null; }
+    const e = libCorners(id)[c], name = e.preset + ' · ' + L[c];
+    let n = 0, kept = 0;
+    dev.begin('Corner ' + L[t] + ': ' + name);
+    try { for (const k in e.rows) { if (dev.mode(k) === 'exempt') { kept++; continue; } dev.set(k, e.rows[k], { corner: t }); n++; }
+      if (!dev.savePreset(t, name).ok) dev.savePreset(t, name.slice(-24));   // names the corner and makes it its saved baseline, in this step
+    } finally { dev.end(); }
+    if (e.tables) e.tables.forEach((tid, o) => { if (tid) W.setTable(o, t, tid); });
+    putCornerWires(t, e.wires);
+    setStatus('Corner ' + L[t] + ' is now ' + name + ': ' + n + ' values (one undo step' + (kept ? '; ' + kept + ' global rows kept' : '') + '), its tables and its FX wires.');
+    return { n, kept };
+  }
+  let libPop = null;
+  function closeLib() { if (libPop) { libPop.remove(); libPop = null; document.removeEventListener('pointerdown', libOutside, true); document.removeEventListener('keydown', libKey, true); } }
+  function libOutside(e) { if (libPop && !libPop.contains(e.target)) closeLib(); }
+  function libKey(e) { if (e.key === 'Escape') { e.stopPropagation(); closeLib(); } }
+  function openLib(t, anchor) {
+    closeLib();
+    const all = W.bankList(), order = libRecent.map(id => all.find(b => b.id === id)).filter(Boolean).concat(all.filter(b => !libRecent.includes(b.id)));
+    const pop = libPop = document.createElement('div'); pop.className = 'dm-lib'; pop.setAttribute('role', 'dialog'); pop.setAttribute('aria-label', 'Corner library: load into corner ' + 'ABCD'[t]);
+    pop.innerHTML = '<p class="dm-lib-h">Load into corner <b>' + 'ABCD'[t] + '</b> <span>' + all.length * 4 + ' corners from ' + all.length + ' presets</span></p>'
+      + '<input type="search" class="dm-lib-q" placeholder="Search presets" aria-label="Search presets"><div class="dm-lib-list"></div>';
+    const list = pop.querySelector('.dm-lib-list'), q = pop.querySelector('.dm-lib-q');
+    function fill() { const f = q.value.trim().toLowerCase(); list.textContent = '';
+      order.filter(b => !f || b.name.toLowerCase().includes(f)).forEach(b => { const r = document.createElement('div'); r.className = 'dm-lib-row';
+        const nm = document.createElement('span'); nm.textContent = b.name + (libRecent.includes(b.id) ? ' ·  loaded' : ''); r.appendChild(nm);
+        for (let c = 0; c < 4; c++) { const k = document.createElement('button'); k.type = 'button'; k.textContent = 'ABCD'[c]; k.dataset.pid = b.id; k.dataset.c = c;
+          k.title = 'Load ' + b.name + ', corner ' + 'ABCD'[c] + ', into corner ' + 'ABCD'[t]; r.appendChild(k); }
+        list.appendChild(r); }); }
+    q.addEventListener('input', fill); fill();
+    list.addEventListener('click', e => { const k = e.target.closest('button[data-pid]'); if (!k) return; loadCorner(k.dataset.pid, +k.dataset.c, t); closeLib(); });
+    document.body.appendChild(pop);
+    const a = anchor.getBoundingClientRect(); pop.style.left = Math.max(8, Math.min(innerWidth - pop.offsetWidth - 8, a.left)) + 'px';
+    pop.style.top = Math.max(8, Math.min(innerHeight - pop.offsetHeight - 8, a.bottom + 4)) + 'px';
+    q.focus();
+    document.addEventListener('pointerdown', libOutside, true); document.addEventListener('keydown', libKey, true);
+  }
+  { const host = $('cornersHost');
+    if (host) host.addEventListener('click', e => { const nm = e.target.closest('.cname'); if (!nm) return; const row = nm.closest('.hd-crow');
+      const t = [...host.querySelectorAll('.hd-crow')].indexOf(row); if (t >= 0) openLib(t, nm); });
+    const titles = () => host && host.querySelectorAll('.hd-crow .cname').forEach((nm, i) => { if (!nm.dataset.lib) { nm.dataset.lib = '1'; nm.setAttribute('role', 'button'); nm.tabIndex = 0;
+      nm.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openLib(i, nm); } }); }
+      nm.title = (nm.textContent || 'Empty') + ' · click to load a corner from the library'; });
+    titles(); setInterval(titles, 1000); }
+  window.GUI3_CORNER_LIB = { open: openLib, load: loadCorner, corners: libCorners, size: () => W.bankList().length * 4 };
 
   /* ---------- gain staging (GUI-88; ADR-430, B748) ----------
      MATCH CORNERS (ruling 1, the lead's readings R1 to R5): each corner is played alone (the pad on it) through the rack

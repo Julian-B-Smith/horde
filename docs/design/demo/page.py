@@ -67,6 +67,15 @@ CSS = """
 .dm-about h3 { font-size: 14px; margin: 10px 0 4px; }
 .dm-about ul { margin: 2px 0 6px 18px; padding: 0; }
 .dm-about code { font: 12px var(--font-mono); }
+.dm-lib { position: fixed; z-index: 60; width: 300px; max-height: 360px; display: flex; flex-direction: column; gap: 6px; padding: 8px; background: var(--panel); color: var(--ink); border: 1px solid var(--ink); border-radius: 6px; box-shadow: 0 6px 24px rgba(0,0,0,.35); font: 12px/1.35 var(--font-sans) }
+.dm-lib-h { margin: 0; } .dm-lib-h span { color: var(--hint); font-size: 11px; margin-left: 4px }
+.dm-lib-q { font: inherit; padding: 3px 6px; border: 1px solid var(--div); border-radius: 4px; background: var(--well); color: var(--ink) }
+.dm-lib-list { overflow: auto; display: flex; flex-direction: column; gap: 2px }
+.dm-lib-row { display: grid; grid-template-columns: 1fr repeat(4, 24px); gap: 3px; align-items: center }
+.dm-lib-row span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
+.dm-lib-row button { font: 600 11px var(--font-mono); padding: 2px 0; border: 1px solid var(--div); border-radius: 3px; background: var(--well); color: var(--ink); cursor: pointer }
+.dm-lib-row button:hover, .dm-lib-row button:focus-visible { border-color: var(--ink) }
+#cornersHost .cname { cursor: pointer } #cornersHost .cname:hover { text-decoration: underline }
 """
 
 PATCHES = [
