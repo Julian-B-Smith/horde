@@ -7866,6 +7866,21 @@
       "note": "Demo only (GUI-78). Silent below -70 LUFS (R5's threshold, proposed here). The instrument feature waits for the human's listen (ADR-430 (c))."
     },
     {
+      "id": "gui89-demo-fx-board-controls",
+      "adr": "GUI-89",
+      "clause": "the job demo's FX board: an On lamp and a Mix bar on every module box (written at the shown corner, or all four), and Clear all with Restore",
+      "port_tab": null,
+      "component": null,
+      "bundle": null,
+      "shell": null,
+      "lab": null,
+      "via": null,
+      "superseded_by": null,
+      "state": "ruled",
+      "master_version": null,
+      "note": "Demo only (GUI-78). Writes existing rack rows and FX wires."
+    },
+    {
       "id": "gui94-demo-fade-ownmix",
       "adr": "GUI-94",
       "clause": "GUI-82's Blend fade reaches the job demo's self-mixing FX modules (Shriek, Mangle, Kiln Drive, Kiln EQ, Echo, Scape) through a per-slot host fade, so they fade in from 0 instead of switching in at full wet",
@@ -9384,6 +9399,7 @@
     "GUI-87": "none: demo presets and the demo's load; the instrument's bank and load are the lead's (ADR-418)",
     "GUI-81": "none: four corner writes in one undo step, through the existing corner messages",
     "GUI-88": "none: demo only; the instrument's trim (its key, migration and home) waits for the human's listen and is the lead's (ADR-430 (c))",
+    "GUI-89": "none: demo only; the switches and mix bars write existing rack rows, and Clear all writes the existing FX wire model",
     "GUI-94": "none: demo only; GUI-82's rule is already the instrument's (MO-26/MO-29/RC-5.2)"
   },
   "audit_notes": [
