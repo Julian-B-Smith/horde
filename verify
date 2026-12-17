@@ -650,6 +650,19 @@ PY
     tail -1 /tmp/wtlab.$$
     rm -f /tmp/wtlab.$$
 
+    # THE WAVETABLE LAB'S READ GOES SILENT ABOVE c (B752, WT-4; the anti-aliasing probe of
+    # 2026-12-16). The lab's levelFor admitted H = 1 at any read rate, so sync x16 or the
+    # warp at a high note aliased; WT-4 and the C++ member go silent there, H = 1 fading
+    # by WT-5's raised cosine to 0 at c. This drives the real worklet source: no weighed
+    # level over c on a 1-cent grid at three rates and both spacings, the read and
+    # process() exactly 0 above c, H = 1's weight on the C++'s crossfade with no step at
+    # c, and every rate below H = 1's upper third bit for bit as before. Plants: the old
+    # levelFor and a hard cut must each read red (~2 s). Added under ADR-180 §1.
+    node tools/labharness/wavetable_lab_alias_check.mjs > /tmp/wtalias.$$ 2>&1 || {
+      echo "verify: wavetable lab silence-above-c check FAILED" >&2; cat /tmp/wtalias.$$ >&2; ok=1; }
+    tail -1 /tmp/wtalias.$$
+    rm -f /tmp/wtalias.$$
+
     # THE MORPH EDITOR LAB'S FOUR IN-PAGE AUDITS ARE A GATE (B269). The lab
     # (docs/design/morph-editor-lab.html) checks itself at load — ownership
     # parity against the engine's morphOwnersJson (B211), the waypoint laws

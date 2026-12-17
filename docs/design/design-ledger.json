@@ -7911,6 +7911,21 @@
       "note": "Demo only (GUI-78). The Arp core is not edited; chord notes are dropped at the demo host."
     },
     {
+      "id": "gui92-demo-mono-glide",
+      "adr": "GUI-92",
+      "clause": "the job demo's voicing and glide: voice.mode plays (mono, legato), the legacy glide core's four laws, Glide From, scale quantize with hysteresis and step time, on Main's Glide and Scale tabs and Settings",
+      "port_tab": null,
+      "component": null,
+      "bundle": null,
+      "shell": null,
+      "lab": null,
+      "via": null,
+      "superseded_by": null,
+      "state": "ruled",
+      "master_version": null,
+      "note": "Demo only (GUI-78). wt_voice.py patches the lab's worklet at build time; voice_check.mjs drives it headless (23 checks). The instrument's pitch system is B504 / RC-3."
+    },
+    {
       "id": "gui94-demo-fade-ownmix",
       "adr": "GUI-94",
       "clause": "GUI-82's Blend fade reaches the job demo's self-mixing FX modules (Shriek, Mangle, Kiln Drive, Kiln EQ, Echo, Scape) through a per-slot host fade, so they fade in from 0 instead of switching in at full wet",
@@ -9436,6 +9451,7 @@
     "GUI-89": "none: demo only; the switches and mix bars write existing rack rows, and Clear all writes the existing FX wire model",
     "GUI-91": "none: demo only; the instrument's corner library, its storage and what a corner carries are the lead's ruling (ADR-418)",
     "GUI-90": "none: demo only; the instrument's Arp has no Chord sound row, and whether it gets one is the Arp's and the lead's",
+    "GUI-92": "none: demo only; horde's pitch system (glide laws, quantize, Glide From, mono and legato in the engine) is B504 and RC-3, the lead's",
     "GUI-94": "none: demo only; GUI-82's rule is already the instrument's (MO-26/MO-29/RC-5.2)"
   },
   "audit_notes": [
