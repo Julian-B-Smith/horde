@@ -7896,6 +7896,21 @@
       "note": "Demo only (GUI-78). Bank read with HordeWT.peek, no load."
     },
     {
+      "id": "gui90-demo-chord-sound",
+      "adr": "GUI-90",
+      "clause": "the job demo's Arp: Chord sound (heard | arp only: the chord drives the arp without sounding), Exempt; Randomize never draws the Arp's switches or Latch",
+      "port_tab": null,
+      "component": null,
+      "bundle": null,
+      "shell": null,
+      "lab": null,
+      "via": null,
+      "superseded_by": null,
+      "state": "ruled",
+      "master_version": null,
+      "note": "Demo only (GUI-78). The Arp core is not edited; chord notes are dropped at the demo host."
+    },
+    {
       "id": "gui96-demo-osc-pages-viewer",
       "adr": "GUI-96",
       "clause": "the job demo's Osc pages show GUI-86's wavetable viewer, corner tables and phase ring again: each place that draws an oscillator's picture (its Osc page, Main's deck tab) keeps its own",
@@ -9161,6 +9176,10 @@
       "reason": "The FM system as a routing grid, and bells by a Ratio tuning mode (the human's polls of 2026-12-15): the internal modulator parked, the noise column, Cross-mod with the swarm and Ratio tuning are engine and spec rulings with nothing in the design master; the design items (the routing grid card going from 3 x 3 to 3 x 4 on GUI-65's card, the Ratio tuning control and the mode's switch) ride the GUI session's own GUI-n lines; editing all corners at once, the same poll's second question, is a separate GUI ruling the GUI session records as its own GUI-n."
     },
     {
+      "adr": "ADR-432",
+      "reason": "Make blendable (the human's poll of 2026-12-16): source and module on/off left to the existing fade, the silent-partner table, its Layer-0 bit-identity check and the RS-4 field are engine and spec rulings, the lead's, with nothing in the design master; the design items (the review sheet in the morph panel, its groups and ticks, the 'couldn't be made blendable' list, the normalise-to-corner buttons, the one undo step) ride the GUI session's own GUI-n line."
+    },
+    {
       "adr": "GUI-78",
       "reason": "A browser prototype for job applications (docs/design/demo/): GUI 3 patched at build time, the wavetable lab's engine, the FX modules' own DSP and the Arp's core. No design element enters the master; gui3.html is unchanged."
     }
@@ -9416,6 +9435,7 @@
     "GUI-88": "none: demo only; the instrument's trim (its key, migration and home) waits for the human's listen and is the lead's (ADR-430 (c))",
     "GUI-89": "none: demo only; the switches and mix bars write existing rack rows, and Clear all writes the existing FX wire model",
     "GUI-91": "none: demo only; the instrument's corner library, its storage and what a corner carries are the lead's ruling (ADR-418)",
+    "GUI-90": "none: demo only; the instrument's Arp has no Chord sound row, and whether it gets one is the Arp's and the lead's",
     "GUI-96": "none: demo only; the pictures read the engine as GUI-86 binds it"
   },
   "audit_notes": [
