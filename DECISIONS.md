@@ -15527,3 +15527,25 @@ H3 (R1's scale) and H4 (R13) stay the lead's readings, open to overrule; the hum
 **Not decided here:** editing all corners at once (the human: "an easily accessible button/shortcut for editing all corners at once, which would collapse all corners on the edited parameter to a single value"; ruled the same day by the same poll's second question) is a GUI ruling, gone to the GUI session, which records it as its own GUI-n; the grid's look and the Ratio control's, in the lab and in GUI 3 (GUI-65's card is the GUI session's); a timed cell for the noise column (WT-P2's cells are unchanged but for the modulator leaving cell 3); per-member decorrelation of the noise column (R3), which the human did not ask for; the internal modulator's revisit after 1.0.
 
 **FX-device consequence (ADR-254):** none. The FX device hosts the rack, not the oscillators.
+
+## GUI-91 — The job demo's morph corner library: every preset's four corners, loadable one corner at a time (2026-12-15)
+
+**The human, 2026-12-15:** "Important note: each time a preset enters the system, I want all four of its corners to enter the the morph corner library, so you can load corners from different presets independently."
+
+1. **The library** holds four corners for every preset in the bank: A, B, C and D of each. They are read from the bank without loading anything (`HordeWT.peek`). The presets you have loaded this session are listed first.
+2. **Loading a corner:** click a corner's name in the morph panel (or focus it and press Enter). A list opens with a search box and each preset's A B C D. Pick one, and that preset's corner goes into this corner only; the other three corners are untouched.
+3. **What a corner carries:** everything the preset defines at that corner:
+   - the wavetable lab's rows;
+   - the Sub's, the Noise's and the FX rack's rows (their defaults, overlaid with the preset's own);
+   - its two corner tables;
+   - its FX wires at that corner.
+
+   The values are one undo step. The tables and wires are engine and routing state and are not on Undo, as a table pick and a wire edit are not today.
+4. **Not carried:** Exempt rows (one value at every corner: the Arp's switches, Blend) keep their value, and a locked corner refuses the load. The preset's mod routes and drawn LFO shapes belong to the whole patch, not to a corner.
+5. **Corner names and Revert:** a preset load now names its four corners "Reese, drum and bass · A" to D through the device's own Save all four (ADR-320 r4), and a corner load names that corner through Save preset to corner. Each becomes the corner's saved baseline, so the edited mark and Revert work against what was loaded. Before this, the demo left all four reading "Empty", with nothing to revert to. Both ride the load's own undo step.
+6. **"Enters the system":** in the demo every preset is in the bank from the start, so the whole bank is in the library from the start. A future way in (Save, import) adds its four corners the same way.
+
+**State (GUI-27):** none new. The names and saved baselines are the device's existing corner names and saved corners (`saveAll`, `savePreset`).
+- **Engine impact:** none: demo only. The instrument's corner library, its storage and what a corner carries are a ruling for the lead (ADR-418 holds absolute saves of the whole sound).
+- **FX device:** a library corner carries the rack's rows and the FX wires at that corner, so the FX device's own corner library, if it gets one, would carry those.
+- **Master:** none.
