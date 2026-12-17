@@ -109,6 +109,8 @@ const PROFILES = {
   'tools/labharness/fx_routing_check.mjs': {},
   // B748: the wavetable lab's Linear gain self-check, sliced from docs/wavetable/lab (outside BASE_READ). Reads only.
   'tools/labharness/wavetable_lab_check.mjs': { read: ['docs/wavetable/lab'] },
+  // B752: the wavetable lab's silence above c (WT-4), sliced from the same lab, as wavetable_lab_check. Reads only.
+  'tools/labharness/wavetable_lab_alias_check.mjs': { read: ['docs/wavetable/lab'] },
   // Both judge planted labs in a worker thread (a runaway lab is terminated).
   'tools/labharness/morph_editor_check.mjs': { worker: true },
   'tools/labharness/lab_wheel_scroll_check.mjs': { worker: true },
