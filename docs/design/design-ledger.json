@@ -7917,13 +7917,13 @@
       "port_tab": null,
       "component": "QuantumPad",
       "bundle": null,
-      "shell": "docs/design/gui3/device.js, docs/design/gui3.html",
+      "shell": "docs/design/gui3/device.js: function drawOffsets(key, T, h, S)",
       "lab": null,
       "via": null,
       "superseded_by": null,
-      "state": "in shell",
+      "state": "ruled",
       "master_version": null,
-      "note": "Shell and device (the engine seam's ownership answers). The master's views still key their repaint on Cohesion and seed and score its own stand-in; GB47 carries that hop."
+      "note": "Shell and device: the pick lives in docs/design/gui3/device.js; docs/design/gui3.html routes the engine seam's scoresAt, ownerFn, dragBoundary and solveShares to it. The master's views still key their repaint on Cohesion and seed and score its own stand-in; GB47 carries that hop."
     }
   ],
   "not_design": [
