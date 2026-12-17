@@ -7866,6 +7866,21 @@
       "note": "Demo only (GUI-78). Silent below -70 LUFS (R5's threshold, proposed here). The instrument feature waits for the human's listen (ADR-430 (c))."
     },
     {
+      "id": "gui89-demo-fx-board-controls",
+      "adr": "GUI-89",
+      "clause": "the job demo's FX board: an On lamp and a Mix bar on every module box (written at the shown corner, or all four), and Clear all with Restore",
+      "port_tab": null,
+      "component": null,
+      "bundle": null,
+      "shell": null,
+      "lab": null,
+      "via": null,
+      "superseded_by": null,
+      "state": "ruled",
+      "master_version": null,
+      "note": "Demo only (GUI-78). Writes existing rack rows and FX wires."
+    },
+    {
       "id": "gui95-demo-make-blendable",
       "adr": "GUI-95",
       "clause": "Make blendable in the job demo (ADR-432's GUI half): the morph panel's button and review sheet (already fade; turn on at 0, ticked only when proven silent; couldn't be made blendable, with normalise to A to D refused on a locked corner), one undo step per apply",
@@ -9384,6 +9399,7 @@
     "GUI-87": "none: demo presets and the demo's load; the instrument's bank and load are the lead's (ADR-418)",
     "GUI-81": "none: four corner writes in one undo step, through the existing corner messages",
     "GUI-88": "none: demo only; the instrument's trim (its key, migration and home) waits for the human's listen and is the lead's (ADR-430 (c))",
+    "GUI-89": "none: demo only; the switches and mix bars write existing rack rows, and Clear all writes the existing FX wire model",
     "GUI-95": [
       "GN-69"
     ]
