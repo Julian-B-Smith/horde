@@ -49,8 +49,8 @@ import sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 sys.path.insert(0, HERE)
-import gen_gui3_controls as g3           # noqa: E402  section 5's one reader
-import modsource_contract_check as msc   # noqa: E402  E.5 to E.8's one reader
+import gen_gui3_controls as g3           # section 5's one reader (imported after the path insert above)
+import modsource_contract_check as msc   # E.5 to E.8's one reader
 
 SPEC = "specs/SPEC-ENGINE.md"
 DATA = "specs/silent-partners.json"
