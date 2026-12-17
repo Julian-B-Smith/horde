@@ -15393,6 +15393,20 @@ The human, 2026-12-10 and 2026-12-11: "I want some fresh presets in here, possib
 - **FX device:** none.
 - **Master:** none.
 
+## GUI-89 — The job demo's FX board: an On switch and a Mix bar on every module box, and Clear all (2026-12-15)
+
+**The human, 2026-12-15:** "Please add on/off toggles (/bypass, or even mix knobs) to the FX routing modules; it makes it much easier to see what feeds into what"; "Let's add a 'clear all' button to the FX routing as well".
+
+1. **On switch:** each module box (GUI-80's board, `docs/design/demo/fx-board.js`) has a lamp in its glass's top-left corner. Click it to switch the module on or off. An off module's glass is shaded and reads OFF, so what actually processes the signal is visible on the board.
+2. **Mix bar:** a bar along the glass's foot shows the module's mix; drag it sideways to set it. The row it drives is the rack's host mix where there is one (Weir, Bulwark), Sluice's Dry/Wet, else the module's own Mix row (Shriek's Mix, Mangle, Kiln Drive, Echo and Scape's mix). Kiln EQ has no mix, so it gets the switch only.
+3. **Which corner:** both write at the corner the board shows (A to D), or at all four with All. In the Heard view they write where the module card's own switch writes: the pinned corner, else the row's owner, and with morph off the audible corner (ADR-319). A locked corner is skipped and named (GUI-81's rule). A click is one undo step; a mix drag is one step from press to release.
+4. **Clear all** (the board's bar): every module wire goes at all four corners, every module goes back to the bank, and the sources run through both filters straight to Out. Module switches and settings are not touched. The board's wires are not on the shell's undo stack, so the button becomes **Restore**, which puts the cleared wiring back, until the next routing edit.
+5. **Placement:** inside the box, not in a strip under it, because the lanes are 49 px apart and a box is 40 px tall.
+
+**State (GUI-27):** none new. The switch and the mix bar write the rack's existing rows through the device; Clear all writes the existing FX wire model.
+- **Engine impact:** none: demo only; the rows and wires already exist.
+- **FX device:** the board is the FX device's routing view, so its switches, mix bars and Clear all carry over when the board is ported (ADR-254).
+- **Master:** none.
 
 ## GUI-88 — The job demo's gain staging: Match corners, a per-corner trim after the rack, its loudness readout, WT-16's counters, and drive auto-gain on (ADR-430, B748)
 
