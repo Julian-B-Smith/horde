@@ -852,24 +852,35 @@ registerProcessor('horde-fx', HordeFxProc);`;
     return g === 'noise.on' && ERODE_READS(key) && ROW['sub.on'] && ROW['sub.erode'] && onAt('sub.on', c) && dev.corner('sub.erode', c) > 0; };
   // the retired blade rows (ADR-387; removed before the first release, ADR-424 Q4) are still Structural in params.json; the
   // demo plays no blades, so a blade row that differs across corners is nothing to make blendable
+  // ADR-432 A1 Q4 (the human, 2026-12-16, by poll, as the lead relayed it: "Offer them"): a row whose corners differ only where
+  // it is inert by PA-8 is offered in its own group, and filling those corners with the heard corners' value is silent there.
+  // Inert by PA-8 at a corner: its live-when fails there, or its source (an oscillator, the Sub or the Noise) is off there and
+  // not read through Erode. An FX module's or the Arp's off corner is not PA-8's, so a row differing there is not offered.
+  const SRC_GATES = new Set(['osc1.on', 'osc2.on', 'sub.on', 'noise.on']);
+  const inertAt = (key, c) => !liveAt(LIVE[key], c) || (SRC_GATES.has(gateOf(key)) && !heardAt(key, c));
   const RETIRED = k => /^osc[12]\.(blade[12]\.|baseWave$|quantize$|stacking$)/.test(k);
   const nameOf = key => { const r = ROW[key], b = (r && r.block) || key.split('.')[0];
     const blk = { osc1: 'Osc 1', osc2: 'Osc 2', sub: 'Sub', noise: 'Noise', arp: 'Arp', glide: 'Glide' }[b]
       || (/^fx\./.test(b) ? ({ shriek: 'Shriek', mangle: 'Mangle', drive: 'Kiln Drive', filter: 'Weir', eq: 'Kiln EQ', bulwark: 'Bulwark', echo: 'Echo', sluice: 'Sluice', scape: 'Scape' }[b.split('.')[1]] || b) : b);
     return { blk, label: (r && r.label) || key }; };
   function analyse() {
-    const gates = new Set(Object.values(GATE)), fades = [], offer = [], cant = [];
+    const gates = new Set(Object.values(GATE)), fades = [], offer = [], cant = [], inert = [];
     for (const g of gates) { const on = C4.filter(c => onAt(g, c)); if (on.length && on.length < 4) fades.push({ key: g, on }); }
     for (const r of DATA.params) {
       if (r.class !== 'S' || !r.options || gates.has(r.key) || RETIRED(r.key) || dev.mode(r.key) === 'exempt') continue;
       // only the corners where it can be heard count: its source or module (or the Arp) on there, its live-when holding
       const hc = C4.filter(c => heardAt(r.key, c) && liveAt(LIVE[r.key], c)); if (!hc.length) continue;
-      const vs = C4.map(c => dev.corner(r.key, c)); if (hc.every(c => Math.abs(vs[c] - vs[hc[0]]) < 1e-9)) continue;
+      const vs = C4.map(c => dev.corner(r.key, c)), same = c => Math.abs(vs[c] - vs[hc[0]]) < 1e-9;
+      if (hc.every(same)) {   // heard alike everywhere it is heard: any difference sits at corners nobody hears
+        const diff = C4.filter(c => !same(c));
+        if (diff.length && diff.every(c => inertAt(r.key, c))) inert.push({ r, v: vs[hc[0]], at: diff, heard: hc });
+        continue;
+      }
       const p = SILENT_PARTNERS.find(e => e.sw === r.key && ROW[e.partner]);
       if (p) offer.push({ r, p, off: hc.filter(c => !isOn(r.key, vs[c])), on: hc.filter(c => isOn(r.key, vs[c])) });
       else cant.push({ r, vs });
     }
-    return { fades, offer, cant };
+    return { fades, offer, cant, inert };
   }
   // Ruling 3: the blend of the on corners. A knob is their mean (in the row's own 0..1 travel, as the morph blends it); a menu
   // their most common value, a tie going to the lowest corner (MO-7's tie-break).
@@ -879,7 +890,7 @@ registerProcessor('horde-fx', HordeFxProc);`;
     let best = vs[0], n0 = 0; for (const v of vs) { const n = vs.filter(x => Math.abs(x - v) < 1e-9).length; if (n > n0) { n0 = n; best = v; } }
     return best;
   }
-  function applyRows(rows) {
+  function applyRows(rows, fills) {
     const locks = locksNow(), done = [], refused = [];
     const plan = rows.map(({ r, p, off, on }) => {
       const held = off.filter(c => locks[c]); if (held.length) { refused.push(r.label + ' (corner ' + held.map(L4).join(', ') + ' locked)'); return null; }
@@ -892,12 +903,23 @@ registerProcessor('horde-fx', HordeFxProc);`;
       }
       return { r, writes };
     }).filter(Boolean);
+    // A1 Q4: the ticked inert rows ride in the same step (ruling 6: an Apply is one undo step)
+    const fl = fillInert(fills || []); fl.refused.forEach(x => refused.push(x));
+    for (const x of fl.go) plan.push({ r: x.r, writes: x.at.map(c => [x.r.key, c, x.v]) });
     if (plan.length) {
       dev.begin('Make blendable: ' + plan.map(x => x.r.label).join(', '));
       try { for (const x of plan) { for (const [k, c, v] of x.writes) dev.set(k, v, { corner: c }); done.push(x.r.label); } } finally { dev.end(); }
     }
     say((done.length ? 'Made blendable: ' + done.join(', ') : 'Nothing made blendable') + (refused.length ? '. Refused: ' + refused.join('; ') : ''));
     return { done, refused };
+  }
+  // A1 Q4: which ticked inert rows may be filled (their inert corners take the heard corners' value, written by applyRows in
+  // its one step); a row that would write a locked corner is refused and named (R4)
+  function fillInert(rows) {
+    const locks = locksNow(), refused = [], go = [];
+    for (const x of rows) { const held = x.at.filter(c => locks[c]);
+      if (held.length) refused.push(x.r.label + ' (corner ' + held.map(L4).join(', ') + ' locked)'); else go.push(x); }
+    return { go, refused };
   }
   function normalise(key, c0) {
     const r = ROW[key], v = dev.corner(key, c0), locks = locksNow(), nm = nameOf(key), lab = nm.blk + ' · ' + nm.label;
@@ -913,7 +935,7 @@ registerProcessor('horde-fx', HordeFxProc);`;
     const A = analyse(), locks = locksNow(), esc = s => String(s).replace(/[&<>"]/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[ch]));
     const chips = cs => cs.map(c => '<b class="mb-c" style="color:var(--c' + L4(c) + ')">' + L4(c) + '</b>').join('');
     const s = sheet = document.createElement('div'); s.className = 'mb-sheet'; s.setAttribute('role', 'dialog'); s.setAttribute('aria-label', 'Make blendable');
-    const nOff = A.offer.length, nCant = A.cant.length;
+    const nOff = A.offer.length, nCant = A.cant.length, nIn = A.inert.length;
     s.innerHTML = '<div class="mb-card">'
       + '<div class="mb-hd"><b>Make blendable</b><span>Prepares the corners so more of the patch blends as you morph. Nothing changes until you Apply.'
       + (C4.some(c => locks[c]) ? ' Locked: ' + chips(C4.filter(c => locks[c])) + '(a change there is refused).' : '') + '</span>'
@@ -925,6 +947,11 @@ registerProcessor('horde-fx', HordeFxProc);`;
           return '<li><label><input type="checkbox" class="hd-focus" data-i="' + i + '"' + (o.p.proven && !lk.length ? ' checked' : '') + (lk.length ? ' disabled' : '') + '> <span>' + esc(n.blk) + ' · ' + esc(n.label) + '</span></label>'
             + '<span class="mb-on">off at ' + chips(o.off) + ' → on, ' + esc(pl) + ' ' + esc(o.p.silent) + '</span>'
             + '<span class="mb-st ' + (o.p.proven ? 'ok' : 'wait') + '">' + (lk.length ? 'corner ' + lk.map(L4).join(', ') + ' locked' : o.p.proven ? 'proven silent' : 'not yet proven silent') + '</span></li>'; }).join('') + '</ul>' : '<p class="mb-none">None.</p>') + '</section>'
+      + '<section><h4>Differ only where unheard · ' + nIn + '</h4><p class="mb-note">Alike at every corner where they can be heard, different where they can’t (their source off, or their own condition unmet). They still flip partway through the morph. Filling those corners with the heard value is silent there; turning the source on there later brings the heard value.</p>'
+      + (nIn ? '<ul>' + A.inert.map((x, i) => { const n = nameOf(x.r.key), lk = x.at.filter(c => locks[c]);
+          return '<li><label><input type="checkbox" class="hd-focus" data-n="' + i + '"' + (lk.length ? ' disabled' : ' checked') + '> <span>' + esc(n.blk) + ' · ' + esc(n.label) + '</span></label>'
+            + '<span class="mb-on">' + chips(x.at) + ' → ' + esc(optAt(x.r, x.v)) + '</span>'
+            + '<span class="mb-st ' + (lk.length ? 'wait' : 'ok') + '">' + (lk.length ? 'corner ' + lk.map(L4).join(', ') + ' locked' : 'silent there (PA-8)') + '</span></li>'; }).join('') + '</ul>' : '<p class="mb-none">None.</p>') + '</section>'
       + '<section><h4>Couldn’t be made blendable · ' + nCant + '</h4><p class="mb-note">These settings can’t blend, so they flip between corners. Normalise copies one corner’s value into the others. A locked corner refuses it.</p>'
       + (nCant ? '<ul class="mb-cant">' + A.cant.map(x => { const n = nameOf(x.r.key);
           return '<li data-k="' + esc(x.r.key) + '"><span>' + esc(n.blk) + ' · ' + esc(n.label) + '</span><span class="mb-vals">' + C4.map(c => '<i style="color:var(--c' + L4(c) + ')">' + esc(optAt(x.r, x.vs[c])) + '</i>').join('') + '</span>'
@@ -933,12 +960,13 @@ registerProcessor('horde-fx', HordeFxProc);`;
     document.body.append(s);
     const msg = s.querySelector('.mb-msg'), apply = s.querySelector('.mb-apply');
     const ticked = () => [...s.querySelectorAll('input[data-i]')].filter(i => i.checked).map(i => A.offer[+i.dataset.i]);
-    const paint = () => { const n = ticked().length; apply.disabled = !n; apply.textContent = n ? 'Apply (' + n + ')' : 'Apply'; };
+    const tickedIn = () => [...s.querySelectorAll('input[data-n]')].filter(i => i.checked).map(i => A.inert[+i.dataset.n]);
+    const paint = () => { const n = ticked().length + tickedIn().length; apply.disabled = !n; apply.textContent = n ? 'Apply (' + n + ')' : 'Apply'; };
     s.addEventListener('change', paint); paint();
     s.querySelector('.mb-x').addEventListener('click', closeSheet); s.querySelector('.mb-cancel').addEventListener('click', closeSheet);
     s.addEventListener('pointerdown', e => { if (e.target === s) closeSheet(); });
     s.addEventListener('keydown', e => { if (e.key === 'Escape') closeSheet(); });
-    apply.addEventListener('click', () => { const out = applyRows(ticked()); openSheet(); if (sheet) sheet.querySelector('.mb-msg').textContent = out.done.length ? 'Applied: ' + out.done.join(', ') + (out.refused.length ? '. Refused: ' + out.refused.join('; ') : '') : 'Refused: ' + out.refused.join('; '); });
+    apply.addEventListener('click', () => { const out = applyRows(ticked(), tickedIn()); openSheet(); if (sheet) sheet.querySelector('.mb-msg').textContent = out.done.length ? 'Applied: ' + out.done.join(', ') + (out.refused.length ? '. Refused: ' + out.refused.join('; ') : '') : 'Refused: ' + out.refused.join('; '); });
     s.querySelectorAll('.mb-cant li').forEach(li => li.querySelectorAll('button[data-c]').forEach(b => b.addEventListener('click', () => {
       const held = normalise(li.dataset.k, +b.dataset.c), nm = nameOf(li.dataset.k), lab = nm.blk + ' · ' + nm.label;
       if (!held.length) { openSheet(); if (sheet) sheet.querySelector('.mb-msg').textContent = lab + ': normalised to corner ' + L4(+b.dataset.c); }
@@ -946,7 +974,7 @@ registerProcessor('horde-fx', HordeFxProc);`;
     })));
     (s.querySelector('input:not([disabled])') || s.querySelector('.mb-x')).focus();
   }
-  window.GUI3_MAKE_BLENDABLE = { analyse, applyRows, normalise, open: openSheet, close: closeSheet, partners: SILENT_PARTNERS };
+  window.GUI3_MAKE_BLENDABLE = { analyse, applyRows, fillInert, normalise, open: openSheet, close: closeSheet, partners: SILENT_PARTNERS };
   let mbBtn = null;
   function mountMakeBlendable() {
     const host = $('cornersHost'); if (!host || (mbBtn && mbBtn.isConnected)) return;
