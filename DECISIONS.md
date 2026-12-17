@@ -15393,6 +15393,20 @@ The human, 2026-12-10 and 2026-12-11: "I want some fresh presets in here, possib
 - **FX device:** none.
 - **Master:** none.
 
+## GUI-90 — The job demo's Arp: Chord sound (heard or arp only), and Randomize never draws the Arp's switches or Latch (2026-12-15)
+
+**The human, 2026-12-15:** "I randomized parameters and got a corner that never stopped playing…"; "Oh, I figured it out: chord was on in the arp panel"; "There needs to be a way to turn on chord without the chord being audible (i.e. have it just drive directly into the arp)".
+
+1. **Chord sound** is a fourth switch beside Arp module, Arp and Chord on the Arp page (demo row `arp.chord_heard`: heard | arp only; default heard, so nothing changes until you pick it).
+   - At **arp only**, the demo drops the chord stage's own notes (the Arp core tags them `stream: "chord"`) before they reach the engine. The arp still reads the chord set (the Arp's SPEC 14), so it plays the chord's notes.
+   - With the arp off, arp only is silent: Chord then has nothing to drive.
+   - The Arp's core and its manifest are not touched. The row is the demo's own (target "demo").
+2. **Exempt like the other switches:** Chord sound is one value at every corner, set Exempt at every preset load with the Arp's three switches (GUI-78 A6).
+3. **Randomize never draws** Arp module, Arp, Chord, Chord sound or Latch. The never-ending corner was a draw of Chord on with Latch on: latched chord notes get no key-up, so they sound until the Arp is switched off. The shell's skip list matches only a key's last part, so the demo patches its `usable` test (page.py) to also ask `window.GUI3_RAND_SKIP`.
+
+**State (GUI-27):** one new demo row, `arp.chord_heard`, Exempt.
+- **Engine impact:** none: demo only; the instrument's Arp has no Chord sound row. Whether it should, and whether Randomize skips Latch there, is the Arp's and the lead's (the Arp sibling's manifest).
+- **FX device:** none.
 ## GUI-89 — The job demo's FX board: an On switch and a Mix bar on every module box, and Clear all (2026-12-15)
 
 **The human, 2026-12-15:** "Please add on/off toggles (/bypass, or even mix knobs) to the FX routing modules; it makes it much easier to see what feeds into what"; "Let's add a 'clear all' button to the FX routing as well".
