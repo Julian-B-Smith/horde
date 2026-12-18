@@ -9195,6 +9195,10 @@
       "reason": "Make blendable (the human's poll of 2026-12-16): source and module on/off left to the existing fade, the silent-partner table, its Layer-0 bit-identity check and the RS-4 field are engine and spec rulings, the lead's, with nothing in the design master; the design items (the review sheet in the morph panel, its groups and ticks, the 'couldn't be made blendable' list, the normalise-to-corner buttons, the one undo step) ride the GUI session's own GUI-n line."
     },
     {
+      "adr": "ADR-434",
+      "reason": "The Window Gate on the post-1.0 list (the human, 2026-12-18): a placement ruling with no spec change, no design item and nothing under docs/design/; PARKED entry 28 carries the idea."
+    },
+    {
       "adr": "GUI-78",
       "reason": "A browser prototype for job applications (docs/design/demo/): GUI 3 patched at build time, the wavetable lab's engine, the FX modules' own DSP and the Arp's core. No design element enters the master; gui3.html is unchanged."
     }
