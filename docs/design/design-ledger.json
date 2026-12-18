@@ -7926,6 +7926,21 @@
       "note": "Demo only (GUI-78). wt_voice.py patches the lab's worklet at build time; voice_check.mjs drives it headless (23 checks). The instrument's pitch system is B504 / RC-3."
     },
     {
+      "id": "gui93-demo-fx-bench",
+      "adr": "GUI-93",
+      "clause": "a preset load in the job demo benches every FX module the preset does not turn on: the default chain runs only through modules on at some corner, the rest stay unwired in the board's bank",
+      "port_tab": null,
+      "component": null,
+      "bundle": null,
+      "shell": null,
+      "lab": null,
+      "via": null,
+      "superseded_by": null,
+      "state": "ruled",
+      "master_version": null,
+      "note": "Demo only (GUI-78). demo-host.js applyWires; checked on all 53 presets in the built page."
+    },
+    {
       "id": "gui97-quantum-pick-spec",
       "adr": "GUI-97",
       "clause": "the device's quantum pick is SPEC-ENGINE's MO-6 to MO-8 and MO-24: no latch on Morphable keys, MO-8's band on Structural keys, Temperature reaches it, locks on the log weights",
@@ -9452,6 +9467,7 @@
     "GUI-91": "none: demo only; the instrument's corner library, its storage and what a corner carries are the lead's ruling (ADR-418)",
     "GUI-90": "none: demo only; the instrument's Arp has no Chord sound row, and whether it gets one is the Arp's and the lead's",
     "GUI-92": "none: demo only; horde's pitch system (glide laws, quantize, Glide From, mono and legato in the engine) is B504 and RC-3, the lead's",
+    "GUI-93": "none: demo presets and the demo's load; the instrument's preset format and load are the lead's (ADR-418)",
     "GUI-97": "none: the device's ownership now computes SPEC-ENGINE MO-6 to MO-8 and MO-24, which the resolver already owns; nothing new is asked of the engine"
   },
   "audit_notes": [
