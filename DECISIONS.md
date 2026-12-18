@@ -15538,6 +15538,18 @@ The lead found this by reading the code (2026-12-16) and asked for a probe. GUI-
 **State (GUI-27):** none stored. The fade is worked out from the corners and the pad each tick, as GUI-82's is; nothing new is saved, undone or reset.
 - **Engine impact:** none: demo only; the instrument's fade is MO-26, MO-29 and RC-5.2, the lead's.
 - **FX device:** none beyond GUI-82's.
+## GUI-93 — A preset load in the job demo benches every FX module the preset does not turn on (2026-12-16)
+
+The human, 2026-12-16: "Can we also rework the presets so they bench all the FX modules that aren't in use in any corner instead of leaving the full bypassed progression?"
+
+1. **The default chain runs only through modules in use.** A preset with no wires of its own gets the default chain: the sources to Filter 1, Filter 1 to Filter 2, then Filter 2 through the modules in rack order to Out. Only modules whose power row is on at one corner or more join it. The others get no wires at any corner, so the board shows them in its bank (GUI-80), not as a row of bypassed boxes.
+2. **The chain is worked out after the preset's rows land.** Before this, the chain was built when the load reset the rack, before the preset turned its modules on. It is now rebuilt once the preset's own rows are set, in the same undo step as the rest of the load.
+3. **Wires a preset spells out stay as written.** Only Electro bleeps has its own, and every module it wires is one it turns on.
+4. **A module you turn on later** is still dragged from the bank onto the board, as with any benched module.
+
+**State (GUI-27):** a preset load now leaves the modules it does not use unwired at all four corners, where before it wired all nine in series, bypassed. Nothing else about the load changes; the rack rows reset as before (GUI-87).
+- **Engine impact:** none: demo presets and the demo's load; the instrument's preset format and load are the lead's (ADR-418).
+- **FX device:** an FX-device preset would follow the same rule: wire only the modules a preset uses, and leave the rest in the bank.
 ## GUI-92 — The job demo plays mono and legato, and glides: the legacy instrument's four travel laws, scale quantize and Glide From (2026-12-16)
 
 The human, 2026-12-15: "Let's add in mono functionality soon, with the glide modes (including inertia spring, and quantization modes)". horde's own pitch system is not specced yet (B504, RC-3; ADR-232 leaves room for it), so the demo carries a stand-in built from the legacy instrument's glide core (`src/glide_core.h`, the transcription of `bend-lab.html`'s Inertia class) rather than a new design. The human on B504, 2026-10-17: the glide system, "particularly inertial spring mode with scale quantization", is a big part of what excites them about this synth.
