@@ -52,6 +52,26 @@ CSS = """
 .dm-smenu { position: fixed; z-index: 60; display: flex; flex-direction: column; min-width: 160px; padding: 4px; background: var(--panel); border: 1px solid var(--hint); border-radius: 6px; box-shadow: 0 8px 24px rgba(0,0,0,.45); }
 .dm-smenu button { text-align: left; padding: 5px 8px; background: none; border: 0; color: var(--ink); font: 12px var(--font-sans); cursor: pointer; border-radius: 4px; }
 .dm-smenu button:hover, .dm-smenu button:focus-visible { background: var(--div); outline: none; }
+/* GUI-95: Make blendable, the button under the corners and its review sheet */
+.dm-mb { margin-left: 6px; padding: 1px 8px; font-size: 11px; letter-spacing: .04em; }
+.mb-sheet { position: fixed; inset: 0; z-index: 70; display: flex; align-items: center; justify-content: center; background: rgba(0,0,0,.45); }
+.mb-card { width: min(720px, 94vw); max-height: 86vh; display: flex; flex-direction: column; background: var(--panel); color: var(--ink); border: 1px solid var(--hint); border-radius: 10px; box-shadow: 0 16px 48px rgba(0,0,0,.5); font: 13px/1.4 var(--font-sans); }
+.mb-hd { display: grid; grid-template-columns: 1fr auto; gap: 2px 12px; padding: 12px 14px 8px; border-bottom: 1px solid var(--div); }
+.mb-hd b { font-size: 15px; } .mb-hd span { grid-column: 1; color: var(--t2); font-size: 12px; } .mb-x { grid-row: 1 / 3; grid-column: 2; align-self: start; }
+.mb-card section { padding: 8px 14px; border-bottom: 1px solid var(--div); overflow: auto; }
+.mb-card section:nth-of-type(3) { flex: 1; min-height: 80px; }
+.mb-card h4 { margin: 0 0 2px; font: 700 11px/1.4 var(--font-sans); text-transform: uppercase; letter-spacing: .05em; }
+.mb-note { margin: 0 0 6px; color: var(--t2); font-size: 12px; } .mb-none { margin: 0; color: var(--hint); font-size: 12px; }
+.mb-card ul { list-style: none; margin: 0; padding: 0; }
+.mb-card li { display: grid; grid-template-columns: minmax(150px, 1.2fr) 1fr auto; gap: 10px; align-items: center; padding: 3px 0; border-top: 1px solid var(--div); }
+.mb-card li:first-child { border-top: 0; }
+.mb-c { font: 700 11px var(--font-mono); margin-right: 3px; }
+.mb-on { color: var(--t2); font-size: 12px; }
+.mb-st { font-size: 11px; padding: 1px 6px; border-radius: 4px; border: 1px solid var(--div); } .mb-st.ok { border-color: var(--cB, #3a3); } .mb-st.wait { color: var(--t2); }
+.mb-vals i { font: 600 11px var(--font-mono); font-style: normal; margin-right: 8px; }
+.mb-norm { display: flex; gap: 3px; } .mb-norm button { padding: 0 7px; font: 700 11px var(--font-mono); }
+.mb-ft { display: flex; gap: 8px; align-items: center; padding: 10px 14px; } .mb-msg { flex: 1; color: var(--t2); font-size: 12px; }
+.mb-apply:disabled { opacity: .45; cursor: default; }
 .dm-lab select { font: 13px var(--font-sans); max-width: 260px; padding: 4px 6px; }
 .dm-go { font-weight: 700; }
 .dm-meter { display: inline-block; width: 120px; height: 8px; border-radius: 4px; background: var(--div); overflow: hidden; }
