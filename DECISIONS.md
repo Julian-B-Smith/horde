@@ -15528,6 +15528,19 @@ H3 (R1's scale) and H4 (R13) stay the lead's readings, open to overrule; the hum
 
 **FX-device consequence (ADR-254):** none. The FX device hosts the rack, not the oscillators.
 
+## GUI-96 — The job demo's Osc pages get their wavetable viewer, corner tables and phase ring back
+
+The human, 2026-12-16: "The oscillator pages aren't caught up to the oscillator tabs in terms of UI and visualizers". Main's deck tabs for Osc 1 and Osc 2 showed GUI-86's viewer (Frame, Sync ratio, Bend), the four corner tables and the phase ring; the Osc pages showed only the small table stack.
+
+1. **Cause.** The demo kept one ring, viewer and corner-table set per oscillator. Both places that draw an oscillator's picture (its Osc page and Main's deck tab) asked for it, and whichever drew first kept it. Main draws first, so each Osc page fell back to its plain picture.
+2. **Fix.** One set per place: the key is the oscillator and the page. Each Osc page shows the viewer, the corner tables and the ring above its controls, as GUI-86 ruled, and Main's tab keeps its own.
+3. **Nothing else lagged.** The Sub and Noise pages draw the same pictures as their tabs, larger; Filters has no picture on either. The Dashboard's oscillator cards keep the small table stack, a summary by design.
+
+**State (GUI-27):** no change. Both sets read and write the same rows and the same engine corner tables, as GUI-86 has them.
+- **Engine impact:** none (demo only).
+- **FX device:** none.
+- **Master:** none.
+
 ## GUI-93 — A preset load in the job demo benches every FX module the preset does not turn on (2026-12-16)
 
 The human, 2026-12-16: "Can we also rework the presets so they bench all the FX modules that aren't in use in any corner instead of leaving the full bypassed progression?"
