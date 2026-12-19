@@ -7956,6 +7956,21 @@
       "note": "Shell and device: the pick lives in docs/design/gui3/device.js; docs/design/gui3.html routes the engine seam's scoresAt, ownerFn, dragBoundary and solveShares to it. The master's views still key their repaint on Cohesion and seed and score its own stand-in; GB47 carries that hop."
     },
     {
+      "id": "gui94-demo-fade-ownmix",
+      "adr": "GUI-94",
+      "clause": "GUI-82's Blend fade reaches the job demo's self-mixing FX modules (Shriek, Mangle, Kiln Drive, Kiln EQ, Echo, Scape) through a per-slot host fade, so they fade in from 0 instead of switching in at full wet",
+      "port_tab": null,
+      "component": null,
+      "bundle": null,
+      "shell": null,
+      "lab": null,
+      "via": null,
+      "superseded_by": null,
+      "state": "ruled",
+      "master_version": null,
+      "note": "Demo only (GUI-78). fx-chain.js fade(), demo-host.js FADE_ONLY; fx_chain_check.mjs FADE checks; found by the lead's reading of demo-host.js and fx-chain.js."
+    },
+    {
       "id": "gui95-demo-make-blendable",
       "adr": "GUI-95",
       "clause": "Make blendable in the job demo (ADR-432's GUI half): the morph panel's button and review sheet (already fade; turn on at 0, ticked only when proven silent; couldn't be made blendable, with normalise to A to D refused on a locked corner), one undo step per apply",
@@ -9484,6 +9499,7 @@
     "GUI-92": "none: demo only; horde's pitch system (glide laws, quantize, Glide From, mono and legato in the engine) is B504 and RC-3, the lead's",
     "GUI-93": "none: demo presets and the demo's load; the instrument's preset format and load are the lead's (ADR-418)",
     "GUI-97": "none: the device's ownership now computes SPEC-ENGINE MO-6 to MO-8 and MO-24, which the resolver already owns; nothing new is asked of the engine",
+    "GUI-94": "none: demo only; GUI-82's rule is already the instrument's (MO-26/MO-29/RC-5.2)",
     "GUI-95": [
       "GN-69"
     ]

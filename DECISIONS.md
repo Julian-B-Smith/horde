@@ -15552,6 +15552,16 @@ ADR-432 (the human's four rulings by poll, 2026-12-16; the lead's PR #1585) hand
 - **Engine impact:** GN-69 (the silent-partner table and its bit-identity check, ADR-432 (b)).
 - **FX device:** the same button and sheet. Its modules' partners wait on ADR-432 (c).
 - **Master:** not yet. The MorphInspector gains the button and sheet when the human has seen the demo's.
+## GUI-94 — GUI-82's Blend fade reaches the FX modules that mix themselves (2026-12-16)
+
+The lead found this by reading the code (2026-12-16) and asked for a probe. GUI-82 fades a module in from 0 under Blend by the on-corners' weight, but in the job demo that fade rode only on a host mix row: Weir's and Bulwark's mix and Sluice's Dry/Wet. The six modules that mix themselves (Shriek, Mangle, Kiln Drive, Kiln EQ, Echo, Scape) have no such row. The chain held their wet at 1, so they switched in at full wet, which GUI-82 was meant to stop.
+
+1. **Each of these slots gets its own fade.** The chain multiplies a self-mixing slot's wet by a host fade (default 1, ramped like the mix). The host sends the fade as the on-corners' total weight, the same GUI-82 weight the other modules' mix already carries. Quantum still flips, and a module on or off at all four corners gets 1.
+2. **Nothing else changes.** Weir, Bulwark and Sluice keep their existing fade, which rides on their mix, so no module is faded twice.
+
+**State (GUI-27):** none stored. The fade is worked out from the corners and the pad each tick, as GUI-82's is; nothing new is saved, undone or reset.
+- **Engine impact:** none: demo only; the instrument's fade is MO-26, MO-29 and RC-5.2, the lead's.
+- **FX device:** none beyond GUI-82's.
 ## GUI-93 — A preset load in the job demo benches every FX module the preset does not turn on (2026-12-16)
 
 The human, 2026-12-16: "Can we also rework the presets so they bench all the FX modules that aren't in use in any corner instead of leaving the full bypassed progression?"

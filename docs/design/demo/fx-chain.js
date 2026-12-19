@@ -149,7 +149,7 @@ function HORDE_FX() {
       scape: () => scape(instance(mods.scape), sr),
     };
     const RAMP = 1 / Math.max(1, Math.round(0.010 * sr));   // 10 ms
-    const slots = SLOTS.map(s => Object.assign({}, s, { fx: make[s.id](), on: false, g: 0, mix: 1, m: 1, latched: false }));
+    const slots = SLOTS.map(s => Object.assign({}, s, { fx: make[s.id](), on: false, g: 0, mix: 1, fade: 1, m: 1, latched: false }));
     const byId = Object.fromEntries(slots.map(s => [s.id, s]));
     let order = slots.slice();
     const dL = new Float32Array(B), dR = new Float32Array(B);
@@ -210,6 +210,9 @@ function HORDE_FX() {
       // Switching on from silence resets the module, so a delay or reverb never replays a tail from before it was off.
       on(id, on) { const s = byId[id]; if (!s) return; if (on && (s.latched || (!s.on && s.g === 0))) { s.latched = false; s.fx.reset(); } s.on = !!on; },
       mix(id, v) { const s = byId[id]; if (s) s.mix = Math.max(0, Math.min(1, +v)); },
+      // GUI-94: the host's fade for a module that mixes itself (ownMix), whose wet otherwise stays at 1. Under Blend a module on at
+      // some corners and off at others fades in from 0 by the on-corners' weight (GUI-82); the host's mix carries that for the rest.
+      fade(id, v) { const s = byId[id]; if (s) s.fade = Math.max(0, Math.min(1, +v)); },
       order(ids) { const o = ids.map(i => byId[i]).filter(Boolean); if (o.length === slots.length) order = o; },
       patch(id, p, glide) { const s = byId[id]; if (s && s.fx.patch) s.fx.patch(p, glide); },
       tempo(b) { for (const s of slots) if (s.fx.tempo) s.fx.tempo(b); },
@@ -237,7 +240,7 @@ function HORDE_FX() {
     function run(s, L, R, n) {
       const tgt = s.on && !s.latched ? 1 : 0;
       if (tgt === 0 && s.g === 0) return;
-      const wet = s.ownMix ? 1 : s.mix;
+      const wet = s.ownMix ? s.fade : s.mix;
       const steady = s.g === tgt && wet === 1 && s.m === 1;
       if (!steady) { dL.set(L.subarray(0, n)); dR.set(R.subarray(0, n)); }
       s.fx.proc(L, R, n);
