@@ -24,13 +24,17 @@
    The transport is any object with GUI3Engine.TRANSPORT (`send`, `onSnapshot`): GUI3Engine.SyncTransport
    over the stub today; the AudioWorklet and shared-memory transports later (gui3/README.md).
 
-   STAND-INS, labelled. Ownership: the highest corner weight plus a seeded per-key offset (so parameters
-   flip at different points), with IF-4's hysteresis band of 0.1; the real point is the morph system's.
+   OWNERSHIP IS THE SPEC'S PICK (GUI-97; the human, 2026-12-17: "Port the spec's pick"). A key's owner under
+   Quantum is SPEC-ENGINE's MO-6 draw and MO-7 pick, and only a Structural key latches, by MO-8's margin
+   (a band of 0.1 on an edge with equal draw terms). Until GUI-97 this was a stand-in, the weight plus a
+   seeded offset, latched for EVERY key by an absolute 0.1 of weight: Morphable keys then read different
+   corners at one pad point depending on the side they came from, over a band up to 0.2 wide (the human's
+   report, 2026-12-17). A region lock is MO-24's: offsets on the log weights, so one score serves both.
 
    Deterministic: mulberry32 streams seeded per key (no clock, no Math.random). */
 (function (root) {
   'use strict';
-  var HYST = 0.1, NAME_MAX = 40;
+  var NAME_MAX = 40;
   /* IF-3's published per-voice sources, plus IF-1's velocity, aftertouch and the four MPE expressions.
      The LFOs are the device's and aren't in the engine yet (RC-4 deferred): they're listed MOCK, so the Mod page's editor has something to edit (GUI-37). The macros and the XY's axes
      aren't in the engine either (B89): they're here, MOCK, so routes can carry them until the intent bus does (GUI-9). The
@@ -57,6 +61,35 @@
   function mulberry32(a) { return function () { a |= 0; a = a + 0x6D2B79F5 | 0; var t = Math.imul(a ^ a >>> 15, 1 | a); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
   function hash32(s) { var x = 2166136261; for (var i = 0; i < s.length; i++) { x ^= s.charCodeAt(i); x = Math.imul(x, 16777619); } return x >>> 0; }
   function clamp01(v) { return v < 0 ? 0 : v > 1 ? 1 : v; }
+
+  /* ---- The quantum pick, exactly as SPEC-ENGINE Appendix D states it (GUI-97). Pure: no device state. ----
+     One score serves an unlocked key and a locked one: s[c] = ℓ[c] + b[c], ℓ[c] = ln w[c] (−10¹² where w[c] ≤ 10⁻⁹).
+     Unlocked, b = T·o with o = (1 − h)·g_k + h·g* (MO-7's score times T, which keeps the argmax and turns MO-8's
+     margin ln(0.55/0.45)/T into ln(0.55/0.45)); locked, b is MO-24's δ. b[A] is 0 in both, so "lock as is" is b itself. */
+  var LATCH = Math.log(0.55 / 0.45), LOCK_MAX = 1e6;
+  // MO-6: FNV-1a over the purpose's UTF-8 bytes THEN the seed's four bytes, least significant first (§34.3's must-fail:
+  // the seed hashed first), seeding the mulberry32 above; Math.imul and >>> keep every step modulo 2³² and unsigned.
+  function streamOf(purpose, S) {
+    var b = unescape(encodeURIComponent(purpose)), h = 0x811C9DC5, i;   // one char per UTF-8 byte
+    for (i = 0; i < b.length; i++) h = Math.imul(h ^ b.charCodeAt(i), 0x01000193);
+    for (i = 0; i < 4; i++) h = Math.imul(h ^ ((S >>> (8 * i)) & 255), 0x01000193);
+    return { state: h >>> 0, next: mulberry32(h >>> 0) };
+  }
+  function gumbel4(purpose, S) {
+    var g = streamOf(purpose, S).next;
+    return [0, 1, 2, 3].map(function () { var u = Math.min(1 - 1e-9, Math.max(1e-9, g())); return -Math.log(-Math.log(u)); });
+  }
+  function ell(w) { return w.map(function (x) { return x > 1e-9 ? Math.log(x) : -1e12; }); }
+  // A key's unlocked offsets at temperature T (MO-7 clamps it to 0.02), cohesion h and integer seed S.
+  function drawOffsets(key, T, h, S) {
+    var gk = gumbel4('morph/key/' + key, S), gs = gumbel4('morph/shared', S), t = Math.max(0.02, T);
+    var o = gk.map(function (g, c) { return t * ((1 - h) * g + h * gs[c]); });
+    return o.map(function (x) { return x - o[0]; });
+  }
+  function scoresOf(w, b) { var l = ell(w); return l.map(function (x, c) { return x + b[c]; }); }
+  function argmax(s) { var best = 0; for (var c = 1; c < 4; c++) if (s[c] > s[best]) best = c; return best; }   // the lowest corner on a tie
+  function bilinear(x, y) { return [(1 - x) * (1 - y), x * (1 - y), (1 - x) * y, x * y]; }
+  var QUANTUM = { LATCH: LATCH, streamOf: streamOf, gumbel4: gumbel4, drawOffsets: drawOffsets, scoresOf: scoresOf, argmax: argmax, bilinear: bilinear };
   function copy(o) { var c = {}; for (var k in o) c[k] = o[k]; return c; }
 
   function create(data, transport, opts) {
@@ -68,8 +101,7 @@
     var rows = data.params.filter(function (r) { return !r.reserved; }), by = Object.create(null);
     rows.forEach(function (r) { by[r.key] = r; });
     var morphing = rows.filter(function (r) { return r.class !== 'D'; });
-    var jit = Object.create(null), jitSeed = null;   // the seeded per-key offset of the ownership stand-in, redrawn when morph.seed moves
-    function draw(key, s) { var g = mulberry32(hash32(key) ^ s); return [0, 1, 2, 3].map(function () { return (g() - 0.5) * 0.32; }); }
+    var drawn = Object.create(null), drawnAt = null, wasOn = false;   // a key's unlocked offsets, kept while D.2's Temperature, Cohesion and seed stay put
 
     // st is everything undo restores. The morph position (pos) is deliberately outside it (ADR-319 item 2).
     var st = { corners: [{}, {}, {}, {}], dev: {}, routes: [], nextRoute: 1, morphOn: false, audible: 0,
@@ -122,24 +154,50 @@
       if (!st.morphOn) { var w = [0, 0, 0, 0]; w[st.audible] = 1; return w; }
       var x = pos.x, y = pos.y; return [(1 - x) * (1 - y), x * (1 - y), (1 - x) * y, x * y];
     }
-    /* A row's four region offsets, the same stand-in the pad paints: its own lock, else its seeded draw mixed toward one shared
-       draw by Cohesion. One function, so the pad, the grid and the knobs can't disagree about who owns a row (ADR-110). */
+    /* A row's four region offsets, the ones the pad paints: its own lock (MO-24's δ), else its draw at D.2's Temperature, Cohesion and
+       seed (MO-6, MO-7). One function, so the pad, the grid and the knobs can't disagree about who owns a row (ADR-110). */
+    function dx(k, d) { var r = by[k]; return r ? root.GUI3Engine.lawX(r, k in st.dev ? st.dev[k] : r.default_v) : d; }
     function offsets(key) {
       if (st.regions[key]) return st.regions[key];
-      var sv = 'morph.seed' in st.dev ? st.dev['morph.seed'] : 0, c = 'morph.cohesion' in st.dev ? st.dev['morph.cohesion'] : 0;
-      if (jitSeed !== sv) { jitSeed = sv; jit = Object.create(null); }
-      var o = jit[key] || (jit[key] = draw(key, seed ^ Math.round(sv * 9999))), f = jit['#field'] || (jit['#field'] = draw('#field', seed ^ Math.round(sv * 9999)));
-      return o.map(function (x, i) { return (1 - c) * x + c * f[i]; });
+      var T = dx('morph.temperature', 1), h = dx('morph.cohesion', 0.3), S = dx('morph.seed', 1024) >>> 0, at = T + '|' + h + '|' + S;
+      if (drawnAt !== at) { drawnAt = at; drawn = Object.create(null); }
+      return drawn[key] || (drawn[key] = drawOffsets(key, T, h, S));
     }
+    function scoresAt(key, x, y) { return scoresOf(bilinear(x, y), offsets(key)); }
+    /* MO-7's pick, and MO-8's latch for a Structural key alone: a Morphable key follows its pick at every crossing, so it reads one
+       corner at a pad point whichever side it came from. A key takes its pick, unlatched, at the first resolution with morph on. */
     function reown() {
       var w = weights();
       morphing.forEach(function (r) {
         if (!st.morphOn) { owners[r.key] = st.audible; return; }
-        var j = offsets(r.key), best = 0, bv = -1e9;
-        for (var i = 0; i < 4; i++) { var s = w[i] + j[i]; if (s > bv) { bv = s; best = i; } }
-        var cur = owners[r.key];
-        owners[r.key] = cur === undefined || bv - (w[cur] + j[cur]) > HYST ? best : cur;
+        var s = scoresOf(w, offsets(r.key)), best = argmax(s), cur = owners[r.key];
+        owners[r.key] = r.class === 'S' && wasOn && cur !== undefined && !(s[best] - s[cur] > LATCH) ? cur : best;
       });
+      wasOn = st.morphOn;
+    }
+    /* The pad's region edits, on MO-24's offsets (the bundle's own are for its weight-plus-offset stand-in). A boundary drag puts (x, y)
+       on the k|m line keeping the pair's sum; the share solver moves each offset by the log of the share it lacks, damped, 28 fixed
+       steps from `from`, so one target gives one answer. Both keep δ[A] = 0 and every |δ| within MO-24's 10⁶. */
+    function settle(L) { var a = L[0]; for (var q = 0; q < 4; q++) L[q] = Math.max(-LOCK_MAX, Math.min(LOCK_MAX, L[q] - a)); }
+    function dragBoundary(key, k, m, x, y) {
+      var L = st.regions[key]; if (!L) return;
+      x = Math.min(.998, Math.max(.002, x)); y = Math.min(.998, Math.max(.002, y));
+      var l = ell(bilinear(x, y)), d = l[m] - l[k], s = L[k] + L[m];
+      L[k] = (s + d) / 2; L[m] = (s - d) / 2; settle(L);
+    }
+    function shares(key, G) {
+      G = G || 48; var b = offsets(key), n = [0, 0, 0, 0];
+      for (var gy = 0; gy < G; gy++) for (var gx = 0; gx < G; gx++) n[argmax(scoresOf(bilinear((gx + .5) / G, (gy + .5) / G), b))]++;
+      return n.map(function (c) { return c / (G * G); });
+    }
+    function solveShares(key, target, from) {
+      var L = st.regions[key], q; if (!L) return;
+      for (q = 0; q < 4; q++) L[q] = from[q];
+      for (var it = 0; it < 28; it++) {
+        var s = shares(key, 48), lr = .9 * (1 - it / 40);
+        for (q = 0; q < 4; q++) L[q] += lr * (Math.log(Math.max(target[q], 1e-3)) - Math.log(Math.max(s[q], 1e-3)));
+        settle(L);
+      }
     }
     /* morph.on and morph.audible are D.2 rows (ADR-330) and also the adapter's own morph state (ADR-319): one value,
        read from the state, so the chrome's switch, the Morph page's control and the resolver never disagree. */
@@ -334,9 +392,11 @@
     D.shown = function (key) { return key in fromEngine ? fromEngine[key] : heard(key); };
     D.fromEngine = function () { return Object.keys(fromEngine); };
     D.offsets = offsets;
+    D.scoresAt = scoresAt; D.shares = shares; D.dragBoundary = dragBoundary; D.solveShares = solveShares;
+    D.ownerFn = function (key) { var b = offsets(key).slice(); return function (x, y) { return argmax(scoresOf(bilinear(x, y), b)); }; };
     /* D.2's settings as the morph layer's views read them, so the shell needs no key of its own (its controls come from shell-data.js). */
     var lawX = function (k) { return root.GUI3Engine.lawX(by[k], D.shown(k)); };
-    D.morphSettings = function () { return { law: Math.round(D.shown('morph.law') * 2), cohesion: D.shown('morph.cohesion'), seed: D.shown('morph.seed'), rate: lawX('morph.stepRate'), glide: lawX('morph.glide') }; };
+    D.morphSettings = function () { return { law: Math.round(D.shown('morph.law') * 2), cohesion: D.shown('morph.cohesion'), seed: D.shown('morph.seed'), temperature: lawX('morph.temperature'), rate: lawX('morph.stepRate'), glide: lawX('morph.glide') }; };
     D.pins = function (key) { return (st.pins[key] || []).map(function (p) { return p.slice(); }); };
     D.setPins = function (key, pins, label) { if (JSON.stringify(st.pins[key] || []) === JSON.stringify(pins)) return false; step(label || 'Waypoints', function () { if (pins.length) st.pins[key] = pins.map(function (p) { return p.slice(); }); else delete st.pins[key]; }); if (HOST && loaded) syncPins(); changed(); return true; };
     D.blendSettings = function () { return { law: st.blend.law, clamp: st.blend.clamp }; };
@@ -366,7 +426,7 @@
       var cur = i === null ? st.dev[key] : st.corners[i][key];
       if (cur === v) return v;
       step((o && o.label) || r.label, function () { if (i === null) st.dev[key] = v; else st.corners[i][key] = v; });
-      if (key === 'morph.law' || key === 'morph.cohesion' || key === 'morph.seed') { reown(); send(morphing.map(function (x) { return x.key; })); }   // what's heard and who owns it depend on these
+      if (key === 'morph.law' || key === 'morph.cohesion' || key === 'morph.seed' || key === 'morph.temperature') { reown(); send(morphing.map(function (x) { return x.key; })); }   // what's heard and who owns it depend on these
       send([key]); changed(); return v;
     };
     D.morph = function () { return { on: st.morphOn, x: pos.x, y: pos.y, audible: st.audible, weights: weights() }; };
@@ -655,5 +715,5 @@
     return D;
   }
 
-  root.GUI3Device = { create: create, SOURCES: SOURCES };
+  root.GUI3Device = { create: create, SOURCES: SOURCES, QUANTUM: QUANTUM };
 })(typeof window !== 'undefined' ? window : globalThis);

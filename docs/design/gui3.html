@@ -825,6 +825,12 @@ function morphBench() {
     E.offsets = (s, p) => dev.offsets(p.key);
     E.lock = (s, p) => { if (!dev.regions()[p.key]) dev.regions()[p.key] = dev.offsets(p.key).slice(); };
     E.unlock = (s, p) => { delete dev.regions()[p.key]; };
+    // GUI-97: the bundle's engine is a stand-in that scores weight plus offset; the device scores MO-7's log weight plus offset and edits
+    // MO-24's lock offsets, so every picture, hover, share bar and boundary drag reads and writes the spec's pick through these.
+    E.scoresAt = (s, p, x, y) => dev.scoresAt(p.key, x, y);
+    E.ownerFn = (s, p) => dev.ownerFn(p.key);
+    E.dragBoundary = (s, p, k, m, x, y) => { E.lock(s, p); dev.dragBoundary(p.key, k, m, x, y); };
+    E.solveShares = (s, p, target, from) => { E.lock(s, p); dev.solveShares(p.key, target, from); };
     E.ownerAt = (s, p, x, y) => { const m = dev.morph(); return m.on && x === m.x && y === m.y && dev.owner(p.key) !== null ? dev.owner(p.key) : own0(s, p, x, y); };   // at the puck, exactly what the knobs read
     S.add = function (v) { const r = v.render; if (r) v.render = function () { if (page === 'morph') r.apply(v, arguments); }; return add0.call(S, v); };
     try {
@@ -869,7 +875,10 @@ function morphBench() {
       else if (M.mode !== law) { lastLaw = M.mode; dev.setMorphLaw(LAWS.indexOf(M.mode), 'Morph law: ' + M.mode); }
       pad.classList.toggle('no-row', !S.selected || !S.params[S.selected]); this.mode.render(); this.blend();
       root.classList.toggle('exempt-row', !!S.selected && dev.mode(S.selected) === 'exempt');   // GUI-21, MO-12: an Exempt row has no regions to see, drag or lock
-      M.cohesion = ms.cohesion; M.seed = ms.seed; M.rate = ms.rate; M.glide = ms.glide;
+      // GUI-97: Temperature moves every unlocked region (MO-7), but the master's views repaint on M.cohesion and M.seed only (its stand-in
+      // has no Temperature). M.seed is read nowhere else here (E.offsets is the device's), so it carries Temperature too until the master
+      // keys on M.temperature itself (GB row in GUI-97).
+      M.cohesion = ms.cohesion; M.seed = ms.seed + '|T' + ms.temperature; M.temperature = ms.temperature; M.rate = ms.rate; M.glide = ms.glide;
     } });
   } };
   return root;
@@ -2520,11 +2529,13 @@ CLOCK.checking = true;
     dev.undo(); dev.undo(); dev.undo(); dev.clearRedo(); selectPage(pg0); tick();
     line(perCycle && hz && own, 'Cut rate on the blade face (GB27, PA-8): per cycle, both blades show CUT (' + perCycle + '); blade 1 in Hz, blade 2 following shows CHZ (' + hz + '); blade 2 in its own Hz shows CHZ (control: ' + own + ').'); }
   // 4b2c. GB27: the dashboard's Osc 1 card draws the SCALPEL cycle. Turning blade 1 on changes it; a setting the card doesn't draw (Coupling) leaves it (control).
+  // GUI-97: both are written at the corner that owns blade 1 (the one the card reads), not the audible one: an earlier check leaves morph on,
+  // and under the spec's pick that owner is not A at the centre (the stand-in's happened to be).
   { const pg0 = page, tick = () => { for (const v of views) if (v.page === page || v.page === '*') v.update(); };
     selectPage('dashboard'); tick(); const cv = pageEls.dashboard.querySelector('canvas[aria-label^="One cycle"]'), img = () => cv ? cv.toDataURL() : '';
-    const k1 = ['osc1', 'blade1', 'on'].join('.'), cpl = ['osc1', 'coupling'].join('.'), on0 = isOnKey(k1); /* keys built, never written out (gen_gui3_controls) */ dev.begin('self-check'); dev.set(k1, 0, { corner: dev.morph().audible }); dev.end(); tick(); const a = img();
-    dev.begin('self-check'); dev.set(cpl, dev.shown(cpl) > .5 ? .2 : .8, { corner: dev.morph().audible }); dev.end(); tick(); const same = img() === a;
-    dev.begin('self-check'); dev.set(k1, 1, { corner: dev.morph().audible }); dev.end(); tick(); const cut = img() !== a;
+    const k1 = ['osc1', 'blade1', 'on'].join('.'), cpl = ['osc1', 'coupling'].join('.'), on0 = isOnKey(k1), at = dev.owner(k1) !== null ? dev.owner(k1) : dev.morph().audible; /* keys built, never written out (gen_gui3_controls) */ dev.begin('self-check'); dev.set(k1, 0, { corner: at }); dev.end(); tick(); const a = img();
+    dev.begin('self-check'); dev.set(cpl, dev.shown(cpl) > .5 ? .2 : .8, { corner: at }); dev.end(); tick(); const same = img() === a;
+    dev.begin('self-check'); dev.set(k1, 1, { corner: at }); dev.end(); tick(); const cut = img() !== a;
     dev.undo(); dev.undo(); dev.undo(); dev.clearRedo(); selectPage(pg0); tick();
     line(!!cv && cut && same && isOnKey(k1) === on0, 'The dashboard’s Osc 1 card (GB27): blade 1 on changes its cycle (' + cut + '); Coupling, which it doesn’t draw, leaves it (control: ' + same + ').'); }
   // 4b2d. GUI-49: the waveform's four views draw four pictures, Members at phase among them, and the summed beam under it draws. Control: one view drawn twice is the same image.
@@ -2598,7 +2609,7 @@ CLOCK.checking = true;
   { const pg0 = page, sel0 = S.selected, keep = dev.history().past.length, frame = () => { for (const v of views) if (v.page === page || v.page === '*') v.update(); S.views.forEach(v => { try { v.render(); } catch (e) { /* the frame loop skips a failing view the same way */ } }); };
     selectPage('morph'); mw.mount();
     const k = Object.keys(S.params).find(x => ROW[x] && ROW[x].class === 'S' && !dev.regions()[x]); S.selected = k; frame();
-    const G = 48, own = () => { const o = dev.offsets(k), n = [0, 0, 0, 0]; for (let a = 0; a < G; a++) for (let b = 0; b < G; b++) { const x = (a + .5) / G, y = (b + .5) / G, w = [(1 - x) * (1 - y), x * (1 - y), (1 - x) * y, x * y]; let best = 0; for (let i = 1; i < 4; i++) if (w[i] + o[i] > w[best] + o[best]) best = i; n[best]++; } return n.map(c => c / (G * G)); };
+    const G = 48, own = () => { const of = dev.ownerFn(k), n = [0, 0, 0, 0]; for (let a = 0; a < G; a++) for (let b = 0; b < G; b++) n[of((a + .5) / G, (b + .5) / G)]++; return n.map(c => c / (G * G)); };   // GUI-97: the device's own pick, not the bar's
     const bar = $('morphInsp').querySelector('.hm-sbar'), dv = bar && bar.querySelectorAll('.hm-sdiv')[0], before = own(), target = Math.min(before[0] + before[1] - .03, before[0] + .15);
     const drag = to => { const r = bar.getBoundingClientRect(), d = dv.getBoundingClientRect(), ev = (t, x) => new PointerEvent(t, { clientX: x, clientY: d.top + d.height / 2, button: 0, buttons: t === 'pointerup' ? 0 : 1, pointerId: 9, bubbles: true });
       dv.dispatchEvent(ev('pointerdown', d.left + d.width / 2)); dv.dispatchEvent(ev('pointermove', r.left + to * r.width)); dv.dispatchEvent(ev('pointerup', r.left + to * r.width)); frame(); };
@@ -3006,7 +3017,8 @@ CLOCK.checking = true;
     const moved = dev.corner(keyC, 2) !== c2, keptRest = others(2) === rest, oneStep = dev.history().past.length === past0 + 1; dev.undo(); const undone = dev.corner(keyC, 2) === c2; dev.clearRedo();
     // A row's regions: a lock is the device's, so undo restores it and the knobs' owner follows.
     const pS = S.params[keyS], past1 = dev.history().past.length; H.Morph.setLock(S, pS, true); const locked = !!dev.regions()[keyS], lockStep = dev.history().past.length === past1 + 1; dev.undo(); const unlocked = !dev.regions()[keyS]; dev.clearRedo();
-    dev.regions()[keyS] = [-.45, .45, -.45, .45]; dev.reown(); const pulled = dev.owner(keyS); delete dev.regions()[keyS]; dev.reown();
+    // GUI-97: MO-24's δ on the log weights; at (.2, .3) it hands the row to B.
+    dev.regions()[keyS] = [0, 3, 0, 3]; dev.reown(); const pulled = dev.owner(keyS); delete dev.regions()[keyS]; dev.reown();
     // The blend maps: only a continuous row under BLEND. A pin is the device's, one undo step, and an undo reaches the picture.
     // GUI-21: the map is the pad, for that case alone; any other row or law has the pad's own picture and the cross-section's card.
     const mapIn = () => !!mw.bm && !!document.querySelector('#morphPad > .bm-layer') && document.querySelector('#morphPad > .bm-layer').nextElementSibling.classList.contains('puck') && !!$('morphBlend').offsetWidth && !$('morphPad').querySelector('.hm-xs-ov:not([style*="none"])')?.offsetWidth;
