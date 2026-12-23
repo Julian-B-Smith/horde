@@ -15528,6 +15528,75 @@ H3 (R1's scale) and H4 (R13) stay the lead's readings, open to overrule; the hum
 
 **FX-device consequence (ADR-254):** none. The FX device hosts the rack, not the oscillators.
 
+## ADR-433 — RULED by the human: the wavetable read path's band-limit proof is tracked and checked by `./verify` (Lean 4 + Mathlib, a new dependency of the oracle, never of the plugin) (B753)
+
+**Context.** The human, 2026-12-16, on an idea from outside the project (use Lean to look for proven speedups): the lead proposed an anti-aliasing proof instead, and the human answered "yes, try the anti-aliasing proof" and, by poll, "Yes, Lean + Mathlib (Recommended)" for installing Lean outside the repo. The proof compiled the same day: 45 theorems about the C++ member's level choice (horde-wavetable at `a7a826e`), no `sorry`, only Lean's three standard axioms, two Opus critics (round 1 found theorem (C) vacuous; it was restated with a non-vacuity witness and an iff). The lead then asked: "Should I make this proof one of horde's checks, run by `./verify`? That would add Lean as a dependency and needs the Lean install on any machine that runs the checks; the alternative is to keep it as an untracked reference." The human, 2026-12-17, in chat: **"yes, wire the proof into verify"**.
+
+**Ruling.**
+1. The proof moves from the gitignored `local/proofs/antialias/` to `proofs/antialias/` (`ReadPath.lean`, its lake project files, `README.md`).
+2. `tools/lean_proof_check.py` runs in `./verify fast`. Red on a compile error, a `sorry`, an axiom beyond `propext`, `Classical.choice` and `Quot.sound`, a missing required theorem (28 named), or a changed `def` or theorem statement (the model pin). Its plants run every time.
+
+**The lead's readings** (open to overrule):
+- **R1, where Lean is absent the gate SKIPS, visibly.** "Needs the Lean install on any machine that runs the checks" is read as: a machine without it prints SKIPPED and the receipt records a skip, as `license_audit` and `sluice_hold` do, rather than failing every run on public CI and on any second machine. The Python half (pin, text guard, controls) runs everywhere. Installing Lean on CI (about 5 GB per run) is not done here; it is open (B753).
+- **R2, the build folder is outside the repo** (`$HORDE_LEAN_DIR`, default `~/.cache/horde-lean/antialias`): Mathlib's cache is 7.6 GB and would otherwise land in every worktree. The lead moved this session's copy there.
+- **R3, statements are pinned by hash.** A weakened statement compiles, so compile plus axioms cannot see it (round 1's vacuous (C) was exactly that). Proofs may change freely; a definition or a required statement changes only with a re-pin a reviewer sees.
+- **R4, drift from the C++ is advisory.** When the builder's repo is on the machine the check says whether the modelled files changed since `a7a826e`; it does not fail. A red there would turn every horde PR red on a builder commit. Whether it should be red is open (B753).
+
+**Rejected:** keeping the proof as an untracked reference (the alternative the lead offered).
+
+**What follows.** The license inventory lists Lean and Mathlib as not-shipped tooling (`not_covered`). No spec, no clean-room delivery (no SPEC-ENGINE row changes), no plugin change. **FX device (ADR-254):** none; the proof is about the wavetable member's read. **Engine impact:** none.
+
+## GUI-96 — The job demo's Osc pages get their wavetable viewer, corner tables and phase ring back
+
+The human, 2026-12-16: "The oscillator pages aren't caught up to the oscillator tabs in terms of UI and visualizers". Main's deck tabs for Osc 1 and Osc 2 showed GUI-86's viewer (Frame, Sync ratio, Bend), the four corner tables and the phase ring; the Osc pages showed only the small table stack.
+
+1. **Cause.** The demo kept one ring, viewer and corner-table set per oscillator. Both places that draw an oscillator's picture (its Osc page and Main's deck tab) asked for it, and whichever drew first kept it. Main draws first, so each Osc page fell back to its plain picture.
+2. **Fix.** One set per place: the key is the oscillator and the page. Each Osc page shows the viewer, the corner tables and the ring above its controls, as GUI-86 ruled, and Main's tab keeps its own.
+3. **Nothing else lagged.** The Sub and Noise pages draw the same pictures as their tabs, larger; Filters has no picture on either. The Dashboard's oscillator cards keep the small table stack, a summary by design.
+
+**State (GUI-27):** no change. Both sets read and write the same rows and the same engine corner tables, as GUI-86 has them.
+- **Engine impact:** none (demo only).
+- **FX device:** none.
+- **Master:** none.
+
+## GUI-94 — GUI-82's Blend fade reaches the FX modules that mix themselves (2026-12-16)
+
+The lead found this by reading the code (2026-12-16) and asked for a probe. GUI-82 fades a module in from 0 under Blend by the on-corners' weight, but in the job demo that fade rode only on a host mix row: Weir's and Bulwark's mix and Sluice's Dry/Wet. The six modules that mix themselves (Shriek, Mangle, Kiln Drive, Kiln EQ, Echo, Scape) have no such row. The chain held their wet at 1, so they switched in at full wet, which GUI-82 was meant to stop.
+
+1. **Each of these slots gets its own fade.** The chain multiplies a self-mixing slot's wet by a host fade (default 1, ramped like the mix). The host sends the fade as the on-corners' total weight, the same GUI-82 weight the other modules' mix already carries. Quantum still flips, and a module on or off at all four corners gets 1.
+2. **Nothing else changes.** Weir, Bulwark and Sluice keep their existing fade, which rides on their mix, so no module is faded twice.
+
+**State (GUI-27):** none stored. The fade is worked out from the corners and the pad each tick, as GUI-82's is; nothing new is saved, undone or reset.
+- **Engine impact:** none: demo only; the instrument's fade is MO-26, MO-29 and RC-5.2, the lead's.
+- **FX device:** none beyond GUI-82's.
+## GUI-93 — A preset load in the job demo benches every FX module the preset does not turn on (2026-12-16)
+
+The human, 2026-12-16: "Can we also rework the presets so they bench all the FX modules that aren't in use in any corner instead of leaving the full bypassed progression?"
+
+1. **The default chain runs only through modules in use.** A preset with no wires of its own gets the default chain: the sources to Filter 1, Filter 1 to Filter 2, then Filter 2 through the modules in rack order to Out. Only modules whose power row is on at one corner or more join it. The others get no wires at any corner, so the board shows them in its bank (GUI-80), not as a row of bypassed boxes.
+2. **The chain is worked out after the preset's rows land.** Before this, the chain was built when the load reset the rack, before the preset turned its modules on. It is now rebuilt once the preset's own rows are set, in the same undo step as the rest of the load.
+3. **Wires a preset spells out stay as written.** Only Electro bleeps has its own, and every module it wires is one it turns on.
+4. **A module you turn on later** is still dragged from the bank onto the board, as with any benched module.
+
+**State (GUI-27):** a preset load now leaves the modules it does not use unwired at all four corners, where before it wired all nine in series, bypassed. Nothing else about the load changes; the rack rows reset as before (GUI-87).
+- **Engine impact:** none: demo presets and the demo's load; the instrument's preset format and load are the lead's (ADR-418).
+- **FX device:** an FX-device preset would follow the same rule: wire only the modules a preset uses, and leave the rest in the bank.
+## GUI-92 — The job demo plays mono and legato, and glides: the legacy instrument's four travel laws, scale quantize and Glide From (2026-12-16)
+
+The human, 2026-12-15: "Let's add in mono functionality soon, with the glide modes (including inertia spring, and quantization modes)". horde's own pitch system is not specced yet (B504, RC-3; ADR-232 leaves room for it), so the demo carries a stand-in built from the legacy instrument's glide core (`src/glide_core.h`, the transcription of `bend-lab.html`'s Inertia class) rather than a new design. The human on B504, 2026-10-17: the glide system, "particularly inertial spring mode with scale quantization", is a big part of what excites them about this synth.
+
+1. **Voicing plays.** The shell's own `voice.mode` row (SPEC-ENGINE VO-6: poly, mono, legato) now drives the demo's engine. Mono and legato play one voice from a held-note stack: the newest key sounds, and releasing it returns to the newest key still held. Mono restarts both envelopes on every note, from where they are, so there is no click; legato restarts them only when no other key is held. Changing the voicing releases what is held.
+2. **Glide, per voice, with the legacy's four laws:** constant time, constant rate, lag, and spring (true inertia, which overshoots and rings, with a damping and a distance curve). Off is the default, and with it every preset plays exactly as before. The laws are glide_core.h's `step()`, at its control rate of 16 samples.
+3. **Glide From:** held, ringing or always (ADR-103's three sources). In poly every new voice glides from the nearest note of the note group before it. Note-ons within 30 ms are one group, so a line glides from its last note and a chord's voices each glide from their nearest predecessor (RC-3's chord case). Mono carries on from where the voice is, momentum included.
+4. **Scale quantize, as a modifier:** off, chromatic or scale (18 scales and a root, the legacy's list). It snaps the pitch you hear while the law runs underneath, with hysteresis ("Stick", in cents) and a step time (0 follows the glide; longer turns it into a run of notes). The note being glided to is always admitted (ADR-111's anchored variant), so a played note outside the scale is never retuned. Spring with quantize lands its overshoot on the grid.
+5. **Where it lives:** on Main, GUI 3's Bend tab (a MOCK until the pitch system's rows land) carries Voicing, Glide, From and the law's knobs, relabelled Glide because the demo has no pitch wheel. Its Scale tab carries Quantize, Scale, Root, Stick and Step time. Both show only the controls live for the current law. The same group is on Settings. The rows are demo rows (`glide.*`, `target: demo`, not host parameters) and hold a value per corner like every other row, so one corner can glide and another not.
+6. **How it is built:** `wt_voice.py` patches the lab's voice worklet at build time, after `wt_sources.py`, and the lab is not edited. `voice_check.mjs` drives it headless with no sound (23 checks, including two controls).
+
+**Not built:** the bend lane (no pitch wheel), movable-do (the legacy offers it on the bend lane only), tempo-synced step time, and SN-7's mono sub (in mono and legato the sub is the one voice's own).
+
+**State (GUI-27):** the glide rows and Voicing are corner values like every other row, so they are drawn, saved and undone with the corners. No preset sets them, so a preset load leaves them as they are. Randomize's Voice level can now draw Voicing (it always could; until now it had no effect), and no level draws the glide rows.
+- **Engine impact:** none: demo only; horde's pitch system (glide laws, quantize, Glide From, mono and legato in the engine) is B504 and RC-3, the lead's.
+- **FX device:** none.
 ## ADR-432 — RULED by the human: Make blendable. A morph-panel procedure that leaves source and FX module on/off to the existing fade; turns a switch inside a source or module on at 0 at its off corners through a review sheet, ticked only where a check proves it exactly silent; fills a newly-on corner from the on corners' blend; normalise-to-corner refuses a row whose locked corner it would change (B751; 2026-12-16)
 
 **Context.** The human, 2026-12-15: "Idea: a process called "make blendable" or something that goes through a procedure to prepare any possible parameters for blending. Essentially, it analyzes whether blocking modules (like FX modules) are turned on or off in different corners, and replaces a value of "off" with an "on" plus 0% mix. The procedure also can list in the morph panel how many and which parameters couldn't be made blendable, and offers an option for each to be normalized to any of the four corners."
@@ -15655,20 +15724,23 @@ H3 (R1's scale) and H4 (R13) stay the lead's readings, open to overrule; the hum
 - **FX device:** a library corner carries the rack's rows and the FX wires at that corner, so the FX device's own corner library, if it gets one, would carry those.
 - **Master:** none.
 
-## ADR-433 — RULED by the human: the wavetable read path's band-limit proof is tracked and checked by `./verify` (Lean 4 + Mathlib, a new dependency of the oracle, never of the plugin) (B753)
+## GUI-97 — The quantum pick is the spec's: no latch on Morphable keys, MO-8's band on Structural ones, and Temperature reaches it (2026-12-17)
 
-**Context.** The human, 2026-12-16, on an idea from outside the project (use Lean to look for proven speedups): the lead proposed an anti-aliasing proof instead, and the human answered "yes, try the anti-aliasing proof" and, by poll, "Yes, Lean + Mathlib (Recommended)" for installing Lean outside the repo. The proof compiled the same day: 45 theorems about the C++ member's level choice (horde-wavetable at `a7a826e`), no `sorry`, only Lean's three standard axioms, two Opus critics (round 1 found theorem (C) vacuous; it was restated with a non-vacuity witness and an iff). The lead then asked: "Should I make this proof one of horde's checks, run by `./verify`? That would add Lean as a dependency and needs the Lean install on any machine that runs the checks; the alternative is to keep it as an untracked reference." The human, 2026-12-17, in chat: **"yes, wire the proof into verify"**.
+**The human, 2026-12-17:** "I noticed that there are places on the morph grid, when in quantum mode, where the sound/parameters/corner shares are different when approached from different directions." Offered a port of the spec's pick or only dropping the latch, the human chose: "Port the spec's pick".
 
-**Ruling.**
-1. The proof moves from the gitignored `local/proofs/antialias/` to `proofs/antialias/` (`ReadPath.lean`, its lake project files, `README.md`).
-2. `tools/lean_proof_check.py` runs in `./verify fast`. Red on a compile error, a `sorry`, an axiom beyond `propext`, `Classical.choice` and `Quot.sound`, a missing required theorem (28 named), or a changed `def` or theorem statement (the model pin). Its plants run every time.
+**What was wrong.** The device's ownership (docs/design/gui3/device.js) was a stand-in since B584: the corner weight plus a seeded offset, held by a latch of 0.1 in raw weight for EVERY key. Since GUI-78 A7 the job demo plays a Morphable key under Quantum at that owner, so the latch was audible: measured in the built demo (Quantum, approaching a point from the left and from the right), 121 to 344 of 414 Morphable keys and 71 to 198 of 241 Structural keys read different corners at the same point; Env 1 attack flipped A to B at x 0.67 going right and back only at 0.46 going left. SPEC-ENGINE gives Morphable keys no latch (MO-8) and Structural keys a band of 0.1 measured as the weight ratio 0.55/0.45. The stand-in also ignored Temperature.
 
-**The lead's readings** (open to overrule):
-- **R1, where Lean is absent the gate SKIPS, visibly.** "Needs the Lean install on any machine that runs the checks" is read as: a machine without it prints SKIPPED and the receipt records a skip, as `license_audit` and `sluice_hold` do, rather than failing every run on public CI and on any second machine. The Python half (pin, text guard, controls) runs everywhere. Installing Lean on CI (about 5 GB per run) is not done here; it is open (B753).
-- **R2, the build folder is outside the repo** (`$HORDE_LEAN_DIR`, default `~/.cache/horde-lean/antialias`): Mathlib's cache is 7.6 GB and would otherwise land in every worktree. The lead moved this session's copy there.
-- **R3, statements are pinned by hash.** A weakened statement compiles, so compile plus axioms cannot see it (round 1's vacuous (C) was exactly that). Proofs may change freely; a definition or a required statement changes only with a re-pin a reviewer sees.
-- **R4, drift from the C++ is advisory.** When the builder's repo is on the machine the check says whether the modelled files changed since `a7a826e`; it does not fail. A red there would turn every horde PR red on a builder commit. Whether it should be red is open (B753).
+1. **The pick** is MO-6 and MO-7 exactly: per-key and shared Gumbel draws from FNV-1a and mulberry32, scored ln w/T + (1 − h)·g_k + h·g*, at D.2's Temperature, Cohesion and seed. It reproduces SPEC-ENGINE 34.3's picks at seeds 1, 1024 and 9999, the shared stream's state 0x5EE6354F and first draw 0.5761699904687703, and 34.4's Temperature rule.
+2. **The latch** is MO-8's, for Structural keys only: a Morphable key follows its pick at every crossing, in Follow under the Quantum law and in Quantum mode alike. A key takes its pick unlatched when morph turns on.
+3. **A region lock** is MO-24's: offsets on the log weights, δ[A] = 0, so a lock "as is" keeps every pick, and a locked Structural key latches by the same margin. A boundary drag and the share bars edit those offsets (the bundle's own edits are for its stand-in score, so the shell routes the engine seam's scoresAt, ownerFn, dragBoundary and solveShares to the device, as it already routed offsets).
+4. **Temperature** now moves every unlocked region, and the Morph page repaints when it moves.
 
-**Rejected:** keeping the proof as an untracked reference (the alternative the lead offered).
+**Measured after** (the same probe, built demo): 0 Morphable keys differ by direction at all four test points; 16 to 48 Structural keys still do, inside MO-8's band, as the spec rules. Temperature 0.02 gives each corner 25 % of Unison's pad, 4 gives 18/38/0/44; a share-bar drag asking A for 45 % gave 44 % with C and D held, as one undo step.
 
-**What follows.** The license inventory lists Lean and Mathlib as not-shipped tooling (`not_covered`). No spec, no clean-room delivery (no SPEC-ENGINE row changes), no plugin change. **FX device (ADR-254):** none; the proof is about the wavetable member's read. **Engine impact:** none.
+- **Gate:** `tools/labharness/gui3_seam_check.mjs` gains `quantumpick` (34.3's picks and stream, 34.4's Temperature rule, no direction dependence for Morphable keys, MO-8's 0.45 to 0.55 band), and four plants turn it red: every key latching, no latch, the pick without Temperature, the seed hashed before the purpose.
+- **Self-checks in gui3.html:** the share-bar check reads the device's owner; the lock plant is [0, 3, 0, 3] on the log weights (it hands the row to B at (.2, .3), where no lock leaves it with A); the dashboard's Osc 1 card check (GB27) writes blade 1 at the corner that owns it, not the audible one. An earlier check leaves morph on, and the old stand-in happened to give A at the centre, while the spec's pick gives D there; the check's claim (blade 1 on changes the drawn cycle, Coupling doesn't) is unchanged.
+- **State:** region locks were never saved outside the session's undo history, so no saved lock changes meaning and no migration is needed. What a Quantum key plays at a pad point, and which corner an edit addresses there, now follow the spec's pick (a different corner from before at most points).
+- **Engine:** none. The resolver already owns MO-6 to MO-8 and MO-24; the device's copy now agrees with it, so on the plug-in the pad's regions show what the resolver plays.
+- **Master:** the master's QuantumPad and its other views repaint on Cohesion and seed only, and its engine stand-in scores weight plus offset. The shell carries Temperature in the seed's repaint key until the master keys on Temperature and adopts MO-7's score (GB47).
+- **Not covered:** the Stepped law's stepped position (the device picks at the pad position), the shared source and slot picks (MO-26, MO-29), the wavetable engine's own corner-table pick and the FX board's routing pick, which keep their own rules.
+- **FX device:** the same pick governs a slot's Structural keys when the FX device has a morph; nothing else changes for it.

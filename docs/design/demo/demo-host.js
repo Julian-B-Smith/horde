@@ -71,6 +71,8 @@
     return w > 1e-9 && w < 1 - 1e-9 ? { w, on, wt: m.weights } : null;
   }
   const fadeW = key => { const g = GATE[key], f = g && fadeOf(g); return f ? f.w : 1; };
+  // GUI-94: the modules whose fade has no host mix or dry/wet row to ride on (Shriek, Mangle, Kiln Drive, Kiln EQ, Echo, Scape)
+  const FADE_ONLY = Object.keys(FX_ON).filter(id => !DATA.params.some(r => r.fx_slot === id && (r.fx_host === 'mix' || r.fx_host === 'dryWet')));
   function heard(key) {
     const r = ROW[key], g = GATE[key], f = g && r ? fadeOf(g) : null;
     if (f) {
@@ -109,6 +111,7 @@ class HordeFxProc extends AudioWorkletProcessor {
       if (m.type === 'set') { if (!c.set(m.id, m.k, m.v)) this.port.postMessage({ type: 'refused', id: m.id, k: m.k }); }
       else if (m.type === 'on') c.on(m.id, m.on);
       else if (m.type === 'mix') c.mix(m.id, m.v);
+      else if (m.type === 'fade') c.fade(m.id, m.v);
       else if (m.type === 'patch') c.patch(m.id, m.p, m.glide);
       else if (m.type === 'tempo') c.tempo(m.bpm);
       else if (m.type === 'watch') { c.watch(m.ids); this.watched = m.ids.length; }
@@ -277,6 +280,11 @@ registerProcessor('horde-fx', HordeFxProc);`;
       'noise.spread'].map(k => k === 'mix.sub' || k === 'mix.noise' ? Math.pow(10, levelOf(k.slice(4)) / 20)
         : labX(ROW[k], heard(k))));
     W.setDevice('poly', Math.min(8, labX(ROW['voice.polyphony'], heard('voice.polyphony')) + 1));
+    // GUI-92: the voicing and the glide, in wt_voice.py's GLIDE_KEYS order (steps go as their index), and the scale's mask
+    const sc = Math.round(labX(ROW['glide.scale'], heard('glide.scale'))), mk = ROW['glide.scale'].masks[sc] || [];
+    W.setGlide(['voice.mode', 'glide.law', 'glide.time', 'glide.rate', 'glide.lag', 'glide.spring', 'glide.damping',
+      'glide.distance', 'glide.from', 'glide.quantize', 'glide.hysteresis', 'glide.stepTime', 'glide.root']
+      .map(k => labX(ROW[k], heard(k))), Array.from({ length: 12 }, (_, i) => mk.includes(i) ? 1 : 0));
     W.setDevice('out', labX(ROW['out.level'], heard('out.level')));
     // GUI-88: the corner trim after the rack (out.trim, dB), blended by the morph like any level
     { const g = Math.pow(10, labX(ROW['out.trim'], heard('out.trim')) / 20); if (sent['out.trim'] !== g) { sent['out.trim'] = g; fxNode.port.postMessage({ type: 'trim', g }); } }
@@ -303,6 +311,9 @@ registerProcessor('horde-fx', HordeFxProc);`;
       else if (r.fx_host === 'preset' || r.fx_host === 'dryWet') sluicePatch();
       else fxNode.port.postMessage({ type: 'set', id, k: r.fx_key, v: r.law === 'step' ? r.fx_values[ENG.lawX(r, v)] : ENG.lawX(r, v) });
     }
+    // GUI-94 (the lead's probe of GUI-82): a module that mixes itself has no host mix row, so its fade goes on its own.
+    for (const id of FADE_ONLY) { const w = fadeW(FX_ON[id]), sv = w.toFixed(4); if (fxSent['fade:' + id] === sv) continue;
+      fxSent['fade:' + id] = sv; fxNode.port.postMessage({ type: 'fade', id, v: w }); }
   }
   // Sluice's Dry/Wet is relative to the preset's own mix (Sluice D-178): heard = g + (m − ½)(3u − 4u³), u = min(g, 1 − g).
   let sluiceLast = -1;
@@ -337,10 +348,15 @@ registerProcessor('horde-fx', HordeFxProc);`;
     for (const k in X.rows || {}) { const r = ROW[k]; if (!r) { console.warn('[horde demo] preset row missing: ' + k); continue; }
       const vals = Array.isArray(X.rows[k]) ? X.rows[k] : [0, 1, 2, 3].map(() => X.rows[k]);
       for (let c = 0; c < 4; c++) dev.set(k, rowV(r, vals[c]), { corner: c, label: 'Preset: ' + name }); }
-    if (X.wires) { pendingWires = { reset: true, wires: X.wires }; applyWires(); }
+    // GUI-93: with no wires of its own the preset still gets the default chain again, now that its module switches are set,
+    // so the chain runs through the modules it turns on and benches the rest
+    pendingWires = { reset: true, wires: X.wires || null }; applyWires();
   }
   // The routing model is the shell's (made with the FX page); set a preset's wires as soon as it exists. The default chain: every source
-  // to Filter 1, Filter 1 to Filter 2, Filter 2 through the modules in order to Out, 100 % at every corner.
+  // to Filter 1, Filter 1 to Filter 2, Filter 2 through the modules in order to Out, 100 % at every corner. GUI-93 (the human: "bench
+  // all the FX modules that aren't in use in any corner instead of leaving the full bypassed progression"): only the modules whose
+  // power row is on at one corner or more join the chain; the others get no wires, so the board shows them in its bank (GUI-80). FX_ON is the module's power row (above).
+  const inUse = id => !FX_ON[id] || [0, 1, 2, 3].some(c => dev.corner(FX_ON[id], c) > 0.5);
   function applyWires() {
     const M = window.GUI3_DEMO_HOOK.fxModel(), p = pendingWires; if (!M || !p) return; pendingWires = null;
     M.wires.slice().forEach(w => { for (let c = 0; c < 4; c++) M.setLevel(w.u, w.v, c, null); });
@@ -348,7 +364,7 @@ registerProcessor('horde-fx', HordeFxProc);`;
     const src = M.nodes.filter(n => n.kind === 'in').map(n => n.id), mods = M.nodes.filter(n => n.kind === 'mod' && !n.voice).map(n => n.id), all = [1, 1, 1, 1];
     src.forEach(u => put(u, 'f1', all)); put('f1', 'f2', all);
     if (p.wires) p.wires.forEach(([u, v, lv]) => put(u, v, lv));
-    else { const chain = ['f2'].concat(mods, ['out']); chain.slice(0, -1).forEach((u, i) => put(u, chain[i + 1], all)); }
+    else { const chain = ['f2'].concat(mods.filter(inUse), ['out']); chain.slice(0, -1).forEach((u, i) => put(u, chain[i + 1], all)); }
   }
 
   // GUI-78 A17: no preset moves the morph (ADR-425 R2, B737), so A2's "open still" handling is gone; the pad moves by hand.
@@ -664,7 +680,10 @@ registerProcessor('horde-fx', HordeFxProc);`;
   }
   function ringFrame(cv, v, pid) {
     const o = v.osc, src = 'osc' + (o + 1), kd = v.keys.detune, kc = v.keys.coupling, ku = v.keys.unison;
-    let R = RINGS[src];
+    // GUI-96: one ring, viewer and corner tables per PLACE (the Osc page and Main's deck tab both draw an oscillator's picture).
+    // Keyed by the oscillator alone, whichever drew first kept them, and the Osc page fell back to its plain picture.
+    const rk = src + '@' + pid;
+    let R = RINGS[rk];
     if (!R || !R.cv.isConnected) {
       const well = cv.closest('.vz-well') || cv.parentElement; if (!well || !well.parentElement) return;
       const box = document.createElement('div'); box.className = 'dm-ring';
@@ -673,7 +692,7 @@ registerProcessor('horde-fx', HordeFxProc);`;
       const wt = window.GUI3_WT && window.GUI3_WT.mount ? window.GUI3_WT.mount(src, pid) : null;   // GUI-86: GUI 3's own viewer and corner tables, bound to the engine
       box.append(rc, cap); well.parentElement.insertBefore(box, well.nextSibling);
       if (wt) { well.parentElement.insertBefore(wt.el, well); well.hidden = true; }
-      R = RINGS[src] = { cv: rc, cap, st: { x: 0, y: 0, sx: 0 }, live: { drag: false, hover: false }, held: false, sw: null, n: 0, last: null };
+      R = RINGS[rk] = { cv: rc, cap, st: { x: 0, y: 0, sx: 0 }, live: { drag: false, hover: false }, held: false, sw: null, n: 0, last: null };
       HZ.RingXY(rc, R.st, (s, info) => {
         R.live = info;
         if (info.drag && !R.held) { R.held = true; dev.begin('Osc ' + (o + 1) + ' · ring (drag)'); }

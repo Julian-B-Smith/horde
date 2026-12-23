@@ -7909,6 +7909,81 @@
       "state": "ruled",
       "master_version": null,
       "note": "Demo only (GUI-78). The Arp core is not edited; chord notes are dropped at the demo host."
+    },
+    {
+      "id": "gui92-demo-mono-glide",
+      "adr": "GUI-92",
+      "clause": "the job demo's voicing and glide: voice.mode plays (mono, legato), the legacy glide core's four laws, Glide From, scale quantize with hysteresis and step time, on Main's Glide and Scale tabs and Settings",
+      "port_tab": null,
+      "component": null,
+      "bundle": null,
+      "shell": null,
+      "lab": null,
+      "via": null,
+      "superseded_by": null,
+      "state": "ruled",
+      "master_version": null,
+      "note": "Demo only (GUI-78). wt_voice.py patches the lab's worklet at build time; voice_check.mjs drives it headless (23 checks). The instrument's pitch system is B504 / RC-3."
+    },
+    {
+      "id": "gui93-demo-fx-bench",
+      "adr": "GUI-93",
+      "clause": "a preset load in the job demo benches every FX module the preset does not turn on: the default chain runs only through modules on at some corner, the rest stay unwired in the board's bank",
+      "port_tab": null,
+      "component": null,
+      "bundle": null,
+      "shell": null,
+      "lab": null,
+      "via": null,
+      "superseded_by": null,
+      "state": "ruled",
+      "master_version": null,
+      "note": "Demo only (GUI-78). demo-host.js applyWires; checked on all 53 presets in the built page."
+    },
+    {
+      "id": "gui97-quantum-pick-spec",
+      "adr": "GUI-97",
+      "clause": "the device's quantum pick is SPEC-ENGINE's MO-6 to MO-8 and MO-24: no latch on Morphable keys, MO-8's band on Structural keys, Temperature reaches it, locks on the log weights",
+      "port_tab": null,
+      "component": "QuantumPad",
+      "bundle": null,
+      "shell": "docs/design/gui3/device.js: function drawOffsets(key, T, h, S)",
+      "lab": null,
+      "via": null,
+      "superseded_by": null,
+      "state": "ruled",
+      "master_version": null,
+      "note": "Shell and device: the pick lives in docs/design/gui3/device.js; docs/design/gui3.html routes the engine seam's scoresAt, ownerFn, dragBoundary and solveShares to it. The master's views still key their repaint on Cohesion and seed and score its own stand-in; GB47 carries that hop."
+    },
+    {
+      "id": "gui94-demo-fade-ownmix",
+      "adr": "GUI-94",
+      "clause": "GUI-82's Blend fade reaches the job demo's self-mixing FX modules (Shriek, Mangle, Kiln Drive, Kiln EQ, Echo, Scape) through a per-slot host fade, so they fade in from 0 instead of switching in at full wet",
+      "port_tab": null,
+      "component": null,
+      "bundle": null,
+      "shell": null,
+      "lab": null,
+      "via": null,
+      "superseded_by": null,
+      "state": "ruled",
+      "master_version": null,
+      "note": "Demo only (GUI-78). fx-chain.js fade(), demo-host.js FADE_ONLY; fx_chain_check.mjs FADE checks; found by the lead's reading of demo-host.js and fx-chain.js."
+    },
+    {
+      "id": "gui96-demo-osc-pages-viewer",
+      "adr": "GUI-96",
+      "clause": "the job demo's Osc pages show GUI-86's wavetable viewer, corner tables and phase ring again: each place that draws an oscillator's picture (its Osc page, Main's deck tab) keeps its own",
+      "port_tab": null,
+      "component": null,
+      "bundle": null,
+      "shell": null,
+      "lab": null,
+      "via": null,
+      "superseded_by": null,
+      "state": "ruled",
+      "master_version": null,
+      "note": "Demo only (GUI-78). A fix to GUI-86: Main's deck tab drew the oscillator's picture first and kept the only copy."
     }
   ],
   "not_design": [
@@ -9157,6 +9232,10 @@
       "reason": "Automatic gain staging across corners (the human's poll of 2026-12-11): WT-16's one gain for Linear in the wavetable lab and the level rulings are engine and lab rulings with nothing in the design master; the demo's items (drive auto-gain on as a demo default, the WT-16 counters, a per-corner loudness readout, the Match corners prototype) ride the GUI session's own GUI-n lines."
     },
     {
+      "adr": "ADR-433",
+      "reason": "The band-limit proof wired into ./verify (the human, 2026-12-17): an oracle and tooling ruling with nothing in the design master."
+    },
+    {
       "adr": "ADR-431",
       "reason": "The FM system as a routing grid, and bells by a Ratio tuning mode (the human's polls of 2026-12-15): the internal modulator parked, the noise column, Cross-mod with the swarm and Ratio tuning are engine and spec rulings with nothing in the design master; the design items (the routing grid card going from 3 x 3 to 3 x 4 on GUI-65's card, the Ratio tuning control and the mode's switch) ride the GUI session's own GUI-n lines; editing all corners at once, the same poll's second question, is a separate GUI ruling the GUI session records as its own GUI-n."
     },
@@ -9167,10 +9246,6 @@
     {
       "adr": "GUI-78",
       "reason": "A browser prototype for job applications (docs/design/demo/): GUI 3 patched at build time, the wavetable lab's engine, the FX modules' own DSP and the Arp's core. No design element enters the master; gui3.html is unchanged."
-    },
-    {
-      "adr": "ADR-433",
-      "reason": "The band-limit proof wired into ./verify (the human, 2026-12-17): an oracle and tooling ruling with nothing in the design master."
     }
   ],
   "engine_impact": {
@@ -9424,7 +9499,12 @@
     "GUI-88": "none: demo only; the instrument's trim (its key, migration and home) waits for the human's listen and is the lead's (ADR-430 (c))",
     "GUI-89": "none: demo only; the switches and mix bars write existing rack rows, and Clear all writes the existing FX wire model",
     "GUI-91": "none: demo only; the instrument's corner library, its storage and what a corner carries are the lead's ruling (ADR-418)",
-    "GUI-90": "none: demo only; the instrument's Arp has no Chord sound row, and whether it gets one is the Arp's and the lead's"
+    "GUI-90": "none: demo only; the instrument's Arp has no Chord sound row, and whether it gets one is the Arp's and the lead's",
+    "GUI-92": "none: demo only; horde's pitch system (glide laws, quantize, Glide From, mono and legato in the engine) is B504 and RC-3, the lead's",
+    "GUI-93": "none: demo presets and the demo's load; the instrument's preset format and load are the lead's (ADR-418)",
+    "GUI-97": "none: the device's ownership now computes SPEC-ENGINE MO-6 to MO-8 and MO-24, which the resolver already owns; nothing new is asked of the engine",
+    "GUI-94": "none: demo only; GUI-82's rule is already the instrument's (MO-26/MO-29/RC-5.2)",
+    "GUI-96": "none: demo only; the pictures read the engine as GUI-86 binds it"
   },
   "audit_notes": [
     "[A] Counts: 33 design ADRs with 56 rows (ruled 31, of which 6 superseded and 7 legacy-only; wired 9; in-shell 7; vendored 4; in-master 4; unknown 1); 79 not_design. Every primary heading ADR-001..ADR-112 appears exactly once. Headings out of numeric order (ADR-052, ADR-053 before ADR-051; ADR-095, 094, 093, 092; ADR-091 A1-A4 after ADR-112 A3) were all covered. One non-ADR heading sits in range: 'NOTICE · Library standby (plugin-skeleton FOUNDATIONS)', line 661, not design and not listed.",

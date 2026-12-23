@@ -802,18 +802,24 @@ class WT extends AudioWorkletProcessor{
      this.scLo[o]=1e9;this.scHi[o]=-1e9;}}
  // level choice for one set (WT-4, WT-5, WT-36): the brightest level whose top harmonic stays under c at this read rate,
  // and in the upper third of its range (log read rate) a raised-cosine mix toward its darker neighbour.
+ // B752 (the anti-aliasing probe, 2026-12-16): no level fits once even H = 1 is over c/rr, so the read is SILENT there (WT-4),
+ // as the C++ member is (horde-wavetable core/api/pitch_member.h, choose()). Before B752 kk started at 0 and H = 1 was always
+ // admitted, so any read rate at or over sr/2 (sync x16, the warp's slope, syncHz) aliased. H = 1's darker neighbour is silence:
+ // in the upper third of H = 1's range it fades by the same raised cosine to weight 0 at c exactly (sil, folded into the read
+ // scale ks so rdF and the sync edge need no new branch), so a rate rising through c reaches silence with no step. Every rate
+ // where a brighter level is chosen, or H = 1 below its upper third, reads bit for bit as before (wavetable_lab_alias_check).
  // B748 (ruling 13): a Linear set (set.q) reads between frames at one gain: ks gets the read's scale s, and ff becomes ff' (L.linFrac).
  // Every other set, and every integer frame, gets s = 1 and its own ff: bit for bit the read before B748.
  levelFor(set,rr,c,pi,mi,k,ks){const lay=set.lay,H=lay.H,nL=H.length;const hmax=c/rr;let kk=0;while(kk+1<nL&&H[kk+1]<=hmax)kk++;
-   let kb=kk,mix=0;if(kk>0&&H[kk]<=hmax){const hiH=kk+1<nL?H[kk+1]:H[kk]*2;const lo=c/hiH,hi=c/H[kk];const t=Math.log(rr/lo)/Math.log(hi/lo);
-     if(t>2/3){const x=Math.min(1,(t-2/3)*3);mix=0.5-0.5*Math.cos(Math.PI*x);kb=kk-1;}}
+   let kb=kk,mix=0,sil=0;if(H[kk]<=hmax){sil=1;const hiH=kk+1<nL?H[kk+1]:H[kk]*2;const lo=c/hiH,hi=c/H[kk];const t=Math.log(rr/lo)/Math.log(hi/lo);
+     if(t>2/3){const x=Math.min(1,(t-2/3)*3),m=0.5-0.5*Math.cos(Math.PI*x);if(kk>0){mix=m;kb=kk-1;}else sil=1-m;}}
    let f0=0,f1=0,ff=0,sc=1;if(set.nF===16){const u=15*pi;f0=Math.min(14,Math.floor(u));ff=u-f0;
      if(set.q&&ff>0){const o=this.lf;L.linFrac(set.q,f0,ff,o,null);sc=o[0];ff=o[1];}
      f1=set.near[f0+1];f0=set.near[f0];}
    const S=lay.stride,g=L.G;mi[k]=f0*S+lay.off[kk]+g;mi[k+1]=f1*S+lay.off[kk]+g;mi[k+2]=lay.N[kk];
-   mi[k+3]=f0*S+lay.off[kb]+g;mi[k+4]=f1*S+lay.off[kb]+g;mi[k+5]=lay.N[kb];mi[k+6]=mix;mi[k+7]=ff;mi[k+8]=H[kk];mi[k+9]=H[kb];mi[ks]=sc;}
- // the level a read rate picks, without the mix (the mip ladder's "without FM" marker)
- hOf(lay,rr,c){const H=lay.H;const hmax=c/rr;let kk=0;while(kk+1<H.length&&H[kk+1]<=hmax)kk++;return H[kk];}
+   mi[k+3]=f0*S+lay.off[kb]+g;mi[k+4]=f1*S+lay.off[kb]+g;mi[k+5]=lay.N[kb];mi[k+6]=mix;mi[k+7]=ff;mi[k+8]=sil>0?H[kk]:0;mi[k+9]=H[kb];mi[ks]=sc*sil;}
+ // the level a read rate picks, without the mix (the mip ladder's "without FM" marker); 0: none fits, silent (B752)
+ hOf(lay,rr,c){const H=lay.H;const hmax=c/rr;let kk=0;while(kk+1<H.length&&H[kk+1]<=hmax)kk++;return H[kk]<=hmax?H[kk]:0;}
  // one member read at phase p: the level and its darker neighbour (WT-5) at the set's read scale (1, or Linear's one gain between
  // frames: B748), then the published-set crossfade (WT-15) at gain g
  rdF(RD,cb,ob,mi,k,p,g){let y=RD(cb,mi[k],mi[k+1],mi[k+7],mi[k+2],p);const mx=mi[k+6];if(mx>0)y+=(RD(cb,mi[k+3],mi[k+4],mi[k+7],mi[k+5],p)-y)*mx;y*=mi[k+27];
@@ -2335,7 +2341,8 @@ function drawOutput(){
     c.font = `400 9px ${T.mono || "monospace"}`; c.fillStyle = T["--hint"]; c.strokeStyle = T["--hair"]; c.lineWidth = 1;
     [0, -30, -60, -90].forEach(db => { const y = Math.round(top + db/floor*(bot - top)) + .5; c.beginPath(); c.moveTo(x0, y); c.lineTo(W, y); c.stroke(); c.textAlign = "right"; c.fillText(db, x0 - 3, y + 3); });
     [1, 4, 16, 64, 256, 1024].forEach(n => { c.textAlign = n === 1024 ? "right" : "center"; c.fillText(n, n === 1024 ? W - 2 : X(n), H - 3); });
-    const lim = mipLimit(o); if (lim){ c.fillStyle = T["--well-alt"]; c.globalAlpha = .8; c.fillRect(X(lim + .5), top, W - X(lim + .5), bot - top); c.globalAlpha = 1; }
+    // B752: a silent voice (no level fits, lim 0) shades the whole axis: every harmonic is over its limit
+    const lim = mipLimit(o); if (lim !== null){ const xl = lim ? X(lim + .5) : x0; c.fillStyle = T["--well-alt"]; c.globalAlpha = .8; c.fillRect(xl, top, W - xl, bot - top); c.globalAlpha = 1; }
     let cn = 0, cd = 0; c.strokeStyle = T["--meter-ink"]; c.beginPath();
     for (let n = 1; n <= NH; n++){ const m = Math.hypot(vRe[n], vIm[n]); cn += n*m*m; cd += m*m; const db = 20*Math.log10(m/mx + 1e-12); if (db < floor) continue;
       const x = Math.round(X(n)) + .5, y = top + db/floor*(bot - top); c.moveTo(x, bot); c.lineTo(x, y); }
@@ -2368,7 +2375,10 @@ function onStats(){ const s = stats; if (!s) return; statsBuf.set(s);
   vizDirty = true; }
 function voices(){ const out = []; const s = statsBuf; for (let v = 0; v < 8; v++){ const o = 16 + v*48; if (s[o] > 0) out.push({v, note: s[o + 1], env: s[o + 2], H1: s[o + 3], m1: s[o + 4], H2: s[o + 5], m2: s[o + 6], R1: s[o + 7], f1: s[o + 8], f2: s[o + 9],
     ph1: s.subarray(o + 10, o + 19), U1: s[o + 19], ph2: s.subarray(o + 20, o + 29), U2: s[o + 29], R2: s[o + 30], age: s[o + 31], gate: s[o + 32], Hn1: s[o + 33], Hn2: s[o + 34], fc: s[o + 35], fon: s[o + 36]}); } return out.sort((a, b) => a.age - b.age); }
-function mipLimit(o){ const vs = voices().filter(v => v.gate); if (!vs.length) return 0; const v = vs[vs.length - 1]; return o === 0 ? v.H1 : v.H2; }
+// the newest gated voice's top harmonic; null: no gated voice, or osc 2 off (its H is not read then); 0: that voice is
+// silent, its read rate over c (B752)
+function oscOff(o){ return o === 1 && !(RES["osc2.on"] >= 1e-4); }
+function mipLimit(o){ const vs = voices().filter(v => v.gate); if (!vs.length || oscOff(o)) return null; const v = vs[vs.length - 1]; return o === 0 ? v.H1 : v.H2; }
 function drawMip(){
   const [c, W, H] = fit($("mip")); c.clearRect(0, 0, W, H); const lay = L.makeLayout(ST.lab.spacing), vs = voices(), o = ST.vizOsc;
   const nL = lay.H.length, x0 = 34, cw = (W - x0 - 4)/nL, rows = Math.max(1, vs.length), rh = Math.min(15, (H - 16)/rows);
@@ -2384,7 +2394,7 @@ function drawMip(){
       // B652: where this voice would read without FM, outlined when FM's raised read rate moved it darker (WT-36)
       if (Hn && Hn !== H1 && h === Hn){ c.strokeStyle = T["--value"]; c.lineWidth = 1.5; c.strokeRect(x + 1.5, y + .5, cw - 3, rh - 4); } } });
   const last = vs[vs.length - 1]; const H1 = o === 0 ? last.H1 : last.H2, m = o === 0 ? last.m1 : last.m2, Hn = o === 0 ? last.Hn1 : last.Hn2;
-  $("mipRead").textContent = `newest ${noteName(last.note)}: H ${H1}${m > 0.001 ? ` → ${Math.round(m*100)} % toward the darker level` : ""}${Hn && Hn !== H1 ? ` · FM moved it from H ${Hn} (pink outline)` : ""}`;
+  $("mipRead").textContent = !H1 && !oscOff(o) ? `newest ${noteName(last.note)}: silent, its read rate is over c (no level fits, WT-4)` : `newest ${noteName(last.note)}: H ${H1}${m > 0.001 ? ` → ${Math.round(m*100)} % toward the darker level` : ""}${Hn && Hn !== H1 ? ` · FM moved it from H ${Hn} (pink outline)` : ""}`;
 }
 function drawPhase(){
   const [c, W, H] = fit($("phase")); c.clearRect(0, 0, W, H); const vs = voices().slice(-8), o = ST.vizOsc;
