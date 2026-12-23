@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """Emit the DECLARATION side of the conformance dump: id, key, global.
 
-Deliberately separate from registry_dump.cpp, which emits patch_key from the
-bytes state_save writes. Two independent sources is the whole point — deriving
-`key` from `patch_key` (the obvious shortcut) would make FOUNDATIONS' C4 compare
-a reconstruction against a string built from the same source.
+Its other half, registry_dump.cpp, emitted patch_key from the bytes state_save
+writes, so FOUNDATIONS' C4 compared two independent sources. It aborted on the
+drifted table and no gate ran it; deleted 2026-12-23 (ADR-436). This side is still
+read by tools/port_legacy_presets.mjs and the lab harnesses.
 
 STRIP COMMENTS BEFORE PARSING IDS. The first version ran \\d+ over the raw
 kGlobalIds block and slurped digits out of "A12", "ADR-082" and "2026-08-11",

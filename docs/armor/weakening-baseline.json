@@ -72,10 +72,6 @@
       "approved": "baseline 2026-10-08",
       "count": 1
     },
-    "src/swarmfx_entry.cpp": {
-      "approved": "baseline 2026-10-08",
-      "count": 1
-    },
     "tools/choc_patch_check.py": {
       "approved": "baseline 2026-10-08",
       "count": 1
@@ -102,10 +98,6 @@
     }
   },
   "unwired": {
-    "CMakeLists.txt": {
-      "approved": "baseline 2026-10-08",
-      "count": 1
-    },
     "tools/auhost/auhost.cpp": {
       "approved": "baseline 2026-10-08",
       "count": 1

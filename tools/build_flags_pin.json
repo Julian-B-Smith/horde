@@ -1,12 +1,61 @@
 {
  "approved": {
+  "SWARMFX-impl": [
+   "ADR-436 ruling 3 (the human, 2026-12-23, by poll: Yes, all of it); B760, the 15 unwired probes and SWARM-FX deleted"
+  ],
+  "bendsweep_probe": [
+   "ADR-436 ruling 3 (the human, 2026-12-23, by poll: Yes, all of it); B760, the 15 unwired probes and SWARM-FX deleted"
+  ],
+  "corner_probe": [
+   "ADR-436 ruling 3 (the human, 2026-12-23, by poll: Yes, all of it); B760, the 15 unwired probes and SWARM-FX deleted"
+  ],
   "direct_compiles": ["ADR-212 (the human, 2026-10-11: approve the probe's flags)"],
   "dynamic_loops": [
    "ADR-205 item 2; approved by the human 2026-10-10",
    "ADR-206 item 5; approved by the human 2026-10-10",
-   "ADR-206 item 5; approved by the human 2026-10-10 (preset_probe renamed preset_pitch_check)"
+   "ADR-206 item 5; approved by the human 2026-10-10 (preset_probe renamed preset_pitch_check)",
+   "ADR-436 ruling 3 (the human, 2026-12-23, by poll: Yes, all of it); B760, the 15 unwired probes and SWARM-FX deleted"
   ],
-  "preset_probe": ["ADR-206 item 5; approved by the human 2026-10-10"]
+  "enable_probe": [
+   "ADR-436 ruling 3 (the human, 2026-12-23, by poll: Yes, all of it); B760, the 15 unwired probes and SWARM-FX deleted"
+  ],
+  "gain_probe": [
+   "ADR-436 ruling 3 (the human, 2026-12-23, by poll: Yes, all of it); B760, the 15 unwired probes and SWARM-FX deleted"
+  ],
+  "glidepath_probe": [
+   "ADR-436 ruling 3 (the human, 2026-12-23, by poll: Yes, all of it); B760, the 15 unwired probes and SWARM-FX deleted"
+  ],
+  "morphscope_probe": [
+   "ADR-436 ruling 3 (the human, 2026-12-23, by poll: Yes, all of it); B760, the 15 unwired probes and SWARM-FX deleted"
+  ],
+  "paramfunc_smoke": [
+   "ADR-436 ruling 3 (the human, 2026-12-23, by poll: Yes, all of it); B760, the 15 unwired probes and SWARM-FX deleted"
+  ],
+  "paramleak_probe": [
+   "ADR-436 ruling 3 (the human, 2026-12-23, by poll: Yes, all of it); B760, the 15 unwired probes and SWARM-FX deleted"
+  ],
+  "pitch_probe": [
+   "ADR-436 ruling 3 (the human, 2026-12-23, by poll: Yes, all of it); B760, the 15 unwired probes and SWARM-FX deleted"
+  ],
+  "preset_probe": ["ADR-206 item 5; approved by the human 2026-10-10"],
+  "ratchet_probe": [
+   "ADR-436 ruling 3 (the human, 2026-12-23, by poll: Yes, all of it); B760, the 15 unwired probes and SWARM-FX deleted"
+  ],
+  "registry_dump": [
+   "ADR-436 ruling 3 (the human, 2026-12-23, by poll: Yes, all of it); B760, the 15 unwired probes and SWARM-FX deleted"
+  ],
+  "robustness_matrix": [
+   "ADR-436 ruling 3 (the human, 2026-12-23, by poll: Yes, all of it); B760, the 15 unwired probes and SWARM-FX deleted"
+  ],
+  "save_bench": [
+   "ADR-436 ruling 3 (the human, 2026-12-23, by poll: Yes, all of it); B760, the 15 unwired probes and SWARM-FX deleted"
+  ],
+  "shell_bench": [
+   "ADR-436 ruling 3 (the human, 2026-12-23, by poll: Yes, all of it); B760, the 15 unwired probes and SWARM-FX deleted"
+  ],
+  "tailprobe": [
+   "ADR-436 ruling 3 (the human, 2026-12-23, by poll: Yes, all of it); B760, the 15 unwired probes and SWARM-FX deleted"
+  ]
  },
  "classes": {
   "h2_fma_control": {
@@ -45,7 +94,7 @@
    "what": "horde 2 release builds: -O3 -ffp-contract=off; the shipped arithmetic (ADR-187 A1)"
   },
   "legacy_plugin": {
-   "targets": {"HYPERSAW-impl": [], "SWARMFX-impl": []},
+   "targets": {"HYPERSAW-impl": []},
    "what": "the shipped CLAP/VST3/AU code: no explicit options, so CMAKE_BUILD_TYPE decides (-O3 -DNDEBUG in Release)"
   },
   "tools_oracles": {
@@ -53,7 +102,6 @@
     "alias_check": [{"compile": ["-O2"], "link": [], "when": "NOT MSVC"}],
     "anchor_check": [],
     "bank_check": [{"compile": ["-O2"], "link": [], "when": "NOT MSVC"}],
-    "bendsweep_probe": [{"compile": ["-O2"], "link": [], "when": "NOT MSVC"}],
     "blocksize_check": [{"compile": ["-O2"], "link": [], "when": "NOT MSVC"}],
     "bridge_utf8_check": [{"compile": ["-O2"], "link": [], "when": "NOT MSVC"}],
     "combguard_check": [],
@@ -64,22 +112,18 @@
       "when": "EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/libs/vendor/foundations/note_conformance.h AND NOT MSVC"
      }
     ],
-    "corner_probe": [],
     "cpu_bench": [{"compile": ["-O3"], "link": [], "when": "NOT MSVC"}],
     "cpu_check": [{"compile": ["-O2"], "link": [], "when": "NOT MSVC"}],
     "delay_check": [{"compile": ["-O2"], "link": [], "when": "NOT MSVC"}],
     "denormal_check": [{"compile": ["-O2"], "link": [], "when": "NOT MSVC"}],
-    "enable_probe": [],
     "endprobe": [],
     "filter_check": [{"compile": ["-O2"], "link": [], "when": "NOT MSVC"}],
     "force_check": [{"compile": ["-O2"], "link": [], "when": "NOT MSVC"}],
     "fxxfade_check": [{"compile": ["-O2"], "link": [], "when": "NOT MSVC"}],
     "fxxfade_plugin_check": [],
-    "gain_probe": [{"compile": ["-O2"], "link": [], "when": "NOT MSVC"}],
     "gen_factory_bank": [{"compile": ["-O2"], "link": [], "when": "NOT MSVC"}],
     "gen_state_fixtures": [{"compile": ["-O2"], "link": [], "when": "NOT MSVC"}],
     "glide_check": [{"compile": ["-O2"], "link": [], "when": "NOT MSVC"}],
-    "glidepath_probe": [],
     "gui_webview_check": [],
     "hostile_events_check": [{"compile": ["-O2"], "link": [], "when": "NOT MSVC"}],
     "identity_store_check": [],
@@ -95,7 +139,6 @@
     "mod_check": [{"compile": ["-O2"], "link": [], "when": "NOT MSVC"}],
     "modreadback_check": [{"compile": ["-O2"], "link": [], "when": "NOT MSVC"}],
     "morphlayout_check": [],
-    "morphscope_probe": [],
     "mpe_check": [{"compile": ["-O2"], "link": [], "when": "NOT MSVC"}],
     "ncap_check": [{"compile": ["-O2"], "link": [], "when": "NOT MSVC"}],
     "notch_check": [{"compile": ["-O2"], "link": [], "when": "NOT MSVC"}],
@@ -105,26 +148,18 @@
     "onset_ref_check": [{"compile": ["-O2"], "link": [], "when": "NOT MSVC"}],
     "param_id_dump": [{"compile": ["-O2"], "link": [], "when": "NOT MSVC"}],
     "paramclass_check": [{"compile": ["-O2"], "link": [], "when": "NOT MSVC"}],
-    "paramfunc_smoke": [],
-    "paramleak_probe": [{"compile": ["-O2"], "link": [], "when": "NOT MSVC"}],
     "paramscope_check": [{"compile": ["-O2"], "link": [], "when": "NOT MSVC"}],
     "parity_check": [{"compile": ["-O2"], "link": [], "when": "NOT MSVC"}],
     "penv_check": [],
-    "pitch_probe": [],
     "polarity_check": [{"compile": ["-O2"], "link": [], "when": "NOT MSVC"}],
     "preset_check": [{"compile": ["-O2"], "link": [], "when": "NOT MSVC"}],
     "preset_pitch_check": [],
     "presetstore_check": [{"compile": ["-O2"], "link": [], "when": "NOT MSVC"}],
-    "ratchet_probe": [{"compile": ["-O2"], "link": [], "when": "NOT MSVC"}],
-    "registry_dump": [{"compile": ["-O2"], "link": [], "when": "NOT MSVC"}],
     "render_neutral_digest": [{"compile": ["-O2"], "link": [], "when": "NOT MSVC"}],
     "renderer_bench": [{"compile": ["-O3"], "link": [], "when": "NOT MSVC"}],
-    "robustness_matrix": [{"compile": ["-O2"], "link": [], "when": "NOT MSVC"}],
     "routing_check": [{"compile": ["-O2"], "link": [], "when": "NOT MSVC"}],
     "rtsafety_probe": [{"compile": ["-O2"], "link": [], "when": "NOT MSVC"}],
     "samplerate_check": [{"compile": ["-O2"], "link": [], "when": "NOT MSVC"}],
-    "save_bench": [],
-    "shell_bench": [],
     "slotcontract_check": [],
     "spectra_check": [{"compile": ["-O2"], "link": [], "when": "NOT MSVC"}],
     "sr_check": [{"compile": ["-O2"], "link": [], "when": "NOT MSVC"}],
@@ -139,7 +174,6 @@
     "svf_check": [{"compile": ["-O2"], "link": [], "when": "NOT MSVC"}],
     "swarm48_check": [{"compile": ["-O2"], "link": [], "when": "NOT MSVC"}],
     "swarmalator_check": [{"compile": ["-O2"], "link": [], "when": "NOT MSVC"}],
-    "tailprobe": [],
     "time_check": [{"compile": ["-O2"], "link": [], "when": "NOT MSVC"}],
     "trace_check": [{"compile": ["-O2"], "link": [], "when": "NOT MSVC"}],
     "trajectory_check": [{"compile": ["-O2"], "link": [], "when": "NOT MSVC"}],
@@ -172,27 +206,22 @@
     "anchor_check",
     "auhost",
     "bank_check",
-    "bendsweep_probe",
     "blocksize_check",
     "bridge_utf8_check",
     "combguard_check",
     "conformance_check",
-    "corner_probe",
     "cpu_bench",
     "cpu_check",
     "delay_check",
     "denormal_check",
-    "enable_probe",
     "endprobe",
     "filter_check",
     "force_check",
     "fxxfade_check",
     "fxxfade_plugin_check",
-    "gain_probe",
     "gen_factory_bank",
     "gen_state_fixtures",
     "glide_check",
-    "glidepath_probe",
     "gui_webview_check",
     "h2_engine_fma_control",
     "h2_engine_parity_check",
@@ -221,7 +250,6 @@
     "mod_check",
     "modreadback_check",
     "morphlayout_check",
-    "morphscope_probe",
     "mpe_check",
     "ncap_check",
     "notch_check",
@@ -231,26 +259,18 @@
     "onset_ref_check",
     "param_id_dump",
     "paramclass_check",
-    "paramfunc_smoke",
-    "paramleak_probe",
     "paramscope_check",
     "parity_check",
     "penv_check",
-    "pitch_probe",
     "polarity_check",
     "preset_check",
     "preset_pitch_check",
     "presetstore_check",
-    "ratchet_probe",
-    "registry_dump",
     "render_neutral_digest",
     "renderer_bench",
-    "robustness_matrix",
     "routing_check",
     "rtsafety_probe",
     "samplerate_check",
-    "save_bench",
-    "shell_bench",
     "slotcontract_check",
     "spectra_check",
     "sr_check",
@@ -265,7 +285,6 @@
     "svf_check",
     "swarm48_check",
     "swarmalator_check",
-    "tailprobe",
     "time_check",
     "trace_check",
     "trajectory_check",
@@ -287,27 +306,22 @@
     "anchor_check",
     "auhost",
     "bank_check",
-    "bendsweep_probe",
     "blocksize_check",
     "bridge_utf8_check",
     "combguard_check",
     "conformance_check",
-    "corner_probe",
     "cpu_bench",
     "cpu_check",
     "delay_check",
     "denormal_check",
-    "enable_probe",
     "endprobe",
     "filter_check",
     "force_check",
     "fxxfade_check",
     "fxxfade_plugin_check",
-    "gain_probe",
     "gen_factory_bank",
     "gen_state_fixtures",
     "glide_check",
-    "glidepath_probe",
     "gui_webview_check",
     "h2_engine_fma_control",
     "h2_engine_parity_check",
@@ -336,7 +350,6 @@
     "mod_check",
     "modreadback_check",
     "morphlayout_check",
-    "morphscope_probe",
     "mpe_check",
     "ncap_check",
     "notch_check",
@@ -346,26 +359,18 @@
     "onset_ref_check",
     "param_id_dump",
     "paramclass_check",
-    "paramfunc_smoke",
-    "paramleak_probe",
     "paramscope_check",
     "parity_check",
     "penv_check",
-    "pitch_probe",
     "polarity_check",
     "preset_check",
     "preset_pitch_check",
     "presetstore_check",
-    "ratchet_probe",
-    "registry_dump",
     "render_neutral_digest",
     "renderer_bench",
-    "robustness_matrix",
     "routing_check",
     "rtsafety_probe",
     "samplerate_check",
-    "save_bench",
-    "shell_bench",
     "slotcontract_check",
     "spectra_check",
     "sr_check",
@@ -380,7 +385,6 @@
     "svf_check",
     "swarm48_check",
     "swarmalator_check",
-    "tailprobe",
     "time_check",
     "trace_check",
     "trajectory_check",

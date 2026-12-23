@@ -13,10 +13,8 @@ WHAT ALREADY EXISTED, AND WHY IT IS NOT ENOUGH. paramclass_check / paramscope_ch
 classify and scope parameters, morphlayout_check pins the morph field's layout,
 state_check / statefix_check prove saved state reloads. None compares the id SET and
 each id's identity against a committed record, so a deleted or re-pointed id passes
-all of them. registry_dump (FOUNDATIONS' emitter) enumerates ids but aborts today
-(it zips state keys against params and they have drifted, 371 vs 397) and checks
-nothing. Horde 2 has no parameter table yet (B308 H4 plans one), so its section of
-the lock is a marked stub.
+all of them. Horde 2 has no parameter table yet (B308 H4 plans one), so its section
+of the lock is a marked stub.
 
 THE LOCK. tools/param_id_lock.json: one entry per parameter the legacy shell shows a
 host: id, display name, stepped, automatable, min, max. Defaults are NOT locked (a

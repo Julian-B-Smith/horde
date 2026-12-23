@@ -117,6 +117,10 @@ would be a new ruling: ADR-387 and ADR-406 retired it for 1.0.
 
 ## 5. What was recorded, and the check
 
+**Run these from a checkout of the tag.** `tools/blade-archive/` left main on 2026-12-23 (ADR-436, ROADMAP B760). The tag
+`blade-engine-final` holds all six files, compared blob for blob with main's before the deletion; `<wt>` below is §4's
+worktree at the tag, and a path without `<wt>` is relative to it.
+
 **The bank renders.** `tools/blade-archive/render.sh <new folder>` exports the engine at `6cd98b5`, builds its two
 libraries and renders all 83 factory presets, levelled as the plug-in embeds them, on the engine's four phrases (held,
 chord, fast line, trill) through its own offline entry at 44.1 kHz: 332 float WAVs, hashed into `SHA256SUMS`. A

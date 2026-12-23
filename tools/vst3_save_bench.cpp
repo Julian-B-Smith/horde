@@ -3,17 +3,17 @@
  *
  * B204. Ableton loaded horde over VST3, not CLAP, when the save stalled
  * (Live's log: the last two entries before it ends are VST3 controller-state
- * notices four and a half minutes apart). save_bench times the CLAP factory
- * path; substituting that number for the VST3 one would be assuming away the
- * exact layer the evidence points at. So this loads the BUILT .vst3 bundle the
- * way a host does — CFBundle, bundleEntry, GetPluginFactory, createInstance —
+ * notices four and a half minutes apart). save_bench timed the CLAP factory
+ * path (deleted 2026-12-23, ADR-436); substituting that number for the VST3
+ * one would be assuming away the exact layer the evidence points at. So this
+ * loads the BUILT .vst3 bundle the way a host does — CFBundle, bundleEntry, GetPluginFactory, createInstance —
  * and times Steinberg::Vst::IComponent::getState, which is what Live calls.
  *
  * ARGUMENT: the path to the .vst3 bundle. Optional second argument: a file
  * holding a host chunk to setState first, so the adversarial patch can be
  * measured through this path too (the VST3 chunk IS our CLAP chunk — the
  * wrapper hands the stream straight to clap_plugin_state, libs/clap-wrapper/
- * src/wrapasvst3.cpp:276 — which is why a blob from save_bench loads here).
+ * src/wrapasvst3.cpp:276 — which is why a CLAP state blob loads here).
  *
  * `-` as the chunk argument loads nothing, so `vst3_save_bench <bundle> - <out>`
  * writes a fresh instance's save. `--inactive` (first) skips setupProcessing and
@@ -680,10 +680,10 @@ int main(int argc, char **argv)
     return 0;
   }
 
-  /* ACTIVATE BEFORE LOADING. save_bench's CLAP control showed that a chunk
-     loaded into an init-but-never-activated instance loses the engine block's
-     values, and only that arm does — activated, the round trip is
-     byte-identical. A host never presents the inactive rig, so measuring on it
+  /* ACTIVATE BEFORE LOADING. B204's CLAP control (save_bench, deleted) showed
+     that a chunk loaded into an init-but-never-activated instance loses the
+     engine block's values, and only that arm does — activated, the round trip
+     is byte-identical. A host never presents the inactive rig, so measuring on it
      would be measuring the bench. setupProcessing first, because setActive on
      a processor that was never configured is not a supported order. That is
      the default for the timing. --inactive is for the restore ORDER, not the

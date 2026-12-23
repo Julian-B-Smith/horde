@@ -3,8 +3,9 @@
 > **Origin.** horde lead session, 2026-11-09, ROADMAP B665: the five pending engine-free items of
 > `docs/wavetable/CONTRACT.md` §5.6 (S0), after the spec rework B663 (#1484). Computed in numpy, double precision,
 > deterministic, by the scripts in `tools/wavetable_s0/` (one per item; `python3 -I tools/wavetable_s0/<name>.py`
-> prints every number quoted here). Nothing here edits a spec: changes the numbers suggest are listed at the end as
-> **proposed changes** for the lead.
+> printed every number quoted here). The scripts left main on 2026-12-23 (ADR-436, ROADMAP B760): to re-run one, check out
+> `0cb583ad`, a main commit that holds them. Nothing here edits a spec: changes the numbers suggest are listed at the
+> end as **proposed changes** for the lead.
 
 | # | item | verdict |
 |---|---|---|

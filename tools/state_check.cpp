@@ -515,7 +515,7 @@ int main()
        0.777 while the LIVE value ends at 0.3 — a value a lazy re-init CANNOT
        produce — save via the state extension, load into a FRESH instance, and
        require the authored corner and the exempt flag back.
-       Authoring drives real PROCESS blocks (corner_probe's proven path):
+       Authoring drives real PROCESS blocks:
        params_flush in this harness only enqueues host->engine edits, and with
        no audio thread the queue never drains — the first draft of this case
        authored nothing and could not fail for the right reason. */
