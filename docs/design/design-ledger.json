@@ -9240,6 +9240,10 @@
       "reason": "The FM system as a routing grid, and bells by a Ratio tuning mode (the human's polls of 2026-12-15): the internal modulator parked, the noise column, Cross-mod with the swarm and Ratio tuning are engine and spec rulings with nothing in the design master; the design items (the routing grid card going from 3 x 3 to 3 x 4 on GUI-65's card, the Ratio tuning control and the mode's switch) ride the GUI session's own GUI-n lines; editing all corners at once, the same poll's second question, is a separate GUI ruling the GUI session records as its own GUI-n."
     },
     {
+      "adr": "ADR-434",
+      "reason": "The Window Gate on the post-1.0 list (the human, 2026-12-18): a placement ruling with no spec change, no design item and nothing under docs/design/; PARKED entry 28 carries the idea."
+    },
+    {
       "adr": "ADR-432",
       "reason": "Make blendable (the human's poll of 2026-12-16): source and module on/off left to the existing fade, the silent-partner table, its Layer-0 bit-identity check and the RS-4 field are engine and spec rulings, the lead's, with nothing in the design master; the design items (the review sheet in the morph panel, its groups and ticks, the 'couldn't be made blendable' list, the normalise-to-corner buttons, the one undo step) ride the GUI session's own GUI-n line."
     },

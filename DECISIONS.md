@@ -15723,6 +15723,25 @@ The human, 2026-12-15: "Let's add in mono functionality soon, with the glide mod
 **State:** no migration. No saved value or default changes.
 
 **FX-device consequence (ADR-254):** none from this round. The FX modules' silent partners still wait on ADR-432 (c).
+## ADR-434 — RULED by the human: the Window Gate goes on the post-1.0 list, as an Erode window (B754; 2026-12-18)
+
+**Context.** On 2026-12-17 the human dropped a spec at the repo root, "Window Gate for HORDE's noise→sub route", and asked for a review. The spec proposes a gate that opens the noise into the sub only inside a window of the sub's cycle (a Width, a Softness, an Offset, a Slope and a Phase or Shape key), with a browser bench and acceptance tests. The lead's review (three Opus reviewers, each with an adversarial verifier; read at `origin/main` 9df3df54) found the idea good and cheap but written for a route horde does not have: **horde's only noise→sub route is Erode, and Erode modulates the sub's read point; it never mixes** (`specs/SPEC-ENGINE.md` SN-14 :682, the `erode` row :374). In horde's terms the gate is a window on Erode's depth: τ = a × 4 ms × g × n̂, with g the gate. The review also found that a hard gate under Erode steps the sub's phase (ED-1 :498 requires band-limited steps), that the Phase key must read the sub's own phase (octave −1 by default), that the default sub is a saw, that the bench does not implement the proposed law and draws unseeded random numbers, and that the tests carry no must-fail controls. It put three placements to the human: the post-1.0 list (recommended), an ADR-190 exception for a two-parameter slice, or holding until the bench has the Erode case.
+
+**Ruling (the human, 2026-12-18):** "post-1.0 list for the window gate".
+
+**What this means.**
+- The Window Gate is not in 1.0. It enters `docs/PARKED.md` as entry 28, the "Erode window". ADR-190's freeze of 2026-10-07 stands; there is no exception like ADR-246 ruling 4's.
+- Nothing changes in `specs/SPEC-ENGINE.md`: no manifest rows, no SN clause. So there is no spec round, and nothing is delivered to the clean-room repos.
+- **FX device (ADR-254):** none. The gate would live inside a source's own modulation route (the sub's Erode), not in the rack.
+- **CPU, state:** none now.
+
+**The lead's readings.**
+- **R1. The bench extension was not ruled.** The review's second decision (extend the bench with the Erode case, the sub's seven shapes, its own phase and seeded noise) stays open on B754. The lead does not start it on this ruling.
+- **R2. The spec and its bench stay untracked.** The spec and the lead's review are kept at `local/proposals/window-gate/` (gitignored); the bench is a claude.ai artifact the spec links to, not a file. The spec and the bench name a commercial device and its maker; as with ADR-219 A2, horde's tracked text describes the idea in its own words. This ADR and PARKED entry 28 carry the idea.
+- **R3. The review's findings are the revisit's checklist.** Whoever reopens it starts from PARKED entry 28's list, not from the spec's horde facts.
+
+**Rejected.** An ADR-190 exception for Gate amount and Width keyed on the sub's own phase, with a Softness floor (it needs a SPEC-ENGINE round, both clean-room repos and an S-stage slot that ADR-421's lanes do not have). Holding the placement until the bench was extended.
+
 ## GUI-91 — The job demo's morph corner library: every preset's four corners, loadable one corner at a time (2026-12-15)
 
 **The human, 2026-12-15:** "Important note: each time a preset enters the system, I want all four of its corners to enter the the morph corner library, so you can load corners from different presets independently."
