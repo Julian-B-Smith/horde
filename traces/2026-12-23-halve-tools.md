@@ -85,8 +85,9 @@
 **Verify:** not run here. No configure or build was done either; the lead runs `./verify` before the PR is called ready.
 
 **Left open**
-- `CLAUDE.md` line 133 still says that the E1 effects ship in `src/swarmfx_clap.cpp`. It is now false, and was left for
-  the lead: this session may not change that file on another agent's word.
 - `src/hypersaw_debug.h`, `src/time_core.h` and `src/gui/gui.html` name deleted tools in comments. `src/` is frozen
   (ADR-186 item 1), so they stay.
 - The archive tag for the files that only main's history holds (ADR-436 R1) is the lead's.
+
+**Added by the lead:** `CLAUDE.md` no longer says SWARM-FX ships. ROADMAP B4 is closed (nothing left to build), and
+B454 item 2 is closed by the deletion of `registry_dump`.

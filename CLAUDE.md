@@ -130,7 +130,7 @@ Track E effects labs `reference/swarmfilter.html`, `reference/swarmphaser.html`,
 (`Swarmalator`, ADR-048) — all spec-in-code (ADR-003). Ported C++ cores so far:
 `swarm_core.h` (SAW+dynamics), `spectra_core.h` (SPECTRA), `force_core.h`
 (shared force system, ADR-034), `filter_core.h` / `notch_core.h` (E1 effects),
-`swarmalator_core.h` (swarmalator). The E1 effects ship today only in a SECOND CLAP shell, `src/swarmfx_clap.cpp` (SWARM-FX — PARKED 2026-09-19, docs/PARKED.md 21, ADR-179 §1: compiled by `verify full`, tested by nothing, deleted when E1 folds into the rack). Build/test = `./verify fast|full` (the gate list is `verify`'s own header; `test_table_check` prints the wired count every run — a number written here rots, ADR-180 §1). This Mac: Command Line Tools only, CMake
+`swarmalator_core.h` (swarmalator). The second CLAP shell that carried the E1 effects, SWARM-FX, was deleted 2026-12-23 (ADR-436, docs/PARKED.md 21); the FX rack includes `notch_core.h` and `time_core.h`, and `src/filter_core.h` is built only by `filter_check`. Build/test = `./verify fast|full` (the gate list is `verify`'s own header; `test_table_check` prints the wired count every run — a number written here rots, ADR-180 §1). This Mac: Command Line Tools only, CMake
 with `-G "Unix Makefiles"`, absolute build paths (sandbox resets cwd) — see
 the global CLAUDE.md audio-plugin section before any build/install/validate.
 
