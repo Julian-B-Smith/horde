@@ -15571,7 +15571,7 @@ The lead's survey the same day (workflow wf_b3628969-686: seven Opus readers, a 
 - **The code is 184,038 lines** (C++, JS, Python, shell, workflows, the legacy pages, `verify`, CMake; `docs/design` and `reference` left out). The whole tree is 668,219 text lines.
 - **Two retirements do nearly all of it.** The safe list takes 7,428 lines of code (4 %), the blade engine and `h2/` about 33,000, the legacy plug-in and its checks about 68,000. That leaves about 75,000. The 1.0 engine's cores (about 17,600), the checks to be rebuilt (HG-24 and HG-26, about 11,600) and copied-forward headers (about 2,000) bring it to about 107,000: **42 % net, an estimate, before the new shell (B398) is written.** Half is not promised.
 - **Safety coverage is the obstacle, not code.** Armor rows R2 (threads) and R7 (saved state) have gates on the legacy plug-in only, and R8 validates only its bundles.
-- **The bench builds from GUI 3, and nothing flows back.** `docs/design/demo/page.py` applies 27 text patches to `gui3.html`; no gate notices a demo change nobody carried. GUI-84 and GUI-97 are carried. GUI-78's A12, A13 and A15 and the wavetable page layout have no carry record.
+- **The bench builds from GUI 3, and nothing flows back.** `docs/design/demo/page.py` applies 27 text patches to `gui3.html`; no gate notices a demo change nobody carried. GUI-84 and GUI-97 are carried. GUI-78's A5 (one column) and A9 (glass borders) and the wavetable page layout have no carry record; A12 and A15 say in their own text that they wait for a ruling, and nobody has asked the human whether GUI 3 gets A13's Volume knob (the GUI session's correction of the lead's survey, the same day).
 
 The page: the Artifact "Halving horde" (the lead's, private until the human shares it).
 
