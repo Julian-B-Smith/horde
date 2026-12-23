@@ -388,6 +388,11 @@ fast() {
   # each time. How many needs no ROADMAP row cites yet is printed, and never fails.
   python3 tools/engine_needs_check.py || ok=1
 
+  # EVERY WEB-BENCH RULING SAYS WHAT BECOMES OF IT IN GUI 3 (ADR-436, B762; added under ADR-180 §1). A ruling or
+  # amendment from GUI-78 on with no fate, a dangling id, a "carried" text that isn't in its file, or a bench patch
+  # that no longer fits gui3.html is red; eighteen must-fail plants run each time. Waits now over are printed only.
+  python3 tools/bench_carry_check.py || ok=1
+
   # GUI-54's splash art (added under ADR-180 §1): the base64 the bundle carries is the master's PNG, byte for byte, with no metadata chunk.
   python3 tools/splash_art_check.py || ok=1
 
