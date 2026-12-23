@@ -4,7 +4,7 @@
 - **Why:** The human ruled the safe list may go behind an archive tag (ADR-436 ruling 3, 2026-12-23). This is its
   documents part: old traces, spent briefs, reports and proposals, the engine audit's raw exports, and WARP. None of
   it is code, so it doesn't count toward ruling 1's target.
-- **What changed:** 610 files deleted, 50,528 lines by git's count. No gate, tool or build file is touched.
+- **What changed:** 609 files deleted, 50,401 lines by git's count. No gate, tool or build file is touched.
   - **Traces up to 2026-11-30 that no live file cites:** 546 files, 32,794 lines. "Live" is every tracked file except
     `DECISIONS.md`, `ROADMAP.md`, `traces/`, `docs/audits/`, `integrations/`, `briefs/` and `audits/`; a citation is
     the path or the bare name. ADR-436 says 33,530 lines (554 files), which counts path citations only. Eight more
@@ -15,8 +15,8 @@
     `2026-09-30-b377-envelope-lab-r2` (`docs/design/envelope-hierarchy-lab.html`), `2026-10-01-b386-legacy-roundup`
     (`docs/design/legacy-roundup.html`), and `2026-10-10-repo-audit` (`tools/parity_floor_check.py`,
     `tools/scenario_floor.h`; those two may mean the audit of the same name, so it stays).
-  - **Spent documents:** 60 files, 9,553 lines: `briefs/`, `audits/2026-08-13/seams.yaml`, nine of the eleven files in
-    `docs/reports/`, four research notes, a day plan, a received demo page, the four drafts in
+  - **Spent documents:** 59 files, 9,426 lines: `briefs/`, `audits/2026-08-13/seams.yaml`, nine of the eleven files in
+    `docs/reports/`, four research notes, a day plan, a received demo page, three of the four drafts in
     `docs/integrations/`, 19 proposals and round notes, and five superseded audit files.
   - **The engine audit's two decision exports:** 7,763 lines (7,761 in ADR-436, which leaves out a last line with no newline).
   - **WARP:** `reference/distortion-engine.html` and `specs/SPEC-DISTORTION.md`, 418 lines. The human lifted the
@@ -64,3 +64,7 @@
   merges second has a small conflict at the end of that file.
 - **Still the lead's:** the archive tag; the ADR-436 entry and the B760 row (this branch cites both and has neither);
   B376. The 14 static checks nearest these edits were run again before and after them, with the same exit codes.
+- **Restored by the lead:** `docs/integrations/BRIEF-autonomous-exchange-threading.md` (127 lines). It is a draft for
+  the human to pass along, and no filed copy of its first point (thread ids are undefined) was found.
+- **ROADMAP, the lead:** B376 is closed and points at the tag; B686 leaves out `specs/SPEC-DISTORTION.md`.
+- `docs/PARKED.md` entry 29 sits before 25, not at the end, so it doesn't clash with the open Window Gate PR.
