@@ -21,7 +21,7 @@
  * IT EXTRACTS, IT DOES NOT REIMPLEMENT. SwarmVerb is sliced live out of the
  * HTML by tools/golden/extract_core.mjs, so the thing measured is the thing
  * that makes the sound. A re-implementation agrees with itself and certifies
- * nothing (feedback_scan.mjs carries the same note).
+ * nothing.
  *
  * WHAT THE THRESHOLDS ARE. Every gate is a number MEASURED on this lab plus a
  * stated margin — never an invented target. In particular V2 pins today's RT60

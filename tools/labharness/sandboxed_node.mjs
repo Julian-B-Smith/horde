@@ -169,11 +169,6 @@ const PROFILES = {
   // ---- W3c: manual tools (not in ./verify) ----
   // Each writes one report file; the file is the whole write grant.
   'tools/labharness/glide_roundup.mjs': { write: ['docs/reports/2026-08-06-glide-law-roundup.html'] },
-  'tools/labharness/modlab_sweep_report.mjs': { write: ['docs/reports/2026-08-05-mod-matrix-sweep.html'] },
-  'tools/labharness/modlab_probe.mjs': {},
-  'tools/labharness/modlab_reach.mjs': {},
-  'tools/labharness/modlab_sweep.mjs': {},
-  'tools/feedback_scan.mjs': {},
   // Reads the human's private legacy store, writes the porter's output directory.
   // Both default to the same places the tool uses; an explicit --store/--out moves the grant.
   'tools/port_legacy_presets.mjs': {

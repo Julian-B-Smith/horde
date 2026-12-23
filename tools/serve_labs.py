@@ -54,6 +54,7 @@ ALLOWED_FILES = frozenset({
     "src/gui/gui.html", "src/gui/gui2.html",                    # the navigator's two GUI links
     "tools/patchspace/metrics.mjs", "tools/patchspace/calibrate.mjs",
     "tools/patchspace/dependency_tree.json",                    # edge-correction-lab, listening-pass
+    "docs/design-system/support.js",                            # logo/text-distortion-reference.dc.html
 })
 
 
