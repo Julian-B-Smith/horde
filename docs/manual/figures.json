@@ -1228,7 +1228,7 @@
       "chapter": "07-mixer",
       "purpose": "Show the default path through horde.",
       "content": "Sources -> filters -> FX rack -> master, with the default routing shown and where the crosspoint matrix can reroute.",
-      "source": "B402; docs/design/routing-lab.html",
+      "source": "B402; docs/design/routing-lab.html at the tag archive-2026-12-23",
       "depends_on": [
         "mix",
         "B402",
@@ -1243,7 +1243,7 @@
       "chapter": "07-mixer",
       "purpose": "Show the routing matrix.",
       "content": "The crosspoint matrix with a default routing and one extra send, rows and columns labelled.",
-      "source": "docs/design/routing-lab.html carried into GUI 3",
+      "source": "docs/design/routing-lab.html at the tag archive-2026-12-23, carried into GUI 3",
       "depends_on": [
         "mix",
         "B402"

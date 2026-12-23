@@ -43,6 +43,11 @@ cannot honestly claim it about itself. One file also lets tools/design_chain_che
 every lab to a status without editing fifty lab files. A lab with no ledger entry reads
 "no status", visibly, and that check is red on it.
 
+DELETED LABS ARE THE LEDGER'S LIST (ADR-436, GUI-98). A retired lab may be deleted once a tag
+holds it. It has no file left to speak for itself, so its title and its tag come from
+`deleted_labs` in design-ledger.json, and the bottom of the index says how to read it back. An
+entry whose file still exists is an error here, not a card: the index would call a live lab gone.
+
 Deterministic and idempotent: no wall clock, no set iteration; labs are sorted by
 filename and parts follow PARTS, so two runs give a byte-identical file.
 """
@@ -86,6 +91,16 @@ def chain_status():
     for name in led.get("not_labs", {}):
         out[name] = ("not a lab", "")
     return out
+
+
+def deleted_labs():
+    """[(file name, title, tag)] for labs deleted from the tree and kept at a tag."""
+    f = D / "design-ledger.json"
+    gone = json.loads(f.read_text(encoding="utf-8")).get("deleted_labs", {}) if f.exists() else {}
+    alive = [n for n in sorted(gone) if (D / n).exists()]
+    if alive:
+        sys.exit("gen_lab_index: listed in deleted_labs but still in docs/design/: " + ", ".join(alive))
+    return [(n, gone[n]["title"], gone[n]["tag"]) for n in sorted(gone)]
 
 
 STATUS = {}
@@ -212,11 +227,20 @@ def main():
     if archived:
         out += (f'<details class="archive"><summary>Archive — {len(archived)} labs no longer '
                 "in horde 2's plan</summary>\n" + grid(archived, archived=True) + "</details>\n")
+    gone = deleted_labs()
+    if gone:
+        out += (f'<details class="archive"><summary>Deleted — {len(gone)} retired labs, kept at a git tag'
+                '</summary>\n<div class="sub">Read one back with <code>git show '
+                '&lt;tag&gt;:docs/design/&lt;file&gt;</code>.</div>\n<div class="grid">\n'
+                + "".join(f'  <div class="lab superseded">\n    <h2>{html.escape(title)}</h2>\n'
+                          f'    <div class="file">{html.escape(name)}</div>\n'
+                          f'    <div class="why">kept at {html.escape(tag)}</div>\n  </div>\n'
+                          for name, title, tag in gone) + "</div></details>\n")
     out += FOOT
     (D / "index.html").open("w", encoding="utf-8", newline="\n").write(out)
     print(f"gen_lab_index: wrote docs/design/index.html with {len(entries)} lab(s): "
           f"{len(pinned)} pinned for review, {len(current)} current "
-          f"({len(sections[-1][1])} unsorted), {len(archived)} archived")
+          f"({len(sections[-1][1])} unsorted), {len(archived)} archived, {len(gone)} deleted")
     return 0
 
 

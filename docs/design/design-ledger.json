@@ -204,10 +204,6 @@
     "known_drift": []
   },
   "labs": {
-    "aesthetics-lab.html": {
-      "status": "retired",
-      "note": "Archived in the design index (its lab-archive tag): legacy-era design bench; superseded by the screens and compact labs. History, never a source."
-    },
     "arp-face-lab.html": {
       "status": "harvested",
       "master_version": "1793733325-2f69",
@@ -228,10 +224,6 @@
     "compact-lab.html": {
       "status": "exploring",
       "note": "B212 and B227's compact face; no ADR rules its six decisions (ADR-334 cites it). Whether ADR-259's Context, which names its face/Advanced split, settled them is a question for the human."
-    },
-    "compact-mixer-lab.html": {
-      "status": "retired",
-      "note": "Archived in the design index (its lab-archive tag): harvested at 1793767794-9f75 as ChainConsole. It hooks the old ChannelStrip and GainStaging on Mix, which the shell no longer mounts. History, never a source."
     },
     "composed-engine-check.html": {
       "status": "exploring",
@@ -255,18 +247,10 @@
       "note": "Round 1 (ADR-338): every master-bound ruling is in the master at 1793517046-cbf4 (the tiny tier at 1793502898-ea3e; companions, clusters, P1/P2, the four tiers, M2, M5, M-R2 in batch 2). Ruling 10 (abbreviations) is shell data and ruling 12 a shell trial. Confirmed harvested by the human, 2026-11-05, through the Labs facilitator (ADR-369).",
       "master_version": "1793517046-cbf4"
     },
-    "cooperator-lab.html": {
-      "status": "retired",
-      "note": "Archived in the design index (its lab-archive tag): legacy-era bench; its law is ruled or lives in the composed engine. History, never a source."
-    },
     "corner-mapping-lab.html": {
       "status": "ruled",
       "adr": "GUI-53",
       "note": "B396, ruled GUI-53 (the human, 2026-11-06, through the Labs facilitator): blend fades with the corner, stops at zero, a per-patch loop setting defaulting to allow one step late, a warning when a load drops a mapping, the pad follows the loop setting."
-    },
-    "detune-lab.html": {
-      "status": "retired",
-      "note": "Archived in the design index (its lab-archive tag): legacy-era bench; its law is ruled or lives in the composed engine. History, never a source."
     },
     "edge-correction-lab.html": {
       "status": "retired",
@@ -275,10 +259,6 @@
     "engine-audit.html": {
       "status": "retired",
       "note": "Retired by the human, 2026-11-05, through the Labs facilitator (ADR-369): its keep, lock, cull and merge calls are ruled (ADR-224); history, never a source."
-    },
-    "ensemble-lab.html": {
-      "status": "retired",
-      "note": "Archived in the design index (its lab-archive tag): legacy-era bench; its law is ruled or lives in the composed engine. History, never a source."
     },
     "envelope-hierarchy-lab.html": {
       "status": "retired",
@@ -299,14 +279,6 @@
       "note": "Ruled F1 (ADR-345). The lock and auto-scroll the ruling added are the master's InfoBox at 1793571581-8cd3; F1's size is the shell's. The lab still runs on the live shell, each option stating its own foot row.",
       "master_version": "1793571581-8cd3"
     },
-    "formant-lab.html": {
-      "status": "retired",
-      "note": "Archived in the design index (its lab-archive tag): retired engine (H2-PLAN Archived engines). History, never a source."
-    },
-    "freeze-proposal.html": {
-      "status": "retired",
-      "note": "Retired by the human, 2026-11-05, through the Labs facilitator (ADR-369): ruled (ADR-190); history, never a source."
-    },
     "fx-chain-morph-lab-r2.html": {
       "status": "ruled",
       "adr": "ADR-193",
@@ -325,14 +297,6 @@
     "fx-design-lab.html": {
       "status": "exploring",
       "note": "B210 and B234: the FX modules' faces over every control; no ADR rules them (fx-page-lab is retired into it)."
-    },
-    "fx-morph-law-lab.html": {
-      "status": "retired",
-      "note": "Archived in the design index (its lab-archive tag): legacy-era bench; its law is ruled or lives in the composed engine. History, never a source."
-    },
-    "fx-page-lab.html": {
-      "status": "retired",
-      "note": "Superseded by fx-design-lab.html (its lab-superseded-by tag). History, never a source."
     },
     "fx-board-lab.html": {
       "status": "ruled",
@@ -356,15 +320,11 @@
     },
     "glitch-lab.html": {
       "status": "retired",
-      "note": "Archived in the design index (its lab-archive tag): legacy-era bench; its law is ruled or lives in the composed engine. History, never a source."
+      "note": "Archived in the design index (its lab-archive tag): legacy-era bench; its law is ruled or lives in the composed engine. History, never a source. KEPT by the human, 2026-12-23 (GUI-98): the only seeded implementation of specs/SPEC-GLITCH-MODULES.md found in the tree."
     },
     "kuramoto-views.html": {
       "status": "exploring",
       "note": "ADR-310 places it as a design lab; no ruling on which of its eight views of K the instrument takes."
-    },
-    "layout-lab.html": {
-      "status": "retired",
-      "note": "Archived in the design index (its lab-archive tag): legacy-era design bench; superseded by the screens and compact labs. History, never a source."
     },
     "lens-preset-lab.html": {
       "status": "harvested",
@@ -425,14 +385,6 @@
       "adr": "GUI-56",
       "note": "GB17. The human answered all four (2026-11-06, through the Labs facilitator): rails drawn three ways, the puck scrubs the rail, distribution is D2's share bars in 1.0, and the rail is after 1.0 on every XY pad. Kept as the rail's bench for the rounds after 1.0 (the human, 2026-11-06, through the Labs facilitator); its review pin is off."
     },
-    "morph-law-bench.html": {
-      "status": "retired",
-      "note": "Archived in the design index (its lab-archive tag): legacy-era bench; its law is ruled or lives in the composed engine. History, never a source."
-    },
-    "morph-map-lab.html": {
-      "status": "retired",
-      "note": "Archived in the design index (its lab-archive tag): ruled as GUI-16, option B, and built into the shell. It compares against the old layout, which is gone. History, never a source."
-    },
     "page-chrome-lab.html": {
       "status": "harvested",
       "adr": "GUI-28",
@@ -453,14 +405,6 @@
       "adr": "ADR-177",
       "note": "Ruling 4: the reverb panel carries every lab control. The reverb is now Scape, a sibling."
     },
-    "routing-lab-modular.html": {
-      "status": "retired",
-      "note": "Archived in the design index (its lab-archive tag): legacy-era bench; its law is ruled or lives in the composed engine. History, never a source."
-    },
-    "routing-lab.html": {
-      "status": "retired",
-      "note": "Archived in the design index (its lab-archive tag): legacy-era bench; its law is ruled or lives in the composed engine. History, never a source."
-    },
     "shriek-gui-lab.html": {
       "status": "exploring",
       "note": "GB14. Shriek's whole hosted interface on its 80s workstation screen with the live automaton title, for the human to judge. Controls from the vendored manifest. Open: Shriek's answers on its control surface, through the lead. Corners and modulation are a placeholder page for GB15. DEFERRED by the human, 2026-11-05, through the Labs facilitator (\"Defer both\") until Shriek answers seq 41 and 43; pin off."
@@ -474,10 +418,6 @@
       "status": "harvested",
       "master_version": "1793374583-b6a5",
       "note": "ADR-266's modulator family: CurvePlot, EnvelopeEditor, EventLanes and GateLanes READMEs cite it; ADR-267's trigger rows are ruled, not in the master."
-    },
-    "shape-lab.html": {
-      "status": "retired",
-      "note": "Archived in the design index (its lab-archive tag): legacy-era bench; its law is ruled or lives in the composed engine. History, never a source."
     },
     "sluice-gui-lab.html": {
       "status": "exploring",
@@ -506,10 +446,6 @@
       "adr": "GUI-76",
       "note": "Ruled GUI-76 (A, A, A, B: levels, dry as a wire to Out, one make-up at the master, stacked). GB43: every source routed on its own to the filters, the FX and Out as one graph (the human, 2026-11-26), on the master's FxRouting with the voice boundary drawn and refused, and the Mix picture (GUI-14 r5) drawn from the graph. Asks Q1 (filter sends as levels or on/off), Q2 (the dry path: a wire to Out or a Σ VOICES box), Q3 (make-up per path or at the master), and Q4, a finding: 11 boxes beside the matrix scroll at 980 px. All levels MOCK; the engine half is GN-50, X13 and RC-1, a request until a spec round."
     },
-    "spectra-lab.html": {
-      "status": "retired",
-      "note": "Archived in the design index (its lab-archive tag): retired engine (H2-PLAN Archived engines). History, never a source."
-    },
     "station-page-lab.html": {
       "status": "retired",
       "note": "Archived in the design index (its lab-archive tag): retired engine (H2-PLAN Archived engines); STATION is out of 1.0 (ADR-182). History, never a source."
@@ -534,10 +470,6 @@
       "status": "harvested",
       "note": "GB9, fully harvested: the Dial (GUI-35) and the Weather (GUI-40) are in the master and the shell. The human, 2026-11-05, through the Labs facilitator (ADR-369): \"Weather is settled\"; the Raster and the other pictures here are not candidates.",
       "master_version": "1793906597-7060"
-    },
-    "random-home-lab.html": {
-      "status": "retired",
-      "note": "Retired by the human, 2026-11-05, through the Labs facilitator (ADR-369): done: Randomize has its own top button (GUI-25), in the shell."
     },
     "osc-layout-lab.html": {
       "status": "ruled",
@@ -571,6 +503,110 @@
     "gui3.html": "The GUI 3 shell itself, the chain's fourth hop (ADR-316, B584), not a research bench.",
     "h2-plan-map.html": "horde 2's plan of record as a map (B387), a living plan document, not a research bench.",
     "legacy-roundup.html": "An inventory of what horde Legacy has that horde 2 lacks (B386, ratified 2026-10-03, no ADR), not a research bench."
+  },
+  "deleted_labs": {
+    "aesthetics-lab.html": {
+      "title": "horde aesthetics lab — control style bench",
+      "tag": "archive-2026-12-23",
+      "adr": "GUI-98",
+      "note": "Archived in the design index (its lab-archive tag): legacy-era design bench; superseded by the screens and compact labs. History, never a source."
+    },
+    "compact-mixer-lab.html": {
+      "title": "Compact mixer lab — the fader on the level meter (GB1)",
+      "tag": "archive-2026-12-23",
+      "adr": "GUI-98",
+      "note": "Archived in the design index (its lab-archive tag): harvested at 1793767794-9f75 as ChainConsole. It hooks the old ChannelStrip and GainStaging on Mix, which the shell no longer mounts. History, never a source."
+    },
+    "cooperator-lab.html": {
+      "title": "horde cooperator lab — Kuramoto FM",
+      "tag": "archive-2026-12-23",
+      "adr": "GUI-98",
+      "note": "Kuramoto FM. PARKED by the human, 2026-08-05 (ROADMAP B14): pare it to basics before building complexity, so a port would not start from this page. The only Cooperator implementation found in the tree when it was deleted."
+    },
+    "detune-lab.html": {
+      "title": "SWARMSAW — coupled-oscillator supersaw lab",
+      "tag": "archive-2026-12-23",
+      "adr": "GUI-98",
+      "note": "Archived in the design index (its lab-archive tag): legacy-era bench; its law is ruled or lives in the composed engine. History, never a source."
+    },
+    "ensemble-lab.html": {
+      "title": "horde ensemble lab — coupled onset scatter",
+      "tag": "archive-2026-12-23",
+      "adr": "GUI-98",
+      "note": "Archived in the design index (its lab-archive tag): legacy-era bench; its law is ruled or lives in the composed engine. History, never a source."
+    },
+    "formant-lab.html": {
+      "title": "HORDE · formant swarm lab — formant detune width / de-click",
+      "tag": "archive-2026-12-23",
+      "adr": "GUI-98",
+      "note": "Archived in the design index (its lab-archive tag): retired engine (H2-PLAN Archived engines). History, never a source."
+    },
+    "freeze-proposal.html": {
+      "title": "horde 1.0 — feature-freeze proposal",
+      "tag": "archive-2026-12-23",
+      "adr": "GUI-98",
+      "note": "Retired by the human, 2026-11-05, through the Labs facilitator (ADR-369): ruled (ADR-190); history, never a source."
+    },
+    "fx-morph-law-lab.html": {
+      "title": "horde fx morph-law lab — what a topology flip should sound like",
+      "tag": "archive-2026-12-23",
+      "adr": "GUI-98",
+      "note": "Archived in the design index (its lab-archive tag): legacy-era bench; its law is ruled or lives in the composed engine. History, never a source."
+    },
+    "fx-page-lab.html": {
+      "title": "FX Page Lab — modules, mini-viz, expanded views",
+      "tag": "archive-2026-12-23",
+      "adr": "GUI-98",
+      "note": "Superseded by fx-design-lab.html (its lab-superseded-by tag). History, never a source."
+    },
+    "layout-lab.html": {
+      "title": "horde layout lab — information architecture audition",
+      "tag": "archive-2026-12-23",
+      "adr": "GUI-98",
+      "note": "Archived in the design index (its lab-archive tag): legacy-era design bench; superseded by the screens and compact labs. History, never a source."
+    },
+    "morph-law-bench.html": {
+      "title": "Morph Law Bench — blend vs argmax on one dense table",
+      "tag": "archive-2026-12-23",
+      "adr": "GUI-98",
+      "note": "Archived in the design index (its lab-archive tag): legacy-era bench; its law is ruled or lives in the composed engine. History, never a source."
+    },
+    "morph-map-lab.html": {
+      "title": "Morph and MAP lab — both on, on every page",
+      "tag": "archive-2026-12-23",
+      "adr": "GUI-98",
+      "note": "Archived in the design index (its lab-archive tag): ruled as GUI-16, option B, and built into the shell. It compares against the old layout, which is gone. History, never a source."
+    },
+    "random-home-lab.html": {
+      "title": "Random home lab — its own top button, or a second tab on Morph",
+      "tag": "archive-2026-12-23",
+      "adr": "GUI-98",
+      "note": "Retired by the human, 2026-11-05, through the Labs facilitator (ADR-369): done: Randomize has its own top button (GUI-25), in the shell."
+    },
+    "routing-lab.html": {
+      "title": "horde routing lab — topology bench (B23)",
+      "tag": "archive-2026-12-23",
+      "adr": "GUI-98",
+      "note": "Archived in the design index (its lab-archive tag): legacy-era bench; its law is ruled or lives in the composed engine. History, never a source."
+    },
+    "routing-lab-modular.html": {
+      "title": "Routing Lab · Modular — QM-3 send matrix + live graph",
+      "tag": "archive-2026-12-23",
+      "adr": "GUI-98",
+      "note": "Archived in the design index (its lab-archive tag): legacy-era bench; its law is ruled or lives in the composed engine. History, never a source."
+    },
+    "shape-lab.html": {
+      "title": "horde shape lab — sync · phase-warp formants · ripple",
+      "tag": "archive-2026-12-23",
+      "adr": "GUI-98",
+      "note": "Archived in the design index (its lab-archive tag): legacy-era bench; its law is ruled or lives in the composed engine. History, never a source."
+    },
+    "spectra-lab.html": {
+      "title": "horde spectra lab — what makes SPECTRA its own engine",
+      "tag": "archive-2026-12-23",
+      "adr": "GUI-98",
+      "note": "Archived in the design index (its lab-archive tag): retired engine (H2-PLAN Archived engines). History, never a source."
+    }
   },
   "rows": [
     {
@@ -967,7 +1003,7 @@
       "id": "adr094-saw-shape-group",
       "adr": "ADR-094",
       "clause": "the saw shape controls presented as a Saw shape group on the OSC page",
-      "lab": "docs/design/detune-lab.html",
+      "lab": null,
       "component": null,
       "master_version": null,
       "bundle": null,
@@ -976,7 +1012,7 @@
       "state": "ruled",
       "superseded_by": null,
       "port_tab": null,
-      "note": "LEGACY-ONLY: SPEC-ENGINE 5 has osc1.baseWave and no saw-shape rows. ADR-184 H2 proposes that SCALPEL replaces the saw-shape panel, still a CANDIDATE question, so no superseded_by."
+      "note": "LEGACY-ONLY: SPEC-ENGINE 5 has osc1.baseWave and no saw-shape rows. ADR-184 H2 proposes that SCALPEL replaces the saw-shape panel, still a CANDIDATE question, so no superseded_by. Its lab, detune-lab.html, was deleted (GUI-98); it is kept at the tag archive-2026-12-23."
     },
     {
       "id": "adr098-columns-flow",
@@ -1042,7 +1078,7 @@
       "id": "adr101-engine-drawn-cycle",
       "adr": "ADR-101",
       "clause": "the shape section's one-cycle waveform is drawn by the engine, never by a JS twin",
-      "lab": "docs/design/detune-lab.html",
+      "lab": null,
       "component": null,
       "master_version": null,
       "bundle": null,
@@ -1051,13 +1087,13 @@
       "state": "ruled",
       "superseded_by": null,
       "port_tab": "osc-visualizers",
-      "note": "The shell draws 'One cycle' on the oscillator and sub pages, but from its own waveAt function painted through H.Viz.scope: exactly the JS twin this ruling forbids (labelled SAMPLE), and a local drawing ADR-316 says goes to the master first. The master's Waveform is an output-tap scope, not a shape cycle; no master component holds the engine-drawn cycle. B596: the ruled element (the engine's own drawing) is nowhere in the chain; the shell needle is evidence of the forbidden twin, not of the ruling."
+      "note": "The shell draws 'One cycle' on the oscillator and sub pages, but from its own waveAt function painted through H.Viz.scope: exactly the JS twin this ruling forbids (labelled SAMPLE), and a local drawing ADR-316 says goes to the master first. The master's Waveform is an output-tap scope, not a shape cycle; no master component holds the engine-drawn cycle. B596: the ruled element (the engine's own drawing) is nowhere in the chain; the shell needle is evidence of the forbidden twin, not of the ruling. Its lab, detune-lab.html, was deleted (GUI-98); it is kept at the tag archive-2026-12-23."
     },
     {
       "id": "adr101-squareness-in-saw-shape",
       "adr": "ADR-101",
       "clause": "id 69 relabelled Squareness and moved into the Saw shape section",
-      "lab": "docs/design/detune-lab.html",
+      "lab": null,
       "component": null,
       "master_version": null,
       "bundle": null,
@@ -1066,7 +1102,7 @@
       "state": "ruled",
       "superseded_by": null,
       "port_tab": null,
-      "note": "LEGACY-ONLY: no squareness or saw-shape rows in SPEC-ENGINE 5 (params.json)."
+      "note": "LEGACY-ONLY: no squareness or saw-shape rows in SPEC-ENGINE 5 (params.json). Its lab, detune-lab.html, was deleted (GUI-98); it is kept at the tag archive-2026-12-23."
     },
     {
       "id": "adr102-bend-on-main",
@@ -5890,8 +5926,8 @@
       "adr": "GUI-14",
       "clause": "rulings 1, 2 and 6 (one console, upright; the chain's picture in its box, each node over its strip; a clearer name for Engine)",
       "port_tab": "gain-staging",
-      "note": "Lab C1. Ruling 2 was \"maybe we try\" and the word for Engine is the human's: both wait on the human's look. Master, vendor and shell follow. Approved by the human 2026-11-03 (GUI-16 ruling 1) and ported on the session's readings (GUI-18). MOCK past the five faders until the lead's rows land (GB1).",
-      "lab": "docs/design/compact-mixer-lab.html",
+      "note": "Lab C1. Ruling 2 was \"maybe we try\" and the word for Engine is the human's: both wait on the human's look. Master, vendor and shell follow. Approved by the human 2026-11-03 (GUI-16 ruling 1) and ported on the session's readings (GUI-18). MOCK past the five faders until the lead's rows land (GB1). Its lab, compact-mixer-lab.html, was deleted (GUI-98); it is kept at the tag archive-2026-12-23.",
+      "lab": null,
       "component": "ChainConsole",
       "master_version": "1793767794-9f75",
       "bundle": "ChainConsole",
@@ -5905,8 +5941,8 @@
       "adr": "GUI-14",
       "clause": "rulings 3 and 4 (a bypass on every FX module; a solo on every stage)",
       "port_tab": "gain-staging",
-      "note": "Lab C1 draws both on mock state. The engine has neither a slot bypass key nor a solo tap: noted on GB1 for the lead. Approved by the human 2026-11-03 (GUI-16 ruling 1) and ported on the session's readings (GUI-18). MOCK past the five faders until the lead's rows land (GB1).",
-      "lab": "docs/design/compact-mixer-lab.html",
+      "note": "Lab C1 draws both on mock state. The engine has neither a slot bypass key nor a solo tap: noted on GB1 for the lead. Approved by the human 2026-11-03 (GUI-16 ruling 1) and ported on the session's readings (GUI-18). MOCK past the five faders until the lead's rows land (GB1). Its lab, compact-mixer-lab.html, was deleted (GUI-98); it is kept at the tag archive-2026-12-23.",
+      "lab": null,
       "component": "ChainConsole",
       "master_version": "1793767794-9f75",
       "bundle": "ChainConsole",
@@ -5920,8 +5956,8 @@
       "adr": "GUI-14",
       "clause": "ruling 5 (the picture follows the signal flow)",
       "port_tab": "gain-staging",
-      "note": "Lab C1 draws it from a mock flow. The real one waits on the filter routing rows (X13, RC-1) and the rack's cable state (IF-10). Approved by the human 2026-11-03 (GUI-16 ruling 1) and ported on the session's readings (GUI-18). MOCK past the five faders until the lead's rows land (GB1).",
-      "lab": "docs/design/compact-mixer-lab.html",
+      "note": "Lab C1 draws it from a mock flow. The real one waits on the filter routing rows (X13, RC-1) and the rack's cable state (IF-10). Approved by the human 2026-11-03 (GUI-16 ruling 1) and ported on the session's readings (GUI-18). MOCK past the five faders until the lead's rows land (GB1). Its lab, compact-mixer-lab.html, was deleted (GUI-98); it is kept at the tag archive-2026-12-23.",
+      "lab": null,
       "component": "ChainConsole",
       "master_version": "1793767794-9f75",
       "bundle": "ChainConsole",
@@ -5953,7 +5989,7 @@
       "id": "gui16-mappings-foot-row",
       "adr": "GUI-16",
       "clause": "ruling 2 (Mappings sits in the foot row, in Info and the Lens's place, while MAP is on)",
-      "note": "Placement only: the card is the bundle's ModInspector. Option B of docs/design/morph-map-lab.html, which is now retired.",
+      "note": "Placement only: the card is the bundle's ModInspector. Option B of docs/design/morph-map-lab.html, which is now deleted (GUI-98) and kept at the tag archive-2026-12-23.",
       "component": "MapControl",
       "bundle": "ModInspector",
       "shell": "docs/design/gui3.html: // 4l. GUI-16",
@@ -5977,13 +6013,13 @@
     },
     {
       "port_tab": "gain-staging",
-      "lab": "docs/design/compact-mixer-lab.html",
+      "lab": null,
       "via": null,
       "superseded_by": null,
       "id": "gui18-readings",
       "adr": "GUI-18",
       "clause": "the ruling (C1 is ported on the session's readings: the word, one ruler, solo, bypass, slot order)",
-      "note": "Each is in the master's ChainConsole README. They stand until the human changes one.",
+      "note": "Each is in the master's ChainConsole README. They stand until the human changes one. Its lab, compact-mixer-lab.html, was deleted (GUI-98); it is kept at the tag archive-2026-12-23.",
       "component": "ChainConsole",
       "bundle": "ChainConsole",
       "shell": "docs/design/gui3.html: H.ChainConsole(host, S",
@@ -6175,11 +6211,11 @@
       "adr": "GUI-25",
       "clause": "Random is a top button with a page of its own; Ledger is a tab under Set",
       "port_tab": "random-page",
-      "note": "The page list is layout.json's; the panel on the page is a mock-up since GUI-38. FX device: same.",
+      "note": "The page list is layout.json's; the panel on the page is a mock-up since GUI-38. FX device: same. Its lab, random-home-lab.html, was deleted (GUI-98); it is kept at the tag archive-2026-12-23.",
       "component": "PageNav",
       "bundle": "PageNav",
       "shell": "docs/design/gui3.html: pg.panel === 'random'",
-      "lab": "docs/design/random-home-lab.html",
+      "lab": null,
       "via": null,
       "superseded_by": null,
       "state": "in-shell",
@@ -9232,6 +9268,10 @@
       "reason": "Halving the code (the human's poll of 2026-12-23): the target, the legacy trigger and the deletions are the lead's build rulings. The carry check (B762) reads docs/design/ but rules no design; the native interface (B763) is after 1.0 and has no design yet."
     },
     {
+      "adr": "GUI-98",
+      "reason": "Repo housekeeping (ADR-436): 17 retired lab pages deleted, each kept at the archive tag. No design element changes; the master and GUI 3 are untouched."
+    },
+    {
       "adr": "ADR-430",
       "reason": "Automatic gain staging across corners (the human's poll of 2026-12-11): WT-16's one gain for Linear in the wavetable lab and the level rulings are engine and lab rulings with nothing in the design master; the demo's items (drive auto-gain on as a demo default, the WT-16 counters, a per-corner loudness readout, the Match corners prototype) ride the GUI session's own GUI-n lines."
     },
@@ -9514,6 +9554,7 @@
     "GUI-90": "none: demo only; the instrument's Arp has no Chord sound row, and whether it gets one is the Arp's and the lead's",
     "GUI-92": "none: demo only; horde's pitch system (glide laws, quantize, Glide From, mono and legato in the engine) is B504 and RC-3, the lead's",
     "GUI-93": "none: demo presets and the demo's load; the instrument's preset format and load are the lead's (ADR-418)",
+    "GUI-98": "none: retired lab pages deleted; no product, spec or engine file changes",
     "GUI-97": "none: the device's ownership now computes SPEC-ENGINE MO-6 to MO-8 and MO-24, which the resolver already owns; nothing new is asked of the engine",
     "GUI-94": "none: demo only; GUI-82's rule is already the instrument's (MO-26/MO-29/RC-5.2)",
     "GUI-96": "none: demo only; the pictures read the engine as GUI-86 binds it"

@@ -33,7 +33,8 @@ WHAT IT CHECKS (each with its own tag; every tag has a must-fail plant below):
              the set tools/gen_lab_index.py reads) has a status in the ledger, or a
              `not_labs` reason; every status is exploring, ruled (with its ADR), harvested
              (with its master version) or retired (with its reason); no entry names a lab
-             that is not there.
+             that is not there. A lab in `deleted_labs` (ADR-436) has a title, the tag that
+             keeps it, its ruling and its reason, is gone from docs/design/, and has no status.
   numbers    no ruling number has two primary headings in DECISIONS.md and no row number two
              rows in ROADMAP.md, within its domain's own counter (ADR-346: DOMAINS below; the
              lead's ADR-n and Bn, the GUI session's GUI-n and GBn), and no heading or row uses
@@ -334,6 +335,18 @@ def check_labs(led, labs, audited):
             e(f"{lab}: harvested needs the master version that holds it")
         if k == "retired" and not s.get("note"):
             e(f"{lab}: retired needs its reason")
+    # The tag itself is not resolved: CI's checkout may carry no tags, and a check that skips
+    # there would read as a pass. The PR that deletes a lab proves the tag holds it.
+    for lab, g in sorted(led.get("deleted_labs", {}).items()):
+        if lab in labs:
+            e(f"{lab}: listed as deleted, but docs/design/{lab} exists")
+        if lab in status or lab in led.get("not_labs", {}):
+            e(f"{lab}: listed as deleted and also given a status")
+        for need in ("title", "tag", "note"):
+            if not g.get(need):
+                e(f"{lab}: deleted needs its {need}")
+        if not re.fullmatch(rf"(?:{RULING_PREFIXES})-\d+", g.get("adr", "")):
+            e(f"{lab}: deleted needs its ruling")
     return errs
 
 
@@ -536,6 +549,18 @@ def selftest(base):
         plant("a ruled lab with no ADR", "labs", led=badstatus)
     plant("a status for a lab that does not exist", "labs",
           led=lambda l: (l.setdefault("labs", {}).update({"gone-lab.html": {"status": "exploring"}}), l)[1])
+
+    def gone(name, **kw):
+        g = {"title": "planted", "tag": "planted-tag", "adr": "ADR-436", "note": "planted"}
+        g.update(kw)
+        return lambda l: (l.setdefault("deleted_labs", {}).update({name: g}), l)[1]
+    clean("a well-formed deleted lab", led=gone("planted-gone.html"))
+    plant("a deleted lab whose file still exists", "labs", led=gone("planted-gone.html"),
+          labs=lambda ls: ls + ["planted-gone.html"])
+    plant("a deleted lab with no tag", "labs", led=gone("planted-gone.html", tag=""))
+    plant("a deleted lab with no ruling", "labs", led=gone("planted-gone.html", adr=""))
+    if base[4].get("labs"):
+        plant("a deleted lab that still has a status", "labs", led=lambda l: gone(sorted(l["labs"])[0])(l))
 
     if AUDITED:
         plant("a design ADR left unjudged (its not_design entry dropped)", "coverage",
