@@ -61,7 +61,8 @@ Voices / events:
 - MPE note expressions currently reach only oscillator 0 (fan-out gap, open).
 
 Parity corpus (REPLY DRAFTED 2026-08-09 to FOUNDATIONS'
-`notice-f2-parity-corpus` — `docs/integrations/DRAFT-foundations-response-parity-corpus.md`):
+`notice-f2-parity-corpus` — `docs/integrations/DRAFT-foundations-response-parity-corpus.md`,
+in the tag `archive-2026-12-23`):
 - Corpus base is the existing `./verify full`: 15 gates, 147 parity scenarios,
   worst RMS 4.262e-09. **It contains no multi-oscillator scenario**, and that is
   the gap that matters: `parity_check` renders a SINGLE core, so the eight-site
@@ -100,7 +101,8 @@ plan reviewed and endorsed; three corrections filed. The one that matters:
 - All NINE cores are framework-free, not the four they sampled.
 
 Signal-graph topology (BRIEF DRAFTED 2026-08-09, awaiting the human before
-filing — `docs/integrations/DRAFT-foundations-brief-signal-graph.md`):
+filing — `docs/integrations/DRAFT-foundations-brief-signal-graph.md`, in the tag
+`archive-2026-12-23`):
 - FOUNDATIONS §3.2 rules MODULATION routing as a sparse five-tuple; §3.5 leaves
   the SIGNAL graph a plain chain, which is the least expressive of the six
   topologies HYPERSAW's routing lab benched and cannot express per-oscillator

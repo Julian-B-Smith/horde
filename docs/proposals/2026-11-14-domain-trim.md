@@ -1,14 +1,14 @@
 # Proposal — a trimmed CLAUDE.md §Domain
 
 **Origin.** horde lead session, 2026-11-14; ADR-398 (the human's B676 rulings on the 2026-11-10
-audit, `docs/audits/2026-11-10-fable-audit.md`, item 13 and the weekly-audit cadence).
+audit, `docs/audits/2026-11-10-fable-audit.md` in the tag `archive-2026-12-23`, item 13 and the weekly-audit cadence).
 
 **What this is.** A complete replacement for the `## §Domain — HYPERSAW` section of the root
 `CLAUDE.md` (lines 73–203 at origin/main e4b0cebc, from the heading up to the
 `<!-- KNOWLEDGE-LOOP:START -->` marker that precedes `## Self-Improving Knowledge Loop`). The
 audit found that section 12.9 KB long, loaded into every session, mostly candidate history, and
 in parts stale since ADR-387 made wavetables replace blades for 1.0 with three oscillators
-(`docs/audits/2026-11-10-fable-audit.md:321-327`; flagged before in
+(`docs/audits/2026-11-10-fable-audit.md:321-327` in the same tag; flagged before in
 `docs/audits/2026-10-10-repo-audit.md:972-990`, `2026-10-21-repo-audit.md:47`,
 `2026-10-29-repo-audit.md:368-371`). Every rule is kept in meaning; the history moves to where it
 already lives; the stale facts are corrected against the tree or dropped.
@@ -93,7 +93,7 @@ local-only — ADR-014).
 **Protected paths** (human gate to modify; the references ARE the reference — an edit there is a
 spec change):
 - `specs/`: `SPEC.md`, `SPEC-EFFECTS.md`, `SPEC-SWARMALATOR.md`, `SPEC-FORMANT.md`,
-  `SPEC-DISTORTION.md`, `SPEC-STATION.md`, `SPEC-INTENT-BUS.md`, `SPEC-ORBITAL.md`,
+  `SPEC-STATION.md`, `SPEC-INTENT-BUS.md`, `SPEC-ORBITAL.md`,
   `SPEC-FX-NETWORK.md`, `SPEC-MODULE-MACROS.md`, `SPEC-MAW.md`, `SPEC-SUBOSC.md`,
   `SPEC-SCALPEL.md`, `SPEC-QUADRANT.md`, `ACCEPTANCE.md`; and `docs/PRIOR-ART.md`.
 - `reference/`: `swarmsaw.html`, `swarmspectra.html`, `swarmdynamics.html`, `swarmfilter.html`,
@@ -260,8 +260,8 @@ CLAUDE.md` at e4b0cebc):
 - **The protected list feeds the hash ledger.** Item 12 of the 2026-10-29 audit is ruled
   (ADR-398 item 3, B686): `docs/armor/protected.json` is built from this list as of 2026-11-14.
   Once it lands, the Protected paths paragraph can point at it instead of listing files by hand.
-- **`reference/distortion-engine.html`** (WARP's prototype) was never in the protected list,
-  though its spec `specs/SPEC-DISTORTION.md` is; `specs/SPEC-GLITCH-MODULES.md` is named only as
-  the thing `decoherence-lab.html` is the reference of. Both are left as they are.
+- **WARP is off the protected list** (edited 2026-12-23): ADR-436 lifted its spec's protection and
+  deleted it with its prototype. `specs/SPEC-GLITCH-MODULES.md` is named only as
+  the thing `decoherence-lab.html` is the reference of. It is left as it is.
 - **"with human sign-off"** for `full` is kept from the original; `verify` itself does not record
   a sign-off, so it reads as process, not as a gate.
