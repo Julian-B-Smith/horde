@@ -12,7 +12,11 @@ printed §1's rate x buffer table and §3's denormal timing, was deleted on
 denormals against a control and a stall threshold** (§3). Of §1, gates still
 check a finite, non-silent render at every usual rate (`hostile_events_check`)
 and allocations at 44.1, 48 and 96 kHz (`rtsafety_probe`, `rtsan_check`);
-nothing checks allocations at 192 kHz. To find the deleted source:
+nothing checks allocations at 192 kHz. **The `tail@3s` column has no gate**: no
+check judges how far this heavy patch has decayed at any rate, or the plug-in's
+tail at 48, 96 or 192 kHz. What is left is at 44.1 kHz: `notefuzz_check` fails a
+note that still sounds 0.5 s after its release, with the release at its 5 ms
+minimum and no FX. To find the deleted source:
 `git log --diff-filter=D -- tools/robustness_matrix.cpp`.
 
 Three kinds of claim are kept apart on purpose:
@@ -97,8 +101,8 @@ samplerate_check: GREEN (0 failures)
 ```
 
 192 kHz is NOT in `samplerate_check`'s rate set — extending it changes a
-gate's measurement (protected). At 192 k the matrix above certifies
-allocation-free, finite, decaying output; time-constant drift there is
+gate's measurement (protected). At 192 k the matrix above showed
+allocation-free, finite, decaying output on 2026-09-10; time-constant drift there is
 **unmeasured**.
 
 **Allocation-free audio thread at 44.1 kHz, mixed buffers** —

@@ -2,7 +2,7 @@
  * WIRED: ./verify full.
  *
  * B147 layer 2. The B147 layer-1 audit (docs/audits/2026-09-18-saw-engine-audit.md
- * §3.4) found: "Gate: none for duration. `notefuzz_check` and
+ * §3.4) found (`robustness_matrix` is gone since 2026-12-23): "Gate: none for duration. `notefuzz_check` and
  * `robustness_matrix` cover finiteness and tails at seconds-scale;
  * ACCEPTANCE L0-13 asserts stability without a duration." Nothing in
  * `./verify` runs longer than seconds, and a coupled-oscillator system with a

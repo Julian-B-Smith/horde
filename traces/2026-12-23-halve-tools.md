@@ -27,7 +27,9 @@
   script used its own load and save functions, after proving that they rewrite the untouched file byte for byte. The
   diff is 171 deleted lines and no added one, so no surviving tolerance moved.
 - `tests/feature_tests.tsv`: MIX-5 (`oracle` was already `none`) now says NOT TESTED instead of pointing at
-  `enable_probe`; BND-21 keeps its oracle, `mpe_check`, and loses the 48 kHz repeat that only `glidepath_probe` made.
+  `enable_probe`, and states ADR-100 Amendment 1 (enable ON re-strikes held notes) in place of the rule it replaced.
+  MIX-4 names `mixer_check` as its oracle: the case is there and `./verify full` runs it, so its "NOT in ./verify" was
+  false. BND-21 keeps its oracle, `mpe_check`, and loses the 48 kHz repeat that only `glidepath_probe` made.
 - `docs/ROBUSTNESS.md` and `docs/MEASUREMENTS.md`: what can no longer be measured. `docs/PARKED.md` entry 21,
   `README.md`, `docs/archive/BLADE-ENGINE.md` (use the tag), `docs/wavetable/S0-RESULTS.md` (use `0cb583ad`),
   `docs/standards/LINT-SPEC.md`, `docs/standards/TEST-STANDARD.md`.
@@ -40,8 +42,27 @@
   by hand, on an M3, where its own control could not fire. It was not the only denormal timing: `cpu-derate.yml` still
   runs `user_patch_bench` on x86 with and without flush-to-zero, and judges neither.
 - **Allocations in `process()` at 192 kHz.** The gates check 44.1, 48 and 96 kHz.
-- **ADR-100's enable OFF** (tails killed, new notes only) has no oracle. It had none in any gate before either.
-- The save, tail, ratchet, gain and shell cost benches were hand-run diagnostics. None is replaced.
+- **Tail decay.** `robustness_matrix` failed a cell whose tail was above -60 dBFS after 3 s, on the heavy patch, at 44.1,
+  48, 96 and 192 kHz. No gate judges that patch's tail at any rate, or the plug-in's tail above 44.1 kHz. `tailprobe`
+  failed a run over 1.4 s to -60 dB at the default release. `notefuzz_check` is what is left: 44.1 kHz, no FX, the
+  release at its 5 ms minimum.
+- **ADR-100, all three things `enable_probe` asserted.** Enable OFF kills the tails; enable ON re-strikes held notes with
+  no fresh note (Amendment 1); the switch alone is enough, with no volume move (A3). None has an automatic oracle, and
+  none had one in a gate before. MIX-5 records the first two; MIX-7, a human row, holds the third.
+- **`corner_probe`, 8 cases.** Still gated: an unarmed edit sticks (`offcorner_check` section 6), an armed edit lands in
+  its corner and reads back (`intent_check` TE1, `state_check`'s morph-field case), exempt holds (TE4), and the
+  reported owner matches the value at the four exact corners (S5x, resolver on). Found in no gate: that the 13 scale ids
+  exempt as a unit, that the eight scanned globals can be exempted, and what the owner map says for an exempt parameter
+  or with the morph off.
+- **`paramfunc_smoke`.** It failed if any of ids 71 to 86 left the plug-in's output unchanged. `parity_check` still pins
+  what each of those 16 does in the core, and `paramscope_check` that each id reads back what was set. No gate asserts
+  that a change made through the plug-in's own id is heard, for the 16 as a set.
+- **`glidepath_probe`** failed on ADR-111's drag and anchored bend at 44.1 and 48 kHz. `mpe_check` gates both cases at
+  44.1 kHz (BND-21).
+- `registry_dump` aborted when its keys misaligned. The other probes passed or failed nothing they measured: save,
+  ratchet, gain, pitch, bend sweep, morph scope, parameter leak and shell cost. All were run by hand; none is replaced.
+- No gate ran any of these probes, so no gate lost a check. Porting `enable_probe`'s assertions into `mixer_check` would
+  close the first gap worth closing; it is new coverage and was not done here.
 
 **Evidence**
 - **No live reader.** Each basename and stem was grepped over the tracked tree, and the dependency graph of `0cb583ad`
@@ -58,6 +79,8 @@
   binary_hygiene, nan_latch, module_neutral, engine2_cleanroom, build_flags, choc_patch, clap_wrapper_patch and
   `armor_dashboard --check`. The two patch checks ran their reduced set: this worktree has no submodules. Counts that
   moved: build_flags 110 to 94 targets, tolerances 166 to 147, weakening markers 79 to 78, include 205 to 185 files.
+- **After the review fixes** (a second commit: this trace, MIX-4, MIX-5, `docs/ROBUSTNESS.md` and one comment in
+  `stability_check`), 14 of those checks and `armor_dashboard --check` were run before and after, all exit 0.
 
 **Verify:** not run here. No configure or build was done either; the lead runs `./verify` before the PR is called ready.
 
@@ -67,4 +90,3 @@
 - `src/hypersaw_debug.h`, `src/time_core.h` and `src/gui/gui.html` name deleted tools in comments. `src/` is frozen
   (ADR-186 item 1), so they stay.
 - The archive tag for the files that only main's history holds (ADR-436 R1) is the lead's.
-- MIX-4 still says that `mixer_check` is not in `./verify`. It is; the row predates this branch and was not touched.
