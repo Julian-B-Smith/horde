@@ -15528,6 +15528,29 @@ H3 (R1's scale) and H4 (R13) stay the lead's readings, open to overrule; the hum
 
 **FX-device consequence (ADR-254):** none. The FX device hosts the rack, not the oscillators.
 
+## GUI-96 — The job demo's Osc pages get their wavetable viewer, corner tables and phase ring back
+
+The human, 2026-12-16: "The oscillator pages aren't caught up to the oscillator tabs in terms of UI and visualizers". Main's deck tabs for Osc 1 and Osc 2 showed GUI-86's viewer (Frame, Sync ratio, Bend), the four corner tables and the phase ring; the Osc pages showed only the small table stack.
+
+1. **Cause.** The demo kept one ring, viewer and corner-table set per oscillator. Both places that draw an oscillator's picture (its Osc page and Main's deck tab) asked for it, and whichever drew first kept it. Main draws first, so each Osc page fell back to its plain picture.
+2. **Fix.** One set per place: the key is the oscillator and the page. Each Osc page shows the viewer, the corner tables and the ring above its controls, as GUI-86 ruled, and Main's tab keeps its own.
+3. **Nothing else lagged.** The Sub and Noise pages draw the same pictures as their tabs, larger; Filters has no picture on either. The Dashboard's oscillator cards keep the small table stack, a summary by design.
+
+**State (GUI-27):** no change. Both sets read and write the same rows and the same engine corner tables, as GUI-86 has them.
+- **Engine impact:** none (demo only).
+- **FX device:** none.
+- **Master:** none.
+
+## GUI-94 — GUI-82's Blend fade reaches the FX modules that mix themselves (2026-12-16)
+
+The lead found this by reading the code (2026-12-16) and asked for a probe. GUI-82 fades a module in from 0 under Blend by the on-corners' weight, but in the job demo that fade rode only on a host mix row: Weir's and Bulwark's mix and Sluice's Dry/Wet. The six modules that mix themselves (Shriek, Mangle, Kiln Drive, Kiln EQ, Echo, Scape) have no such row. The chain held their wet at 1, so they switched in at full wet, which GUI-82 was meant to stop.
+
+1. **Each of these slots gets its own fade.** The chain multiplies a self-mixing slot's wet by a host fade (default 1, ramped like the mix). The host sends the fade as the on-corners' total weight, the same GUI-82 weight the other modules' mix already carries. Quantum still flips, and a module on or off at all four corners gets 1.
+2. **Nothing else changes.** Weir, Bulwark and Sluice keep their existing fade, which rides on their mix, so no module is faded twice.
+
+**State (GUI-27):** none stored. The fade is worked out from the corners and the pad each tick, as GUI-82's is; nothing new is saved, undone or reset.
+- **Engine impact:** none: demo only; the instrument's fade is MO-26, MO-29 and RC-5.2, the lead's.
+- **FX device:** none beyond GUI-82's.
 ## GUI-93 — A preset load in the job demo benches every FX module the preset does not turn on (2026-12-16)
 
 The human, 2026-12-16: "Can we also rework the presets so they bench all the FX modules that aren't in use in any corner instead of leaving the full bypassed progression?"
@@ -15683,27 +15706,6 @@ The human, 2026-12-15: "Let's add in mono functionality soon, with the glide mod
 - **FX device:** a library corner carries the rack's rows and the FX wires at that corner, so the FX device's own corner library, if it gets one, would carry those.
 - **Master:** none.
 
-## GUI-97 — The quantum pick is the spec's: no latch on Morphable keys, MO-8's band on Structural ones, and Temperature reaches it (2026-12-17)
-
-**The human, 2026-12-17:** "I noticed that there are places on the morph grid, when in quantum mode, where the sound/parameters/corner shares are different when approached from different directions." Offered a port of the spec's pick or only dropping the latch, the human chose: "Port the spec's pick".
-
-**What was wrong.** The device's ownership (docs/design/gui3/device.js) was a stand-in since B584: the corner weight plus a seeded offset, held by a latch of 0.1 in raw weight for EVERY key. Since GUI-78 A7 the job demo plays a Morphable key under Quantum at that owner, so the latch was audible: measured in the built demo (Quantum, approaching a point from the left and from the right), 121 to 344 of 414 Morphable keys and 71 to 198 of 241 Structural keys read different corners at the same point; Env 1 attack flipped A to B at x 0.67 going right and back only at 0.46 going left. SPEC-ENGINE gives Morphable keys no latch (MO-8) and Structural keys a band of 0.1 measured as the weight ratio 0.55/0.45. The stand-in also ignored Temperature.
-
-1. **The pick** is MO-6 and MO-7 exactly: per-key and shared Gumbel draws from FNV-1a and mulberry32, scored ln w/T + (1 − h)·g_k + h·g*, at D.2's Temperature, Cohesion and seed. It reproduces SPEC-ENGINE 34.3's picks at seeds 1, 1024 and 9999, the shared stream's state 0x5EE6354F and first draw 0.5761699904687703, and 34.4's Temperature rule.
-2. **The latch** is MO-8's, for Structural keys only: a Morphable key follows its pick at every crossing, in Follow under the Quantum law and in Quantum mode alike. A key takes its pick unlatched when morph turns on.
-3. **A region lock** is MO-24's: offsets on the log weights, δ[A] = 0, so a lock "as is" keeps every pick, and a locked Structural key latches by the same margin. A boundary drag and the share bars edit those offsets (the bundle's own edits are for its stand-in score, so the shell routes the engine seam's scoresAt, ownerFn, dragBoundary and solveShares to the device, as it already routed offsets).
-4. **Temperature** now moves every unlocked region, and the Morph page repaints when it moves.
-
-**Measured after** (the same probe, built demo): 0 Morphable keys differ by direction at all four test points; 16 to 48 Structural keys still do, inside MO-8's band, as the spec rules. Temperature 0.02 gives each corner 25 % of Unison's pad, 4 gives 18/38/0/44; a share-bar drag asking A for 45 % gave 44 % with C and D held, as one undo step.
-
-- **Gate:** `tools/labharness/gui3_seam_check.mjs` gains `quantumpick` (34.3's picks and stream, 34.4's Temperature rule, no direction dependence for Morphable keys, MO-8's 0.45 to 0.55 band), and four plants turn it red: every key latching, no latch, the pick without Temperature, the seed hashed before the purpose.
-- **Self-checks in gui3.html:** the share-bar check reads the device's owner; the lock plant is [0, 3, 0, 3] on the log weights (it hands the row to B at (.2, .3), where no lock leaves it with A); the dashboard's Osc 1 card check (GB27) writes blade 1 at the corner that owns it, not the audible one. An earlier check leaves morph on, and the old stand-in happened to give A at the centre, while the spec's pick gives D there; the check's claim (blade 1 on changes the drawn cycle, Coupling doesn't) is unchanged.
-- **State:** region locks were never saved outside the session's undo history, so no saved lock changes meaning and no migration is needed. What a Quantum key plays at a pad point, and which corner an edit addresses there, now follow the spec's pick (a different corner from before at most points).
-- **Engine:** none. The resolver already owns MO-6 to MO-8 and MO-24; the device's copy now agrees with it, so on the plug-in the pad's regions show what the resolver plays.
-- **Master:** the master's QuantumPad and its other views repaint on Cohesion and seed only, and its engine stand-in scores weight plus offset. The shell carries Temperature in the seed's repaint key until the master keys on Temperature and adopts MO-7's score (GB47).
-- **Not covered:** the Stepped law's stepped position (the device picks at the pad position), the shared source and slot picks (MO-26, MO-29), the wavetable engine's own corner-table pick and the FX board's routing pick, which keep their own rules.
-- **FX device:** the same pick governs a slot's Structural keys when the FX device has a morph; nothing else changes for it.
-
 ## ADR-435 — RULED by the human: the visible build. A nightly job on this Mac; red on every commit for a 3 % instruction-count rise and on a stage close without a fresh timed run; 7.1 % per whole oscillator, provisional; a tracer plug-in now (B755 to B759; 2026-12-18)
 
 **Context.** The human, 2026-12-18: "I want to make sure we don't run into the cleanroom failure again like we did last time ... The big problem was I didn't realize the whole time the test was running that we weren't running regular checks against CPU cost throughout, so once it was built two weeks later, it failed our standards in a major way. I want to integrate more XP practices and swap the long invisible build for a highly visible and regularly tested build with a way for me to see it without manually reviewing the code."
@@ -15740,3 +15742,24 @@ The report: the Artifact "The number nobody read" (the lead's, private until the
 - **R6. The watcher is watched.** Each lead session opens by reading the newest receipt's age; a night job that stops is seen the next session, not at the end.
 
 **FX device (ADR-254):** none. **CPU:** the nightly uses this Mac from 2 am, throttled. **State:** none.
+
+## GUI-97 — The quantum pick is the spec's: no latch on Morphable keys, MO-8's band on Structural ones, and Temperature reaches it (2026-12-17)
+
+**The human, 2026-12-17:** "I noticed that there are places on the morph grid, when in quantum mode, where the sound/parameters/corner shares are different when approached from different directions." Offered a port of the spec's pick or only dropping the latch, the human chose: "Port the spec's pick".
+
+**What was wrong.** The device's ownership (docs/design/gui3/device.js) was a stand-in since B584: the corner weight plus a seeded offset, held by a latch of 0.1 in raw weight for EVERY key. Since GUI-78 A7 the job demo plays a Morphable key under Quantum at that owner, so the latch was audible: measured in the built demo (Quantum, approaching a point from the left and from the right), 121 to 344 of 414 Morphable keys and 71 to 198 of 241 Structural keys read different corners at the same point; Env 1 attack flipped A to B at x 0.67 going right and back only at 0.46 going left. SPEC-ENGINE gives Morphable keys no latch (MO-8) and Structural keys a band of 0.1 measured as the weight ratio 0.55/0.45. The stand-in also ignored Temperature.
+
+1. **The pick** is MO-6 and MO-7 exactly: per-key and shared Gumbel draws from FNV-1a and mulberry32, scored ln w/T + (1 − h)·g_k + h·g*, at D.2's Temperature, Cohesion and seed. It reproduces SPEC-ENGINE 34.3's picks at seeds 1, 1024 and 9999, the shared stream's state 0x5EE6354F and first draw 0.5761699904687703, and 34.4's Temperature rule.
+2. **The latch** is MO-8's, for Structural keys only: a Morphable key follows its pick at every crossing, in Follow under the Quantum law and in Quantum mode alike. A key takes its pick unlatched when morph turns on.
+3. **A region lock** is MO-24's: offsets on the log weights, δ[A] = 0, so a lock "as is" keeps every pick, and a locked Structural key latches by the same margin. A boundary drag and the share bars edit those offsets (the bundle's own edits are for its stand-in score, so the shell routes the engine seam's scoresAt, ownerFn, dragBoundary and solveShares to the device, as it already routed offsets).
+4. **Temperature** now moves every unlocked region, and the Morph page repaints when it moves.
+
+**Measured after** (the same probe, built demo): 0 Morphable keys differ by direction at all four test points; 16 to 48 Structural keys still do, inside MO-8's band, as the spec rules. Temperature 0.02 gives each corner 25 % of Unison's pad, 4 gives 18/38/0/44; a share-bar drag asking A for 45 % gave 44 % with C and D held, as one undo step.
+
+- **Gate:** `tools/labharness/gui3_seam_check.mjs` gains `quantumpick` (34.3's picks and stream, 34.4's Temperature rule, no direction dependence for Morphable keys, MO-8's 0.45 to 0.55 band), and four plants turn it red: every key latching, no latch, the pick without Temperature, the seed hashed before the purpose.
+- **Self-checks in gui3.html:** the share-bar check reads the device's owner; the lock plant is [0, 3, 0, 3] on the log weights (it hands the row to B at (.2, .3), where no lock leaves it with A); the dashboard's Osc 1 card check (GB27) writes blade 1 at the corner that owns it, not the audible one. An earlier check leaves morph on, and the old stand-in happened to give A at the centre, while the spec's pick gives D there; the check's claim (blade 1 on changes the drawn cycle, Coupling doesn't) is unchanged.
+- **State:** region locks were never saved outside the session's undo history, so no saved lock changes meaning and no migration is needed. What a Quantum key plays at a pad point, and which corner an edit addresses there, now follow the spec's pick (a different corner from before at most points).
+- **Engine:** none. The resolver already owns MO-6 to MO-8 and MO-24; the device's copy now agrees with it, so on the plug-in the pad's regions show what the resolver plays.
+- **Master:** the master's QuantumPad and its other views repaint on Cohesion and seed only, and its engine stand-in scores weight plus offset. The shell carries Temperature in the seed's repaint key until the master keys on Temperature and adopts MO-7's score (GB47).
+- **Not covered:** the Stepped law's stepped position (the device picks at the pad position), the shared source and slot picks (MO-26, MO-29), the wavetable engine's own corner-table pick and the FX board's routing pick, which keep their own rules.
+- **FX device:** the same pick governs a slot's Structural keys when the FX device has a morph; nothing else changes for it.

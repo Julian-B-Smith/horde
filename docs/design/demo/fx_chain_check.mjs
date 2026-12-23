@@ -6,6 +6,8 @@
 //     above -60 dB re the input) and stays finite and below +12 dBFS peak;
 //   - every key the demo's pages write is one the module accepts (set() returns true), so a renamed key goes red here
 //     instead of silently doing nothing in the page.
+//   - FADE (GUI-94): each self-mixing slot takes the host's fade: none sent equals 1 bit for bit (control), 0 is dry, 0.25 is a
+//     quarter of the way to wet, so GUI-82's Blend fade reaches Shriek, Mangle, Kiln Drive, Kiln EQ, Echo and Scape;
 //   - GRAPH ROUTING (setGraph): a serial graph at level 1 equals setGraph(null) bit for bit (control first); two parallel
 //     slots equal the sum of each alone; a level of 0.5 halves a path; a back edge runs, stays finite over 2 s and its first
 //     block equals the graph without it; a non-finite feedback latches flags().fault; process() allocates no buffer.
@@ -171,6 +173,26 @@ for (const id of Object.keys(SETUPS)) {
     const after = c.graphBuffers();
     rec('process() allocates nothing', made === 0 && before.length === after.length && before.every((b, i) => b === after[i]), ` (${made} Float32Arrays made)`); }
 }
+// GUI-94: a module that mixes itself (ownMix) takes the host's fade (GUI-82 under Blend), so it fades in from 0 by the
+// on-corners' weight instead of switching in at full wet. Control first: no fade sent equals fade 1 bit for bit.
+{ const rec = (name, ok, extra = '') => (ok ? lines : fails).push('fade       ' + name + ' ' + (ok ? 'holds' : 'FAILS') + extra);
+  const play = (id, f) => { const c = FX.makeChain(mods, ENGINE_FACTORY, SR, () => {}); c.tempo(120); c.on(id, true); if (f !== undefined) c.fade(id, f);
+    const L = inL.slice(), R = inR.slice(), bl = new Float32Array(FX.B), br = new Float32Array(FX.B);
+    for (let o = 0; o + FX.B <= N; o += FX.B) { bl.set(L.subarray(o, o + FX.B)); br.set(R.subarray(o, o + FX.B)); c.process(bl, br, FX.B);
+      L.set(bl, o); R.set(br, o); }
+    return { L, R }; };
+  const from = Math.round(0.02 * SR);   // past the 10 ms on and mix ramps
+  for (const s of FX.SLOTS.filter(s => s.ownMix && s.id !== 'sluice')) {
+    const none = play(s.id), one = play(s.id, 1), zero = play(s.id, 0), q = play(s.id, 0.25);
+    let same = true, e0 = 0, eq = 0, wet = 0;
+    for (let i = 0; i < N - (N % FX.B); i++) { if (none.L[i] !== one.L[i] || none.R[i] !== one.R[i]) same = false;
+      if (i < from) continue;
+      e0 = Math.max(e0, Math.abs(zero.L[i] - inL[i]), Math.abs(zero.R[i] - inR[i]));
+      eq = Math.max(eq, Math.abs(q.L[i] - (inL[i] + 0.25 * (one.L[i] - inL[i]))), Math.abs(q.R[i] - (inR[i] + 0.25 * (one.R[i] - inR[i]))));
+      wet = Math.max(wet, Math.abs(one.L[i] - inL[i])); }
+    rec(s.name + ': no fade equals fade 1 bit for bit (control)', same);
+    rec(s.name + ': fade 0 is the dry signal, fade 0.25 a quarter of the way to wet', wet > 1e-3 && e0 < 1e-6 && eq < 1e-5,
+      ` (wet differs by ${wet.toExponential(1)}; fade 0 off by ${e0.toExponential(1)}; 0.25 off by ${eq.toExponential(1)})`); } }
 for (const l of lines) console.log('ok   ' + l);
 for (const l of fails) console.log('FAIL ' + l);
 console.log(fails.length ? `fx_chain_check: ${fails.length} failed` : `fx_chain_check: all ${lines.length} passed`);
