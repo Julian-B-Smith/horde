@@ -15563,6 +15563,45 @@ The human, 2026-12-16: "Can we also rework the presets so they bench all the FX 
 **State (GUI-27):** a preset load now leaves the modules it does not use unwired at all four corners, where before it wired all nine in series, bypassed. Nothing else about the load changes; the rack rows reset as before (GUI-87).
 - **Engine impact:** none: demo presets and the demo's load; the instrument's preset format and load are the lead's (ADR-418).
 - **FX device:** an FX-device preset would follow the same rule: wire only the modules a preset uses, and leave the rest in the bank.
+## ADR-436 — RULED by the human: halve the code. The target is product, test and tool code, net of the 1.0 engine moving in; the old plug-in goes when the new shell passes; a 76,155-line safe list may go behind an archive tag; every web-bench edit records its fate; an interface without a web view is probed after 1.0, for a new way of interacting (B760 to B763; 2026-12-23)
+
+**Context.** The human, 2026-12-23: "I would like you to take an overview and recommend a path to cutting the codebase in half without breaking anything. I believe we can simplify dramatically. I also want to start a post-1.0 probe into an experimental proprietary interface design that doesn't rely on webGUI. And I want to be careful to fold in the edits I'm making to the web bench with the current GUI agent into the current real GUI as we continue to build."
+
+The lead's survey the same day (workflow wf_b3628969-686: seven Opus readers, a deletion refuter and a completeness critic, read-only, on main at 0cb583ad; cross-checked with a loupe crawl of the same commit on ADR-213 item 6's terms) found:
+- **The code is 184,038 lines** (C++, JS, Python, shell, workflows, the legacy pages, `verify`, CMake; `docs/design` and `reference` left out). The whole tree is 668,219 text lines.
+- **Two retirements do nearly all of it.** The safe list takes 7,428 lines of code (4 %), the blade engine and `h2/` about 33,000, the legacy plug-in and its checks about 68,000. That leaves about 75,000. The 1.0 engine's cores (about 17,600), the checks to be rebuilt (HG-24 and HG-26, about 11,600) and copied-forward headers (about 2,000) bring it to about 107,000: **42 % net, an estimate, before the new shell (B398) is written.** Half is not promised.
+- **Safety coverage is the obstacle, not code.** Armor rows R2 (threads) and R7 (saved state) have gates on the legacy plug-in only, and R8 validates only its bundles.
+- **The bench builds from GUI 3, and nothing flows back.** `docs/design/demo/page.py` applies 27 text patches to `gui3.html`; no gate notices a demo change nobody carried. GUI-84 and GUI-97 are carried. GUI-78's A5 (one column) and A9 (glass borders) and the wavetable page layout have no carry record; A12 and A15 say in their own text that they wait for a ruling, and nobody has asked the human whether GUI 3 gets A13's Volume knob (the GUI session's correction of the lead's survey, the same day).
+
+The page: the Artifact "Halving horde" (the lead's, private until the human shares it).
+
+**Rulings (the human, 2026-12-23, by poll).**
+1. **The target: "Code alone, net."** Product, test and tool code, counted after the 1.0 engine moves in. JSON reformatting (about 53,000 lines) is never counted as a reduction.
+2. **The old plug-in: "When the new shell passes."** It goes once B398's shell passes its acceptance list with its own thread-safety, saved-state and host checks in place.
+3. **The safe list: "Yes, all of it."** 76,155 lines, after an archive tag, in small PRs the human merges. The question named WARP's protected spec and the 15 old probes going before the old plug-in.
+4. **The interface: "New way of interacting, possibly new renderer"** (the human's own words, in place of the options offered).
+
+**What this amends.**
+- ADR-186 item 6: the park trigger was the human's switch of their own work; it is now ruling 2. Its human gate on the deletion itself stands, and so does "until then legacy stays fully gated". Item 1's freeze of `src/` stands, except SWARM-FX, whose deletion ADR-179 already plans.
+- ADR-426 ruling 16 (legacy clean-up deferred to one ruling): the 15 probes go now. Everything else it defers still waits.
+- WARP's "files stay as history" (docs/PARKED.md, ADR-092's amendment): the prototype and `specs/SPEC-DISTORTION.md` go; the tag keeps them.
+
+**The safe list (B760).** Lines on main at 0cb583ad. Traces to the end of November that nothing cites (33,530) · spent briefs, reports and proposals (10,684) · 18 retired labs (10,407) · the engine audit's raw exports (7,761) · 15 unwired legacy probes (2,836) · mod-lab and feedback-lab with their five tools (2,685) · the engine-audit and legacy-roundup pages (2,003) · the duplicate `docs/design/logo/support.js` (1,911) · five tools with no user (1,609, already ADR-427 L4) · the wavetable S0 scripts (1,096) · the blade archive tools (739) · SWARM-FX (476) · WARP (418).
+
+**Proposed and taken off the list,** each by the refuter: `src/gui/gui.html` (`gui_reach` goes red on 17 parameters without it); STATION and the swarmalator (PARKED 22 and 23, HG-19); STRATA (B77 is OPEN, not parked); the two unused cores in `src/` (ADR-186 item 1).
+
+**The lead's readings.**
+- **R1. Tag first.** No deletion PR is called ready until the archive tag is on the remote. Some of the list has no other copy (the audit's round 2 export).
+- **R2. A check on something heard is never dropped until its replacement exists and fires on a plant.** Each PR compares the list of gates run before and after.
+- **R3. The map is re-run after each step** (loupe, or a grep where it cannot see), and `./verify` prints lines of code per area, as a report that never blocks.
+- **R4. Shared files move before `h2/` goes:** `h2/flush_to_zero.h` (used by the test plug-in and the rack) and `tools/patchspace/metrics.mjs`. `docs/design/gui3/port-tab.json` names two paths the retirements remove.
+- **R5. The labs and the bench are the GUI session's** (ADR-336). It makes the lab deletions and writes the carry records; the lead builds the check.
+- **R6. Carrying goes through the design master** (ADR-316), never by copying bench code into the shell. Edit All waits for the human's word after using it, as GUI-81 says.
+- **R7. Ruling 4 puts the interaction first and leaves the renderer open.** The probe starts with what a web page can't do and whether a bench edit can reach a native window without being redrawn by hand. Whether we write a renderer is decided on its result, not before. It is after 1.0, in its own repo with its own plug-in id. A new dependency stays a human gate.
+- **R8. horde-wavetable has no remote (ADR-385), so half of 1.0 exists on one Mac.** The human is asked to keep a backup of it.
+
+**FX device (ADR-254):** the native probe must serve both devices, which share the page and bridge; the carry check covers the FX board, which is its routing view. **CPU:** none. **State:** none.
+
 ## GUI-92 — The job demo plays mono and legato, and glides: the legacy instrument's four travel laws, scale quantize and Glide From (2026-12-16)
 
 The human, 2026-12-15: "Let's add in mono functionality soon, with the glide modes (including inertia spring, and quantization modes)". horde's own pitch system is not specced yet (B504, RC-3; ADR-232 leaves room for it), so the demo carries a stand-in built from the legacy instrument's glide core (`src/glide_core.h`, the transcription of `bend-lab.html`'s Inertia class) rather than a new design. The human on B504, 2026-10-17: the glide system, "particularly inertial spring mode with scale quantization", is a big part of what excites them about this synth.

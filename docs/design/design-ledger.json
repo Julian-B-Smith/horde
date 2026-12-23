@@ -9228,6 +9228,10 @@
       "reason": "The modularity contract (a check reads every new part's declaration on ingest; parameters first; docs/standards/MODULARITY.md; a FOUNDATIONS notice): engine-spec and process rulings with nothing in the design master."
     },
     {
+      "adr": "ADR-436",
+      "reason": "Halving the code (the human's poll of 2026-12-23): the target, the legacy trigger and the deletions are the lead's build rulings. The carry check (B762) reads docs/design/ but rules no design; the native interface (B763) is after 1.0 and has no design yet."
+    },
+    {
       "adr": "ADR-430",
       "reason": "Automatic gain staging across corners (the human's poll of 2026-12-11): WT-16's one gain for Linear in the wavetable lab and the level rulings are engine and lab rulings with nothing in the design master; the demo's items (drive auto-gain on as a demo default, the WT-16 counters, a per-corner loudness readout, the Match corners prototype) ride the GUI session's own GUI-n lines."
     },
