@@ -86,7 +86,11 @@
 at `admission_check`, row A10, for Scape only. Scape's folder was on its unfinished branch `q040-level` (985bfa4), whose
 `reverb.h` calls `std::cos` and `std::sin` without including `<cmath>`; Scape's file fails the same way compiled alone,
 outside this repo. With `HORDE_SCAPE_DIR` at the pin in `tools/rack/pins/scape.pin` (8350fb8), `admission_check` exits 0.
-A full run stops at its first failure, so the full suite was repeated with that setting; the PR states its result.
+A full run stops at its first failure, so each red hid the steps after it. The second full run, on 9b28708f with Scape
+pinned, exited 1 at `rack_check`: Weir's folder was on `lab/comb-batch4` (48ce8b4), not at the pin in
+`tools/rack/pins/weir.pin` (92ff8af). The third, on the same commit with `HORDE_SCAPE_DIR` and `HORDE_WEIR_DIR` at clones of
+the two pins, ran to its end and exited 0. It skipped two gates: `sluice_hold`, and `conformance_check`, whose private
+headers this worktree lacked. With those headers copied in, `conformance_check` was built and run alone: exit 0.
 
 **Left open**
 - `src/hypersaw_debug.h`, `src/time_core.h` and `src/gui/gui.html` name deleted tools in comments. `src/` is frozen
@@ -96,5 +100,7 @@ A full run stops at its first failure, so the full suite was repeated with that 
 **Added by the lead:** `CLAUDE.md` no longer says SWARM-FX ships. ROADMAP B4 is closed (nothing left to build), and
 B454 item 2 is closed by the deletion of `registry_dump`.
 
-**Open question:** until Scape's branch includes `<cmath>`, or its folder is back on the pin, `./verify full` is red on this
-Mac at `admission_check`, whatever horde branch is under test. It is Scape's to fix.
+**Open question:** on this Mac, `./verify full` is red whatever horde branch is under test, for two reasons outside this
+repo: `admission_check` until Scape's branch includes `<cmath>` or its folder is back on the pin, and `rack_check` until
+Weir's folder is back on its pin. The include is Scape's to fix; both folders are their owners' to move. Until then a
+full run needs `HORDE_SCAPE_DIR` and `HORDE_WEIR_DIR` set to clones at the pins.
