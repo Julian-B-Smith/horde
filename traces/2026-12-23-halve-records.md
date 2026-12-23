@@ -44,8 +44,23 @@
   - The tag `archive-2026-12-23` must be on the remote before this merges (ADR-436 R1). It didn't exist when this
     branch was cut. Round 2 of the engine audit has no other copy in the tree.
   - Unfinished rows B555, B670, B692, B710 and B711 each cite one or two of the deleted traces; they read from the tag.
-  - B376 should be closed, and B686's protected-file ledger should be built without `specs/SPEC-DISTORTION.md`.
+  - B376 is OPEN and names both decision exports. Its own text says the lab closed 2026-11-05 (ADR-369) and that the
+    19 rows round 2 deferred now live as spec Q31, so the lead can close it in this PR, or add that the exports are in
+    the tag. Also, B686's protected-file ledger should be built without `specs/SPEC-DISTORTION.md`.
   - `docs/design/engine-audit.html:52` has a comment naming the round 1 export (the GUI session's file).
   - `.claude/skills/provenance/SKILL.md` says never to delete a trace; ADR-436 is the exception, and the rule's text
     is unchanged here.
   - The folder will refill: nothing prunes traces on a schedule.
+
+## After the review (same day)
+
+- `INTEGRATION-STANDBY.md` said two FOUNDATIONS documents were still drafts awaiting the human. ROADMAP ("EXCHANGES
+  FILED AND CLOSED", "B23 UNBLOCKED") says both were filed on 2026-08-09, and the signal-graph brief was answered.
+  Both entries now say so. The two deleted drafts match the filed copies in FOUNDATIONS' mailbox line for line apart
+  from the frontmatter, so nothing in them was lost.
+- `docs/proposals/engine-slots-and-chord-copies.md` holds an idea of the human's that only an audit still named, as
+  "never ruled". The later provenance file applies ADR-190 A2 to it: after 1.0. `docs/PARKED.md` entry 29 now records
+  the idea and its path in the tag. 28 is skipped because the Window Gate's unmerged branch uses it; whichever
+  merges second has a small conflict at the end of that file.
+- **Still the lead's:** the archive tag; the ADR-436 entry and the B760 row (this branch cites both and has neither);
+  B376. The 14 static checks nearest these edits were run again before and after them, with the same exit codes.
