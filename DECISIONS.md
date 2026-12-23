@@ -15745,6 +15745,43 @@ The human, 2026-12-15: "Let's add in mono functionality soon, with the glide mod
 - **FX device:** a library corner carries the rack's rows and the FX wires at that corner, so the FX device's own corner library, if it gets one, would carry those.
 - **Master:** none.
 
+## ADR-435 — RULED by the human: the visible build. A nightly job on this Mac; red on every commit for a 3 % instruction-count rise and on a stage close without a fresh timed run; 7.1 % per whole oscillator, provisional; a tracer plug-in now (B755 to B759; 2026-12-18)
+
+**Context.** The human, 2026-12-18: "I want to make sure we don't run into the cleanroom failure again like we did last time ... The big problem was I didn't realize the whole time the test was running that we weren't running regular checks against CPU cost throughout, so once it was built two weeks later, it failed our standards in a major way. I want to integrate more XP practices and swap the long invisible build for a highly visible and regularly tested build with a way for me to see it without manually reviewing the code."
+
+The lead's audit the same day (workflow wf_b4b6100c-5ee: five Opus auditors, an adversarial verifier each, two proposals, a judge and a critic; read-only; scope the 1.0 build pipeline since 2026-10-01 across horde, both clean-room repos and horde-wavetable) found:
+- **The clean-room miss was a scheduling failure.** PF-1 (10.7 %) was in the spec from 2026-10-15 and the CPU tool from 2026-10-17, chartered "never a pass/fail anywhere" and "no stage waits on it", run only on the lead's instruction. Seven stage reports (5a66479 to 5442272) carry no CPU line. The first reading came when the human asked on 2026-11-01 (ADR-347); the official baseline was 218.63 % at 293 of 295 tests.
+- **The fixes since are mostly instruction, not mechanism.** horde-wavetable's verify gates the table read per stage, but only when a session runs it (no remote, no hook, S3's cells missing from its CPU line). Timed runs moved to checkpoints (ruling 1 of ADR-421) and none has run since 2026-11-25. B684, ruled 2026-11-14, is unbuilt. Nothing scheduled reads the 1.0 engine's CPU.
+- **The same shape is live.** The whole oscillator (about 10.3 to 11.8 % of a core, B670) has had no target since 2026-11-13 (ADR-396 A1); the clean-room morph (6cd98b5) has never been timed (last 61.89 % on 866bfd3); memory was ruled on arithmetic 2.7 times low (ADR-415 r1 against A7); the human cannot load the C++ wavetable in Live until S8.
+- **Found in passing:** this machine's only scheduled job, the weekly audit loop, has failed silently since 2026-11-22. Filed as a separate task in the autonomous repo.
+
+The report: the Artifact "The number nobody read" (the lead's, private until the human shares it).
+
+**Rulings (the human, 2026-12-18, by poll, each the recommended option):**
+1. **Where the checks run: "Nightly on this Mac."** One job at 2 am or on next wake, no model in its path, throttled (nice, at most 4 threads, one job at a time); it times what changed (the wavetable cells, and the clean-room engine when its accepted commit moves), measures memory, runs verify on main and every lane, rebuilds the page, and notifies the human only when the status turns red. The human grants it file access once and leaves the Mac awake and plugged in on build nights.
+2. **What turns red: "Every commit + nightly."** Every commit: red on an instruction-count rise over 3 % in any cell, B684's ruled threshold carried to the wavetable repo, with a must-fail check. Nightly: a timed run whenever cells change. A stage cannot close on a timed number older than its code. Builders do not wait; only the close does, for at most a night.
+3. **The whole oscillator's target: "Provisional 7.1 %."** From INTEGRATION.md's PF-2 arithmetic (32 % ÷ 3 ÷ 1.5). It reads red today; a ratchet stops it getting worse; the swarm speed-up gets a date. The per-stage share table is ruled at the same time as one copy, CONTRACT §5.4.
+4. **The tracer: "Yes, now."** The finished S3 member, one oscillator, as a separate plug-in with its own id, so it never replaces the preview build the human plays. Rebuilt nightly, re-signed, auval-checked, saved and reloaded in Live as AU and VST3. Deleted at S7; S7 and S8 stay the real integration.
+
+**Rejected:** "GitHub CI on a private copy", "Both", "Status quo" (1); "Per commit, timed at checkpoints", "Keep today's rule" (2); "Today's figure as a ceiling", "Wait, with a fixed date", "Leave it unruled" (3); "Yes, after S4 closes", "No, keep ruling 6" (4).
+
+**What this amends.** ADR-421 ruling 1's "timed nights at checkpoints" becomes nightly, with stage close gated on freshness (ruling 2). ADR-396 A1's deferral of C2a ends with 7.1 % provisional (ruling 3). ADR-421 ruling 6 (S7 waits for S5b, S6, S6b and the spec round) stands: the tracer is not S7. ADR-385's "local, never pushed" stands: nothing is pushed for CI.
+
+**What follows, by owner.**
+- **The lead:** B755 (registry, receipts, the page, the red notification, the session-open receipt check), B756 (the nightly job), B757 (the per-commit ratchet, S3's CPU line, a measured whole-oscillator cell, the stage-close freshness rule), B758 (the tracer), B759 (C2a and the share table in CONTRACT §5.4 and TEST-PLAN as one copy, the next contract round). B684 is built as ruled. STAGES.md's wrong S6b row is corrected. S4 milestone 0 is issued without waiting for B755 to B758.
+- **The human:** grant the nightly job file access (System Settings, Privacy and Security); leave the Mac awake and plugged in on build nights; push the clean-room repos as now (the page shows their age).
+- **Builders:** nothing new to do; their verify gains checks they cannot edit, as before.
+
+**The lead's readings.**
+- **R1. A missing reading is red, never grey.** A budget row with no target, no reading, or a reading older than its cadence or its code draws red on the page. Only the stage close and the per-commit ratchet are gates in verify; staleness is red on the page and in the notification, so a sleeping Mac never blocks a builder's ordinary verify.
+- **R2. The registry points at the spec's targets, never copies them.** Its rows hold a spec id, method (counted, timed, bytes, in host, by ear), cadence, maximum age and the tool; the target value is read from the spec.
+- **R3. No CPU figure comes from a CI runner.** Counts are a floor on time; time is count ÷ the factor from this Mac's latest timed night; the page shows the factor's age and it is re-fixed when a night disagrees by more than 10 %. Whether a fanless Air throttles in long timed runs is unmeasured; the first nights measure it.
+- **R4. The whole oscillator is measured, not summed.** The critic found that adding the member cells to `tools/c2a_remainder` would double-count the swarm law and mix the blade engine in; B757 builds a direct whole-oscillator cell instead.
+- **R5. The tracer stays clear of the clean-room separation.** Where its code lives and how it is built is settled in B758 against ADR-421 A2 before it starts; it is never committed to horde as engine code.
+- **R6. The watcher is watched.** Each lead session opens by reading the newest receipt's age; a night job that stops is seen the next session, not at the end.
+
+**FX device (ADR-254):** none. **CPU:** the nightly uses this Mac from 2 am, throttled. **State:** none.
+
 ## GUI-97 — The quantum pick is the spec's: no latch on Morphable keys, MO-8's band on Structural ones, and Temperature reaches it (2026-12-17)
 
 **The human, 2026-12-17:** "I noticed that there are places on the morph grid, when in quantum mode, where the sound/parameters/corner shares are different when approached from different directions." Offered a port of the spec's pick or only dropping the latch, the human chose: "Port the spec's pick".
