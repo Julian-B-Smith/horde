@@ -62,3 +62,6 @@ local/
 *.p12
 *.mobileprovision
 *.keychain*
+
+# Lean build output, if someone runs lake inside the tracked proof folder (ADR-433: the check builds outside the repo)
+proofs/**/.lake/

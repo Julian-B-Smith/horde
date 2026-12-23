@@ -15528,6 +15528,24 @@ H3 (R1's scale) and H4 (R13) stay the lead's readings, open to overrule; the hum
 
 **FX-device consequence (ADR-254):** none. The FX device hosts the rack, not the oscillators.
 
+## ADR-433 — RULED by the human: the wavetable read path's band-limit proof is tracked and checked by `./verify` (Lean 4 + Mathlib, a new dependency of the oracle, never of the plugin) (B753)
+
+**Context.** The human, 2026-12-16, on an idea from outside the project (use Lean to look for proven speedups): the lead proposed an anti-aliasing proof instead, and the human answered "yes, try the anti-aliasing proof" and, by poll, "Yes, Lean + Mathlib (Recommended)" for installing Lean outside the repo. The proof compiled the same day: 45 theorems about the C++ member's level choice (horde-wavetable at `a7a826e`), no `sorry`, only Lean's three standard axioms, two Opus critics (round 1 found theorem (C) vacuous; it was restated with a non-vacuity witness and an iff). The lead then asked: "Should I make this proof one of horde's checks, run by `./verify`? That would add Lean as a dependency and needs the Lean install on any machine that runs the checks; the alternative is to keep it as an untracked reference." The human, 2026-12-17, in chat: **"yes, wire the proof into verify"**.
+
+**Ruling.**
+1. The proof moves from the gitignored `local/proofs/antialias/` to `proofs/antialias/` (`ReadPath.lean`, its lake project files, `README.md`).
+2. `tools/lean_proof_check.py` runs in `./verify fast`. Red on a compile error, a `sorry`, an axiom beyond `propext`, `Classical.choice` and `Quot.sound`, a missing required theorem (28 named), or a changed `def` or theorem statement (the model pin). Its plants run every time.
+
+**The lead's readings** (open to overrule):
+- **R1, where Lean is absent the gate SKIPS, visibly.** "Needs the Lean install on any machine that runs the checks" is read as: a machine without it prints SKIPPED and the receipt records a skip, as `license_audit` and `sluice_hold` do, rather than failing every run on public CI and on any second machine. The Python half (pin, text guard, controls) runs everywhere. Installing Lean on CI (about 5 GB per run) is not done here; it is open (B753).
+- **R2, the build folder is outside the repo** (`$HORDE_LEAN_DIR`, default `~/.cache/horde-lean/antialias`): Mathlib's cache is 7.6 GB and would otherwise land in every worktree. The lead moved this session's copy there.
+- **R3, statements are pinned by hash.** A weakened statement compiles, so compile plus axioms cannot see it (round 1's vacuous (C) was exactly that). Proofs may change freely; a definition or a required statement changes only with a re-pin a reviewer sees.
+- **R4, drift from the C++ is advisory.** When the builder's repo is on the machine the check says whether the modelled files changed since `a7a826e`; it does not fail. A red there would turn every horde PR red on a builder commit. Whether it should be red is open (B753).
+
+**Rejected:** keeping the proof as an untracked reference (the alternative the lead offered).
+
+**What follows.** The license inventory lists Lean and Mathlib as not-shipped tooling (`not_covered`). No spec, no clean-room delivery (no SPEC-ENGINE row changes), no plugin change. **FX device (ADR-254):** none; the proof is about the wavetable member's read. **Engine impact:** none.
+
 ## GUI-96 — The job demo's Osc pages get their wavetable viewer, corner tables and phase ring back
 
 The human, 2026-12-16: "The oscillator pages aren't caught up to the oscillator tabs in terms of UI and visualizers". Main's deck tabs for Osc 1 and Osc 2 showed GUI-86's viewer (Frame, Sync ratio, Bend), the four corner tables and the phase ring; the Osc pages showed only the small table stack.

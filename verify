@@ -213,6 +213,12 @@ fast() {
   # hole, not a pass. Self-calibrating: its planted controls run every time.
   # Added under ADR-180 §1.
   tgate license_audit python3 tools/license_audit_check.py || ok=1
+  # THE WAVETABLE READ PATH'S BAND-LIMIT PROOF (ADR-433, B753; the human, 2026-12-17: "yes, wire the proof
+  # into verify"). proofs/antialias/ReadPath.lean compiles with #print axioms on every theorem: red on an error,
+  # a sorry, a non-standard axiom, a missing required theorem, or a changed definition or theorem statement (the
+  # model pin). Through tgate: with no Lean toolchain or no Mathlib build folder it prints SKIPPED (public CI),
+  # and the Python half (pin, text guard, controls) still runs. ~25 s with Lean. Added under ADR-180 §1.
+  tgate lean_proof python3 tools/lean_proof_check.py || ok=1
   # horde 2's structural rules (ADR-186 item 4, ADR-187 item 3; B332 critic
   # review): h2 and src never include each other, no h2 target links the legacy
   # shell, every h2 build is contraction-off (ruled 2026-09-30: the shipped
