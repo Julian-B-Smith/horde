@@ -82,7 +82,11 @@
 - **After the review fixes** (a second commit: this trace, MIX-4, MIX-5, `docs/ROBUSTNESS.md` and one comment in
   `stability_check`), 14 of those checks and `armor_dashboard --check` were run before and after, all exit 0.
 
-**Verify:** not run here. No configure or build was done either; the lead runs `./verify` before the PR is called ready.
+**Verify (the lead):** `./verify fast` exit 0 on 2bded81c. The first `./verify full`, with a fresh configure and build, exited 1
+at `admission_check`, row A10, for Scape only. Scape's folder was on its unfinished branch `q040-level` (985bfa4), whose
+`reverb.h` calls `std::cos` and `std::sin` without including `<cmath>`; Scape's file fails the same way compiled alone,
+outside this repo. With `HORDE_SCAPE_DIR` at the pin in `tools/rack/pins/scape.pin` (8350fb8), `admission_check` exits 0.
+A full run stops at its first failure, so the full suite was repeated with that setting; the PR states its result.
 
 **Left open**
 - `src/hypersaw_debug.h`, `src/time_core.h` and `src/gui/gui.html` name deleted tools in comments. `src/` is frozen
@@ -91,3 +95,6 @@
 
 **Added by the lead:** `CLAUDE.md` no longer says SWARM-FX ships. ROADMAP B4 is closed (nothing left to build), and
 B454 item 2 is closed by the deletion of `registry_dump`.
+
+**Open question:** until Scape's branch includes `<cmath>`, or its folder is back on the pin, `./verify full` is red on this
+Mac at `admission_check`, whatever horde branch is under test. It is Scape's to fix.
