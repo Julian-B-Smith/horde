@@ -26,6 +26,10 @@
  *   morph        corner A is the patch with morph off; Morphable rows blend by the pad's weights,
  *                Structural rows read their owner's corner, Device rows ignore the morph; a nudge
  *                inside the hysteresis band does not flip an owner
+ *   quantumpick  GUI-97, MO-6 to MO-8: the pick is SPEC-ENGINE's exactly (34.3's picks at seeds 1, 1024 and 9999 and the shared
+ *                stream's first draw); Temperature reaches it (34.4: at 0.02 the heaviest corner wins wherever it is 1.9 times
+ *                the next); a Morphable key reads one corner at a pad point from either side (no latch); a Structural key
+ *                latches by MO-8's band, 0.45 to 0.55 on an edge where its offsets are equal (34.5)
  *   routes       RC-4: a route to a continuous host row from a published source is taken; to a stepped
  *                row, a reserved row, from an unknown source, or with a depth outside 0..1 is refused
  *   history      RC-11: one write outside a transaction is one step, a write that changes nothing is
@@ -338,6 +342,32 @@ function suite(W) {
     ok(d.owner(stepS.key) === own, 'an owner flipped inside the hysteresis band');
     const dv = d.heard(devD.key); d.setMorph({ x: .9, y: .1 });
     ok(d.heard(devD.key) === dv && d.owner(devD.key) === null, 'a Device row moved with the morph');
+  };
+
+  T.quantumpick = () => {
+    const Q = DEV.QUANTUM, keys = ['osc1.blade1.mode', 'osc1.baseWave', 'osc1.unison', 'osc2.blade2.wave', 'sub.wave', 'noise.type', 'env1.attack', 'osc1.coupling'];
+    const want = { 1: 'CCDBACDD', 1024: 'CCCBACCC', 9999: 'CBCACDDC' }, w0 = Q.bilinear(.35, .6);
+    for (const S in want) { const got = keys.map(k => 'ABCD'[Q.argmax(Q.scoresOf(w0, Q.drawOffsets(k, 1, .3, +S)))]).join(''); ok(got === want[S], `seed ${S}: the picks are ${got}, SPEC-ENGINE 34.3 says ${want[S]}`); }
+    const st = Q.streamOf('morph/shared', 1024); ok(st.state === 0x5EE6354F && st.next() === 0.5761699904687703, 'the shared stream at seed 1024 is not 34.3\'s (FNV state 0x5EE6354F, u = 0.5761699904687703)');
+    let miss = 0, seen = 0;
+    for (let S = 0; S < 40; S++) for (let i = 0; i < 300; i++) { const w = Q.bilinear(((i * 37) % 101) / 100, ((i * 53) % 97) / 96), s = [...w].sort((a, b) => b - a); if (s[0] < 1.9 * s[1]) continue; seen++; keys.forEach(k => { if (Q.argmax(Q.scoresOf(w, Q.drawOffsets(k, .02, .3, S))) !== w.indexOf(s[0])) miss++; }); }
+    ok(seen > 100 && miss === 0, `at Temperature 0.02, ${miss} picks missed the heaviest corner where it was 1.9 times the next (34.4)`);
+    const { d } = fresh(); d.setMorph({ on: true, x: 0, y: .5 });
+    // a Morphable key: the same owner at every point, coming from the left or from the right (and its owner does change on the line, or this proves nothing)
+    // One sweep each way reads every Morphable key at once (each move re-resolves them all), so the test stays cheap under the plants' re-runs.
+    const Ms = host.filter(r => r.class === 'M').map(r => r.key), N = 100, fw = [], bw = [];
+    for (let i = 0; i <= N; i++) { d.setMorph({ x: i / N, y: .5 }); fw[i] = Ms.map(k => d.owner(k)).join(''); }
+    for (let i = N; i >= 0; i--) { d.setMorph({ x: i / N, y: .5 }); bw[i] = Ms.map(k => d.owner(k)).join(''); }
+    const moved = Ms.filter((k, j) => new Set(fw.map(s => s[j])).size > 1).length, off = fw.findIndex((s, i) => s !== bw[i]);
+    ok(moved >= 3, `only ${moved} Morphable keys changed owner across the pad, so the direction test proves nothing`);
+    ok(off < 0, `at x = ${off / N}, y = 0.5 a Morphable key reads a different corner from the left than from the right (it has no latch, MO-8)`);
+    // a Structural key with equal offsets, on the A|B edge: B from x > 0.55 going right, A again only below 0.45 going left
+    d.regions()[stepS.key] = [0, 0, 0, 0]; d.setMorph({ x: .3, y: 0 }); d.reown();
+    let up = null, down = null;
+    for (let i = 400; i <= 600 && up === null; i++) { d.setMorph({ x: i / 1000, y: 0 }); if (d.owner(stepS.key) === 1) up = i / 1000; }
+    for (let i = 600; i >= 400 && down === null; i--) { d.setMorph({ x: i / 1000, y: 0 }); if (d.owner(stepS.key) === 0) down = i / 1000; }
+    ok(up !== null && down !== null && Math.abs(up - .551) < .0015 && Math.abs(down - .449) < .0015, `a Structural key's latch flipped at ${up} going right and ${down} going left; MO-8's band is 0.45 to 0.55`);
+    delete d.regions()[stepS.key];
   };
 
   T.routes = () => {
@@ -1143,6 +1173,11 @@ for (const [n, m] of Object.entries(real.failed)) bad.push(`${n}: ${m}`);
 
 // ---- the plants: each mutates one script and must turn exactly its own test red ----
 const PLANTS = [
+  // GUI-97: every key latching again (the bug the human heard), no latch at all, the pick without Temperature, the seed hashed first
+  ['quantumpick', 'device', "owners[r.key] = r.class === 'S' && wasOn", "owners[r.key] = wasOn"],
+  ['quantumpick', 'device', "owners[r.key] = r.class === 'S' && wasOn", "owners[r.key] = false && wasOn"],
+  ['quantumpick', 'device', 't = Math.max(0.02, T);', 't = 1;'],
+  ['quantumpick', 'device', "var b = unescape(encodeURIComponent(purpose)), h = 0x811C9DC5, i;", "var b = unescape(encodeURIComponent(purpose)), h = Math.imul(0x811C9DC5 ^ (S & 255), 0x01000193), i;"],
   // B628's bridge: the schema admits any type; a held message goes unacknowledged; the decode passes a linear peak as dB; the feed reads the stub's meters
   ['bridge', 'stub', "var need = MESSAGES[m.type]; if (!need) return 'an unknown message type: ' + m.type;", 'var need = MESSAGES[m.type] || [];'],
   ['bridge', 'stub', 'if (!opts.noAck) ack = m.seq;', ''],
