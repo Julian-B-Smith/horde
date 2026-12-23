@@ -7855,7 +7855,7 @@ this list rendered with statuses.
 ## COOPERATOR — Kuramoto FM, engine candidate (ratified 2026-08-05)
 
 Human ruling on the FM proposal: **both architectures** (CLOUD and NETWORK), **full force
-system from day one**, name **COOPERATOR**. Lab built: `docs/design/cooperator-lab.html`
+system from day one**, name **COOPERATOR**. Lab built: `docs/design/cooperator-lab.html` (retired under ADR-436; read it with `git show archive-2026-12-23:docs/design/cooperator-lab.html`)
 (tracked like the campaign labs, not gitignored). Breaks the saw mandate knowingly — an
 ADR-045 (Γ,W) kernel argument plus an explicit mandate line is owed AT FOLD TIME, same
 shape as the swarmalator's path; no SPEC document until the audition says it survives.
