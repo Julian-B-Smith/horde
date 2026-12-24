@@ -192,7 +192,7 @@ try {
     cpSync(join(ROOT, 'tools'), join(fx, 'tools'), { recursive: true, filter: keepSources });
     cpSync(join(ROOT, 'reference'), join(fx, 'reference'), { recursive: true });
     mkdirSync(join(fx, 'docs/design'), { recursive: true });
-    for (const f of ['scalpel-horde-engine.js', 'scalpel-interface-lab.html', 'bend-lab.html']) copyFileSync(join(ROOT, 'docs/design', f), join(fx, 'docs/design', f));
+    for (const f of ['scalpel-horde-engine.js', 'scalpel-interface-lab.html', 'bend-lab.html', 'morph-editor-lab.html']) copyFileSync(join(ROOT, 'docs/design', f), join(fx, 'docs/design', f));
     mkdirSync(join(fx, 'docs/scalpel'), { recursive: true });
     copyFileSync(join(ROOT, 'docs/scalpel/ACCOUNTING.md'), join(fx, 'docs/scalpel/ACCOUNTING.md'));
     mkdirSync(join(fx, 'tests'), { recursive: true });
@@ -225,10 +225,11 @@ try {
         cmd: ['tools/golden/gen_subosc_goldens.mjs'], beside: join(fx, 'build-golden/force/m_beside') },
       { fam: 'oracle/fidelity check', file: 'reference/subosc.html', plant: 'beforeAudioGraph',
         cmd: ['tools/labharness/subosc_check.mjs'] },
-      { fam: 'patch-space check', file: 'reference/scalpel/prototype/razor-core.js', plant: 'prefix',
-        cmd: ['tools/patchspace/metrics_check.mjs'] },
-      { fam: 'h2 parity renderer', file: 'reference/scalpel/prototype/razor-core.js', plant: 'prefix',
-        cmd: ['tools/h2_scalpel_render.mjs', '--bench'] },
+      // The one family with a worker grant: the lab is evaluated on a worker thread, which must inherit the model.
+      { fam: 'worker-thread check', file: 'docs/design/morph-editor-lab.html', plant: 'firstScript',
+        cmd: ['tools/labharness/morph_editor_check.mjs'] },
+      { fam: '48 kHz golden generator', file: 'reference/scalpel/prototype/razor-core.js', plant: 'prefix',
+        cmd: ['tools/golden/gen_goldens_sr.mjs'], beside: join(fx, 'build-golden/force/m_beside') },
       { fam: 'legacy preset porter', file: 'reference/scalpel/prototype/razor-core.js', plant: 'prefix',
         cmd: ['tools/labharness/port_legacy_presets_check.mjs'] },
       { fam: 'manual report tool', file: 'docs/design/bend-lab.html', plant: 'firstScript',
