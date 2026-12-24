@@ -108,7 +108,7 @@
  * or roundsToNearest = false.
  *
  * Real-time safe: no allocation, no lock, no system call. Each switch is two
- * register writes (tools/h2_rt_lint_check.py scans this file, and
+ * register writes (tools/rt_lint_check.py scans this file, and
  * tools/h2_engine_rtsan_probe.cpp runs the switch inside RealtimeSanitizer's
  * realtime scope around every engine call).
  */

@@ -818,6 +818,9 @@ PY
   # RNG (SPEC §5.7's invariant, which no gate enforced). Sub-second.
   python3 tools/playbook_check.py || ok=1
   python3 tools/h2_rt_lint_check.py || ok=1
+  # The same rule list over engine2/core and shared/ alone, so it still runs when h2/ is
+  # deleted (B761). It reads stubs for most of engine2/core: see its header.
+  python3 tools/rt_lint_check.py || ok=1
 
   # THE A/B TOOL READS WHAT IT CLAIMS (B488 step 0, ADR-220). tools/h2_ab.mjs renders a
   # fixed phrase set on a fixed preset set from two engine builds and measures each pair
