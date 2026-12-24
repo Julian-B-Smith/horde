@@ -3,5 +3,36 @@
     { "name": "release", "args": ["-G", "Unix Makefiles", "-DCMAKE_BUILD_TYPE=Release"] }
   ],
   "dialect": "dsp-plugin",
-  "siblings": ["foundations/"]
+  "siblings": [
+    "foundations/", "weir/", "scape/", "kiln/", "mangle/", "echo/", "choc/",
+    "manifest/", "horde_engine.h", "bank.h", "pf3_chord.h", "detail/auv2/auv2_shared.h"
+  ],
+  "roles": [
+    { "match": "engine2/core/**/*.h", "role": "product" },
+    { "match": "engine2/core/**/*.cpp", "role": "product" },
+    { "match": "h2/engine/*.h", "role": "product" },
+    { "match": "h2/cores/**/*.h", "role": "test" },
+    { "match": "h2/flush_to_zero.h", "role": "product" },
+    { "match": "shared/**/*.h", "role": "product" },
+    { "match": "h2/harness/gen_patches.mjs", "role": "generator" },
+    { "match": "h2/harness/*.h", "role": "test" },
+    { "match": "h2/harness/*.cpp", "role": "test" },
+    { "match": "h2/harness/*.mjs", "role": "test" },
+    { "match": "engine2/tools/*.mjs", "role": "tool" },
+    { "match": "engine2/build.sh", "role": "build" },
+    { "match": "libs/patches/*.patch", "role": "build" },
+    { "match": "proofs/**/lean-toolchain", "role": "build" },
+    { "match": "engine2/data/**/.gitignore", "role": "build" },
+    { "match": "proofs/**/*.lean", "role": "test" },
+    { "match": "reference/scalpel/verify/*.js", "role": "test" },
+    { "match": "verify", "role": "test" },
+    { "match": "install", "role": "tool" },
+    { "match": "reference/maw/preset-test.js", "role": "test" },
+    { "match": "reference/maw/fidelity.js", "role": "test" },
+    { "match": "reference/maw/tail.js", "role": "probe" },
+    { "match": "reference/**/*.html", "role": "doc" },
+    { "match": "reference/**/*.js", "role": "doc" },
+    { "match": "integrations/maw/*.html", "role": "doc" },
+    { "match": "index.html", "role": "doc" }
+  ]
 }
