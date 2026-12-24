@@ -1,0 +1,18 @@
+# The new engine's product-side fuzz (ROADMAP B761). tools/engine2_fuzz_check.py configures it on an exported engine tree.
+#   HORDE_ENGINE2_DIR   the exported engine2/ directory (required; never the builder's working tree)
+cmake_minimum_required(VERSION 3.20)
+project(horde_engine2_fuzz LANGUAGES CXX)
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+if(NOT CMAKE_BUILD_TYPE)
+  set(CMAKE_BUILD_TYPE Release CACHE STRING "" FORCE)   # the build that ships; -O0 would also take minutes to run
+endif()
+if(NOT HORDE_ENGINE2_DIR)
+  message(FATAL_ERROR "set HORDE_ENGINE2_DIR to an exported engine2/ (see tools/engine2_fuzz_check.py)")
+endif()
+add_subdirectory(${HORDE_ENGINE2_DIR} ${CMAKE_BINARY_DIR}/engine2 EXCLUDE_FROM_ALL)
+add_executable(engine2_fuzz fuzz.cpp)
+target_include_directories(engine2_fuzz PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../../shared)
+target_link_libraries(engine2_fuzz PRIVATE horde_engine2)
+target_compile_options(engine2_fuzz PRIVATE -Wall -Wextra)
