@@ -9,7 +9,8 @@
 > **Status: PROPOSED, for the human.** Nothing here is a ruling. The freeze is declared
 > in DECISIONS only after the human approves it (B440).
 >
-> The one-page summary is [`docs/design/freeze-proposal.html`](../design/freeze-proposal.html).
+> The one-page summary is `docs/design/freeze-proposal.html`, deleted since and
+> kept at the tag `archive-2026-12-23` (GUI-98).
 
 ## The answer in six lines
 

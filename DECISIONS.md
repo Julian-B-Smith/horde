@@ -15546,6 +15546,21 @@ H3 (R1's scale) and H4 (R13) stay the lead's readings, open to overrule; the hum
 
 **What follows.** The license inventory lists Lean and Mathlib as not-shipped tooling (`not_covered`). No spec, no clean-room delivery (no SPEC-ENGINE row changes), no plugin change. **FX device (ADR-254):** none; the proof is about the wavetable member's read. **Engine impact:** none.
 
+## GUI-98 — Seventeen retired lab pages deleted, each kept at the archive tag; the Glitch lab stays (2026-12-23)
+
+ADR-436 rules that the safe list may be deleted in small PRs once a tag holds it, and gives the labs to this session. The lead sent the list and this session checked it against the tree. The human, 2026-12-23, asked whether to delete these files, Cooperator included, and keep the Glitch lab: "Yes, keep Glitch".
+
+1. **Deleted (17 pages, 9,621 lines):** detune-lab, compact-mixer-lab, aesthetics-lab, shape-lab, formant-lab, cooperator-lab, fx-morph-law-lab, ensemble-lab, spectra-lab, routing-lab, routing-lab-modular, layout-lab, morph-law-bench, morph-map-lab, freeze-proposal, fx-page-lab and random-home-lab. All were marked retired in the design ledger. Read one back with `git show archive-2026-12-23:docs/design/<file>`.
+2. **Kept: glitch-lab.** It is the only seeded implementation of `specs/SPEC-GLITCH-MODULES.md` found in the tree; that spec's own reference draws from `Math.random`.
+3. **Cooperator goes, with a pointer.** The human parked it on 2026-08-05 (ROADMAP B14) to be pared to basics before more is built, so a port would not start from that page.
+4. **The index says what is gone.** `deleted_labs` in the design ledger names each page, its title and its tag; the design index lists them at the bottom, and `design_chain_check` is red on an entry whose file still exists, which has no tag or ruling, or which still has a status.
+
+**Approved and not yet done:** mod-lab, feedback-lab, engine-audit, legacy-roundup and `docs/design/logo/support.js` follow in a second PR, after the lead's change to the tools that read them.
+
+**Left alone:** seven other labs not on the list, and comments in protected references (`reference/swarmsaw.html`, `station.html`, `formant-pulsar-fof.html`, `intent-bus.html`) that name a deleted page as where a piece came from. Dated briefs, reports, `LIBRARY.md` evidence and old decisions keep the old names too; the tag resolves them.
+
+**Limit:** the check does not resolve the tag, because a CI checkout may carry no tags. **State, engine, FX device:** none.
+
 ## GUI-96 — The job demo's Osc pages get their wavetable viewer, corner tables and phase ring back
 
 The human, 2026-12-16: "The oscillator pages aren't caught up to the oscillator tabs in terms of UI and visualizers". Main's deck tabs for Osc 1 and Osc 2 showed GUI-86's viewer (Frame, Sync ratio, Bend), the four corner tables and the phase ring; the Osc pages showed only the small table stack.
