@@ -12,7 +12,8 @@ ruling from GUI-78 on, and one per numbered amendment to one ("GUI-78 A12"). An 
 edits may have lettered keys instead ("GUI-78 A5(a)"), never both, so there is one answer. A string is:
   carried: <path>: <needle>    the needle is in that GUI 3 or design-master file
   carried: GUI-n               the ruling that carried it
-  waiting: <id>[, ids], <for what>   B, GB, GN, ADR or GUI
+  waiting: <id>[, ids], <for what>   B, GB, GN, ADR or GUI, at least one of them a B, GB or GN: a ruling
+                               is never DONE, so a wait on rulings alone could never be reported as over
   waiting: the human: <question>
   demo only: <reason>
   not bench: <reason>
@@ -111,7 +112,9 @@ def fate_error(key, v, known, read):
         if not ids:
             return "waiting needs an id, or `the human: <question>`"
         gone = [i for i in ids if i not in known]
-        return f"waits on {', '.join(gone)}, which doesn't exist" if gone else None
+        if gone:
+            return f"waits on {', '.join(gone)}, which doesn't exist"
+        return None if any(i.startswith(("B", "GB", "GN")) for i in ids) else "waits on rulings alone, which are never DONE: name the row that does the work"
     return "starts with none of carried, waiting, demo only, not bench"
 
 
@@ -180,6 +183,7 @@ def selftest(decisions, carry, roadmap, needs, read, anchors, shell):
         "an empty reason": put("demo only: "),
         "a wait on a row that doesn't exist": put("waiting: B99999, planted"),
         "a wait whose second id doesn't exist": put("waiting: ADR-436, B99999, planted"),
+        "a wait on a ruling alone": put("waiting: ADR-436, planted"),
         "a wait on nothing": put("waiting: someday"),
         "a carried text that isn't in the file": put("carried: docs/design/gui3.html: planted-needle-that-is-absent"),
         "carried into the bench itself": put("carried: docs/design/demo/page.py: PATCHES"),
