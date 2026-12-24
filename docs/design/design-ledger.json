@@ -7878,7 +7878,7 @@
       "superseded_by": null,
       "state": "ruled",
       "master_version": null,
-      "note": "Demo only (GUI-78). Writes existing rack rows and FX wires."
+      "note": "Built in the job demo (GUI-78). Writes existing rack rows and FX wires. Carries over when the board is ported (GB46): its fate is in bench_carry."
     },
     {
       "id": "gui91-demo-corner-library",
@@ -9223,6 +9223,10 @@
       "reason": "The human's clean break from SCALPEL: blade code leaves the clean-room engine before S7, six keepers, the 136 retired blade rows removed before release, the unison clamp dropped, reference renders as a reported yardstick: engine, state and process rulings with nothing in the design master. GUI-30's waveform views for table members stay the GUI session's call (D9)."
     },
     {
+      "adr": "GUI-99",
+      "reason": "Records only: bench_carry in this file says what becomes of each web-bench ruling in GUI 3 (ADR-436, B762). No design element changes."
+    },
+    {
       "adr": "ADR-425",
       "reason": "The human's ratification of the structure chart (seams first) and R1 to R6, including R2 (the morph position is no modulation target): architecture and spec rulings with nothing in the design master. GUI-52 item 4's Mod-page morph target is the GUI session's to amend, as GUI-n with its own ledger row (ADR-336)."
     },
@@ -9524,8 +9528,9 @@
     "GUI-87": "none: demo presets and the demo's load; the instrument's bank and load are the lead's (ADR-418)",
     "GUI-81": "none: four corner writes in one undo step, through the existing corner messages",
     "GUI-88": "none: demo only; the instrument's trim (its key, migration and home) waits for the human's listen and is the lead's (ADR-430 (c))",
-    "GUI-89": "none: demo only; the switches and mix bars write existing rack rows, and Clear all writes the existing FX wire model",
+    "GUI-89": "none: the switches and mix bars write existing rack rows, and Clear all writes the existing FX wire model; they carry over with the board (GB46)",
     "GUI-91": "none: demo only; the instrument's corner library, its storage and what a corner carries are the lead's ruling (ADR-418)",
+    "GUI-99": "none: records only; no product, spec or engine file changes",
     "GUI-90": "none: demo only; the instrument's Arp has no Chord sound row, and whether it gets one is the Arp's and the lead's",
     "GUI-92": "none: demo only; horde's pitch system (glide laws, quantize, Glide From, mono and legato in the engine) is B504 and RC-3, the lead's",
     "GUI-93": "none: demo presets and the demo's load; the instrument's preset format and load are the lead's (ADR-418)",
@@ -9577,5 +9582,58 @@
     "[E] The master's TempoDivisions (22 values, 0.0625 to 8 beats, three fixed columns) predates ADR-326 X37 and ADR-327 X41 (1/32 to 4 bars, triplet and dotted toggles that filter the menu, per control) and RC-7.4: when the master is next revised, this component needs the ruled set.",
     "[E] Judgment calls: ADR-292 ruling 1 gets one row for its presentation clause (the limiter's off switch on the master strip); ADR-318 gets one row (ruling 1, what the Chaos and Amount controls do), with its preset rulings folded in; ADR-319 ruling 4 (one parameter table) is data architecture and has no row of its own; ADR-324, ADR-325, ADR-326 and ADR-327 get rows only for their menu and toggle clauses; ADR-328 and ADR-336 are not design. ADR-336 was named among the GUI 3 ADRs in the dispatch but rules only process.",
     "[E] Labs referenced but absent from the repo: the FX Module Colours comparison page (fx-module-colours.html, ADR-273); lab is null for those rows. The ADR-302 study pages were absent too, and are in the repo since GB11."
-  ]
+  ],
+  "bench_carry": {
+    "GUI-78": "demo only: the bench itself (GB44); each edit made on it has its own key",
+    "GUI-78 A1": "demo only: a fix to the pad following a routed LFO; no route reaches the morph since ADR-425 R2",
+    "GUI-78 A2": "not bench: superseded by GUI-78 A17",
+    "GUI-78 A3": "waiting: ADR-409, B714, each module's own screen in GUI 3's FX cards; the bench's adapters are the preview",
+    "GUI-78 A4": "not bench: superseded by GUI-78 A7, which put the owner-corner rule back",
+    "GUI-78 A5(a)": "waiting: the human: do GUI 3's FX cards run in one full-width column",
+    "GUI-78 A5(b)": "not bench: the routing card, superseded by GUI-78 A10's board",
+    "GUI-78 A5(c)": "demo only: the Specimen struck by notes; GUI 3 reads the engine's feed through its own hook, and the bench feeds that hook from its worklet",
+    "GUI-78 A5(d)": "demo only: the phase ring (Detune by Coupling) from the lab's engine; GUI 3 has its own ring, which also drives Cross-mod",
+    "GUI-78 A5(e)": "not bench: the table dropdowns, superseded by GUI-78 A8",
+    "GUI-78 A5(f)": "demo only: the Sub, Noise and Mix pages are GUI 3's own; the bench only gave them sound",
+    "GUI-78 A6": "waiting: the human: do the Arp's three switches hold one value at every corner in GUI 3, as on the bench",
+    "GUI-78 A7(a)": "demo only: the owner-corner rule is GUI 3's own; the bench dropped its patches over it",
+    "GUI-78 A7(b)": "demo only: the Quantum law in the bench's sends; in the plug-in the resolver applies it",
+    "GUI-78 A7(c)": "waiting: the human: under Quantum, do the knobs in GUI 3's browser build draw the owner's value instead of a blend",
+    "GUI-78 A8": "carried: GUI-84, the corner tables on each Osc page",
+    "GUI-78 A9": "waiting: the human: do the module screens in GUI 3 get a plain white border",
+    "GUI-78 A10": "waiting: GB46, the FX board in GUI 3",
+    "GUI-78 A11": "waiting: ADR-409, B714, Bulwark's own screen in GUI 3, its preset strip and macro bars with it",
+    "GUI-78 A12": "waiting: the human: do GUI 3's FX cards get the Send to corner menu",
+    "GUI-78 A13": "waiting: the human: does GUI 3 get a Volume knob",
+    "GUI-78 A14": "demo only: Arp notes timed in the worklet; a plug-in host already delivers sample-timed events",
+    "GUI-78 A15": "waiting: GB46, corner colours on the board's tabs and the All tab, an amendment to GUI-80 to ask when the board is ported",
+    "GUI-78 A16": "waiting: GN-67, each oscillator's Blend law Exempt by default (GUI-83)",
+    "GUI-78 A17": "demo only: the bench's own handling of morph routes removed; ADR-425 R2 rules it for the instrument",
+    "GUI-78 A18": "waiting: ADR-409, B714, Bulwark's own screen in GUI 3, its round macro knobs, MIX and AMOUNT with it",
+    "GUI-78 A19": "demo only: sound for Sub and Noise rows GUI 3 already shows; the engine's are SPEC-ENGINE's",
+    "GUI-80": "waiting: GB46, GN-65, the board in the master, then in the shell",
+    "GUI-80 A1": "waiting: GB46, a node's glass and logo, with the board",
+    "GUI-80 A2": "waiting: GB46, GN-65, loops across corners following the pick, with the board",
+    "GUI-81": "waiting: the human: does Edit All go into GUI 3, once used on the bench",
+    "GUI-82": "waiting: GN-66, a rack module's switch fading under Blend",
+    "GUI-83": "waiting: GN-67, each oscillator's Blend law Exempt by default",
+    "GUI-84": "carried: docs/design/gui3.html: window.GUI3_WT = {",
+    "GUI-86": "waiting: GN-68, the viewer and corner tables on the engine's own rows; the bench binds them to the lab's engine",
+    "GUI-87": "demo only: the bench's own presets and tables; the instrument's bank is the lead's (ADR-418)",
+    "GUI-88": "waiting: ADR-430, the human's listen before Match corners and the trim reach the instrument",
+    "GUI-89": "waiting: GB46, the On switch, Mix bar and Clear all, with the board",
+    "GUI-90": "waiting: the human: does the instrument's Arp get Chord sound, and does Randomize leave its switches and Latch alone",
+    "GUI-91": "waiting: the human: does the instrument get a morph corner library",
+    "GUI-92": "waiting: B504, mono, legato, the glide laws, Glide From and scale quantize in horde's own pitch system",
+    "GUI-93": "waiting: GB46, GN-65, a preset wiring only the modules it uses, with the board's bank",
+    "GUI-94": "waiting: GN-66, the same fade for modules that mix themselves",
+    "GUI-95": "waiting: B751, GN-69, the button and sheet in the MorphInspector, once the human has seen the bench's",
+    "GUI-95 A1": "waiting: B751, corrections to the review sheet's rules, with GUI-95's port",
+    "GUI-95 A2": "waiting: B751, the review sheet's \"Differ only where unheard\" group, with GUI-95's port",
+    "GUI-95 A3": "waiting: B751, GN-69, the sheet reading the silent-partner table, with GUI-95's port",
+    "GUI-96": "demo only: a fix to where the bench draws an oscillator's picture",
+    "GUI-97": "carried: docs/design/gui3/device.js: function drawOffsets(key, T, h, S)",
+    "GUI-98": "not bench: retired lab pages deleted (ADR-436); no page of the bench changes",
+    "GUI-99": "not bench: the carry records themselves"
+  }
 }

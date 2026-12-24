@@ -15559,6 +15559,30 @@ The human, 2026-12-16: "The oscillator pages aren't caught up to the oscillator 
 - **FX device:** none.
 - **Master:** none.
 
+## GUI-99 — Every web-bench ruling has a carry record: carried, waiting, demo only or not bench (2026-12-23)
+
+The human, 2026-12-23 (ADR-436): "I want to be careful to fold in the edits I'm making to the web bench with the current GUI agent into the current real GUI as we continue to build." B762 gives the records to this session and the check to the lead.
+
+1. **`bench_carry` in the design ledger** holds one string for each ruling from GUI-78 on and for each numbered amendment to one. GUI-78's A5 and A7 hold several edits each, so their keys are lettered. The format is the check's own header (`tools/bench_carry_check.py`, the lead's, which lands after this).
+2. **Three are carried:** the corner tables (GUI-78 A8, through GUI-84), GUI-84 itself and the quantum pick (GUI-97).
+3. **Ten questions wait for the human.** None is answered by this ruling, and nothing goes into GUI 3 on one until it is:
+   - FX cards in one full-width column (GUI-78 A5(a));
+   - the Arp's three switches holding one value at every corner (A6);
+   - knobs drawing the owner's value under Quantum (A7(c));
+   - a plain white border on the module screens (A9);
+   - Send to corner (A12);
+   - a Volume knob (A13);
+   - Edit All (GUI-81);
+   - Chord sound, and Randomize leaving the Arp's switches and Latch alone (GUI-90);
+   - the corner library (GUI-91);
+   - Match corners and its trim, recorded as a wait on ADR-430, which asks for a listen first (GUI-88).
+4. **The rest wait on a named row, or stay on the bench with a reason.** The largest group, seven, waits on the FX board (GB46).
+5. **GUI-89's ledger note was wrong.** It said "Demo only", but the ruling's own text says its switches, mix bars and Clear all carry over with the board. The note and its engine line now say so.
+
+**From here on,** a new GUI ruling or numbered amendment adds its `bench_carry` key in the same PR.
+
+**Limit:** a bench edit that no ruling or amendment names has no record, and a stated fate is this session's reading until the human or the port confirms it. **State, engine, FX device:** none; the board's records cover the FX device's routing view.
+
 ## GUI-94 — GUI-82's Blend fade reaches the FX modules that mix themselves (2026-12-16)
 
 The lead found this by reading the code (2026-12-16) and asked for a probe. GUI-82 fades a module in from 0 under Blend by the on-corners' weight, but in the job demo that fade rode only on a host mix row: Weir's and Bulwark's mix and Sluice's Dry/Wet. The six modules that mix themselves (Shriek, Mangle, Kiln Drive, Kiln EQ, Echo, Scape) have no such row. The chain held their wet at 1, so they switched in at full wet, which GUI-82 was meant to stop.
