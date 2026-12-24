@@ -948,6 +948,196 @@ registerProcessor('horde-fx', HordeFxProc);`;
     mountChip(); paintChip();
   }
   setInterval(knobButtons, 500);
+
+  /* GUI-95: MAKE BLENDABLE (ADR-432, the human's four rulings by poll, 2026-12-16). A button in the morph panel opens a review
+     sheet over the corners as they stand. Its three groups follow the rulings:
+     1. ALREADY FADES (ruling 1): a source or FX module on at some corners and off at others. Listed so the user can see it is
+        handled, and left alone: GUI-82 (MO-26, MO-29, RC-5.2) already fades it in from silence or from dry.
+     2. TURN ON AT 0 (ruling 2): a switch inside a source or module that differs across the corners and has a silent partner in
+        SILENT_PARTNERS. Applying it turns the switch on at its off corners with the partner at its silent value there, so
+        the stage blends in as the partner morphs up. A row is TICKED only when its entry is proven exactly silent by the
+        engine's bit-identity check; every other entry is offered unticked, the user's call.
+        The knobs that become audible take the blend of the on corners (ruling 3, the lead's reading R1): a knob their
+        average, a menu their most common value, a tie going to the lowest corner (MO-7).
+     3. COULDN'T BE MADE BLENDABLE: every other stepped (Structural) row that differs across the corners, with how many and
+        which, each with Normalise to corner A, B, C or D. Normalise copies that corner's value into the others; a row whose
+        normalise would change a locked corner is refused whole and the lock is named (ruling 4, as SET ALL FOUR, ADR-320 r4).
+     An Apply is one undo step, and each Normalise is one. Nothing runs at load or by default (ADR-432, State).
+     READINGS OF MINE (GUI-95, open to overrule):
+     - a row is listed only if someone can hear it somewhere: its source or module (or the Arp) is on at one corner or more
+       and its live-when condition holds at one corner or more. A difference nobody can hear has nothing to blend;
+     - "the knobs that become audible" are the rows whose live-when names the switch (the Resonator's Pitch and Feedback),
+       filled only at a corner where they were not live before, so a corner already using them sounds exactly as it did;
+     - an Apply writes only the corners where the switch would be heard (its source or module on there); a corner where the
+       source is off keeps its switch as it was, so turning the source on there later brings back what was stored;
+     - an Apply that would write a locked corner is refused for that row and names the lock, the same as Normalise. */
+  // ADR-432 (b), A1: the silent-partner table is the lead's (specs/silent-partners.json, PA-9, GN-69), data the GUI reads and
+  // never a guess the GUI makes. The build embeds it (demo_data.py); until it reaches main the demo falls back to a mirror of
+  // its one entry the demo has (the noise's Resonator, SN-9; the 2-D random's bias is not in the demo). A row is ticked only
+  // on status "proven", which the lead's run of item 42 on a clean export writes; every entry ships "not run".
+  // A switch with more than one entry (xy.bias: Corners, Edges, Centre) asks which option to turn on, a choice the sheet
+  // does not make yet, so it is skipped; the demo has no such switch.
+  const SP_FILE = DATA.silentPartners;
+  const SILENT_PARTNERS = (SP_FILE ? SP_FILE.entries
+      : [{ switch: 'noise.resonator', option: 'on', partner: 'noise.feedback', silent_v: 0, silent_x: 0, status: 'not run' }])
+    .map(e => ({ sw: e.switch, option: e.option, partner: e.partner, silent: e.silent_x, status: e.status, proven: e.status === 'proven',
+      cite: SP_FILE ? SP_FILE.source : 'PA-9 (mirror)' }))
+    .filter((e, i, all) => all.filter(x => x.sw === e.sw).length === 1 && /^on$/i.test(e.option));
+  // PA-9: the partner's heard value must be exactly its silent value at that corner. In the demo only a mod route can move
+  // it (routes are the whole patch's, so one moves it at every corner); the demo has no macros, intent offsets or Control.
+  const partnerMoved = p => W.routes().some(R => R.dst === p.partner);
+  const LIVE = Object.create(null);   // a control's live-when, by key, from the pages
+  (function walk(o) { if (!o || typeof o !== 'object') return; if (o.key && o.live && !LIVE[o.key]) LIVE[o.key] = o.live; for (const k in o) walk(o[k]); })(DATA.pages);
+  const mentions = (c, key) => !!c && (c.key === key || (c.all || c.any || []).some(x => mentions(x, key)));
+  const optAt = (r, v) => r.options ? String(r.options[ENG.lawX(r, v)]) : '';
+  function liveAt(c, k) {   // GUI 3's live() (gui3.html, BLOCK C) read at one corner instead of at what you hear
+    if (!c) return true; if (c.all) return c.all.every(x => liveAt(x, k)); if (c.any) return c.any.some(x => liveAt(x, k));
+    const r = ROW[c.key]; if (!r) return true; const v = dev.corner(c.key, k);
+    if (c.gt !== undefined) return ENG.lawX(r, v) > c.gt; if (c.ne !== undefined) return ENG.lawX(r, v) !== c.ne;
+    const o = optAt(r, v); return c.is ? c.is.includes(o) : !c.not.includes(o);
+  }
+  const C4 = [0, 1, 2, 3], L4 = c => 'ABCD'[c];
+  const gateOf = key => GATE[key] || (/^arp\./.test(key) && key !== 'arp.enabled' && ROW['arp.enabled'] ? 'arp.enabled' : null);
+  const onAt = (g, c) => isOn(g, dev.corner(g, c));
+  // PA-8 (SPEC-ENGINE's live-when table): every noise row but spread, pan, mute, solo and env is also heard where the noise
+  // is off but the sub is on with Erode above 0 (SN-14 reads the noise before its envelope, level and pan). The demo plays
+  // Erode (wt_sources.py), so such a corner counts as heard.
+  const ERODE_READS = k => /^noise\./.test(k) && !/^noise\.(spread|pan|mute|solo|env|on)$/.test(k);
+  const heardAt = (key, c) => { const g = gateOf(key); if (!g || onAt(g, c)) return true;
+    return g === 'noise.on' && ERODE_READS(key) && ROW['sub.on'] && ROW['sub.erode'] && onAt('sub.on', c) && dev.corner('sub.erode', c) > 0; };
+  // the retired blade rows (ADR-387; removed before the first release, ADR-424 Q4) are still Structural in params.json; the
+  // demo plays no blades, so a blade row that differs across corners is nothing to make blendable
+  // ADR-432 A1 Q4 (the human, 2026-12-16, by poll, as the lead relayed it: "Offer them"): a row whose corners differ only where
+  // it is inert by PA-8 is offered in its own group, and filling those corners with the heard corners' value is silent there.
+  // Inert by PA-8 at a corner: its live-when fails there, or its source (an oscillator, the Sub or the Noise) is off there and
+  // not read through Erode. An FX module's or the Arp's off corner is not PA-8's, so a row differing there is not offered.
+  const SRC_GATES = new Set(['osc1.on', 'osc2.on', 'sub.on', 'noise.on']);
+  const inertAt = (key, c) => !liveAt(LIVE[key], c) || (SRC_GATES.has(gateOf(key)) && !heardAt(key, c));
+  const RETIRED = k => /^osc[12]\.(blade[12]\.|baseWave$|quantize$|stacking$)/.test(k);
+  const nameOf = key => { const r = ROW[key], b = (r && r.block) || key.split('.')[0];
+    const blk = { osc1: 'Osc 1', osc2: 'Osc 2', sub: 'Sub', noise: 'Noise', arp: 'Arp', glide: 'Glide' }[b]
+      || (/^fx\./.test(b) ? ({ shriek: 'Shriek', mangle: 'Mangle', drive: 'Kiln Drive', filter: 'Weir', eq: 'Kiln EQ', bulwark: 'Bulwark', echo: 'Echo', sluice: 'Sluice', scape: 'Scape' }[b.split('.')[1]] || b) : b);
+    return { blk, label: (r && r.label) || key }; };
+  function analyse() {
+    const gates = new Set(Object.values(GATE)), fades = [], offer = [], cant = [], inert = [];
+    for (const g of gates) { const on = C4.filter(c => onAt(g, c)); if (on.length && on.length < 4) fades.push({ key: g, on }); }
+    for (const r of DATA.params) {
+      if (r.class !== 'S' || !r.options || gates.has(r.key) || RETIRED(r.key) || dev.mode(r.key) === 'exempt') continue;
+      // only the corners where it can be heard count: its source or module (or the Arp) on there, its live-when holding
+      const hc = C4.filter(c => heardAt(r.key, c) && liveAt(LIVE[r.key], c)); if (!hc.length) continue;
+      const vs = C4.map(c => dev.corner(r.key, c)), same = c => Math.abs(vs[c] - vs[hc[0]]) < 1e-9;
+      if (hc.every(same)) {   // heard alike everywhere it is heard: any difference sits at corners nobody hears
+        const diff = C4.filter(c => !same(c));
+        if (diff.length && diff.every(c => inertAt(r.key, c))) inert.push({ r, v: vs[hc[0]], at: diff, heard: hc });
+        continue;
+      }
+      const p = SILENT_PARTNERS.find(e => e.sw === r.key && ROW[e.partner] && !partnerMoved(e));
+      if (p) offer.push({ r, p, off: hc.filter(c => !isOn(r.key, vs[c])), on: hc.filter(c => isOn(r.key, vs[c])) });
+      else cant.push({ r, vs });
+    }
+    return { fades, offer, cant, inert };
+  }
+  // Ruling 3: the blend of the on corners. A knob is their mean (in the row's own 0..1 travel, as the morph blends it); a menu
+  // their most common value, a tie going to the lowest corner (MO-7's tie-break).
+  function blendOf(key, on) {
+    const r = ROW[key], vs = on.map(c => dev.corner(key, c));
+    if (r.class !== 'S' && r.law !== 'step') return vs.reduce((a, v) => a + v, 0) / vs.length;
+    let best = vs[0], n0 = 0; for (const v of vs) { const n = vs.filter(x => Math.abs(x - v) < 1e-9).length; if (n > n0) { n0 = n; best = v; } }
+    return best;
+  }
+  function applyRows(rows, fills) {
+    const locks = locksNow(), done = [], refused = [];
+    const plan = rows.map(({ r, p, off, on }) => {
+      const held = off.filter(c => locks[c]); if (held.length) { refused.push(r.label + ' (corner ' + held.map(L4).join(', ') + ' locked)'); return null; }
+      const deps = Object.keys(LIVE).filter(k => k !== p.partner && k !== r.key && mentions(LIVE[k], r.key) && ROW[k] && dev.mode(k) !== 'exempt');
+      const writes = [];   // [key, corner, v], worked out before any write so every fill reads the corners as they stood
+      for (const c of off) {
+        writes.push([r.key, c, toV(r, ROW[r.key].options.findIndex(o => /^on$/i.test(o)))]);
+        writes.push([p.partner, c, rowV(ROW[p.partner], p.silent)]);
+        for (const k of deps) if (!liveAt(LIVE[k], c)) writes.push([k, c, blendOf(k, on)]);
+      }
+      return { r, writes };
+    }).filter(Boolean);
+    // A1 Q4: the ticked inert rows ride in the same step (ruling 6: an Apply is one undo step)
+    const fl = fillInert(fills || []); fl.refused.forEach(x => refused.push(x));
+    for (const x of fl.go) plan.push({ r: x.r, writes: x.at.map(c => [x.r.key, c, x.v]) });
+    if (plan.length) {
+      dev.begin('Make blendable: ' + plan.map(x => x.r.label).join(', '));
+      try { for (const x of plan) { for (const [k, c, v] of x.writes) dev.set(k, v, { corner: c }); done.push(x.r.label); } } finally { dev.end(); }
+    }
+    say((done.length ? 'Made blendable: ' + done.join(', ') : 'Nothing made blendable') + (refused.length ? '. Refused: ' + refused.join('; ') : ''));
+    return { done, refused };
+  }
+  // A1 Q4: which ticked inert rows may be filled (their inert corners take the heard corners' value, written by applyRows in
+  // its one step); a row that would write a locked corner is refused and named (R4)
+  function fillInert(rows) {
+    const locks = locksNow(), refused = [], go = [];
+    for (const x of rows) { const held = x.at.filter(c => locks[c]);
+      if (held.length) refused.push(x.r.label + ' (corner ' + held.map(L4).join(', ') + ' locked)'); else go.push(x); }
+    return { go, refused };
+  }
+  function normalise(key, c0) {
+    const r = ROW[key], v = dev.corner(key, c0), locks = locksNow(), nm = nameOf(key), lab = nm.blk + ' · ' + nm.label;
+    const go = C4.filter(c => c !== c0 && Math.abs(dev.corner(key, c) - v) > 1e-9), held = go.filter(c => locks[c]);
+    if (held.length) { say(lab + ': not normalised, corner ' + held.map(L4).join(', ') + ' is locked'); return held; }
+    dev.begin(lab + ' → corner ' + L4(c0) + '’s value'); try { for (const c of go) dev.set(key, v, { corner: c }); } finally { dev.end(); }
+    say(lab + ': every corner now ' + optAt(r, v) + ' (corner ' + L4(c0) + '’s)'); return [];
+  }
+  let sheet = null;
+  function closeSheet() { if (sheet) { sheet.remove(); sheet = null; } }
+  function openSheet() {
+    closeSheet();
+    const A = analyse(), locks = locksNow(), esc = s => String(s).replace(/[&<>"]/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[ch]));
+    const chips = cs => cs.map(c => '<b class="mb-c" style="color:var(--c' + L4(c) + ')">' + L4(c) + '</b>').join('');
+    const s = sheet = document.createElement('div'); s.className = 'mb-sheet'; s.setAttribute('role', 'dialog'); s.setAttribute('aria-label', 'Make blendable');
+    const nOff = A.offer.length, nCant = A.cant.length, nIn = A.inert.length;
+    s.innerHTML = '<div class="mb-card">'
+      + '<div class="mb-hd"><b>Make blendable</b><span>Prepares the corners so more of the patch blends as you morph. Nothing changes until you Apply.'
+      + (C4.some(c => locks[c]) ? ' Locked: ' + chips(C4.filter(c => locks[c])) + '(a change there is refused).' : '') + '</span>'
+      + '<button type="button" class="hd-btn hd-focus mb-x" aria-label="Close">✕</button></div>'
+      + '<section><h4>Already fade · ' + A.fades.length + '</h4><p class="mb-note">On at some corners, off at others: these fade in from silence or from dry as you morph (GUI-82). Left as they are.</p>'
+      + (A.fades.length ? '<ul>' + A.fades.map(f => { const n = nameOf(f.key); return '<li><span>' + esc(n.blk) + '</span><span class="mb-on">on at ' + chips(f.on) + '</span></li>'; }).join('') + '</ul>' : '<p class="mb-none">None.</p>') + '</section>'
+      + '<section><h4>Turn on at 0 · ' + nOff + '</h4><p class="mb-note">A switch inside a source or module, turned on at its off corners with its partner at silence there, so it blends in. Ticked only when proven exactly silent; the rest are your call.</p>'
+      + (nOff ? '<ul>' + A.offer.map((o, i) => { const n = nameOf(o.r.key), pl = ROW[o.p.partner].label, lk = o.off.filter(c => locks[c]);
+          return '<li><label><input type="checkbox" class="hd-focus" data-i="' + i + '"' + (o.p.proven && !lk.length ? ' checked' : '') + (lk.length ? ' disabled' : '') + '> <span>' + esc(n.blk) + ' · ' + esc(n.label) + '</span></label>'
+            + '<span class="mb-on">off at ' + chips(o.off) + ' → on, ' + esc(pl) + ' ' + esc(o.p.silent) + '</span>'
+            + '<span class="mb-st ' + (o.p.proven ? 'ok' : 'wait') + '">' + (lk.length ? 'corner ' + lk.map(L4).join(', ') + ' locked' : o.p.proven ? 'proven silent' : 'not yet proven silent (' + esc(o.p.status) + ')') + '</span></li>'; }).join('') + '</ul>' : '<p class="mb-none">None.</p>') + '</section>'
+      + '<section><h4>Differ only where unheard · ' + nIn + '</h4><p class="mb-note">Alike at every corner where they can be heard, different where they can’t (their source off, or their own condition unmet). They still flip partway through the morph. Filling those corners with the heard value is silent there; turning the source on there later brings the heard value.</p>'
+      + (nIn ? '<ul>' + A.inert.map((x, i) => { const n = nameOf(x.r.key), lk = x.at.filter(c => locks[c]);
+          return '<li><label><input type="checkbox" class="hd-focus" data-n="' + i + '"' + (lk.length ? ' disabled' : ' checked') + '> <span>' + esc(n.blk) + ' · ' + esc(n.label) + '</span></label>'
+            + '<span class="mb-on">' + chips(x.at) + ' → ' + esc(optAt(x.r, x.v)) + '</span>'
+            + '<span class="mb-st ' + (lk.length ? 'wait' : 'ok') + '">' + (lk.length ? 'corner ' + lk.map(L4).join(', ') + ' locked' : 'silent there (PA-8)') + '</span></li>'; }).join('') + '</ul>' : '<p class="mb-none">None.</p>') + '</section>'
+      + '<section><h4>Couldn’t be made blendable · ' + nCant + '</h4><p class="mb-note">These settings can’t blend, so they flip between corners. Normalise copies one corner’s value into the others. A locked corner refuses it.</p>'
+      + (nCant ? '<ul class="mb-cant">' + A.cant.map(x => { const n = nameOf(x.r.key);
+          return '<li data-k="' + esc(x.r.key) + '"><span>' + esc(n.blk) + ' · ' + esc(n.label) + '</span><span class="mb-vals">' + C4.map(c => '<i style="color:var(--c' + L4(c) + ')">' + esc(optAt(x.r, x.vs[c])) + '</i>').join('') + '</span>'
+            + '<span class="mb-norm">' + C4.map(c => '<button type="button" class="hd-btn hd-focus" data-c="' + c + '" title="Normalise to corner ' + L4(c) + ': every corner takes ' + esc(optAt(x.r, x.vs[c])) + '">' + L4(c) + '</button>').join('') + '</span></li>'; }).join('') + '</ul>' : '<p class="mb-none">None.</p>') + '</section>'
+      + '<div class="mb-ft"><span class="mb-msg" role="status"></span><button type="button" class="hd-btn hd-focus mb-cancel">Close</button><button type="button" class="hd-btn hd-focus mb-apply">Apply</button></div></div>';
+    document.body.append(s);
+    const msg = s.querySelector('.mb-msg'), apply = s.querySelector('.mb-apply');
+    const ticked = () => [...s.querySelectorAll('input[data-i]')].filter(i => i.checked).map(i => A.offer[+i.dataset.i]);
+    const tickedIn = () => [...s.querySelectorAll('input[data-n]')].filter(i => i.checked).map(i => A.inert[+i.dataset.n]);
+    const paint = () => { const n = ticked().length + tickedIn().length; apply.disabled = !n; apply.textContent = n ? 'Apply (' + n + ')' : 'Apply'; };
+    s.addEventListener('change', paint); paint();
+    s.querySelector('.mb-x').addEventListener('click', closeSheet); s.querySelector('.mb-cancel').addEventListener('click', closeSheet);
+    s.addEventListener('pointerdown', e => { if (e.target === s) closeSheet(); });
+    s.addEventListener('keydown', e => { if (e.key === 'Escape') closeSheet(); });
+    apply.addEventListener('click', () => { const out = applyRows(ticked(), tickedIn()); openSheet(); if (sheet) sheet.querySelector('.mb-msg').textContent = out.done.length ? 'Applied: ' + out.done.join(', ') + (out.refused.length ? '. Refused: ' + out.refused.join('; ') : '') : 'Refused: ' + out.refused.join('; '); });
+    s.querySelectorAll('.mb-cant li').forEach(li => li.querySelectorAll('button[data-c]').forEach(b => b.addEventListener('click', () => {
+      const held = normalise(li.dataset.k, +b.dataset.c), nm = nameOf(li.dataset.k), lab = nm.blk + ' · ' + nm.label;
+      if (!held.length) { openSheet(); if (sheet) sheet.querySelector('.mb-msg').textContent = lab + ': normalised to corner ' + L4(+b.dataset.c); }
+      else msg.textContent = lab + ': refused, corner ' + held.map(L4).join(', ') + ' is locked and would change';
+    })));
+    (s.querySelector('input:not([disabled])') || s.querySelector('.mb-x')).focus();
+  }
+  window.GUI3_MAKE_BLENDABLE = { analyse, applyRows, fillInert, normalise, open: openSheet, close: closeSheet, partners: SILENT_PARTNERS };
+  let mbBtn = null;
+  function mountMakeBlendable() {
+    const host = $('cornersHost'); if (!host || (mbBtn && mbBtn.isConnected)) return;
+    mbBtn = document.createElement('button'); mbBtn.type = 'button'; mbBtn.className = 'hd-btn hd-focus dm-mb'; mbBtn.textContent = 'Make blendable';
+    mbBtn.title = 'Review which settings flip between corners and prepare them to blend (ADR-432)';
+    mbBtn.addEventListener('click', openSheet); host.append(mbBtn);
+  }
+  setInterval(mountMakeBlendable, 500);
   function buildDock() {
     const bar = $('bar'); if (!bar) return;
     const dock = document.createElement('div'); dock.id = 'dmDock'; dock.className = 'dm-dock';
