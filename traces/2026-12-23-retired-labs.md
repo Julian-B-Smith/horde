@@ -11,3 +11,13 @@
   - `git grep` for each page's name finds no code, gate or tool that opens one.
 - **Not verified:** the regenerated index was not opened in a browser.
 - **Verify:** `./verify fast` (result and hash in the PR).
+
+## 2026-12-24: the second group (GUI-98 A1)
+
+- **What:** mod-lab, feedback-lab, engine-audit, legacy-roundup and `docs/design/logo/support.js` deleted; the logo page, the
+  license inventory and its generated page, the design ledger and the index follow. One spent pin leaves `engine_words_check`.
+- **Why:** approved by the human with the first group; the tools that read them left main with ADR-436 batch 3.
+- **Evidence:** at main 96be35ad each of the five files is the same blob as at the tag. The two support.js copies were
+  byte-identical.
+  In a browser, the index lists 21 deleted pages with no link to one, and the logo page draws with the shared support.js.
+- **Verify:** `./verify fast` (result and hash in the PR).

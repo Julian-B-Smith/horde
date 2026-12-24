@@ -154,13 +154,12 @@
       "name": "Claude Design canvas runtime (support.js)",
       "obligations": [
         "The file states no license and no copyright. Its first line says it is generated from `dc-runtime/src/*.ts`, and docs/design-system/README.md calls it the Claude Design canvas runtime and says it is not ours.",
-        "Two byte-identical copies are tracked in this public repository so the .dc.html design specs render from a checkout. It is never compiled into or embedded in the plugin.",
+        "One copy is tracked in this public repository so the .dc.html design specs render from a checkout. It is never compiled into or embedded in the plugin.",
         "At run time it loads React 18.3.1, ReactDOM 18.3.1 and @babel/standalone 7.29.0 from unpkg.com; those are not in the repository."
       ],
       "pin": {
         "files": {
-          "docs/design-system/support.js": "8fe7df74405f3c55f49b7249c74ea1397e65d07dea2b1bd3b4a489bec2e28cbe",
-          "docs/design/logo/support.js": "8fe7df74405f3c55f49b7249c74ea1397e65d07dea2b1bd3b4a489bec2e28cbe"
+          "docs/design-system/support.js": "8fe7df74405f3c55f49b7249c74ea1397e65d07dea2b1bd3b4a489bec2e28cbe"
         },
         "kind": "tracked-file"
       },
@@ -168,7 +167,7 @@
       "scope": "docs",
       "spdx": "NOASSERTION",
       "version": "not stated in the file",
-      "where": "docs/design-system/support.js and docs/design/logo/support.js"
+      "where": "docs/design-system/support.js"
     },
     "fmt": {
       "copyright": "Copyright (c) 2012 - present, Victor Zverovich",
@@ -370,7 +369,7 @@
       "title": "The PreSonus header (pending exception)."
     },
     {
-      "question": "support.js is tracked twice in a public repository, is not ours, and states no license. Do the tool's terms allow redistributing its runtime? If that is unknown, the alternative is to remove both copies and read the .dc.html specs another way.",
+      "question": "support.js is tracked in a public repository, is not ours, and states no license. Do the tool's terms allow redistributing its runtime? If that is unknown, the alternative is to remove it and read the .dc.html specs another way.",
       "title": "The Claude Design runtime in docs (pending exception)."
     },
     {
