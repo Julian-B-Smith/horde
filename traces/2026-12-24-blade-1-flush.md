@@ -69,3 +69,6 @@
   `integrations/loupe/` name it too and stay as history.
 - What the FZ, ROUND and WORD controls judge about the h2 engine's own replays (each ran inside the switch, and a host's
   mode cannot move its bits) leaves with those gates. Nothing yet proves the same of the engine that replaces it.
+- **Open question, not from this branch:** the main checkout's `.harness/last-verify.json` holds a red `fast` run of
+  2026-12-17 at `a756e756`, seven days before this work. The stop hook read it when this session ended. This worktree
+  has no verify record of its own until the lead runs one. What made that run red was not looked into.
