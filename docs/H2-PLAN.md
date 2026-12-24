@@ -269,7 +269,7 @@ for 1.0.
   before the bank stage as spec §10.6 (B522, ADR-284). The bank stage's rounds 39 to 42 are ruled,
   42 being the combined edge law (ADR-289, B552). The gate-relaxation ledger's retroactive rulings
   are in (ADR-288); B520 stays open on the owed engine-free checks. The differential report tool
-  is built (B523, still OPEN).
+  was built (B523, still OPEN) and deleted 2026-12-24 with the reference renders (B760).
 - **Since 2026-11-05: the morph first, CPU as the human finds it, then the wavetable as the
   focus.** ADR-370 (2026-11-06) sends the morph to the builder ahead of the remaining CPU work,
   reversing ADR-354's order (ADR-347's "CPU pass first") for what remains, and CPU is fixed as

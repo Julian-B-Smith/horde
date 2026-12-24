@@ -1,5 +1,9 @@
 # The differential report
 
+> **The tool this page describes was deleted 2026-12-24** (ROADMAP B760; ADR-424 had ruled that the old bank is no
+> yardstick), with the renders' manifest and the tool that checked them. Nothing below runs in this tree. All of it is
+> at the tag `archive-2026-12-23`.
+
 > **Origin.** horde lead, 2026-10-26, ROADMAP B523 (ADR-247 audit P8; spec 10.6 item 3). How to run
 > `tools/engine2_differential.mjs`, the tool that compares the new engine's bank renders with the current
 > engine's and ranks them into the capped listening batch. **Reported, never a gate.** Run by the lead, in

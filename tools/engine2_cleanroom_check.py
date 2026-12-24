@@ -21,21 +21,22 @@ WHAT IT CHECKS.
      7b9d55efd7db217c5c881f6644519dbf137af19a, sha256
      2c2b58b58c77f67617257e9bca76fd515de5b51d840a8971b01d05ed8e728061 (both files, measured 2026-12-15;
      provenance in traces/2026-10-16-b497-reference-renders.md). No check compares the copy with its
-     source: this check counts the presets and their format, and engine2_reference_renders
-     --static-check holds the bank's sha256 to the one its renders' manifest records. A change to either
-     file is not seen in the other (audit 2026-12-15, CP-20).
+     source, and none holds the copy to the hash above: this check counts the presets and their format,
+     and patch_check --selftest that each translates in range, so a value changed within its range reads
+     green (audit 2026-12-15, CP-20; the check that held the hash went with the reference renders,
+     2026-12-24).
   3. THE RECIPE'S TREE. tools/engine2_cleanroom.sh --snapshot makes a fresh sparse worktree (local, no
      network). In it: (a) every path is under engine2/ or is the spec (an allow-list: a path the
      recipe was never meant to carry is red whatever it is); (b) none is under a denied top-level
      directory (named, so the message says what came back), and none is under the test author's
-     data (the reference renders and the version-0 states, which the builder does not receive,
-     spec 10.1 and IF-4) or under the declared structure (engine2/structure/, loupe's diagram source,
+     data (the version-0 states, which the builder does not receive, IF-4) or under the declared
+     structure (engine2/structure/, loupe's diagram source,
      B500: a reading of the spec, not the spec); (c) no file is named like the old engine's
      twin or prototypes; (d) no file's text holds one of the old engine's identifiers, except the
      spec's BD-10 line; (e) no symlink. With --build the tree is also built and its suite run from
      there, which proves it needs nothing outside itself.
   4. MUST-FAIL CONTROLS, every run: a recipe variant that adds the old engine's directory, a variant
-     that adds one source file, a variant that gives the builder the reference renders, a variant that
+     that adds one source file, a variant that gives the builder the version-0 states, a variant that
      gives the builder the declared structure, and (on the
      green tree) a planted identifier, a planted twin-named file,
      a planted file at the root and a planted symlink must each read red with their own tag; the
@@ -77,8 +78,8 @@ DENIED_PREFIXES = (
     "audits/", "traces/", "dist/", "install/", ".github/", ".claude/", ".kit/",
 )
 
-# Inside engine2/, the test author's input data: the builder does not receive it (spec 10.1, IF-4).
-TEST_AUTHOR_ONLY = ("engine2/data/reference-renders/", "engine2/data/version0-states/")
+# Inside engine2/, the test author's input data: the builder does not receive it (IF-4).
+TEST_AUTHOR_ONLY = ("engine2/data/version0-states/",)
 
 # Inside engine2/, the declared structure loupe draws the diagram from (B500). It is a reading of the
 # spec; BD-10 gives the builder the spec itself, so the recipe leaves it out.
@@ -316,7 +317,7 @@ def main():
         for label, also, want_tag in (
             ("a recipe that adds the old engine's directory", ["/h2/engine/"], "denied-directory"),
             ("a recipe that adds one legacy source file", ["/src/hypersaw_clap.cpp"], "denied-directory"),
-            ("a recipe that gives the builder the reference renders", ["/engine2/data/reference-renders/"],
+            ("a recipe that gives the builder the version-0 states", ["/engine2/data/version0-states/"],
              "test-author-only"),
             ("a recipe that gives the builder the declared structure", ["/engine2/structure/"],
              "diagram-only"),

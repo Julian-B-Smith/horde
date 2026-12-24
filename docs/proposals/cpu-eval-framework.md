@@ -4,6 +4,8 @@
 
 **Status: PROPOSED, 2026-11-07.** Nothing here is adopted. The decisions in section 5 are the human's, and nothing in section 4 starts until the human rules them. No gate moves, no spec text changes, and neither clean-room repository is touched by this proposal.
 
+**Since it was written** (2026-12-24, ROADMAP B760): the reference renders' tracked files, their static check, and B523's differential tool with its self-test are deleted, so section 2's list of the new engine's checks in `fast` is two shorter and the bench has no differential tool to reuse. All of it is at the tag `archive-2026-12-23`.
+
 **How to read it.**
 - "The brief" is the human's concept document. Its parts keep their names: the measurement layer, the oracle, the alternatives bench, the nested loops.
 - "The builder" and "the test author" are the two clean-room roles of ADR-247. Their repositories are `cleanroom-engine` (the builder's) and `cleanroom-tests` (the test author's). Paths in them are written `cleanroom-engine:engine2/...`.
