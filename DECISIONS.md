@@ -15569,11 +15569,18 @@ ADR-436 rules that the safe list may be deleted in small PRs once a tag holds it
 3. **Cooperator goes, with a pointer.** The human parked it on 2026-08-05 (ROADMAP B14) to be pared to basics before more is built, so a port would not start from that page.
 4. **The index says what is gone.** `deleted_labs` in the design ledger names each page, its title and its tag; the design index lists them at the bottom, and `design_chain_check` is red on an entry whose file still exists, which has no tag or ruling, or which still has a status.
 
-**Approved and not yet done:** mod-lab, feedback-lab, engine-audit, legacy-roundup and `docs/design/logo/support.js` follow in a second PR, after the lead's change to the tools that read them.
+**Approved and not yet done:** mod-lab, feedback-lab, engine-audit, legacy-roundup and `docs/design/logo/support.js` follow in a second PR, after the lead's change to the tools that read them. (Done in A1.)
 
 **Left alone:** seven other labs not on the list, and comments in protected references (`reference/swarmsaw.html`, `station.html`, `formant-pulsar-fof.html`, `intent-bus.html`) that name a deleted page as where a piece came from. Dated briefs, reports, `LIBRARY.md` evidence and old decisions keep the old names too; the tag resolves them.
 
 **Limit:** the check does not resolve the tag, because a CI checkout may carry no tags. **State, engine, FX device:** none.
+
+**A1 (2026-12-24, the second group).** The five files approved above and held back are deleted, now that the lead's change to the tools that read them is on main (ADR-436 batch 3):
+- **mod-lab.** Its Kuro LFO lives on in `shape-lab-mod.html`, a copy with the arithmetic unchanged. That copy left out the ring and two-cluster topologies and the legacy splay law, so after this they exist only at the tag. `kuramoto-lfo-golden-spec.md` names the tag.
+- **feedback-lab, engine-audit and legacy-roundup.** The audit's decision exports left `docs/audits/` with ADR-436 batch 2 and are at the same tag.
+- **`docs/design/logo/support.js`,** a byte-identical copy of `docs/design-system/support.js`. The logo page loads that one now, and the license inventory lists one file.
+
+The pin that let the engine audit past `engine_words_check` goes with the page. **State, engine, FX device:** none.
 
 ## GUI-96 — The job demo's Osc pages get their wavetable viewer, corner tables and phase ring back
 

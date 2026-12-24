@@ -48,7 +48,7 @@
 <meta name="lab-part" content="Plan and decisions">
 <title>horde 2 — plan of record map</title>
 <style>
-  /* TOKENS: the SCALPEL lab's (scalpel-interface-lab.html), as engine-audit.html carries them */
+  /* TOKENS: the SCALPEL lab's (scalpel-interface-lab.html) */
   :root {
     --bg:#F2EDE2; --panel:#FCFAF4; --well:#FFFFFF; --panel2:#E9E3D4;
     --line:#191521; --hair:#E5DFD0; --div:#D8D1C0;
@@ -216,7 +216,7 @@ const DATA = {
       decisions:[] },
     { id:'audit', name:'Engine audit + legacy roundup', group:'engine', status:'ruled', in1:'yes',
       what:'Every control of the swarm core, the legacy shell, the composed engine and SCALPEL, decided keep / lock / cull / merge; plus every Legacy feature not yet in horde 2, approved or denied. The export becomes the provisional manifest. (Not the rebuild audit of 2026-10-15, B493, which is part of engine2.)',
-      note:'RULED; its labs closed 2026-11-05 (ADR-369). The human decided audit rounds 1 and 2 on 2026-10-02 (exports in docs/audits/; round 2 left 19 rows deferred) and ratified the legacy roundup on 2026-10-03, with all 156 items settled. The provisional manifest went to FOUNDATIONS (#104). In the review session of 2026-11-05 the engine-audit lab was retired, superseded by ADR-224 (B376), and the legacy-roundup lab was retired as done (B386). The envelope-hierarchy lab was also retired: its curve law is in the engine, and the hierarchy question lives in envelope-workshop-lab (B377; GB23, GUI-39). B376 and B377 are still labelled OPEN. The 19 deferred rows and envelope decision 1 are now the new engine\'s spec Q31, built as proposed until ruled during the build (SPEC-ENGINE §11.1). B420 holds the deferred tests and is still OPEN.',
+      note:'RULED; its labs closed 2026-11-05 (ADR-369). The human decided audit rounds 1 and 2 on 2026-10-02 (exports at the tag archive-2026-12-23; round 2 left 19 rows deferred) and ratified the legacy roundup on 2026-10-03, with all 156 items settled. The provisional manifest went to FOUNDATIONS (#104). In the review session of 2026-11-05 the engine-audit lab was retired, superseded by ADR-224 (B376), and the legacy-roundup lab was retired as done (B386). The envelope-hierarchy lab was also retired: its curve law is in the engine, and the hierarchy question lives in envelope-workshop-lab (B377; GB23, GUI-39). B376 and B377 are still labelled OPEN. The 19 deferred rows and envelope decision 1 are now the new engine\'s spec Q31, built as proposed until ruled during the build (SPEC-ENGINE §11.1). B420 holds the deferred tests and is still OPEN.',
       rows:['B376','B377','B386','B416','B420','B312','B378'], adrs:['ADR-186','ADR-369'],
       deps:[],
       decisions:['The 19 deferred audit rows, now spec Q31: keep, lock or cut each, plus envelope decision 1\'s default curves, ruled during the build (SPEC-ENGINE §11.1)','B420\'s deferred tests (basin, onset scatter, per-member envelopes, …)'] },

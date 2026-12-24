@@ -195,7 +195,7 @@ pairs) state (measured K=−1 → phases `[0.17, 0.23, 0.75, 0.79]`). Because
 
 ---
 
-## Amendments from the mod lab (2026-07-24, `docs/design/mod-lab.html`)
+## Amendments from the mod lab (2026-07-24, `docs/design/mod-lab.html`, now at the tag `archive-2026-12-23`, GUI-98 A1)
 
 Human-directed design evolution auditioned in the lab; the golden re-freezes
 these when the rotor graduates:
