@@ -6,7 +6,8 @@
   will be deleted, and only h2 gates judged it. It needed its own check and a home that stays, before anything is deleted.
 
 **What changed**
-- **Records (the lead):** ADR-437, the human's four rulings on the retirement; B458, B761; new rows B764 (voice resets) and B765 (the soak).
+- **Records (the lead):** ADR-437, the human's four rulings on the retirement; B458; new rows B764 (voice resets) and B765 (the soak).
+  B761's own row is updated by the fuzz's PR: an edit here conflicts with the bench-carry PR, which edits the rows on either side.
 - **`tools/flush_to_zero_check.cpp`, new, in `./verify full`.** It includes the header and no engine. It enters the
   switch from eight hosts (four rounding modes, flush-to-zero off and on) and carries over what the FZ, ROUND and WORD
   controls of `tools/h2_engine_stream.h` judge about the switch. Its no-switch control runs every time.
@@ -62,7 +63,8 @@
   Weir's folder is off the pin, so both builds used read-only clones at the pins in `tools/rack/pins/`.
 - `h2_spread_ramp_check`, whose import changed: GREEN, its DETECTOR row PASS.
 
-**Verify:** `./verify` was not run by the implementer; the lead runs it.
+**Verify:** `./verify full` exit 0 on 9654804e (the lead, this Mac, Weir and Scape at their pins; skipped: `sluice_hold`).
+The commit after it changes only this trace and one ROADMAP row, and is judged by `./verify fast`.
 
 **Not run, or not proven**
 - `h2_engine_fma_control`, the RealtimeSanitizer probe (syntax-checked only), the rack's plants and the test plug-in's
@@ -79,5 +81,4 @@
 - What the FZ, ROUND and WORD controls judge about the h2 engine's own replays (each ran inside the switch, and a host's
   mode cannot move its bits) leaves with those gates. Nothing yet proves the same of the engine that replaces it.
 - **Open question, not from this branch:** the main checkout's `.harness/last-verify.json` holds a red `fast` run of
-  2026-12-17 at `a756e756`, seven days before this work. The stop hook read it when this session ended. This worktree
-  has no verify record of its own until the lead runs one. What made that run red was not looked into.
+  2026-12-17 at `a756e756`, seven days before this work. The stop hook read it when this session ended. What made that run red was not looked into.
