@@ -37,7 +37,7 @@
  *     "judged 0", which tools/h2_engine_rtsan_check.py reads as red;
  *   - the switch itself runs INSIDE the realtime scope, around every engine
  *     call, because a shell will make it on the audio thread at every entry
- *     (h2/flush_to_zero.h: two register writes). So RealtimeSanitizer judges the
+ *     (shared/flush_to_zero.h: two register writes). So RealtimeSanitizer judges the
  *     switch, its restore included, as often as it judges the engine.
  *
  * MODES.

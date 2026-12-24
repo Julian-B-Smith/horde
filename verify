@@ -1888,6 +1888,14 @@ full() {
   node tools/golden/gen_intent_goldens.mjs --selfcheck || return 1
   node tools/golden/gen_intent_goldens.mjs > /dev/null || return 1
   "$build_dir/intent_check" "$(dirname "$build_dir")/build-golden/intent" || return 1
+
+  # THE FLUSH-TO-ZERO SWITCH, ON ITS OWN (B761; added under ADR-180 §1). shared/flush_to_zero.h is what the test
+  # plug-in, the FX rack and the h2 gates run under. Entered from the four rounding modes with flush-to-zero off and
+  # on: subnormal results and inputs are zero inside, rounding is to nearest, only its two fields move, and the caller's
+  # control word is back on return and on a throw. The same measurements with no switch must read "not flushed" and "not
+  # nearest" (must-fail, every run). Under a second. LAST on purpose: tools/sanitize_oracles.sh deals the oracles into
+  # shards by their order here, and an insertion above would move names pinned in tools/sanitize_unbuilt.pin.
+  "$build_dir/flush_to_zero_check" || return 1
 }
 
 case "$TARGET" in

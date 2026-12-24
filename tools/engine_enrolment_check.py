@@ -137,9 +137,8 @@ def list_h2_files(cwd):
 # engine dropped there was seen by nothing (a critic planted one, 2026-10-11). A file here is
 # support code that every unit may include and that is no engine or module itself; anything
 # else directly in h2/ is red until it moves into a unit or is entered here with its reason.
-TOP_LEVEL_SUPPORT = {
-    "h2/flush_to_zero.h": "the flush-to-zero switch (ADR-211): floating-point environment, no engine or module",
-}
+# Empty since B761: the flush-to-zero switch, its one entry, moved to shared/.
+TOP_LEVEL_SUPPORT = {}
 
 
 def units_of(files):

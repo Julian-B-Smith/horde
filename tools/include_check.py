@@ -26,8 +26,8 @@ SCOPE (B535, repo audit 2026-10-21 H4). GLOBS names the roots, and engine2/ is o
 them, ALL of it (core, tests, tools): the clean-room engine and its suite compile into the
 same MSVC targets as h2/, and the rule is per file. No exclusion.
 
-MUST-FAIL CONTROLS, every run (LIBRARY L0032): in a scratch tree laid out like the repo,
-a file under engine2/core/ and one under engine2/tests/ that each use std::vector with no
+MUST-FAIL CONTROLS, every run (LIBRARY L0032): in a scratch tree laid out like the repo, a
+file under engine2/core/, one under engine2/tests/ and one in shared/ that each use std::vector with no
 <vector> must both be reported by name, and the same files with the include must read
 clean (the must-read-zero), through the same files_of() and scan() as the verdict.
 """
@@ -41,6 +41,8 @@ GLOBS = ("tools/*.cpp", "src/*.h", "src/*.cpp", "src/gui/*.h", "src/gui/*.cpp", 
          # widened 2026-09-28 (B332 critic review): horde 2's cores and the tools'
          # shared headers compile into MSVC targets too
          "tools/*.h", "h2/**/*.h", "h2/**/*.cpp",
+         # shared/: code the engines, the rack and the shell all include (B761)
+         "shared/**/*.h", "shared/**/*.cpp",
          # B535: the clean-room engine and its suite, whole (no exclusion)
          "engine2/**/*.h", "engine2/**/*.cpp")
 TABLE = {
@@ -76,18 +78,18 @@ def selftest():
     """-> a failure string, or None."""
     with tempfile.TemporaryDirectory() as td:
         td = pathlib.Path(td)
-        planted = ("engine2/core/planted.h", "engine2/tests/planted.cpp")
+        planted = ("engine2/core/planted.h", "engine2/tests/planted.cpp", "shared/planted.h")
         for rel in planted:
             (td / rel).parent.mkdir(parents=True, exist_ok=True)
             (td / rel).write_text("#include <cmath>\nstd::vector<double> v;\n")
         got = sorted(str(f.relative_to(td)) for f in files_of(td) if scan(f))
         if got != sorted(planted):
-            return f"the engine2 plants read {got}, want {sorted(planted)} (a root that is not in GLOBS is not seen)"
+            return f"the engine2 and shared plants read {got}, want {sorted(planted)} (a root that is not in GLOBS is not seen)"
         for rel in planted:
             (td / rel).write_text("#include <vector>\nstd::vector<double> v;\n")
         got = [str(f.relative_to(td)) for f in files_of(td) if scan(f)]
         if got:
-            return f"the conforming engine2 files read red: {got} (a judge that is always red passes every plant)"
+            return f"the conforming engine2 and shared files read red: {got} (a judge that is always red passes every plant)"
     return None
 
 
@@ -104,7 +106,7 @@ def main():
             for line in v:
                 print(f"  {f}: {line}", file=sys.stderr)
         return 1
-    print(f"include_check: GREEN ({len(files)} files, every used std symbol has its header in the file; {sum(1 for f in files if f.relative_to(ROOT).parts[0] == 'engine2')} under engine2/; engine2 plants fired)")
+    print(f"include_check: GREEN ({len(files)} files, every used std symbol has its header in the file; {sum(1 for f in files if f.relative_to(ROOT).parts[0] == 'engine2')} under engine2/; engine2 and shared plants fired)")
     return 0
 
 

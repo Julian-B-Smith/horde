@@ -191,7 +191,7 @@
 import { realpathSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import { jobFor, patch, run } from '../h2/harness/harness.mjs';
-import { isolatedJumps } from './h2_frame_hold_check.mjs';
+import { isolatedJumps } from './click_detector_check.mjs';
 
 const SR = 48000;
 // The host random streams (ADR-216 A4, PROPOSED: eight seeds). The tick measure, the

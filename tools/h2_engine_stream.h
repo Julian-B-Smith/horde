@@ -11,7 +11,7 @@
  * flush-to-zero on; and the human's ruling of 2026-10-12, which the lead records
  * as ADR-213: the same switch forces round-to-nearest inside its scope and gives
  * the host its own mode back). replay() below is
- * the whole replay inside h2/flush_to_zero.h's switch, the one copy the shell
+ * the whole replay inside shared/flush_to_zero.h's switch, the one copy the shell
  * will use: the engine's construction and seeding, every event call, every
  * render. So the parity check, its FMA control, both self-digest tools, the
  * RealtimeSanitizer probe and the CPU bench's replay mode all run ONE engine, the
@@ -77,7 +77,7 @@
 #include <string>
 #include <vector>
 
-#include "../h2/flush_to_zero.h"
+#include "../shared/flush_to_zero.h"
 
 namespace h2engine_stream {
 
@@ -167,7 +167,7 @@ struct ReplayInfo { int unknownKeys = 0; std::string firstUnknown; double cnt[3]
 
 // The direction arithmetic rounds in RIGHT NOW on the calling thread, as one of
 // <cfenv>'s four names, or -1 for none of them. Judged by three additions and
-// never by reading a field, so it leans on neither h2/flush_to_zero.h's
+// never by reading a field, so it leans on neither shared/flush_to_zero.h's
 // constants nor the C library's: control ROUND holds all three to each other.
 // Never inlined and its operands volatile, for horde2::flushToZeroState()'s
 // reasons: the additions must run where it is called and must not be folded.
@@ -192,7 +192,7 @@ H2S_NOINLINE inline int roundingSeen() noexcept {
 // (so a switch that silently does nothing is counted as it is, not as it was
 // asked). `enteredOther` is the one count taken outside it: the replays whose
 // caller arrived in another rounding mode, from what the switch returns. It is
-// the count a shell's latch will keep (h2/flush_to_zero.h, "the caller's rounding
+// the count a shell's latch will keep (shared/flush_to_zero.h, "the caller's rounding
 // mode is reported"), printed here and never judged.
 struct ModeTally { uint64_t replays = 0, flushed = 0, nearest = 0, enteredOther = 0; };
 inline ModeTally gModeTally;
@@ -341,7 +341,7 @@ inline bool sameEvents(const horde2::engine::EventLog& a, const horde2::engine::
 
 // The switch, watched from a host that calls in under ONE rounding mode. The
 // host's mode is set with <cfenv>'s fesetround, not with anything from
-// h2/flush_to_zero.h, so the header's constants are judged against the C
+// shared/flush_to_zero.h, so the header's constants are judged against the C
 // library's and against arithmetic (roundingSeen), never against themselves.
 struct RoundHost {
   int fe = 0;                                            // the mode this host calls in with
@@ -539,7 +539,7 @@ inline bool printModeControls(uint64_t need) {
   auto rn = [](horde2::Rounding r) {
     return r == horde2::Rounding::nearest ? "to nearest" : r == horde2::Rounding::towardZero ? "toward zero" : r == horde2::Rounding::upward ? "upward" : "downward";
   };
-  std::printf("%s  control FZ  flush-to-zero (h2/flush_to_zero.h, set inside h2engine_stream::replay): %llu of %llu replays ran with it on (need >= %llu); "
+  std::printf("%s  control FZ  flush-to-zero (shared/flush_to_zero.h, set inside h2engine_stream::replay): %llu of %llu replays ran with it on (need >= %llu); "
               "the switch from a host that enters off: %s, %s inside (bits %d, a subnormal result zero %d, a subnormal input zero %d), %s forced off inside it, "
               "%s again, %s after, control word 0x%llx, 0x%llx inside, 0x%llx after; from a host that enters on: %s, %s inside, %s forced off, %s again, %s after, "
               "control word 0x%llx, 0x%llx inside, 0x%llx after; a throw inside it: %s, %s inside, control word 0x%llx before, 0x%llx after, %s after; "
@@ -549,7 +549,7 @@ inline bool printModeControls(uint64_t need) {
               ull(c.fromOff.wordIn), ull(c.fromOff.word1), st(c.fromOn.before), st(c.fromOn.inside), st(c.fromOn.forcedOff), st(c.fromOn.backOn),
               st(c.fromOn.after), ull(c.fromOn.word0), ull(c.fromOn.wordIn), ull(c.fromOn.word1), c.threw ? "thrown and caught" : "NOT THROWN",
               st(c.throwInside), ull(c.throwWord0), ull(c.throwWord1), st(c.throwAfter), st(c.entered));
-  std::printf("%s  control ROUND  round-to-nearest (h2/flush_to_zero.h, set by the same switch): %llu of %llu replays ran rounding to nearest, ties to even "
+  std::printf("%s  control ROUND  round-to-nearest (shared/flush_to_zero.h, set by the same switch): %llu of %llu replays ran rounding to nearest, ties to even "
               "(need >= %llu), %llu of them called from another rounding mode (the switch's own report: counted, not judged)",
               c.round() ? "PASS" : "FAIL", ull(c.tally.nearest), ull(c.tally.replays), ull(c.need), ull(c.tally.enteredOther));
   for (const RoundHost& h : c.hosts)

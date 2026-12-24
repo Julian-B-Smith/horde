@@ -599,6 +599,7 @@ To remove it, delete those three bundles and, if its presets are not wanted, the
 | `specs/SPEC-WAVETABLE.md` · `docs/wavetable/` | The wavetable member's spec (ADR-387), and its contract, integration plan, test plan and factory tables |
 | `engine2/` | The new engine's clean-room tree as it was made: an empty library and an empty suite here; the tests and the build are in the two private clean-room repositories, B502 (`engine2/README.md`, `engine2/CLEANROOM.md`) |
 | `h2/` | horde 2's current engine (`h2/engine/`, the composed engine the rebuild replaces), its test harness, and the lifted cores it is checked against |
+| `shared/` | Code the engines, the FX rack and the shell all include and none owns: the flush-to-zero switch |
 | `reference/` | The spec-in-code prototypes the parity oracles extract from — protected; an edit there is a spec change. Design labs stay in `docs/design/` |
 | `src/*_core.h` | The legacy plugin's engines: header-only, pure, framework-free |
 | `src/hypersaw_clap.cpp` | The legacy CLAP shell: params, state, notes/MPE, the morph field, viz feed |

@@ -49,7 +49,7 @@ horde_rack_library(rack_clean)
 horde_rack_registry(reg_clean RACK rack_clean MODULES ${HORDE_RACK_TEST_MODULES} LEDGERS ${HORDE_RACK_LEDGERS})
 add_executable(rack_test rack_test.cpp)
 target_link_libraries(rack_test PRIVATE reg_clean)
-target_include_directories(rack_test PRIVATE ${HORDE_RACK_ROOT}/h2)
+target_include_directories(rack_test PRIVATE ${HORDE_RACK_ROOT}/shared)
 
 # The must-fail builds, one fault each (rack.cpp, chunk.cpp):
 #   off-keeps-gains  an off slot keeps its I/O gains in the path (RS-4.8 as it stood; the +-6 dB checks)
@@ -79,5 +79,5 @@ foreach(plant OFF_KEEPS_GAINS DEAF NO_VALUES IDLE_CUT LEVEL_CUT NEVER_CUT DROP_S
   horde_rack_registry(reg_${name} RACK rack_${name} MODULES ${HORDE_RACK_TEST_MODULES} LEDGERS ${HORDE_RACK_LEDGERS})
   add_executable(rack_test_${name} rack_test.cpp)
   target_link_libraries(rack_test_${name} PRIVATE reg_${name})
-  target_include_directories(rack_test_${name} PRIVATE ${HORDE_RACK_ROOT}/h2)
+  target_include_directories(rack_test_${name} PRIVATE ${HORDE_RACK_ROOT}/shared)
 endforeach()
