@@ -61,7 +61,6 @@ def scan(path, rules):
 PINNED = {
     ("docs/design/scalpel-interface-lab.html", "a summary naming an oscillator's kind"): "The bench's footer, 'OSC · SWARM 1 · SCALPEL', naming the lab's own view. History; do not copy it when porting from the bench.",
     ("docs/design/fx-screens-workshop.html", "options naming both swarm and scalpel"): "RESERVED_NAMES, the names a module may not take. Not a choice.",
-    ("docs/design/engine-audit.html", "a detune law offering swarm"): "One line of audit data holding the Detune law row and a Swarm section name. Not a choice.",
 }
 
 # The plants: each must be refused by its own rule. The clean lines must pass: they are true.
