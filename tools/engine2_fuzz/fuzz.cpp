@@ -2,15 +2,17 @@
 // each judge must catch (ROADMAP B761; ADR-426 ruling 15). Built and run by tools/engine2_fuzz_check.py, whose header
 // says what is and is not proven. It drives the engine only through its public API (horde_engine.h). Seeded, no clock.
 #include <algorithm>
+#include <atomic>
 #include <cfenv>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
-#include <map>
+#include <functional>
 #include <memory>
 #include <string>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -29,28 +31,36 @@ constexpr double kSounding = 1e-3;   // -60 dB, the bottom of every level row's 
 constexpr double kOwnRelease = 0.02, kCap = 0.05, kDeadline = kOwnRelease + 8 * kCap;
 constexpr int kMaxBlock = 1024, kBlocks[] = {64, 512, 1, 37, 256, 1024, 7, 128};
 constexpr double kRates[] = {44100, 48000, 96000};
+constexpr int kThreads = 4;
+constexpr int kContexts = 8;   // seeded patches a row may be tried in before it is called unheard
 
 enum Judge { kFinite, kBound, kSilence, kCoverage, kSounds, kHost, kJudges };
 const char* const kJudgeName[kJudges] = {"non-finite", "bound", "silence", "coverage", "sounds", "host mode"};
-enum Fault { kNone, kNoSwitch, kRunaway, kJustUnder, kSlowGrowth, kCounter, kLatch, kResets, kDeafToNoteOff, kFaintTail, kDropsRow, kDead };
+enum Fault { kNone, kNoSwitch, kRunaway, kJustUnder, kSlowGrowth, kDoubling, kCorner, kCounter, kLatch, kResets, kDeafToNoteOff, kFaintTail, kDropsRow, kHidesRow, kDead };
+const char* const kPlantRow = "sub.bumpAmount";   // the row the coverage and corner plants are about
 
 struct Setting { const ParamInfo* row; double v, at; };   // at: a fraction of the hold; below 0, before the note
 struct Case {
   std::string name;
   double rate = 44100, hold = 0.1, volume = 1;   // volume: the first note's expression, 0 to 4 (IF-1)
-  int notes = 1;
-  bool must_sound = false, hosts = false;         // judged by kSounds; rendered again from another host (kHost)
-  std::uint32_t seed = 1;
+  int notes = 1, host = 0;                       // host: 1 to 3, rendered again from a host in that rounding mode (kHost)
+  bool must_sound = false;                       // judged by kSounds, and struck at a velocity that sounds
+  std::uint32_t seed = 1;                        // the keys, the velocities and the block sizes
   std::vector<Setting> settings;
 };
-struct Plan { std::vector<Case> cases; std::vector<const ParamInfo*> rows; };   // rows: what kCoverage holds the run to
+constexpr int kHostModes[] = {FE_TONEAREST, FE_UPWARD, FE_DOWNWARD, FE_TOWARDZERO};
 struct Render {
   std::string why[kJudges];   // empty: that judge has nothing against it
-  double peak, bound, growth_db;
-  std::uint64_t bits = 14695981039346656037ull;   // FNV-1a over every output sample
+  double peak, bound;
+  std::uint64_t bits = 14695981039346656037ull;   // FNV-1a over every sample that is not zero, and its place
 };
-struct Outcome { int failed[kJudges] = {}, blade_failures = 0, quiet = 0, hosts = 0; std::string first[kJudges]; double nearest = 0; };
-using Reached = std::map<std::uint32_t, int>;     // row id -> 1 (minimum) | 2 (maximum), as read back from the engine
+// What a piece of the run saw. Pieces run on several threads and are added up in order, so the report never depends on them.
+struct Outcome {
+  int cases = 0, blade_failures = 0, quiet = 0, hosts = 0, rows = 0, selected = 0, retried = 0, faulty = 0;
+  double nearest = 0;
+  std::vector<std::pair<int, std::string>> failures;   // judge, why
+};
+using Piece = std::function<Outcome(Fault)>;
 
 struct Rng {   // mulberry32
   std::uint32_t a;
@@ -79,9 +89,9 @@ Event param(const ParamInfo* p, double v) {
   e.param_id = p->id, e.value = v;
   return e;
 }
-Event note(EventType type, int i, double value) {
+Event note(EventType type, int i, int key, double value) {
   Event e;
-  e.type = type, e.note_id = i + 1, e.channel = 0, e.key = std::int16_t(36 + 7 * i), e.value = value;
+  e.type = type, e.note_id = i + 1, e.channel = 0, e.key = std::int16_t(key), e.value = value;
   e.expression = horde::ExpressionKind::Volume;   // read for an Expression event alone
   return e;
 }
@@ -90,13 +100,16 @@ Event note(EventType type, int i, double value) {
 // planted fault, added around the engine and never in it.
 class Subject {
  public:
-  Subject(Fault fault, const Case& c, double bound) : fault_(fault), end_(c.hold * c.rate), rate_(c.rate), bound_(bound) { ok = e_ && e_->prepare(c.rate, kMaxBlock); }
+  Subject(Fault fault, const Case& c, double bound) : fault_(fault), row_(row(kPlantRow)->id), end_(c.hold * c.rate), rate_(c.rate), bound_(bound) {
+    ok = e_ && e_->prepare(c.rate, kMaxBlock);
+    for (const auto& x : c.settings) corner_ |= x.row->id == row_ && x.v == 1;
+  }
   void start(const std::vector<Event>& patch) { const auto k = keep(patch); e_->flush(k.data(), k.size()); e_->reset(); }   // DT-6: no glide into the note
   void process(const std::vector<Event>& events, float* l, float* r, int n) {
     const auto call = [&] {
       const auto k = keep(events);
       e_->process(k.data(), k.size(), nullptr, 0, l, r, n);
-      for (int i = 0; i < n; ++i, ++clock_) l[i] = spoil(l[i]), r[i] = spoil(r[i]);
+      for (int i = 0; i < n; ++i, ++clock_) l[i] = spoil(l[i], false), r[i] = spoil(r[i], true);
     };
     if (fault_ == kNoSwitch) call();
     else horde2::underFlushToZero(call);
@@ -109,40 +122,50 @@ class Subject {
     return k;
   }
   bool silent() const { return e_->silent(); }
-  double param_v(std::uint32_t id) const { return e_->param_v(id); }
+  double param_v(std::uint32_t id) const { return fault_ == kHidesRow && id == row_ && told_ >= 0 ? told_ : e_->param_v(id); }
   bool ok = false;
 
  private:
-  float spoil(float x) const {
+  float spoil(float x, bool right) const {
     if (fault_ == kDead) return 0;
     if (fault_ == kFaintTail) return x + 1e-20f;
     if (fault_ == kSlowGrowth) return float(x * std::pow(10.0, 4.0 / 20 * clock_ / rate_));   // 4 dB a second
+    if (fault_ == kDoubling) return float(x * std::exp2(clock_ / (0.04 * rate_)));
     // A rise that arrives as the notes end, just over the case's own bound or (the control) just under it.
-    if ((fault_ == kRunaway || fault_ == kJustUnder) && clock_ < end_)
-      return std::max(x, float(bound_ * (fault_ == kRunaway ? 1.01 : 0.99) * std::exp((clock_ + 1 - end_) / (0.02 * rate_))));
+    if ((fault_ == kRunaway || fault_ == kJustUnder || (fault_ == kCorner && corner_ && right)) && clock_ < end_)
+      return std::max(x, float(bound_ * (fault_ == kJustUnder ? 0.99 : 1.01) * std::exp((clock_ + 1 - end_) / (0.02 * rate_))));
     return x;
   }
-  std::vector<Event> keep(std::vector<Event> events) const {
+  std::vector<Event> keep(std::vector<Event> events) {
     if (fault_ == kDeafToNoteOff) std::erase_if(events, [](const Event& e) { return e.type == EventType::NoteOff; });
-    if (fault_ == kDropsRow) std::erase_if(events, [](const Event& e) { return e.type == EventType::Param && e.param_id == row("sub.bumpAmount")->id; });
+    if (fault_ == kDropsRow || fault_ == kHidesRow)
+      std::erase_if(events, [&](const Event& e) { return e.type == EventType::Param && e.param_id == row_ && (told_ = e.value, true); });
     return events;
   }
   std::unique_ptr<horde::Engine> e_ = horde::make_engine();
   Fault fault_;
-  double end_, rate_, bound_, clock_ = 0;
+  std::uint32_t row_;
+  bool corner_ = false;
+  double end_, rate_, bound_, clock_ = 0, told_ = -1;
 };
 
-Render render(const Case& c, Fault fault, int rounding = FE_TONEAREST, Reached* reached = nullptr) {
+Render render(const Case& c, Fault fault, int host = 0) {
   Render r{};
   // Every number is worked out before the host's rounding mode is set. A row's largest value passed through sets the bound.
-  Subject s(fault, c, fault == kRunaway || fault == kJustUnder ? render(c, kNone).bound : 0);
+  Subject s(fault, c, fault == kRunaway || fault == kJustUnder || fault == kCorner ? render(c, kNone).bound : 0);
   if (!s.ok) return r.why[kFinite] = "the engine refused to prepare", r;
   const auto at = [&](double seconds) { return std::uint64_t(std::lround(seconds * c.rate)); };
   const std::uint64_t off = at(c.hold), deadline = off + at(kDeadline);
   std::vector<Event> patch, events;
   std::vector<std::pair<std::uint64_t, Event>> score;
-  for (int i = 0; i < c.notes; ++i) score.push_back({at(0.01 * i), note(EventType::NoteOn, i, 0.85 - 0.1 * i)});
-  if (c.volume != 1) score.push_back({0, note(EventType::Expression, 0, c.volume)});
+  Rng rng{c.seed};
+  std::vector<int> keys;
+  for (int i = 0; i <= c.notes; ++i) {   // the notes, then one more struck over them
+    keys.push_back(24 + rng.pick(84));
+    const double velocity = rng.unit();
+    score.push_back({i < c.notes ? at(0.01 * i) : at(0.6 * c.hold), note(EventType::NoteOn, i, keys[std::size_t(i)], c.must_sound ? 0.85 : velocity)});
+  }
+  if (c.volume != 1) score.push_back({0, note(EventType::Expression, 0, keys[0], c.volume)});
   for (const auto& x : c.settings) {
     if (x.at < 0) patch.push_back(param(x.row, x.v));
     else score.push_back({std::uint64_t(x.at * double(off)), param(x.row, x.v)});
@@ -164,20 +187,22 @@ Render render(const Case& c, Fault fault, int rounding = FE_TONEAREST, Reached* 
     while (horde::value_of(p, v) > kCap) v -= 1.0 / 256;   // each of these rows' laws rises with v
     score.push_back({off + at(kOwnRelease), param(&p, std::max(v, 0.0))});
   }
-  for (int i = 0; i < c.notes; ++i) score.push_back({off, note(EventType::NoteOff, i, 0)});
+  for (int i = 0; i <= c.notes; ++i) score.push_back({off, note(EventType::NoteOff, i, keys[std::size_t(i)], 0)});
   std::stable_sort(score.begin(), score.end(), by_time);
-  const auto read_back = [&](const std::vector<Event>& sent) {
-    for (const auto& e : sent)
-      if (reached && e.type == EventType::Param && (e.value == 0 || e.value == 1) && s.param_v(e.param_id) == e.value) (*reached)[e.param_id] |= e.value == 0 ? 1 : 2;
+  const auto read_back = [&](const std::vector<Event>& sent) {   // the last value sent to a row is the one it holds
+    for (std::size_t i = 0; i < sent.size(); ++i) {
+      const auto same_row = [&](const Event& e) { return e.type == EventType::Param && e.param_id == sent[i].param_id; };
+      if (sent[i].type == EventType::Param && std::none_of(sent.begin() + std::ptrdiff_t(i) + 1, sent.end(), same_row) && s.param_v(sent[i].param_id) != sent[i].value)
+        r.why[kCoverage] = text("row id %u was sent %.17g and reads back %.17g", sent[i].param_id, sent[i].value, s.param_v(sent[i].param_id));
+    }
   };
 
   const int before = std::fegetround();
-  std::fesetround(rounding);
+  std::fesetround(kHostModes[host]);
   s.start(patch);
   read_back(patch);
-  Rng rng{c.seed};
   std::vector<float> l(kMaxBlock), rr(kMaxBlock);
-  double peak_at = 0, energy[2] = {};
+  double peak_at = 0;
   std::uint32_t voices = 1;
   std::uint64_t t = 0, unfinite = 0;
   std::size_t next = 0;
@@ -194,22 +219,20 @@ Render render(const Case& c, Fault fault, int rounding = FE_TONEAREST, Reached* 
     voices = std::max(voices, s.counters().voices_sounding);
     double loudest = 0;
     for (std::size_t i = 0; i < std::size_t(n); ++i, ++t)
-      for (const float x : {l[i], rr[i]}) {
-        const double a = std::fabs(double(x)), now = double(t) / c.rate;
+      for (const bool right : {false, true}) {
+        const float x = right ? rr[i] : l[i];
+        const double a = std::fabs(double(x));
         if (!std::isfinite(x)) ++unfinite;
         else loudest = std::max(loudest, a);
-        if (a > r.peak) r.peak = a, peak_at = now;
-        if (now >= 2 && now < 4) energy[0] += a * a;
-        if (now >= c.hold - 2 && now < c.hold) energy[1] += a * a;
+        if (a > r.peak) r.peak = a, peak_at = double(t) / c.rate;
         std::uint32_t b;
         std::memcpy(&b, &x, sizeof b);
-        r.bits = (r.bits ^ b) * 1099511628211ull;
+        if (x != 0) r.bits = (((r.bits ^ b) * 1099511628211ull) ^ (2 * t + right)) * 1099511628211ull;
       }
     if (done && (!s.silent() || loudest != 0)) r.why[kSilence] = text("%.2f s after the notes' end: silent() is %s and a block peaks at %.3g", double(t - off) / c.rate, s.silent() ? "true" : "false", loudest);
   }
   std::fesetround(before);
 
-  if (energy[0] > 0 && energy[1] > 0) r.growth_db = 10 * std::log10(energy[1] / energy[0]);
   // The counters, not only the samples: the engine writes zero over a non-finite sample before it leaves (RT-3).
   const auto k = s.counters();
   if (unfinite || k.nonfinite_output_samples || k.nonfinite_latch || k.nonfinite_voice_resets)
@@ -222,98 +245,208 @@ Render render(const Case& c, Fault fault, int rounding = FE_TONEAREST, Reached* 
 }
 
 // ---- the cases --------------------------------------------------------------------------------------------------------
+// Rows the sound passes through only where another row selects them, and that seeded patches don't reliably reach: what
+// a row's own patches also set, and why. "@" is the row's oscillator, "%" its blade; a stepped value is k / (options - 1).
+// The spec's own list of what each row needs to be live is the table before PA-9 (6.6).
+constexpr struct { const char* rows; const char* needs; const char* reason; } kSelectors[] = {
+    {"env2.", "osc1.env=0.3333", "ENV 2 is heard only through a source that follows it (RC-6.5)"},
+    {"env3.", "osc1.env=0.6667", "ENV 3, likewise"},
+    {"env4.", "osc1.env=1", "ENV 4, likewise"},
+    {".env", "env4.attack=0.5", "ENV 1 to ENV 4 start alike, so choosing another changes nothing until one is set apart"},
+    {"noise.density", "noise.type=0.3333", "Crackle's row"},
+    {"noise.rate", "noise.type=0.6667", "S&H's row"},
+    {"noise.length", "noise.type=1", "LFSR's row"},
+    {"noise.lfsrKeytrack", "noise.type=1", "LFSR's row"},
+    {"sub.pulseWidth", "sub.wave=0.6667", "the pulse's row"},
+    {"sub.softness", "sub.wave=1", "the smooth square's row"},
+    {"sub.bump", "sub.wave=0.8333", "the bump's rows"},
+    {"sub.bump2", "sub.bump2Amount=1", "the second harmonic has amount 0 by default"},
+    {"sub.priority", "sub.voiceMode=1", "which note the mono sub follows"},
+    {".dissolve", "@.onsetLock=1", "how the onset burst fades: there is none at 0"},
+    {".harmonicReach", "@.detuneLaw=1", "the harmonic law's row"},
+    {".panImage", "@.unison=0.4", "two members sit in the same seats in every image"},
+    {".timingCorrection", "@.onsetScatter=1 @.unison=0.4", "corrects entries that are scattered"},
+    {".spreadLaw", "@.blade1.positionSpread=0.9", "a law for spreads: they are 0 by default"},
+    {".spreadDrift", "@.blade1.positionSpread=0.9 @.spreadLaw=0.5", "the drift law's row"},
+    {".motionGrain", "@.blade1.positionSpread=0.9 @.spreadLaw=0.5", "how a moving spread reaches the blades"},
+    {".quantize", "@.blade1.cutSpread=0.7 @.blade1.mode=0", "snaps cut-rate spreads"},
+    {".stacking", "@.upperHears=1", "which blade hears the other: neither does at 0"},
+    {".collisionPitch", "@.blade1.width=1 @.blade2.width=1 @.blade2.mode=0", "acts where the windows overlap, on a carrier; by default they do not"},
+    {".cutHz", "%.cutIn=1 %.mode=0", "the cut rate in Hz, on a carrier"},
+    {".shape", "%.wave=1 %.mode=0", "the sine->saw carrier's row"},
+    {".cutRule", "@.blade2.spreadSource=1 %.mode=0", "blade 2 uses blade 1's rule by default; on a carrier"},
+    {".ruleDepth", "@.blade2.spreadSource=1 %.mode=0 %.cutRule=0.3333", "the even rule has no ratios"},
+    {"Spread", "@.blade2.spreadSource=1", "blade 2 uses blade 1's spreads by default"},
+    {".positionSpread", "@.spreadLaw=0.25", "the gradient puts the outer members half a cycle either way, the same place at both ends"},
+    {".spreadSource", "@.blade1.widthSpread=0.9", "the two blades' spreads are alike by default"},
+    {".fm", "%.mode=0.1667 @.blade2.fmSource=1", "FM's rows; blade 2 uses blade 1's by default"},
+    {".modShape", "%.mode=0.1667 @.blade2.fmSource=1", "FM's modulator, likewise"},
+    {".modIn", "%.mode=0.1667 @.blade2.fmSource=1", "likewise"},
+    {".modRate", "%.mode=0.1667 @.blade2.fmSource=1", "likewise"},
+    {".fmSource", "@.blade1.fmDepth=1", "the two blades' FM is alike by default"},
+    {".modRateHz", "%.modIn=1", "the modulator's rate in Hz"},
+    {".blade2.rotate", "@.blade2.rotation=1", "blade 2 turns with blade 1 by default"},
+    {".rotation", "@.blade1.rotate=1 @.blade2.rotate=0.2", "where a turning window starts, and with which blade"},
+};
+// Rows whose two ends are one place by the spec, a whole cycle apart: heard at the minimum against the middle.
+bool circular(const ParamInfo& r) {
+  const std::string key = r.key;
+  return r.law == horde::Law::LinWraps || key == "sub.startPhase" || key == "sub.bumpPhase" || key == "sub.bump2Phase";
+}
 // Everything on, so the sound passes through the row under test; the blades' modes turn with the case.
 std::vector<Setting> all_on(int turn) {
   std::vector<Setting> s;
   for (const char* k : {"osc2.on", "sub.on", "noise.on", "noise.resonator", "noise.whisper", "noise.wind", "osc1.blade1.on", "osc1.blade2.on", "osc2.blade1.on", "osc2.blade2.on"})
     s.push_back({row(k), 1, -1});
-  for (const auto& [k, v] : {std::pair{"osc1.unison", 0.07}, {"osc2.unison", 0.07}, {"osc1.crossMod", 0.5}, {"osc1.feedback", 0.5}, {"osc1.coupling", 0.8}, {"osc1.driftDepth", 0.5}, {"sub.drive", 0.5}, {"noise.filter", 0.34}})
-    s.push_back({row(k), v, -1});
+  for (const auto& [k, v] : {std::pair{"sub.drive", 0.5}, {"noise.filter", 0.34}}) s.push_back({row(k), v, -1});
+  for (const char* osc : {"osc1.", "osc2."})
+    for (const auto& [k, v] : {std::pair{"unison", 0.07}, {"crossMod", 0.5}, {"feedback", 0.5}, {"coupling", 0.8}, {"driftDepth", 0.5}}) s.push_back({row(std::string(osc) + k), v, -1});
   for (const char* k : {"osc1.blade1.mode", "osc1.blade2.mode", "osc2.blade1.mode", "osc2.blade2.mode"}) s.push_back({row(k), (turn++ % 7) / 6.0, -1});
   return s;
 }
-void add_rows(Plan& p, const std::string& prefix) {
-  for (std::size_t i = 0; i < horde::manifest_size(); ++i) {
-    const ParamInfo& r = horde::manifest_param(i);
-    if (r.reserved || std::string(r.key).rfind(prefix, 0) != 0) continue;
-    p.rows.push_back(&r);
-    for (int end : {0, 1}) {
-      const int n = int(p.cases.size());
-      Case c;
-      c.name = text("%s at its %s", r.key, end ? "maximum" : "minimum");
-      c.rate = kRates[n % 3], c.notes = 1 + n / 2 % 4, c.seed = std::uint32_t(n + 1), c.settings = all_on(n / 2);
-      c.settings.push_back({&r, double(end), -1});
-      p.cases.push_back(c);
-    }
+// 4 to 40 rows at seeded values, half of them at an end. Moving: about half of them while the notes sound, at one of
+// three moments, so several rows change in one block.
+void add_random(Case& c, Rng& rng, bool moving) {
+  const double moments[] = {rng.unit(), rng.unit(), rng.unit()};
+  for (int k = 4 + rng.pick(37); k > 0; --k) {
+    const ParamInfo& r = horde::manifest_param(std::size_t(rng.pick(int(horde::manifest_size()))));
+    const double v = rng.pick(2) ? double(rng.pick(2)) : rng.unit(), when = moving && rng.pick(2) ? moments[rng.pick(3)] : -1;
+    if (!r.reserved) c.settings.push_back({&r, v, when});
   }
 }
-void add_sounding(Plan& p) {   // each source alone, at each rate
+
+// The settings a failure needs: halves, then smaller pieces, are taken away while the same judge still fails.
+std::string minimised(Case c, int judge, bool& blade) {
+  Case brief = c;
+  brief.hold = std::min(c.hold, 0.5);   // a 12 s hold is rendered again and again below; most faults don't need it
+  if (!render(brief, kNone).why[judge].empty()) c = brief;
+  for (std::size_t piece = c.settings.size(); piece > 0; piece /= 2)
+    for (std::size_t i = 0; i < c.settings.size();) {
+      Case less = c;
+      const auto from = less.settings.begin() + std::ptrdiff_t(i);
+      less.settings.erase(from, from + std::ptrdiff_t(std::min(piece, c.settings.size() - i)));
+      if (render(less, kNone).why[judge].empty()) i += piece;
+      else c = less;
+    }
+  std::string s = text(" [%.0f Hz, %d notes, %.2f s, volume %.3f, seed %u; needs", c.rate, c.notes, c.hold, c.volume, c.seed);
+  for (const auto& x : c.settings) s += text(x.at < 0 ? " %s=%.17g" : " %s=%.17g@%.4f", x.row->key, x.v, x.at), blade |= std::strstr(x.row->key, ".blade") != nullptr;
+  return s + (blade ? "] BLADE ROWS" : "] no blade row");
+}
+// Renders one case, adds what its judges say to the outcome, and returns the render.
+Render judged(Outcome& o, const Case& c, Fault fault) {
+  Render r = render(c, fault);
+  if (c.host && render(c, fault, c.host).bits != r.bits)
+    r.why[kHost] = text("other bits from a host that rounds %s", c.host == 1 ? "up" : c.host == 2 ? "down" : "toward zero");
+  ++o.cases;
+  o.hosts += c.host > 0;
+  o.quiet += r.peak <= kSounding;
+  if (r.bound > 0) o.nearest = std::max(o.nearest, r.peak / r.bound);
+  for (int j = 0; j < kJudges; ++j) {
+    if (r.why[j].empty()) continue;
+    bool blade = false;
+    const std::string needs = fault == kNone && j != kHost ? minimised(c, j, blade) : "";
+    o.blade_failures += blade;
+    o.failures.push_back({j, c.name + ": " + r.why[j] + needs});
+  }
+  return r;
+}
+
+// One row: its two ends in the same patch, rate, notes and blocks must give different sound, in one of kContexts seeded
+// patches; then, in that patch, every option of a stepped row, and a sweep through the row's range under the held notes.
+Outcome row_piece(const ParamInfo& r, int n, std::uint32_t seed, Fault fault) {
+  Outcome o;
+  o.rows = 1;
+  const std::string key = r.key, osc = key.substr(0, 4), blade = key.substr(0, key.find('.', 5));
+  std::string needs;
+  for (const auto& x : kSelectors)
+    if (std::strstr(r.key, x.rows)) needs += std::string(x.needs) + " ";
+  o.selected = !needs.empty();
+  for (std::size_t i; (i = needs.find_first_of("@%")) != std::string::npos;) needs.replace(i, 1, needs[i] == '@' ? osc : blade);
+  const auto context = [&](int turn) {
+    Rng rng{seed + std::uint32_t(n * kContexts + turn)};
+    Case c;
+    c.rate = kRates[(n + turn) % 3], c.notes = 1 + (n + turn) % 4, c.seed = rng.next(), c.settings = all_on(n + turn);
+    if (turn > 0) add_random(c, rng, false);
+    char name[64];
+    double v;
+    int used;
+    for (const char* at = needs.c_str(); std::sscanf(at, " %63[^=]=%lf%n", name, &v, &used) == 2; at += used) c.settings.push_back({row(name), v, -1});
+    std::erase_if(c.settings, [&](const Setting& x) { return x.row == &r; });
+    return c;
+  };
+  const auto with = [&](Case c, const std::string& what, double v) {
+    c.name = key + what;
+    c.settings.push_back({&r, v, -1});
+    return judged(o, c, fault);
+  };
+  int turn = 0;
+  bool heard = false, compared = false;
+  for (; !heard && turn < kContexts; ++turn) {
+    const Render low = with(context(turn), " at its minimum", 0), high = with(context(turn), " at its maximum", 1);
+    const Render far = circular(r) ? with(context(turn), " at its middle", 0.5) : high;
+    // Only renders with nothing against them are compared: a faulty one proves nothing, and is red already.
+    const auto clean = [](const Render& x) { return std::all_of(x.why, x.why + kJudges, [](const auto& w) { return w.empty(); }); };
+    if (!clean(low) || !clean(far)) continue;
+    compared = true;
+    heard = low.bits != far.bits;
+  }
+  if (compared && !heard) o.failures.push_back({kCoverage, text("%s: its two ends give the same sound in %d patches", r.key, kContexts)});
+  o.faulty = !compared;   // red already, by the judge that spoke; counted so that no line calls the row heard
+  o.retried = heard ? turn - 1 : 0;
+  Case c = context(heard ? turn - 1 : 0);
+  if (r.steps <= 16)
+    for (std::uint32_t k = 1; k + 1 < r.steps; ++k) with(c, text(" at option %u", k), double(k) / (r.steps - 1));
+  for (int k = 0; k <= 16; ++k) c.settings.push_back({&r, k / 16.0, k ? 0.05 * k : -1});
+  c.name = key + " swept";
+  judged(o, c, fault);
+  return o;
+}
+void add_rows(std::vector<Piece>& p, const std::string& prefix, std::uint32_t seed) {
+  int n = 0;
+  for (std::size_t i = 0; i < horde::manifest_size(); ++i) {
+    const ParamInfo& r = horde::manifest_param(i);
+    if (!r.reserved && std::string(r.key).rfind(prefix, 0) == 0) p.push_back([&r, n, seed](Fault f) { return row_piece(r, n, seed, f); }), ++n;
+  }
+}
+void add_case(std::vector<Piece>& p, const Case& c) {
+  p.push_back([c](Fault f) { Outcome o; judged(o, c, f); return o; });
+}
+void add_sounding(std::vector<Piece>& p) {   // each source alone, at each rate
   const char* const on[] = {"osc1.on", "osc2.on", "sub.on", "noise.on"};
   for (int n = 0; n < 12; ++n) {
     Case c;
     c.name = text("control patch, %s alone", on[n / 3]);
-    c.rate = kRates[n % 3], c.must_sound = true, c.hosts = n % 4 == 0;
+    c.rate = kRates[n % 3], c.hold = 0.5, c.must_sound = true, c.host = n % 4 == 0 ? 1 + n / 4 : 0, c.seed = std::uint32_t(n + 1);
     for (int s = 0; s < 4; ++s) c.settings.push_back({row(on[s]), double(s == n / 3), -1});
-    p.cases.push_back(c);
+    add_case(p, c);
   }
 }
-// Seeded stacks: half of the values at an end; every other stack sends about half of its rows while the notes sound.
-void add_stacks(Plan& p, const char* name, int count, double hold, std::uint32_t seed) {
+void add_stacks(std::vector<Piece>& p, const char* name, int count, double hold, std::uint32_t seed) {
   for (int n = 0; n < count; ++n) {
     Rng rng{seed + std::uint32_t(n)};
     Case c;
     c.name = text("%s %d", name, n);
     c.rate = kRates[n % 3], c.hold = hold, c.notes = 1 + rng.pick(4), c.volume = rng.pick(2) ? 4 * rng.unit() : 1;
-    c.seed = rng.a, c.hosts = n % 8 == 0, c.settings = all_on(rng.pick(7));
-    for (int k = 4 + rng.pick(37); k > 0; --k) {
-      const ParamInfo& r = horde::manifest_param(std::size_t(rng.pick(int(horde::manifest_size()))));
-      const double v = rng.pick(2) ? double(rng.pick(2)) : rng.unit(), when = n % 2 && rng.pick(2) ? rng.unit() : -1;
-      if (!r.reserved) c.settings.push_back({&r, v, when});
-    }
-    p.cases.push_back(c);
+    c.host = n % 8 == 0 ? 1 + n / 8 % 3 : 0, c.settings = all_on(rng.pick(7));
+    add_random(c, rng, n % 2);
+    c.seed = rng.next();
+    add_case(p, c);
   }
 }
 
-// ---- the run ----------------------------------------------------------------------------------------------------------
-// The settings a failure needs: each is taken away in turn, and stays away while the same judge still fails.
-std::string minimised(Case c, int judge, bool& blade) {
-  for (std::size_t i = 0; i < c.settings.size();) {
-    Case less = c;
-    less.settings.erase(less.settings.begin() + std::ptrdiff_t(i));
-    if (render(less, kNone).why[judge].empty()) ++i;
-    else c = less;
+Outcome run(const std::vector<Piece>& pieces, Fault fault) {
+  std::vector<Outcome> each(pieces.size());
+  std::atomic<std::size_t> next{0};
+  std::vector<std::thread> threads;
+  for (int i = 0; i < kThreads; ++i) threads.emplace_back([&] { for (std::size_t k; (k = next++) < pieces.size();) each[k] = pieces[k](fault); });
+  for (auto& t : threads) t.join();
+  Outcome all;
+  for (const Outcome& o : each) {
+    all.cases += o.cases, all.blade_failures += o.blade_failures, all.quiet += o.quiet, all.hosts += o.hosts, all.rows += o.rows, all.selected += o.selected, all.faulty += o.faulty;
+    all.retried = std::max(all.retried, o.retried), all.nearest = std::max(all.nearest, o.nearest);
+    all.failures.insert(all.failures.end(), o.failures.begin(), o.failures.end());
   }
-  std::string s = text(" [%.0f Hz, %d notes, %.2f s, volume %.3f, block seed %u; needs", c.rate, c.notes, c.hold, c.volume, c.seed);
-  for (const auto& x : c.settings) s += text(x.at < 0 ? " %s=%.17g" : " %s=%.17g@%.4f", x.row->key, x.v, x.at), blade |= std::strstr(x.row->key, ".blade") != nullptr;
-  return s + (blade ? "] BLADE ROWS" : "] no blade row");
-}
-Outcome run(const Plan& plan, Fault fault, bool say) {
-  Outcome o;
-  Reached reached;
-  const auto fail = [&](int judge, const std::string& why) {
-    if (!o.failed[judge]++) o.first[judge] = why;
-    if (say) std::printf("FAIL %s: %s\n", kJudgeName[judge], why.c_str());
-  };
-  for (const Case& c : plan.cases) {
-    Render r = render(c, fault, FE_TONEAREST, &reached);
-    const int mode = o.hosts % 3;
-    if (c.hosts && render(c, fault, mode == 0 ? FE_UPWARD : mode == 1 ? FE_DOWNWARD : FE_TOWARDZERO).bits != r.bits)
-      r.why[kHost] = text("other bits from a host that rounds %s", mode == 0 ? "up" : mode == 1 ? "down" : "toward zero");
-    o.hosts += c.hosts;
-    o.quiet += r.peak <= kSounding;
-    if (r.bound > 0) o.nearest = std::max(o.nearest, r.peak / r.bound);
-    for (int j = 0; j < kJudges; ++j) {
-      if (r.why[j].empty()) continue;
-      bool blade = false;
-      const std::string needs = say && j != kHost ? minimised(c, j, blade) : "";
-      o.blade_failures += blade;
-      fail(j, c.name + ": " + r.why[j] + needs);
-    }
-    if (say && c.hold >= 4) std::printf("     %s: %.0f Hz, %d notes: peak %.3g of %.3g, growth %+.2f dB (the last 2 s against seconds 2 to 4; printed, not judged)\n", c.name.c_str(), c.rate, c.notes, r.peak, r.bound, r.growth_db);
-  }
-  for (const auto* p : plan.rows)
-    if (reached[p->id] != 3) fail(kCoverage, text("%s never read back at its %s", p->key, reached[p->id] == 1 ? "maximum" : reached[p->id] == 2 ? "minimum" : "minimum or its maximum"));
-  return o;
+  return all;
 }
 }  // namespace
 
@@ -323,40 +456,45 @@ int main(int argc, char** argv) {
   bool green = true;
 
   // The same judges on a few cases: clean, then once per fault. The fault's own judge must fire, and no other.
-  Plan small;
-  add_rows(small, "sub.bumpA");
-  add_sounding(small);
-  small.cases.push_back({.name = "12 s hold, default patch", .hold = 12, .settings = {}});
-  const struct { const char* name; Fault fault; int judge; } kPlants[] = {
+  std::vector<Piece> brief, small;
+  add_rows(brief, kPlantRow, seed);
+  add_sounding(brief);
+  small = brief;
+  small.insert(small.begin(), [](Fault f) { Outcome o; judged(o, {.name = "12 s hold, default patch", .hold = 12, .settings = {}}, f); return o; });
+  const struct { const char* name; Fault fault; int judge, also = -1; bool brief = false; } kPlants[] = {
       {"control: no fault", kNone, -1}, {"control: a rise ending 1 % under the bound", kJustUnder, -1},
       {"a runaway ending 1 % over the bound", kRunaway, kBound}, {"growth of 4 dB/s, over the bound only on the long hold", kSlowGrowth, kBound},
+      {"a level doubling every 40 ms, on the short holds alone", kDoubling, kBound, -1, true},
+      {"a runaway in the right channel at one end of one row", kCorner, kBound},
       {"a non-finite sample counted, clean samples", kCounter, kFinite}, {"the non-finite latch alone", kLatch, kFinite}, {"a non-finite voice reset alone", kResets, kFinite},
       {"deaf to note-offs", kDeafToNoteOff, kSilence}, {"1e-20 left behind silent()", kFaintTail, kSilence},
-      {"sub.bumpAmount never reaches the engine", kDropsRow, kCoverage}, {"a silent engine", kDead, kSounds}, {"the flush-to-zero switch removed", kNoSwitch, kHost}};
+      {"sub.bumpAmount never reaches the engine", kDropsRow, kCoverage}, {"sub.bumpAmount reads back and is never heard", kHidesRow, kCoverage},
+      {"a silent engine", kDead, kSounds, kCoverage}, {"the flush-to-zero switch removed", kNoSwitch, kHost}};
   for (const auto& p : kPlants) {
-    const Outcome o = run(small, p.fault, false);
-    std::string fired;
-    bool ok = p.judge < 0 || o.failed[p.judge] > 0;
-    for (int j = 0; j < kJudges; ++j) if (o.failed[j]) fired += text(" %s x%d", kJudgeName[j], o.failed[j]), ok &= j == p.judge;
+    const Outcome o = run(p.brief ? brief : small, p.fault);
+    int failed[kJudges] = {};
+    std::string fired, first;
+    for (const auto& [judge, why] : o.failures) if (!failed[judge]++ && judge == p.judge) first = " -- " + why;
+    bool ok = p.judge < 0 || failed[p.judge] > 0;
+    for (int j = 0; j < kJudges; ++j) if (failed[j]) fired += text(" %s x%d", kJudgeName[j], failed[j]), ok &= j == p.judge || j == p.also;
     green &= ok;
-    std::printf("plant %s: %s%s%s%s\n", p.name, !ok ? "WRONG" : p.judge < 0 ? "GREEN" : "FIRED", fired.c_str(), p.judge < 0 ? "" : " -- ", p.judge < 0 ? "" : o.first[p.judge].c_str());
+    std::printf("plant %s: %s%s%s\n", p.name, !ok ? "WRONG" : p.judge < 0 ? "GREEN" : "FIRED", fired.c_str(), first.c_str());
   }
 
   constexpr int kStacks = 300;
-  Plan full;
-  add_rows(full, "");
-  const std::size_t ends = full.cases.size();
+  std::vector<Piece> full;
+  add_stacks(full, "long hold", 3, 12, seed + 200000);   // one at each rate; first, so the others fill the threads beside them
+  add_rows(full, "", seed);
   add_sounding(full);
-  add_stacks(full, "stack", kStacks, 0.15, seed + 1000);
-  add_stacks(full, "long hold", 3, 12, seed + 5000);   // one at each rate
-  const Outcome o = run(full, kNone, true);
-  int failures = 0;
-  for (int f : o.failed) failures += f;
-  green &= failures == 0 && !full.rows.empty();
-  std::printf("coverage: %zu of the %zu rows that are not reserved read back at both ends (%zu in the manifest)\n", full.rows.size() - std::size_t(o.failed[kCoverage]), full.rows.size(), horde::manifest_size());
+  add_stacks(full, "stack", kStacks, 0.5, seed + 100000);
+  const Outcome o = run(full, kNone);
+  int unheard = 0;
+  for (const auto& [judge, why] : o.failures) std::printf("FAIL %s: %s\n", kJudgeName[judge], why.c_str()), unheard += judge == kCoverage;
+  green &= o.failures.empty() && o.rows > 0;
+  std::printf("coverage: %d of the %d rows that are not reserved sound different at their two ends (%zu in the manifest; %d had no clean pair to compare); %d with a selector set; the hardest took %d patches\n", o.rows - unheard - o.faulty, o.rows, horde::manifest_size(), o.faulty, o.selected, o.retried + 1);
   std::printf("release: %.2f s at its own time, then every envelope time above %.2f s capped to it; silent within %.2f s of the notes' end\n", kOwnRelease, kCap, kDeadline);
   std::printf("nearest the bound: %.1f %% of it; %d cases peaked at or under -60 dBFS (settings that mute; judged like the rest)\n", 100 * o.nearest, o.quiet);
-  std::printf("engine2_fuzz: %s (%zu cases: %zu one row at an end, 12 one source alone, %d stacks, 3 holds of 12 s; %d again from another host; seed %u; %d failures, %d of them needing blade rows)\n",
-              green ? "GREEN" : "RED", full.cases.size(), ends, kStacks, o.hosts, seed, failures, o.blade_failures);
+  std::printf("engine2_fuzz: %s (%d cases: %d on single rows, 12 one source alone, %d stacks, 3 holds of 12 s; %d again from another host; seed %u; %zu failures, %d of them needing blade rows)\n",
+              green ? "GREEN" : "RED", o.cases, o.cases - kStacks - 15, kStacks, o.hosts, seed, o.failures.size(), o.blade_failures);
   return green ? 0 : 1;
 }

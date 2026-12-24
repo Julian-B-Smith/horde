@@ -1654,11 +1654,12 @@ full() {
   # A14, A16) wait for the shell (B398). Added under ADR-180 §1.
   gate admission_check python3 tools/admission_check.py || return 1
 
-  # THE NEW ENGINE'S FUZZ (B761, ADR-426 ruling 15): every parameter at both ends, seeded stacks and a few 12 s holds on
-  # the clean-room engine at the commit rack_check builds on, each case held to its own output bound, the engine's
-  # non-finite counters, silence after release and the same bits from another host's float mode; ten planted faults must
-  # each turn their own judge red. HERE, not in fast: it needs the clean-room repo, which CI does not have (SKIPPED with
-  # a KIT-GATE line there, never GREEN), and builds that engine once per commit. Added under ADR-180 §1.
+  # THE NEW ENGINE'S FUZZ (B761, ADR-426 ruling 15): every parameter heard at both ends, seeded stacks and three 12 s
+  # holds on the clean-room engine at the commit rack_check builds on, each case held to its own output bound, the engine's
+  # non-finite counters, silence after release and the same bits from another host's float mode; thirteen planted faults
+  # must each turn their own judge red. HERE, not in fast: it needs the clean-room repo, which CI does not have (SKIPPED
+  # with a KIT-GATE line there, never GREEN; the repo without that commit is RED), and builds that engine once per commit.
+  # Added under ADR-180 §1.
   gate engine2_fuzz_check python3 tools/engine2_fuzz_check.py || return 1
 
   # THE GENERIC MODULE SLOT (B714, ADR-410 r4; acceptance (5), (6), (9); critic findings 7-9). tools/rack/tests'
