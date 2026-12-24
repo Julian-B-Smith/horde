@@ -12,7 +12,8 @@ Retiring: `h2/`, `tools/h2_*`, `tools/measure_h2_*`, `docs/port/divergences.json
 | File | Gist | What to do |
 |---|---|---|
 | `verify` fast | `h2_rules_check`, `h2_lift_check`, `h2_rt_lint_check`, `h2_ab --self-test` | remove the lines (`rt_lint_check` stays) |
-| `verify` full | `metrics_engine_check`, the divergence ledger, `composed_engine_check`, dependency tree, fidelity scan, listening pass | remove the blocks |
+| `verify` fast | `metrics_engine_check`, the divergence ledger | remove the blocks |
+| `verify` full | `composed_engine_check`, dependency tree, fidelity scan, listening pass | remove the blocks |
 | `verify` full | the `h2` swarm, scalpel, engine, self-digest, harness, lift and RealtimeSanitizer legs | remove the blocks |
 | `verify` full | `click_detector_check --bin h2_harness_render` | drop the engine leg or give it another renderer; `--synthetic` stays |
 | `verify` comments | `parity_floor` and `flush_to_zero` blocks name `h2` gates | edit |
@@ -24,9 +25,10 @@ Retiring: `h2/`, `tools/h2_*`, `tools/measure_h2_*`, `docs/port/divergences.json
 | `tools/golden_registry_check.py` | rule `PINS` reads `h2/README.md`; rule `DATA` globs; four exclusions | re-point `PINS` to `docs/armor/content-pins.md`; drop the stale exclusions (simulated: red) |
 | `docs/armor/tolerances.json` | eight tolerances and three excluded values in the `h2` parity and stream files | remove (simulated: red) |
 | `docs/armor/content-pins.md`, `tools/golden_pin_check.py` | `PIN_SOURCES` lists `h2/README.md` | drop that entry (simulated: red until then) |
-| `tools/build_flags_pin.json` | `h2` targets; two direct compiles | `--approve` per removal, the human's (simulated: red) |
+| `tools/build_flags_pin.json` | `h2` targets; two direct compiles; `dynamic_loops` | `--approve` per removal, the human's (simulated: red) |
 | `tools/build_flags_check.py` | classes `h2_parity`, `h2_product`, `h2_fma_control` | rename or drop; `auhost` is the only `h2_product`-class target left |
 | `tools/ledger_owner_check.py`, `.github/CODEOWNERS` | `h2/engine/selfdigest.*`; the lift ledger's note | remove both together (simulated: selftest red) |
+| `tools/labharness/sandbox_check.mjs` | the `patch-space check` and `h2 parity renderer` plant families; the green line says 8 | remove the two rows and say 6 (their scripts are gone) |
 | `tools/labharness/sandbox_check.mjs` | evaluator floor `> 25`; 24 remain | the human's ruling on the threshold (simulated: red) |
 | `tools/labharness/sandboxed_node.mjs` | profiles for the retiring `.mjs` files | remove (nothing forces it) |
 | `tools/parity_floor_check.py` | floors for `h2_swarm_parity_check`, `h2_swarm48_check`, the two stream gates | remove; the new baseline is pre-approved (ADR-426 r15) |
@@ -50,6 +52,13 @@ None of these turns red by itself, so each needs a decision in the deletion PR.
 - `engine_enrolment_check`: green with **no engine tested**. Its line says so.
 - `sandbox_check`: profiles for deleted files are not reported.
 - `sanitize_oracles.sh`: a `HEAVY` name with no oracle is skipped.
+- `nightly_check`: judges the runner, not whether a job's scripts exist. `tools/nightly/jobs.json` can keep naming
+  `tools/h2_fuzz_check.mjs`, `tools/h2_soak_check.mjs` and `h2_harness_render`; a missed edit first shows in the nightly run.
+- `serve_labs_check`: `tools/serve_labs.py` can keep listing the deleted `calibrate.mjs` and `dependency_tree.json`.
+- `golden_pin_check`, once `h2/README.md` leaves `PIN_SOURCES`: it checks the rows that are there, so the four source pins
+  of `docs/armor/content-pins.md` (`swarm_core.h`, `force_core.h`, `glide_core.h`, `parity_check.cpp`) can be dropped with
+  no red. The holder that leaves is stricter: `h2_lift_check` fails when its ledger loses a `src_blob`. The deletion PR decides whether the check requires those four paths
+  by name (the file also has no code owner).
 
 ## Where a green line proves little
 
