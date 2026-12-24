@@ -15622,6 +15622,25 @@ The human, 2026-12-16: "Can we also rework the presets so they bench all the FX 
 **State (GUI-27):** a preset load now leaves the modules it does not use unwired at all four corners, where before it wired all nine in series, bypassed. Nothing else about the load changes; the rack rows reset as before (GUI-87).
 - **Engine impact:** none: demo presets and the demo's load; the instrument's preset format and load are the lead's (ADR-418).
 - **FX device:** an FX-device preset would follow the same rule: wire only the modules a preset uses, and leave the rest in the bank.
+## ADR-437 — RULED by the human: how the blade engine is retired. A small fuzz of our own meets the condition; it runs on this Mac for now; the long soak may lapse and shows as a gap; the old renders go with their two tools (B761, B764, B765; 2026-12-24)
+
+**Context.** The human, 2026-12-24: "all five are merged, start retiring the blade engine". ADR-426 ruling 15 lets `h2/` go only when the new engine's fuzz has an output bound whose must-fail plant fires, and ruling 17 defers clean-room test changes. The lead mapped `h2/`, `engine2/data` and `tools/patchspace` the same day (five readers, two critics, read-only, on main at 96be35ad) and asked four questions.
+
+**Rulings (the human, 2026-12-24, by poll).**
+1. **What meets the condition: "Build a small one."** About 400 lines in horde in place of about 1,900. It tests every setting of the new engine and reads its internal fault counters. The clean room changes nothing, so ruling 17 stands.
+2. **Where it runs: "Yes, this Mac for now."** In `./verify full` here, and in the nightly on this Mac once that is set up. GitHub shows it as skipped until the new engine is in this repo.
+3. **The long test: "Yes, list it as a gap."** The blade engine may go before a new soak exists. The armor register shows the gap, and B765 builds the soak for the 1.0 engine before release.
+4. **The old renders: "Yes, delete them."** `engine2/data/reference-renders` (35,626 lines) with `tools/engine2_reference_renders.mjs` and `tools/engine2_differential.mjs`. The archive tag keeps them.
+
+**The lead's readings.**
+- **R1. No new number.** The fuzz's peak bound is the formula of the clean-room suite's check 4.p, which the human ratified with that suite, computed from each case's own levels. Its anchor is a blade preset's peak, so it is set again when the wavetable engine replaces this one (S7). Any other bound goes to the human.
+- **R2. The fuzz must read the engine's counters.** The engine zeroes a non-finite sample before output, so a judge that reads samples alone passes a broken engine. One counter is never raised (B764).
+- **R3. A failing case is a finding.** It is reported; the bound is not widened and the case is not dropped.
+- **R4. Order.** The switch in `flush_to_zero.h` moves and gets its own check; the fuzz; the render records; the checks that must survive are moved and re-planted; then `h2/` goes in one PR, after the human has seen its file list and the gates before and after.
+- **R5. Two old behaviours have no other copy than the archive tag** once the retired labs and `h2/` are gone: the modulation lab's ring and two-cluster layouts, and its first splay law. Nobody has asked for either.
+
+**FX device (ADR-254):** the switch is shared by the rack, which runs on both devices; nothing else changes. **CPU:** none. **State:** none.
+
 ## ADR-436 — RULED by the human: halve the code. The target is product, test and tool code, net of the 1.0 engine moving in; the old plug-in goes when the new shell passes; a 76,155-line safe list may go behind an archive tag; every web-bench edit records its fate; an interface without a web view is probed after 1.0, for a new way of interacting (B760 to B763; 2026-12-23)
 
 **Context.** The human, 2026-12-23: "I would like you to take an overview and recommend a path to cutting the codebase in half without breaking anything. I believe we can simplify dramatically. I also want to start a post-1.0 probe into an experimental proprietary interface design that doesn't rely on webGUI. And I want to be careful to fold in the edits I'm making to the web bench with the current GUI agent into the current real GUI as we continue to build."

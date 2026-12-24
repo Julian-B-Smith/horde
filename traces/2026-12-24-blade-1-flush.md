@@ -6,6 +6,7 @@
   will be deleted, and only h2 gates judged it. It needed its own check and a home that stays, before anything is deleted.
 
 **What changed**
+- **Records (the lead):** ADR-437, the human's four rulings on the retirement; B458, B761; new rows B764 (voice resets) and B765 (the soak).
 - **`tools/flush_to_zero_check.cpp`, new, in `./verify full`.** It includes the header and no engine. It enters the
   switch from eight hosts (four rounding modes, flush-to-zero off and on) and carries over what the FZ, ROUND and WORD
   controls of `tools/h2_engine_stream.h` judge about the switch. Its no-switch control runs every time.
@@ -65,8 +66,7 @@
   only on a real x86-64 CPU. Linux CI is the first place that is judged.
 
 **Left open**
-- ROADMAP B458 and B761 name the old path; the lead edits that file. `docs/proposals/` and a sent notice in
-  `integrations/loupe/` name it too and stay as history.
+- `docs/proposals/` and a sent notice in `integrations/loupe/` name the old path and stay as history.
 - What the FZ, ROUND and WORD controls judge about the h2 engine's own replays (each ran inside the switch, and a host's
   mode cannot move its bits) leaves with those gates. Nothing yet proves the same of the engine that replaces it.
 - **Open question, not from this branch:** the main checkout's `.harness/last-verify.json` holds a red `fast` run of
