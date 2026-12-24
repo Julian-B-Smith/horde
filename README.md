@@ -554,8 +554,7 @@ real identity *replaces* the installed plugin that real projects load. `-DHORDE_
 | Preset folder (under `~/Library/Application Support/LiftedTruck/`) | `HYPERSAW` | `HYPERSAW-TEST` |
 
 Use a separate build directory, and build only the plugin and its store check there (the other
-oracles create the plugin by its real id, and that tree's SWARM-FX bundles carry SWARM-FX's
-real identity, so neither belongs in a test-identity tree):
+oracles create the plugin by its real id, so they do not belong in a test-identity tree):
 
 ```bash
 cmake -S . -B build-test-identity -G "Unix Makefiles" -DCMAKE_BUILD_TYPE=Release -DHORDE_TEST_IDENTITY=ON

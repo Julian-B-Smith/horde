@@ -285,7 +285,7 @@ def extract_cmake(text):
     return targets, global_, dyn, exes
 
 
-PLUGIN_TARGETS = ("HYPERSAW-impl", "SWARMFX-impl")
+PLUGIN_TARGETS = ("HYPERSAW-impl",)
 
 
 def classify(name, variants):

@@ -2,11 +2,10 @@
  * measure_cpu — CPU per voice count for docs/MEASUREMENTS.md (ROADMAP B103).
  *
  * The SHIPPED plugin through the CLAP factory (cpu_bench times SwarmCore
- * alone and missed the shell's cost — see shell_bench.cpp's header), against
- * the E-6 envelope: 44.1 kHz, 128-sample buffer. Eight held notes (keys
- * 48 + 3k, the shell_bench chord), swarm size n = 1 / 4 / 8 / 16 / 32 per
- * note (param 1 "Voices", and its osc-2 twin 1001 under the ADR-082 stride),
- * one oscillator and two (osc 2 needs BOTH enable 1150 and volume 1017 —
+ * alone and missed the shell's cost, ADR-099), against the E-6 envelope:
+ * 44.1 kHz, 128-sample buffer. Eight held notes (keys 48 + 3k), swarm size
+ * n = 1 / 4 / 8 / 16 / 32 per note (param 1 "Voices", and its osc-2 twin
+ * 1001 under the ADR-082 stride), one oscillator and two (osc 2 needs BOTH enable 1150 and volume 1017 —
  * ADR-100 ships it OFF, so a volume write alone still measures one). 5 s of
  * audio per cell after a 200-block warm-up; each cell is timed three times
  * and the MINIMUM is reported (the others are scheduler noise, not the

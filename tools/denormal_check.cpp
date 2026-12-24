@@ -19,13 +19,14 @@
  *    `env/lpL/lpR` but not `vlp`, and `apZ` runs unconditionally whenever
  *    `width>1 && superMode!=0` with a silent input."
  *
- * SO THIS CHECK IS ABOUT THE STATES, NOT THE TIMING. `robustness_matrix`
- * already owns the timing half and already declares that its control cannot
- * fire on this CPU; repeating a measurement whose own control says it cannot
- * fire would be theatre. What is NOT covered anywhere is the second half of
- * the audit's note: the decaying state itself. A subnormal sitting in `vlp[]`
- * or `mom[]` costs nothing on an M3 and costs a scheduler deadline on the
- * min-spec x86 in ACCEPTANCE L0-6, and no oracle looks at it.
+ * SO THIS CHECK IS ABOUT THE STATES, NOT THE TIMING. No check judges the
+ * timing now: `robustness_matrix` did, by hand, and was deleted on 2026-12-23
+ * (ADR-436; docs/ROBUSTNESS.md §3 holds the gap). Timing it here would not
+ * close that gap, because a control that cannot fire on this CPU proves
+ * nothing. What this file covers is the second half of the audit's note: the
+ * decaying state itself. A subnormal sitting in `vlp[]` or `mom[]` costs nothing
+ * on an M3 and costs a scheduler deadline on the min-spec x86 in ACCEPTANCE
+ * L0-6.
  *
  * WHAT IS COVERED, and how it is read. Every quantity below is read through
  * the core's own public accessor `SwarmCore::voiceAt(i)`, which returns a
@@ -182,7 +183,7 @@ int main()
   std::printf("denormal_check — the silent tail, in the OUTPUT and in the STATE (B147 layer 2)\n");
   std::printf("CAVEAT (audit 2026-09-18 §1.5, verbatim): \"the control says an M3 *cannot* show\n");
   std::printf("the stall, so this is evidence about the metric, not about x86\". This file\n");
-  std::printf("therefore measures STATES, not timing; robustness_matrix owns the timing half.\n\n");
+  std::printf("therefore measures STATES, not timing; no check judges the timing (docs/ROBUSTNESS.md 3).\n\n");
 
   // FTZ/DAZ: if the process flushes subnormals to zero, every count below is a
   // 0 for the wrong reason.

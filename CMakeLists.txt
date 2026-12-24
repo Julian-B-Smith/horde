@@ -336,29 +336,6 @@ if(APPLE AND HORDE_TEST_IDENTITY)
   endforeach()
 endif()
 
-# SWARM-FX: the effects product line as a standalone AUDIO-EFFECT plugin
-# (Track E1.3). Its own impl/entry/factory — the instrument shell is untouched
-# — sharing the parity-proven cores (filter_core.h / notch_core.h) headers-only.
-# No webview GUI yet (generic host params); AUv2 type is 'aufx' (effect).
-add_library(SWARMFX-impl STATIC src/swarmfx_clap.cpp)
-target_link_libraries(SWARMFX-impl PUBLIC clap clap-wrapper-extensions)
-
-make_clapfirst_plugins(
-        TARGET_NAME SWARMFX
-        IMPL_TARGET SWARMFX-impl
-        OUTPUT_NAME "SWARM-FX"
-        ENTRY_SOURCE "src/swarmfx_entry.cpp"
-        BUNDLE_IDENTIFIER "com.lifted-truck.swarmfx"
-        BUNDLE_VERSION ${PROJECT_VERSION}
-        COPY_AFTER_BUILD FALSE
-        PLUGIN_FORMATS ${HYPERSAW_PLUGIN_FORMATS}
-        ASSET_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/SWARMFX_assets
-        AUV2_MANUFACTURER_NAME "Mindlathe"
-        AUV2_MANUFACTURER_CODE "LfTk"
-        AUV2_SUBTYPE_CODE "Swfx"
-        AUV2_INSTRUMENT_TYPE "aufx"
-)
-
 # L0-1 parity harness (host-side tool, not shipped): SwarmCore vs JS goldens.
 add_executable(parity_check tools/parity_check.cpp)
 if(NOT MSVC)
@@ -414,17 +391,6 @@ if(NOT MSVC)
   target_compile_options(mpe_check PRIVATE -O2)
 endif()
 
-# mixer_check: per-oscillator mute/solo actually gate the mix (B24, 2026-08-09).
-# Not yet in ./verify — that is a protected path and needs a human gate.
-# registry_dump: emits our parameter tables for FOUNDATIONS' registry_conformance
-# (F2 Stage 1 increment 2). Links BOTH shells — the instrument and swarmfx —
-# because the conformance run covers both.
-add_executable(registry_dump tools/registry_dump.cpp)
-target_link_libraries(registry_dump PRIVATE ${PROJECT_NAME}-impl SWARMFX-impl)
-if(NOT MSVC)
-  target_compile_options(registry_dump PRIVATE -O2)
-endif()
-
 # param_id_dump (B448 C2): the host-visible parameter list, for the append-only
 # id lock (tools/param_id_lock_check.py --runtime, in ./verify full).
 add_executable(param_id_dump tools/param_id_dump.cpp)
@@ -441,6 +407,8 @@ if(NOT MSVC)
   target_compile_options(paramscope_check PRIVATE -O2)
 endif()
 
+# mixer_check: per-oscillator mute/solo actually gate the mix (B24). Runs in
+# ./verify full.
 add_executable(mixer_check tools/mixer_check.cpp)
 target_link_libraries(mixer_check PRIVATE ${PROJECT_NAME}-impl)
 if(NOT MSVC)
@@ -581,52 +549,18 @@ endif()
 add_executable(endprobe tools/endprobe.cpp)
 target_link_libraries(endprobe PRIVATE ${PROJECT_NAME}-impl)
 
-# DAW-like end-to-end probe (diagnostic, not a gate): drives the real plugin
-# through the CLAP factory — params, notes, and RAW MIDI including the plain
-# channel-0 wheel — at 44.1k AND 48k, and prints the rendered pitch trajectory.
-# Born 2026-08-19: every glide oracle was core-level, so a wheel that never
-# reached the engine shipped green.
-# Shell-level CPU bench (diagnostic): the real plugin through the CLAP factory
-# with suspects toggled one row at a time. cpu_bench times SwarmCore alone;
-# the ADR-099 finding (a silent oscillator billed like an audible one) was
-# invisible to it and obvious here.
-# ADR-100 lifecycle probe + the tail-cost reproduction of the human's patch
-# (diagnostics, not gates — same rule as glidepath_probe).
-# ADR-109 corner-edit routing probe (diagnostic, not a gate)
-add_executable(corner_probe tools/corner_probe.cpp)
-target_link_libraries(corner_probe PRIVATE ${PROJECT_NAME}-impl)
-add_executable(enable_probe tools/enable_probe.cpp)
-target_link_libraries(enable_probe PRIVATE ${PROJECT_NAME}-impl)
+# user_patch_bench: the tail-cost reproduction of the human's patch, through the
+# real plugin (ADR-100). Diagnostic, not a gate; cpu-derate.yml runs it.
 add_executable(user_patch_bench tools/user_patch_bench.cpp)
 target_link_libraries(user_patch_bench PRIVATE ${PROJECT_NAME}-impl)
-add_executable(shell_bench tools/shell_bench.cpp)
-target_link_libraries(shell_bench PRIVATE ${PROJECT_NAME}-impl)
-# B204 save-stall measurement: state_save, the B174/B122 dirty tests and their
-# control, and whether session length reaches the save path. Diagnostic, not a
-# gate — same standing as the two benches above.
-add_executable(save_bench tools/save_bench.cpp)
-target_link_libraries(save_bench PRIVATE ${PROJECT_NAME}-impl)
-# Its VST3 twin: loads the BUILT bundle as a host does and times
-# IComponent::getState, because the stall was reported on the VST3 path and the
-# CLAP number is not a stand-in for it. Only where the VST3 SDK target exists
-# (clap-wrapper CPM-fetches it) and only on APPLE — the loader is CoreFoundation.
+# vst3_save_bench (B204, the save stall): loads the BUILT bundle as a host does
+# and times IComponent::getState, because the stall was reported on the VST3 path.
+# Only where the VST3 SDK target exists (clap-wrapper CPM-fetches it) and only on
+# APPLE — the loader is CoreFoundation.
 if(APPLE AND TARGET base-sdk-vst3)
   add_executable(vst3_save_bench tools/vst3_save_bench.cpp)
   target_link_libraries(vst3_save_bench PRIVATE base-sdk-vst3 "-framework CoreFoundation")
   add_dependencies(vst3_save_bench ${PROJECT_NAME}_vst3)
-endif()
-add_executable(glidepath_probe tools/glidepath_probe.cpp)
-target_link_libraries(glidepath_probe PRIVATE ${PROJECT_NAME}-impl)
-add_executable(tailprobe tools/tailprobe.cpp)
-target_link_libraries(tailprobe PRIVATE ${PROJECT_NAME}-impl)
-
-add_executable(paramfunc_smoke tools/paramfunc_smoke.cpp)
-target_link_libraries(paramfunc_smoke PRIVATE ${PROJECT_NAME}-impl)
-
-add_executable(paramleak_probe tools/paramleak_probe.cpp)
-target_link_libraries(paramleak_probe PRIVATE ${PROJECT_NAME}-impl)
-if(NOT MSVC)
-  target_compile_options(paramleak_probe PRIVATE -O2)
 endif()
 
 # kstuck_probe: the 2026-08-12 field report — a note that fails to die at, or
@@ -648,14 +582,6 @@ if(NOT MSVC)
   target_compile_options(steal_check PRIVATE -O2)
 endif()
 
-# gain_probe: scratch diagnostic for the 2026-08-25 "too quiet on many
-# settings" report. Measures peak/RMS dBFS out of the real plugin across voice
-# count, coupling K and normExp. Not a gate; not run by ./verify.
-# ratchet_probe: scratch diagnostic for the B47 second report ("more the
-# longer I play... moreso when I morph partway"). Cost trajectory + occupancy
-# + RSS under a seeded stream, static and morphing. Not a gate.
-add_executable(ratchet_probe tools/ratchet_probe.cpp)
-target_link_libraries(ratchet_probe PRIVATE ${PROJECT_NAME}-impl)
 # combguard_check: a second Comb slot is impossible by construction (rack
 # instance caps, refused at the shell's choke point). Runs in ./verify full
 # (wired e37fdbc0, the B159 backlog ruling).
@@ -668,31 +594,6 @@ add_executable(fxxfade_check tools/fxxfade_check.cpp)
 target_link_libraries(fxxfade_check PRIVATE ${PROJECT_NAME}-impl)
 if(NOT MSVC)
   target_compile_options(fxxfade_check PRIVATE -O2)
-endif()
-
-# robustness_matrix: the table docs/ROBUSTNESS.md publishes (B101), measured
-# rather than typed — the real plugin at 44.1/48/96/192 k x 32..2048 frames:
-# allocation-free process() (rtsafety_probe's counter), no NaN/Inf, tail
-# decays, plus the denormal-stall section with its own can-fire control.
-# Diagnostic, not a gate; ./verify does not run it.
-add_executable(robustness_matrix tools/robustness_matrix.cpp)
-target_link_libraries(robustness_matrix PRIVATE ${PROJECT_NAME}-impl)
-if(NOT MSVC)
-  target_compile_options(robustness_matrix PRIVATE -O2)
-endif()
-
-# pitch_probe: played vs heard MIDI per new note across quantise setups
-# (2026-09-11 "random note in a scale" report). Diagnostic, unwired.
-add_executable(pitch_probe tools/pitch_probe.cpp)
-target_link_libraries(pitch_probe PRIVATE ${PROJECT_NAME}-impl)
-
-# morphscope_probe: WHERE does an edit land under the morph (mode x arm x
-# puck position), read back corner by corner. Diagnostic for the 2026-09-03
-# "globals act like corner params" report; prints, never judges.
-add_executable(morphscope_probe tools/morphscope_probe.cpp)
-target_link_libraries(morphscope_probe PRIVATE ${PROJECT_NAME}-impl)
-if(NOT MSVC)
-  target_compile_options(ratchet_probe PRIVATE -O2)
 endif()
 
 # mod_check: matrix increment 1 invariants (mod_core.h). Core + oracle landed
@@ -724,13 +625,6 @@ endif()
 add_executable(voicetap_check tools/voicetap_check.cpp)
 if(NOT MSVC)
   target_compile_options(voicetap_check PRIVATE -O2)
-endif()
-
-# bendsweep_probe: B94's reproduction sweep — GlideCore-direct, spring x
-# quantise x hysteresis x step-timing, both control rates. Diagnostic.
-add_executable(bendsweep_probe tools/bendsweep_probe.cpp)
-if(NOT MSVC)
-  target_compile_options(bendsweep_probe PRIVATE -O2)
 endif()
 
 # svf_check: SvfCore's oracle-as-spec (B81 inc 2 — no reference lab exists on
@@ -866,12 +760,6 @@ target_link_libraries(subosc_check PRIVATE ${PROJECT_NAME}-impl)
 target_include_directories(subosc_check PRIVATE src)
 if(NOT MSVC)
   target_compile_options(subosc_check PRIVATE -O2)
-endif()
-
-add_executable(gain_probe tools/gain_probe.cpp)
-target_link_libraries(gain_probe PRIVATE ${PROJECT_NAME}-impl)
-if(NOT MSVC)
-  target_compile_options(gain_probe PRIVATE -O2)
 endif()
 
 add_executable(notefuzz_check tools/notefuzz_check.cpp)

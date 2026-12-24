@@ -149,9 +149,11 @@ Build 319a758 · 2026-09-10 13:05Z. 8 held notes (keys 48+3k), 44100 Hz, 128-sam
   on the hardware the instrument is meant to reach — is answered only by running the same
   tool there. No hostname, no user: the CPU model is the only identity recorded.
 - **Not the DAW.** No host overhead, no GUI, no oversampling (adds a 2× render), no FX (all
-  Off), no parameter automation. `tools/shell_bench.cpp` is the tool for toggling suspects.
+  Off), no parameter automation. The tool that toggled those suspects one at a time
+  (`shell_bench`) was deleted on 2026-12-23 (ADR-436); nothing replaces it.
 - **Idle cost** (voices held after release, disabled oscillator) is `README.md`'s 0.03 %
-  figure and `tools/ratchet_probe.cpp`'s question; not re-measured here.
+  figure; not re-measured here. `ratchet_probe`, which measured it over a session, was deleted
+  on 2026-12-23 (ADR-436).
 
 ## 3. Listening note
 

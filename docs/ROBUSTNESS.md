@@ -5,6 +5,20 @@ M3 (macOS 26.6.2, AppleClang 16.0.0 / clang-1600.0.26.6), Release build. Every
 number here was printed by a tool in this tree — the command is beside each
 table. If this date is old, regenerate rather than trust: the tools are cheap.*
 
+**Two tables here can no longer be regenerated.** `robustness_matrix`, which
+printed §1's rate x buffer table and §3's denormal timing, was deleted on
+2026-12-23 (ADR-436, ROADMAP B760): no gate ran it. Both tables stand as the
+2026-09-10 record of the legacy plug-in. **Open gap: no tool now times
+denormals against a control and a stall threshold** (§3). Of §1, gates still
+check a finite, non-silent render at every usual rate (`hostile_events_check`)
+and allocations at 44.1, 48 and 96 kHz (`rtsafety_probe`, `rtsan_check`);
+nothing checks allocations at 192 kHz. **The `tail@3s` column has no gate**: no
+check judges how far this heavy patch has decayed at any rate, or the plug-in's
+tail at 48, 96 or 192 kHz. What is left is at 44.1 kHz: `notefuzz_check` fails a
+note that still sounds 0.5 s after its release, with the release at its 5 ms
+minimum and no FX. To find the deleted source:
+`git log --diff-filter=D -- tools/robustness_matrix.cpp`.
+
 Three kinds of claim are kept apart on purpose:
 
 - **MEASURED here** — a tool ran on the date above and printed the value.
@@ -14,7 +28,7 @@ Three kinds of claim are kept apart on purpose:
 
 ## 1. Sample rate x buffer size
 
-`build-release/robustness_matrix` — the real plugin through the CLAP factory
+`robustness_matrix` (deleted 2026-12-23) — the real plugin through the CLAP factory
 (`src/hypersaw_clap.cpp`, id `com.lifted-truck.hypersaw`), the human's heavy
 patch from `user_patch_bench` (both oscillators at 16 voices, comb + drive in
 the rack, drift + width), a four-note chord held 1 s then released, tail
@@ -87,8 +101,8 @@ samplerate_check: GREEN (0 failures)
 ```
 
 192 kHz is NOT in `samplerate_check`'s rate set — extending it changes a
-gate's measurement (protected). At 192 k the matrix above certifies
-allocation-free, finite, decaying output; time-constant drift there is
+gate's measurement (protected). At 192 k the matrix above showed
+allocation-free, finite, decaying output on 2026-09-10; time-constant drift there is
 **unmeasured**.
 
 **Allocation-free audio thread at 44.1 kHz, mixed buffers** —
@@ -125,7 +139,7 @@ outside its scope; recorded for the lead):**
    / `_apply` / `_exempt` / `_cornervals` / `_exemptjson`, which
    `src/hypersaw_clap.cpp` defines (lines 4755-4768) inside the
    `#if defined(__APPLE__) || defined(_WIN32)` GUI block opened at line 4729.
-   `corner_probe` has the same dependency. Until those hooks compile on Linux,
+   Until those hooks compile on Linux,
    the sanitizer job cannot cover the state oracle; the driver prints
    `DOES NOT BUILD on this platform — SKIPPED` and counts it, and its verdict
    remains the unsanitized `./verify full` on macOS/Windows.
@@ -189,7 +203,21 @@ noise. The mechanism the audit later identified: voices are culled at
 -80 dBFS (`voiceCull`, id 160) and the envelopes never linger near zero, so
 the states that would go subnormal are retired first.
 
-**How it was verified here** — `robustness_matrix` §Denormals, 48 kHz / 64,
+**The gap, since 2026-12-23.** The timing below came from `robustness_matrix`,
+now deleted: the only denormal timing with a control and a threshold. It was
+run by hand; no gate ran it. What is left:
+
+- `denormal_check` (`./verify full`) counts subnormal values in the engine's
+  states and output. It times nothing.
+- `cpu-derate.yml` runs `user_patch_bench` on x86 with and without `HZ_FTZ=1`,
+  the A/B above. It prints both times and judges neither, and it runs only by
+  hand or on a push to a `measure/**` branch.
+
+So a denormal stall in the legacy plug-in would turn no check red. The horde 2
+shell is ruled to run with flush-to-zero on from its first build (ADR-211 item
+1), which is a different protection and is not measured here.
+
+**How it was verified on 2026-09-10** — `robustness_matrix` §Denormals, 48 kHz / 64,
 release 5 s, 8 s tail in 1 s windows, FTZ/DAZ confirmed OFF in the process
 (a subnormal survives a multiply):
 
@@ -215,9 +243,9 @@ all-subnormal multiply-add chain against the same chain on normal values:
 full speed, so the clean tail above is not evidence about x86**, where the
 per-op penalty is 10-100x. The x86 evidence is the EPYC row of the 2026-08-25
 A/B (`.github/workflows/cpu-derate.yml`, run 32812667405: baseline 21.18-21.24 %,
-FTZ 21.21-21.48 % per tail second — no difference). Re-running
-`robustness_matrix` on an x86 host is the way to make this row's control fire;
-`cpu-derate.yml` is the workflow to add it to (`push` to a `measure/**` branch).
+FTZ 21.21-21.48 % per tail second — no difference). No run of this control on
+an x86 host was ever recorded, and none can be made now that the tool is gone;
+a replacement belongs in `cpu-derate.yml` (`push` to a `measure/**` branch).
 
 ## 4. Host loads
 
@@ -239,11 +267,11 @@ host loads are a human act — no host is scriptable from here.
 ## Regenerating this file
 
 ```bash
-cmake --build "$PWD/build-release" --target robustness_matrix -j8 && ./build-release/robustness_matrix
 ./build-release/samplerate_check && ./build-release/rtsafety_probe
 tools/sanitize_oracles.sh undefined build-ubsan      # this Mac: UBSan only; ASan/TSan are CI's
 tools/sanitize_oracles.sh address,undefined build-asan   # Linux (or a Mac whose ASan runtime works)
 tools/sanitize_oracles.sh thread build-tsan
 ```
 
-Paste the printed tables, update the date line, and say which machine.
+Paste the printed tables, update the date line, and say which machine. §1's
+rate x buffer table and §3's timing table have no tool any more (see the top).
