@@ -32,12 +32,14 @@
 - Not needed: the tolerance registry, the weakening baseline, the sandbox profiles, CODEOWNERS, `ledger_owner_check` and
   `tests/feature_tests.tsv` name none of the seven files.
 
+**Coverage kept by the lead's addition**
+- `engine2_cleanroom_check` now holds the bank and the phrase set to the sha256 the deleted manifest recorded. One digit
+  changed in either is refused, every run. Its control count goes from 11 to 13.
+- ROADMAP B523, the differential report, is closed as superseded by ADR-424.
+
 **Coverage lost, stated**
-- **The bank's exact values.** The static check held the sha256 of `engine2/data/bank/presets.json`. Nothing does now.
-  Two planted changes of a preset's `detune`, each in range, left `engine2_cleanroom_check`, `golden_registry_check`,
-  `patch_check --selftest` and `agent_manual_check` green. The count, the format and the ranges are still checked.
-- **The phrase set.** The static check held `phrases.json`'s sha256, its sample times, event order, 12-TET pitch and
-  lengths, with five controls. No gate reads that file now: a planted velocity change left the same four checks green.
+- **The phrase set's meaning.** The deleted check recomputed `phrases.json`'s sample times, event order, pitch and glide.
+  Nothing does now. Its bytes are pinned, so a change is seen, and whether a meant change is right is not.
 - **The renders' own metadata**, at both rates: 380 entries each against the bank, the presets, the phrases and the
   settings. It guarded only the deleted files.
 - **The differential report.** Nothing in the tree ranks the new engine's bank renders against the old engine's, or
@@ -64,13 +66,11 @@
 - **12 more, after only:** license_audit, engine_enrolment, h2_rules, playbook, banned_api, nan_latch, module_neutral,
   build_flags, h2_rt_lint, agent_manual, store_logs and param_id_lock, all exit 0.
 
-**Verify:** not run here, by the brief; the lead runs `./verify`.
+**Verify:** the lead runs `./verify fast` on the final commit; the result is in the pull request.
 
 **Left open**
 - `docs/port/differential-report.md` describes only the deleted tool. It carries a note and could be deleted.
 - `specs/SPEC-ENGINE.md` (protected) still gives the test author the reference renders (10.1, QS-4) and names the
-  differential report in 10.6 item 3. ROADMAP B523 still asks for one run of it.
+  differential report in 10.6 item 3. The next spec round says so (B523).
 - `tools/engine2_cleanroom.sh` on a `<ref>` older than this commit would now hand the builder that ref's render metadata.
   The script says to use that commit's own copy.
-- **Open question:** whether the bank and the phrase set should get a hash pin. It would be a few lines in
-  `engine2_cleanroom_check`; it is new coverage and was not done here.
