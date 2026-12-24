@@ -73,7 +73,7 @@ ALLOWED_FILES = (SPEC,)
 # the records about them. Redundant with the allow-list on purpose: the allow-list says "not
 # allowed", this says what came back.
 DENIED_PREFIXES = (
-    "h2/", "src/", "reference/", "docs/", "tools/", "tests/", "libs/", "integrations/", "briefs/",
+    "h2/", "shared/", "src/", "reference/", "docs/", "tools/", "tests/", "libs/", "integrations/", "briefs/",
     "audits/", "traces/", "dist/", "install/", ".github/", ".claude/", ".kit/",
 )
 

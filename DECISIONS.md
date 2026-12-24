@@ -15626,14 +15626,18 @@ The human, 2026-12-16: "Can we also rework the presets so they bench all the FX 
 
 **Context.** The human, 2026-12-24: "all five are merged, start retiring the blade engine". ADR-426 ruling 15 lets `h2/` go only when the new engine's fuzz has an output bound whose must-fail plant fires, and ruling 17 defers clean-room test changes. The lead mapped `h2/`, `engine2/data` and `tools/patchspace` the same day (five readers, two critics, read-only, on main at 96be35ad) and asked four questions.
 
-**Rulings (the human, 2026-12-24, by poll).**
-1. **What meets the condition: "Build a small one."** About 400 lines in horde in place of about 1,900. It tests every setting of the new engine and reads its internal fault counters. The clean room changes nothing, so ruling 17 stands.
-2. **Where it runs: "Yes, this Mac for now."** In `./verify full` here, and in the nightly on this Mac once that is set up. GitHub shows it as skipped until the new engine is in this repo.
-3. **The long test: "Yes, list it as a gap."** The blade engine may go before a new soak exists. The armor register shows the gap, and B765 builds the soak for the 1.0 engine before release.
-4. **The old renders: "Yes, delete them."** `engine2/data/reference-renders` (35,626 lines) with `tools/engine2_reference_renders.mjs` and `tools/engine2_differential.mjs`. The archive tag keeps them.
+**Rulings (the human, 2026-12-24, by poll; the option as it was worded, then what it means here).**
+1. **What meets the condition: "Build a small one."** "About 400 lines in horde, replacing about 1,900. It tests every setting of the new engine and also reads its internal fault counters. No clean-room change is needed." So ADR-426 ruling 17 stands.
+2. **Where it runs: "Yes, this Mac for now."** "They run in the full suite here and in the nightly job on this Mac once that is set up. GitHub gets them when the engine moves in." The question said that GitHub would show them as skipped and that its nightly tests of the blade engine would stop.
+3. **The long test: "Yes, list it as a gap."** The question: "Can the blade engine go before a new long test exists?" The option: "The safety register shows it as missing, with a roadmap row to build it for the wavetable engine before release." That row is B765.
+4. **The old renders: "Yes, delete them."** "The archive tag keeps them." The question named the records "with the two tools that use them": `engine2/data/reference-renders` (35,626 lines) with `tools/engine2_reference_renders.mjs` and `tools/engine2_differential.mjs`.
+
+**What this amends.**
+- ADR-426 ruling 15: it re-pointed the three h2 nightly jobs to the new engine. Now the fuzz job moves to this Mac, and the two soak jobs lapse until B765. The seven armor rows are still re-pointed before `h2/` goes.
+- ADR-436 reading R4: `tools/patchspace/metrics.mjs` does not move. `tools/auhost/analyse.mjs` and a GUI-session lab use it and both stay.
 
 **The lead's readings.**
-- **R1. No new number.** The fuzz's peak bound is the formula of the clean-room suite's check 4.p, which the human ratified with that suite, computed from each case's own levels. Its anchor is a blade preset's peak, so it is set again when the wavetable engine replaces this one (S7). Any other bound goes to the human.
+- **R1. No new number.** The fuzz's peak bound is the formula of the clean-room suite's check 4.p (SPEC-ENGINE QS-8), which the human ratified with that suite, computed from each case's own levels. Its anchor is a blade preset's peak, so it is set again when the wavetable engine replaces this one (S7). Any other bound goes to the human.
 - **R2. The fuzz must read the engine's counters.** The engine zeroes a non-finite sample before output, so a judge that reads samples alone passes a broken engine. One counter is never raised (B764).
 - **R3. A failing case is a finding.** It is reported; the bound is not widened and the case is not dropped.
 - **R4. Order.** The switch in `flush_to_zero.h` moves and gets its own check; the fuzz; the render records; the checks that must survive are moved and re-planted; then `h2/` goes in one PR, after the human has seen its file list and the gates before and after.

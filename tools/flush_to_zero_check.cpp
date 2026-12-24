@@ -17,13 +17,18 @@
  *            for a nested scope); arithmetic and <cfenv> both read the host's mode afterwards.
  *   WORD     the bits that move are the ones the header declares. Inside, the control word is the host's with the flush
  *            bits set and the rounding field cleared, and no other bit differs, also from a host whose other fields are
- *            all flipped. Afterwards the word is the host's, bit for bit, on return and on a throw.
+ *            flipped, and on x86-64 from one with an exception mask cleared. Afterwards the word is the host's, bit for
+ *            bit, on return and on a throw.
+ *   WALL     arithmetic written straight in the caller's lambda runs inside the switch. The same product is taken just
+ *            outside it, so a switch the compiler may inline hands the lambda the outside answer (a subnormal).
  *   TAIL     a decaying tail gives the same bits from all eight hosts, with no subnormal in it. Its controls: with no
  *            switch it holds subnormals, and each other rounding mode gives other bits.
  * Arithmetic is judged here by this file's own measure() and the host's mode is set with <cfenv>, so the header's
- * constants and its read-back (flushToZeroState) are judged too, never trusted.
+ * read-back (flushToZeroState) and its rounding constant are judged too. Its flush constant is judged by effect alone:
+ * one bit too many in it would show only if that bit is another field's.
  *
- * NOT PROVEN: arm64 under Microsoft's compiler, ARM64EC and 32-bit x86 do not compile (the header's #error, on
+ * NOT PROVEN: Rosetta 2 ignores a cleared exception mask, so there the mask host is the same as the others (its line
+ * says so); a real x86-64 CPU judges it. arm64 under Microsoft's compiler, ARM64EC and 32-bit x86 do not compile (the header's #error, on
  * purpose). Exit 0 GREEN, 1 RED. No clock, no randomness.
  */
 #include "../shared/flush_to_zero.h"
@@ -127,6 +132,29 @@ Words wordsAroundSwitch() {
   return w;
 }
 
+// x86-64's six exception masks. They arrive set, and the header's flipped host leaves them alone, so without a host
+// that clears them a switch that SET one would pass. arm64's trap enables are in the flipped host already.
+#if defined(__x86_64__) || defined(_M_X64)
+constexpr uint64_t kMasks = 0x1f80;
+#else
+constexpr uint64_t kMasks = 0;
+#endif
+
+// The WALL row. Operands are read once from volatiles, then are plain: the compiler may reuse the outside product
+// inside the lambda unless the call between them is one it can't see through.
+NOINLINE bool wallHolds() {
+  volatile double minNormal = 2.2250738585072014e-308, half = 0.5;
+  const double a = minNormal, b = half;
+  uint64_t inside = 1;
+  bool outsideKept = false;
+  withoutFlushToZero([&] {
+    const double outside = a * b;
+    outsideKept = (bitsOf(outside) << 1) != 0;
+    underFlushToZero([&] { inside = bitsOf(a * b); });
+  });
+  return outsideKept && (inside << 1) == 0;
+}
+
 struct Host {
   int mode = 0;
   bool flushOn = false, set = false, threw = false;
@@ -134,7 +162,7 @@ struct Host {
   FlushToZeroState readBefore, readInside, readForcedOff;
   Rounding reported = Rounding::nearest, nested = Rounding::downward;
   int feAfter = -1;
-  Words words, flippedWords;
+  Words words, flippedWords, unmaskedWords;
   uint64_t unflipped = 0, throwBefore = 0, throwAfter = 1;
   Tail bare, switched;
 
@@ -149,7 +177,7 @@ struct Host {
   }
   bool wordOk() const {
     const uint64_t moved = flippedWords.before ^ unflipped, owned = horde2::flush_tools_only::kFlushBits | horde2::flush_tools_only::kRoundingField;
-    return words.ok() && flippedWords.ok() && moved != 0 && (moved & owned) == 0 && threw && throwAfter == throwBefore;
+    return words.ok() && flippedWords.ok() && unmaskedWords.ok() && moved != 0 && (moved & owned) == 0 && threw && throwAfter == throwBefore;
   }
 };
 
@@ -176,6 +204,10 @@ Host visit(int mode, bool flushOn) {
     // Words only in here: on arm64 the flipped fields include the trap enables, and arithmetic would stop the process.
     h.unflipped = fpControlWord();
     horde2::flush_tools_only::asHostWithOtherFieldsFlipped([&] { h.flippedWords = wordsAroundSwitch(); });
+    const uint64_t masked = fpControlWord();
+    horde2::flush_detail::setWord(masked & ~kMasks);   // words only here too, for the same reason
+    h.unmaskedWords = wordsAroundSwitch();
+    horde2::flush_detail::setWord(masked);
     h.throwBefore = fpControlWord();
     try {
       underFlushToZero([] { throw 0; });
@@ -235,8 +267,10 @@ int main() {
   words = words && flushMoved == horde2::flush_tools_only::kFlushBits && roundingMoved == horde2::flush_tools_only::kRoundingField;
   row(flush, "FLUSH", "subnormal results and inputs are zero inside the switch, and only there");
   row(round, "ROUND", "to nearest, ties to even, inside the switch; the caller's mode reported, and back afterwards");
-  std::printf("      bits moved: flush 0x%llx, rounding 0x%llx\n", ull(flushMoved), ull(roundingMoved));
+  std::printf("      bits moved: flush 0x%llx, rounding 0x%llx; exception masks the unmasked host really cleared: 0x%llx of 0x%llx\n",
+              ull(flushMoved), ull(roundingMoved), ull(kMasks & ~first.unmaskedWords.before), ull(kMasks));
   row(words, "WORD", "the switch writes its two declared fields and no other; the caller's word is back on return and on a throw");
+  row(wallHolds(), "WALL", "arithmetic written in the caller's lambda runs inside the switch, not before it");
   row(tails, "TAIL", "a decaying tail has the same bits from every host inside the switch, and not without it");
   std::printf("flush_to_zero_check: %s (%d row(s) failed; 8 hosts: 4 rounding modes, flush-to-zero off and on)\n", gRed ? "RED" : "GREEN", gRed);
   return gRed ? 1 : 0;

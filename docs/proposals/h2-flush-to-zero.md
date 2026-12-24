@@ -289,7 +289,7 @@ round-to-nearest, and the shell counts the hosts that arrive in another mode).
 > the switch, and nothing yet counts a host that calls in under another rounding mode.
 >
 > **Gate.** `h2_ftz_scope_check`. Every shell entry that runs engine code runs it inside
-> `horde2::underFlushToZero` (`h2/flush_to_zero.h`, the copy the tools' replay uses): the
+> `horde2::underFlushToZero` (`shared/flush_to_zero.h`, the copy the tools' replay uses): the
 > audio-thread entries (process, params flush, start and stop processing, reset) and every
 > main-thread site that constructs, seeds or sets the engine. Inside each,
 > `horde2::flushToZeroState().engineMode()` holds: the flush bits read back, a subnormal result
@@ -321,7 +321,7 @@ of the 543 scenarios equals the pinned product digests.
 
 ## 6. One copy: where the switch lives, and what it offers
 
-`h2/flush_to_zero.h`, namespace `horde2`. `tools/h2_engine_stream.h` includes it, and through
+`shared/flush_to_zero.h`, namespace `horde2`. `tools/h2_engine_stream.h` includes it, and through
 that every tool that replays the engine. The shell includes the same file when it is built.
 
 What it offers a shell (as of 2026-10-12; section 8 has what changed that day):
@@ -521,7 +521,7 @@ user with a wrong or silent plugin for a fault they cannot fix.
 
 ### What was built (2026-10-12)
 
-- **The switch (`h2/flush_to_zero.h`).** The word written on the way in is the caller's word
+- **The switch (`shared/flush_to_zero.h`).** The word written on the way in is the caller's word
   with the flush bits set and the rounding field cleared. A cleared field is round-to-nearest,
   ties to even, on both architectures. It is still two register writes per switch. On arm64
   the field is bits 23 and 22 of FPCR (RMode). On x86-64 it is bits 14 and 13 of MXCSR (RC),

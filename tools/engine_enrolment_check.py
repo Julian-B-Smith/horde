@@ -15,8 +15,9 @@ holds a C or C++ file, tracked or new-and-not-ignored (`ls-files -co
 --exclude-standard`; a brand-new directory is exactly the case). Nobody has to
 remember to list one. Then, against docs/armor/engines.json:
   UNENROLLED  a found directory has no registry entry.
-  TOPLEVEL    a code file sits directly in h2/ and TOP_LEVEL_SUPPORT does not name it, or
-              names a file that is gone.
+  TOPLEVEL    a code file sits directly in h2/, or anywhere in shared/ (B761: code the engines, the
+              rack and the shell run under, and no engine), and TOP_LEVEL_SUPPORT does not name
+              it, or names a file that is gone.
   STALE       a registry entry names a directory that holds no code.
   SHAPE       an entry is malformed: an unknown kind, a duplicate, an engine or
               module with no id or adapter, an exemption with no reason, or a
@@ -122,10 +123,10 @@ TABLE_ROW = re.compile(r'^\s*\{\s*"([^"]+)"\s*,\s*false\s*,', re.M)
 # ---- discovery -----------------------------------------------------------------
 
 def list_h2_files(cwd):
-    """-> (sorted repo-relative files under h2/ and engine2/, error). Tracked files and new files
+    """-> (sorted repo-relative files under h2/, engine2/ and shared/, error). Tracked files and new files
     git does not ignore, so a directory nobody has committed yet is seen."""
     env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
-    r = subprocess.run(["git", "ls-files", "-co", "--exclude-standard", "-z", "--", "h2", "engine2"],
+    r = subprocess.run(["git", "ls-files", "-co", "--exclude-standard", "-z", "--", "h2", "engine2", "shared"],
                        cwd=cwd, capture_output=True, text=True, env=env)
     if r.returncode != 0:
         return None, f"git ls-files failed (exit {r.returncode}): {r.stderr.strip()[:200]}"
@@ -133,12 +134,13 @@ def list_h2_files(cwd):
     return sorted(set(files)), None
 
 
-# Code files that sit directly in h2/, by name. The level used to be skipped whole, so a new
+# Code files that sit directly in h2/, and every code file in shared/, by name. The level used to be skipped whole, so a new
 # engine dropped there was seen by nothing (a critic planted one, 2026-10-11). A file here is
 # support code that every unit may include and that is no engine or module itself; anything
-# else directly in h2/ is red until it moves into a unit or is entered here with its reason.
-# Empty since B761: the flush-to-zero switch, its one entry, moved to shared/.
-TOP_LEVEL_SUPPORT = {}
+# else there is red until it moves into a unit or is entered here with its reason.
+TOP_LEVEL_SUPPORT = {
+    "shared/flush_to_zero.h": "the flush-to-zero switch (ADR-211): floating-point environment, no engine or module",
+}
 
 
 def units_of(files):
@@ -174,9 +176,9 @@ def stray_engine2(files):
 
 
 def stray_top_level(files):
-    """Code files directly in h2/ that TOP_LEVEL_SUPPORT does not name."""
+    """Code files directly in h2/, or anywhere in shared/, that TOP_LEVEL_SUPPORT does not name."""
     return sorted(f for f in files
-                  if posixpath.splitext(f)[1] in CODE_EXTS and posixpath.dirname(f) == "h2"
+                  if posixpath.splitext(f)[1] in CODE_EXTS and (posixpath.dirname(f) == "h2" or f.startswith("shared/"))
                   and f not in TOP_LEVEL_SUPPORT)
 
 
@@ -251,7 +253,7 @@ def judge(model):
             fails.append(f"SHAPE: {path} has kind {kind!r}; the kinds are {', '.join(ENROLLED_KINDS + EXEMPT_KINDS)}")
 
     for f in stray_top_level(files):
-        fails.append(f"TOPLEVEL: {f} is code directly in h2/ that nothing names. Move it into a unit, or "
+        fails.append(f"TOPLEVEL: {f} is code directly in h2/ or in shared/ that nothing names. Move it into a unit, or "
                      f"enter it in TOP_LEVEL_SUPPORT with the reason it is support code and no engine")
     for f in sorted(TOP_LEVEL_SUPPORT):
         if f not in files:
@@ -433,6 +435,8 @@ def plants(model):
         ("a code file directly in engine2/", new_dir("engine2/rogue.cpp"), "STRAY", "engine2/rogue.cpp "),
         ("a new engine directory at the top level", new_dir("h2/newengine/newengine.h"), "UNENROLLED", "h2/newengine "),
         ("a new code file directly in h2/", new_dir("h2/rogue_engine.h"), "TOPLEVEL", "h2/rogue_engine.h "),
+        ("a new code file in shared/", new_dir("shared/rogue_engine.h"), "TOPLEVEL", "shared/rogue_engine.h "),
+        ("a new directory in shared/", new_dir("shared/newengine/engine.cpp"), "TOPLEVEL", "shared/newengine/engine.cpp "),
         ("a new directory under cores/", new_dir("h2/cores/newcore/core.h"), "UNENROLLED", "h2/cores/newcore "),
         ("a new module two levels down", new_dir("h2/modules/filter/filter.cpp"), "UNENROLLED", "h2/modules/filter "),
         ("the engine's entry deleted", drop_entry, "UNENROLLED", path + " "),
