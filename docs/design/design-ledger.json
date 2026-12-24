@@ -256,17 +256,9 @@
       "status": "retired",
       "note": "Retired by the human, 2026-11-05, through the Labs facilitator (ADR-369): its question is settled; history, never a source."
     },
-    "engine-audit.html": {
-      "status": "retired",
-      "note": "Retired by the human, 2026-11-05, through the Labs facilitator (ADR-369): its keep, lock, cull and merge calls are ruled (ADR-224); history, never a source."
-    },
     "envelope-hierarchy-lab.html": {
       "status": "retired",
       "note": "Retired by the human, 2026-11-05, through the Labs facilitator (ADR-369): the envelope workshop lab (GB23) carries the question now; history, never a source."
-    },
-    "feedback-lab.html": {
-      "status": "retired",
-      "note": "Archived in the design index (its lab-archive tag): legacy-era bench; its law is ruled or lives in the composed engine. History, never a source."
     },
     "filter-lab.html": {
       "status": "ruled",
@@ -357,10 +349,6 @@
       "status": "harvested",
       "master_version": "1793374583-b6a5",
       "note": "GainStaging and ChainLine READMEs cite it (ADR-230, ADR-272 A1); both are vendored and not mounted in the shell."
-    },
-    "mod-lab.html": {
-      "status": "retired",
-      "note": "Superseded by mod-matrix-lab.html (its lab-superseded-by tag). History, never a source."
     },
     "mod-matrix-lab.html": {
       "status": "harvested",
@@ -501,8 +489,7 @@
   },
   "not_labs": {
     "gui3.html": "The GUI 3 shell itself, the chain's fourth hop (ADR-316, B584), not a research bench.",
-    "h2-plan-map.html": "horde 2's plan of record as a map (B387), a living plan document, not a research bench.",
-    "legacy-roundup.html": "An inventory of what horde Legacy has that horde 2 lacks (B386, ratified 2026-10-03, no ADR), not a research bench."
+    "h2-plan-map.html": "horde 2's plan of record as a map (B387), a living plan document, not a research bench."
   },
   "deleted_labs": {
     "aesthetics-lab.html": {
@@ -529,8 +516,20 @@
       "adr": "GUI-98",
       "note": "Archived in the design index (its lab-archive tag): legacy-era bench; its law is ruled or lives in the composed engine. History, never a source."
     },
+    "engine-audit.html": {
+      "title": "Engine audit — every swarm control, keep / lock / cull / merge",
+      "tag": "archive-2026-12-23",
+      "adr": "GUI-98",
+      "note": "Retired by the human, 2026-11-05, through the Labs facilitator (ADR-369): its keep, lock, cull and merge calls are ruled (ADR-224); history, never a source. Its decision exports (docs/audits/2026-10-02-engine-audit-round1 and round2-decisions.json) are at the same tag."
+    },
     "ensemble-lab.html": {
       "title": "horde ensemble lab — coupled onset scatter",
+      "tag": "archive-2026-12-23",
+      "adr": "GUI-98",
+      "note": "Archived in the design index (its lab-archive tag): legacy-era bench; its law is ruled or lives in the composed engine. History, never a source."
+    },
+    "feedback-lab.html": {
+      "title": "horde feedback lab — the loop, made audible and survivable",
       "tag": "archive-2026-12-23",
       "adr": "GUI-98",
       "note": "Archived in the design index (its lab-archive tag): legacy-era bench; its law is ruled or lives in the composed engine. History, never a source."
@@ -565,6 +564,18 @@
       "adr": "GUI-98",
       "note": "Archived in the design index (its lab-archive tag): legacy-era design bench; superseded by the screens and compact labs. History, never a source."
     },
+    "legacy-roundup.html": {
+      "title": "Legacy roundup — what horde Legacy has that horde 2 does not yet carry",
+      "tag": "archive-2026-12-23",
+      "adr": "GUI-98",
+      "note": "An inventory of what horde Legacy has that horde 2 lacks (B386, ratified 2026-10-03, no ADR), not a research bench."
+    },
+    "mod-lab.html": {
+      "title": "horde mod lab — Kuro rotor · LFOs · env · matrix",
+      "tag": "archive-2026-12-23",
+      "adr": "GUI-98",
+      "note": "Superseded by mod-matrix-lab.html (its lab-superseded-by tag). History, never a source. The Kuro LFO lives on in shape-lab-mod.html, which left out the ring and two-cluster topologies and the legacy splay law: those are only at the tag."
+    },
     "morph-law-bench.html": {
       "title": "Morph Law Bench — blend vs argmax on one dense table",
       "tag": "archive-2026-12-23",
@@ -583,14 +594,14 @@
       "adr": "GUI-98",
       "note": "Retired by the human, 2026-11-05, through the Labs facilitator (ADR-369): done: Randomize has its own top button (GUI-25), in the shell."
     },
-    "routing-lab.html": {
-      "title": "horde routing lab — topology bench (B23)",
+    "routing-lab-modular.html": {
+      "title": "Routing Lab · Modular — QM-3 send matrix + live graph",
       "tag": "archive-2026-12-23",
       "adr": "GUI-98",
       "note": "Archived in the design index (its lab-archive tag): legacy-era bench; its law is ruled or lives in the composed engine. History, never a source."
     },
-    "routing-lab-modular.html": {
-      "title": "Routing Lab · Modular — QM-3 send matrix + live graph",
+    "routing-lab.html": {
+      "title": "horde routing lab — topology bench (B23)",
       "tag": "archive-2026-12-23",
       "adr": "GUI-98",
       "note": "Archived in the design index (its lab-archive tag): legacy-era bench; its law is ruled or lives in the composed engine. History, never a source."
@@ -9682,6 +9693,7 @@
     "GUI-96": "waiting: the human: does Main's Osc tab get the wavetable viewer and corner tables, as on the bench; GUI 3 draws them on the Osc pages only",
     "GUI-97": "carried: docs/design/gui3/device.js: function drawOffsets(key, T, h, S)",
     "GUI-98": "not bench: retired lab pages deleted (ADR-436); no page of the bench changes",
+    "GUI-98 A1": "not bench: the second group of retired pages deleted; no page of the bench changes",
     "GUI-99": "not bench: the carry records themselves"
   }
 }
