@@ -83,10 +83,11 @@ seriously as physics"); **SPECTRA** is its per-partial sibling (PARKED indefinit
 member is the **formant engine** (working name CANTO — FOF/pulsar grains, formants
 as masses on springs, a register state R; `specs/SPEC-FORMANT.md`, prototype
 `reference/formant-pulsar-fof.html`, not yet in the shell). A second CANDIDATE arrived
-2026-08-18: **WARP** (`reference/distortion-engine.html`, `specs/SPEC-DISTORTION.md`) — NOT a
+2026-08-18: **WARP** — NOT a
 fourth engine but the prototype for **FX-C**, the shared post-stage every source hands
 off to (ADR-092); PARKED 2026-09-16 — MAW is FX-C now (ADR-092 amendment, "Maw eats
-it"), the files stay as history, nothing is ported. A third CANDIDATE arrived
+it"), nothing is ported, and its prototype and spec left the tree 2026-12-23 (ADR-436;
+the tag `archive-2026-12-23` keeps them). A third CANDIDATE arrived
 2026-08-25 and is OUT OF 1.0 since 2026-09-22 (ADR-182, docs/PARKED.md 22 — built core stays gated, integration deferred): **STATION** (`reference/station.html`, `specs/SPEC-STATION.md`, ADR-122) — a
 3-operator PM engine with LFSR noise, the traditional-synthesis workhorse; same
 unseeded-RNG blocker (Wave RAM randomize, one sanctioned edit: seed it — the three
@@ -173,7 +174,7 @@ lives in `PRIVATE-NOTES.md` (untracked, local-only — ADR-014). Never write a
 private sibling's real name into a tracked file.
 
 **Protected paths** (human gate to modify): `specs/SPEC.md`, `specs/SPEC-EFFECTS.md`,
-`specs/SPEC-SWARMALATOR.md`, `specs/SPEC-FORMANT.md`, `specs/SPEC-DISTORTION.md`, `specs/ACCEPTANCE.md`, `docs/PRIOR-ART.md`, the prototype HTMLs —
+`specs/SPEC-SWARMALATOR.md`, `specs/SPEC-FORMANT.md`, `specs/ACCEPTANCE.md`, `docs/PRIOR-ART.md`, the prototype HTMLs —
 now seven: the three oscillator labs, swarmfilter/swarmphaser/swarmtime (Track
 E, ingested 2026-07-18), and reference/swarmalator.html (experimental swarmalator engine,
 ingested 2026-07-19, ADR-048), and `reference/formant-pulsar-fof.html` (formant

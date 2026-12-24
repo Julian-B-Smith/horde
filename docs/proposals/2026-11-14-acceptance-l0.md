@@ -1,7 +1,7 @@
 # Proposal: correct the Layer-0 wording in specs/ACCEPTANCE.md (B689)
 
 > **Origin.** Written by an agent the horde lead dispatched, 2026-11-14, for ADR-398 item 6 (the human's B676
-> rulings on the 2026-11-10 audit, `docs/audits/2026-11-10-fable-audit.md` item 16), ROADMAP row B689. Revised
+> rulings on the 2026-11-10 audit, `docs/audits/2026-11-10-fable-audit.md` item 16, in the tag `archive-2026-12-23`), ROADMAP row B689. Revised
 > the same day after an adversarial review.
 
 ## What is proposed
