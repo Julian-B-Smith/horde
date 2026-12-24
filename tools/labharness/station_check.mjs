@@ -20,7 +20,7 @@
  * IT EXTRACTS, IT DOES NOT REIMPLEMENT. StationCore is sliced live out of the
  * HTML by tools/golden/extract_core.mjs, so the thing measured is the thing
  * that makes the sound. A re-implementation agrees with itself and certifies
- * nothing (reverb_check.mjs and feedback_scan.mjs carry the same note).
+ * nothing (reverb_check.mjs carries the same note).
  *
  * WHAT THE THRESHOLDS ARE. Every gate is a number MEASURED on this lab plus a
  * stated margin — never an invented target. Rows S16/S18/S19 deliberately PIN a
