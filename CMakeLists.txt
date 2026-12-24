@@ -934,10 +934,9 @@ add_executable(measure_h2_scalpel tools/measure_h2_scalpel.cpp)
 if(NOT MSVC)
   target_compile_options(measure_h2_scalpel PRIVATE -O3 -ffp-contract=off)
 endif()
-# auhost (B381 stage 1): the offline AudioUnit host for the reference gauntlet,
-# plus a --horde mode that times the h2 SCALPEL core through the same loop. A
+# auhost (B381 stage 1): the offline AudioUnit host for the reference gauntlet. A
 # tool, not a gate (prints, never judges; unwired). macOS only: AudioToolbox.
-# It compiles an h2 core, so contraction is off (tools/h2_rules_check.py rule 2).
+# Contraction stays off, as tools/build_flags_pin.json pins it.
 if(APPLE)
   add_executable(auhost tools/auhost/auhost.cpp)
   target_compile_options(auhost PRIVATE -O3 -ffp-contract=off)
