@@ -13,7 +13,7 @@
  * pinned and the build that ships cannot set it differently (ADR-211 item 1). It
  * sits in shared/ because it is neither an engine nor a module: it makes and
  * processes no sound, it includes nothing from an engine, and engines, the rack
- * and the shell all use it. (It was h2/flush_to_zero.h until 2026-12-24, B761.)
+ * and the shell all run under it. (It was h2/flush_to_zero.h until 2026-12-24, B761.)
  * Its own check is tools/flush_to_zero_check.cpp, in ./verify full.
  *
  * WHAT THE SWITCH OWNS, AND WHAT IT LEAVES ALONE. Inside its scope it sets two

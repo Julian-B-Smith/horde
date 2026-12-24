@@ -20,31 +20,33 @@ WHAT IT CHECKS.
      engine's paths): it is a byte-identical copy of reference/scalpel/data/presets.json, git blob
      7b9d55efd7db217c5c881f6644519dbf137af19a, sha256
      2c2b58b58c77f67617257e9bca76fd515de5b51d840a8971b01d05ed8e728061 (both files, measured 2026-12-15;
-     provenance in traces/2026-10-16-b497-reference-renders.md). No check compares the copy with its
-     source: this check counts the presets and their format, and engine2_reference_renders
-     --static-check holds the bank's sha256 to the one its renders' manifest records. A change to either
-     file is not seen in the other (audit 2026-12-15, CP-20).
+     provenance in traces/2026-10-16-b497-reference-renders.md). This check holds the
+     bank to that sha256, and engine2/data/phrases/phrases.json to its own (INPUT_SHA256): the check that
+     did went with the reference renders, 2026-12-24 (B760), and nothing else sees a value changed within
+     its range. A meant change edits the pin in the same commit. A change to the source is not seen here
+     (audit 2026-12-15, CP-20).
   3. THE RECIPE'S TREE. tools/engine2_cleanroom.sh --snapshot makes a fresh sparse worktree (local, no
      network). In it: (a) every path is under engine2/ or is the spec (an allow-list: a path the
      recipe was never meant to carry is red whatever it is); (b) none is under a denied top-level
      directory (named, so the message says what came back), and none is under the test author's
-     data (the reference renders and the version-0 states, which the builder does not receive,
-     spec 10.1 and IF-4) or under the declared structure (engine2/structure/, loupe's diagram source,
+     data (the version-0 states, which the builder does not receive, IF-4) or under the declared
+     structure (engine2/structure/, loupe's diagram source,
      B500: a reading of the spec, not the spec); (c) no file is named like the old engine's
      twin or prototypes; (d) no file's text holds one of the old engine's identifiers, except the
      spec's BD-10 line; (e) no symlink. With --build the tree is also built and its suite run from
      there, which proves it needs nothing outside itself.
   4. MUST-FAIL CONTROLS, every run: a recipe variant that adds the old engine's directory, a variant
-     that adds one source file, a variant that gives the builder the reference renders, a variant that
+     that adds one source file, a variant that gives the builder the version-0 states, a variant that
      gives the builder the declared structure, and (on the
      green tree) a planted identifier, a planted twin-named file,
      a planted file at the root and a planted symlink must each read red with their own tag; the
-     untouched tree reads green; an altered detector copy, a changed envelope value and a short bank
-     must each be refused.
+     untouched tree reads green; an altered detector copy, a changed envelope value, a short bank and one
+     changed byte in the bank or the phrases must each be refused.
 
 Scratch trees are git worktrees made by the recipe script and removed afterwards, also on failure.
 """
 import argparse
+import hashlib
 import json
 import os
 import re
@@ -62,6 +64,12 @@ DETECTOR_ORIGINAL = "tools/click_detector.mjs"
 DETECTOR_COPY = "engine2/tools/click_detector.mjs"
 ENVELOPES = "engine2/data/envelopes/presets.json"
 BANK = "engine2/data/bank/presets.json"
+PHRASES = "engine2/data/phrases/phrases.json"
+# The inputs' exact bytes, as the reference renders' manifest recorded them (archive-2026-12-23).
+INPUT_SHA256 = {
+    BANK: "2c2b58b58c77f67617257e9bca76fd515de5b51d840a8971b01d05ed8e728061",
+    PHRASES: "cb18af13974b24d78dc86e90064ef69a4f371e1cfa2e028a125242918293bf19",
+}
 BANK_COUNT = 83   # B.1: "holding 83 presets"
 ENVELOPE_COUNT = 12   # Appendix A: "Twelve presets"
 
@@ -73,12 +81,12 @@ ALLOWED_FILES = (SPEC,)
 # the records about them. Redundant with the allow-list on purpose: the allow-list says "not
 # allowed", this says what came back.
 DENIED_PREFIXES = (
-    "h2/", "src/", "reference/", "docs/", "tools/", "tests/", "libs/", "integrations/", "briefs/",
+    "h2/", "shared/", "src/", "reference/", "docs/", "tools/", "tests/", "libs/", "integrations/", "briefs/",
     "audits/", "traces/", "dist/", "install/", ".github/", ".claude/", ".kit/",
 )
 
-# Inside engine2/, the test author's input data: the builder does not receive it (spec 10.1, IF-4).
-TEST_AUTHOR_ONLY = ("engine2/data/reference-renders/", "engine2/data/version0-states/")
+# Inside engine2/, the test author's input data: the builder does not receive it (IF-4).
+TEST_AUTHOR_ONLY = ("engine2/data/version0-states/",)
 
 # Inside engine2/, the declared structure loupe draws the diagram from (B500). It is a reading of the
 # spec; BD-10 gives the builder the spec itself, so the recipe leaves it out.
@@ -161,6 +169,10 @@ def bank_file_problems(document: dict):
         if set(preset) != {"category", "name", "params"} or not isinstance(preset["params"], dict):
             problems.append(f"{BANK} preset {index} is not {{category, name, params}}")
     return problems
+
+
+def input_unchanged(rel: str, data: bytes) -> bool:
+    return hashlib.sha256(data).hexdigest() == INPUT_SHA256[rel]
 
 
 # ---- 3. the recipe's tree ---------------------------------------------------------------------
@@ -274,6 +286,13 @@ def main():
     expect("bank holds the 83 presets of B.1", not problems, "\n    ".join(problems))
     short = {"presets": bank["presets"][:-1]}
     expect("control: a short bank is refused", bool(bank_file_problems(short)))
+    for rel in INPUT_SHA256:
+        data = (ROOT / rel).read_bytes()
+        expect(f"{rel} is the pinned file", input_unchanged(rel, data),
+               "a value changed; if it was meant, edit INPUT_SHA256 in the same commit and say why")
+        digit = next(i for i, b in enumerate(data) if 0x31 <= b <= 0x38)
+        expect(f"control: one changed digit in {rel} is refused",
+               not input_unchanged(rel, data[:digit] + bytes([data[digit] + 1]) + data[digit + 1:]))
 
     # 3 and 4. the recipe's tree and its controls
     try:
@@ -316,7 +335,7 @@ def main():
         for label, also, want_tag in (
             ("a recipe that adds the old engine's directory", ["/h2/engine/"], "denied-directory"),
             ("a recipe that adds one legacy source file", ["/src/hypersaw_clap.cpp"], "denied-directory"),
-            ("a recipe that gives the builder the reference renders", ["/engine2/data/reference-renders/"],
+            ("a recipe that gives the builder the version-0 states", ["/engine2/data/version0-states/"],
              "test-author-only"),
             ("a recipe that gives the builder the declared structure", ["/engine2/structure/"],
              "diagram-only"),
@@ -331,7 +350,7 @@ def main():
     if failures:
         print(f"engine2_cleanroom_check: FAILED ({len(failures)}): {'; '.join(failures)}")
         return 1
-    print("engine2_cleanroom_check: ok (detector copy, data, recipe tree, 11 must-fail controls)")
+    print("engine2_cleanroom_check: ok (detector copy, data, recipe tree, 13 must-fail controls)")
     return 0
 
 

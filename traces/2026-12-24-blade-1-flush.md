@@ -6,6 +6,8 @@
   will be deleted, and only h2 gates judged it. It needed its own check and a home that stays, before anything is deleted.
 
 **What changed**
+- **Records (the lead):** ADR-437, the human's four rulings on the retirement; B458; new rows B764 (voice resets) and B765 (the soak).
+  B761's own row is updated by the fuzz's PR: an edit here conflicts with the bench-carry PR, which edits the rows on either side.
 - **`tools/flush_to_zero_check.cpp`, new, in `./verify full`.** It includes the header and no engine. It enters the
   switch from eight hosts (four rounding modes, flush-to-zero off and on) and carries over what the FZ, ROUND and WORD
   controls of `tools/h2_engine_stream.h` judge about the switch. Its no-switch control runs every time.
@@ -15,7 +17,12 @@
   `h2_rt_lint_check`, `banned_api_check`, `include_check`, `playbook_check`, `weakening_check`, `h2_rules_check` and
   `test_identity_check`. The brief named the first five; the last two would also have stopped reading the header.
   `h2_rules_check` gained one rule: `shared/` includes neither `src/` nor `h2/`.
-- **`engine_enrolment_check`:** the header's `TOP_LEVEL_SUPPORT` entry is gone, because the file is.
+- **`engine_enrolment_check`** now watches `shared/` too: any code file there is red unless named with its reason, as in
+  `h2/`. Two new controls plant an engine in `shared/`.
+- **After an independent review** (approve with notes; no blocker): the enrolment guard above; a WALL row in the new check
+  (arithmetic in the caller's own lambda must run inside the switch); a host with x86-64's exception masks cleared; the
+  header's path in two live proposal documents; `shared/` denied to the clean-room recipe; ADR-437 quotes the poll's
+  options and says what it amends.
 - **`tools/build_flags_pin.json`:** one new target, recorded with `--append`.
 - **`isolatedJumps`** moved from `tools/h2_frame_hold_check.mjs` to `tools/click_detector_check.mjs`. The frame-hold and
   spread-ramp checks import it from there, so the click detector no longer needs a file that will go.
@@ -35,6 +42,9 @@
   FTZ without DAZ, DAZ without FTZ, and a sticky flag set.
 - It is green at -O0, -O2 and -O3 with Apple clang, at -O3 with Homebrew clang 23, and under address and undefined
   sanitizers with Homebrew clang. Apple clang's address sanitizer aborted at start-up here, before any check code.
+- **The WALL row fires.** With the no-inline attribute removed from a copy of the header, WALL alone is red at -O2, on arm64
+  and under Rosetta; a header that leaves rounding alone is still red on ROUND, WORD and TAIL. The seventeen plants above ran
+  before this row existed.
 - **The scanners fire on the real file.** One banned token appended to `shared/flush_to_zero.h` in the tree turned each of
   the seven red, naming the file; each was green again after the restore.
 - **The h2 engine is unchanged.** 659 of 659 digests equal between `96be35ad` and this branch, in the parity and the
@@ -53,7 +63,8 @@
   Weir's folder is off the pin, so both builds used read-only clones at the pins in `tools/rack/pins/`.
 - `h2_spread_ramp_check`, whose import changed: GREEN, its DETECTOR row PASS.
 
-**Verify:** `./verify` was not run by the implementer; the lead runs it.
+**Verify:** `./verify full` exit 0 on 9654804e (the lead, this Mac, Weir and Scape at their pins; skipped: `sluice_hold`).
+The commit after it changes only this trace and one ROADMAP row, and is judged by `./verify fast`.
 
 **Not run, or not proven**
 - `h2_engine_fma_control`, the RealtimeSanitizer probe (syntax-checked only), the rack's plants and the test plug-in's
@@ -61,14 +72,13 @@
 - Linux and Windows. CI builds the check on both and runs it on Linux. On Windows the switch is compiled and never run,
   as before. The header has no branch for arm64 under Microsoft's compiler, so such a build stops at the `#error`; CI's
   Windows build is x64.
-- Rosetta ignores a cleared exception mask (measured: all six read back set), so a switch that cleared one would show
-  only on a real x86-64 CPU. Linux CI is the first place that is judged.
+- Rosetta ignores a cleared exception mask (measured: all six read back set), so a switch that set or cleared one would
+  show only on a real x86-64 CPU. A planted "sets the masks" fault read green here, as expected. Linux CI is the first
+  place that is judged, and no plant has been run there.
 
 **Left open**
-- ROADMAP B458 and B761 name the old path; the lead edits that file. `docs/proposals/` and a sent notice in
-  `integrations/loupe/` name it too and stay as history.
+- `docs/proposals/` and a sent notice in `integrations/loupe/` name the old path and stay as history.
 - What the FZ, ROUND and WORD controls judge about the h2 engine's own replays (each ran inside the switch, and a host's
   mode cannot move its bits) leaves with those gates. Nothing yet proves the same of the engine that replaces it.
 - **Open question, not from this branch:** the main checkout's `.harness/last-verify.json` holds a red `fast` run of
-  2026-12-17 at `a756e756`, seven days before this work. The stop hook read it when this session ended. This worktree
-  has no verify record of its own until the lead runs one. What made that run red was not looked into.
+  2026-12-17 at `a756e756`, seven days before this work. The stop hook read it when this session ended. What made that run red was not looked into.
