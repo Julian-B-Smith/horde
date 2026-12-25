@@ -146,7 +146,7 @@ jobs:
   #     HORDE_SANITIZER_CXX is the runner's g++, the compiler that built the
   #     impl's flags.make it reads; Homebrew LLVM is a macOS-only need (ADR-199).
   #   The address,undefined leg is SHARDED over two runners (B505 round 2: one
-  #     4-vCPU runner took 38 min, the heavy h2 oracles slowing each other).
+  #     4-vCPU runner took 38 min; the old engine's heavy oracles, most of that, went in B761).
   #     SANITIZE_SHARD=i/n is a partition by construction (each oracle in
   #     exactly one shard; see the script), and each shard prints its list and
   #     the parsed total. Check names: "sanitize (address,undefined, 1/2)",

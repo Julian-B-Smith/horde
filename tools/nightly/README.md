@@ -10,7 +10,7 @@ artifacts, never commits.
 | `jobs.json` | The job list. The only file a later package edits. |
 | `run.py` | The runner and the drill. Exit 0 green, 1 red, 2 bad job list. |
 | `freshness.py` | Prints the one roundup line: last green night, `HOLE`, or `UNKNOWN`. |
-| `stability_job.py` | One of the six jobs: the legacy SAW stability check, run long. |
+| `stability_job.py` | One of the three jobs: the legacy SAW stability check, run long. |
 | `legacy_gate.py` | Runs an older gate that prints `SKIPPED` and turns that into a recorded skip. |
 | `../../.github/workflows/nightly.yml` | The workflow, installed 2026-11-10 (ADR-393). |
 | `../nightly_check.py` | The fast offline check of all of the above (must-fail controls). |
@@ -39,9 +39,8 @@ Add one entry to `jobs.json` and nothing else:
 ```
 
 `floor` is the fewest cases the job must judge (0 if it is not a loop over a
-corpus). A new Linux job shares the one 180-minute Linux job (ADR-397), which whole
-nights already fill to 96 to 146.5 minutes: check the margin in the table under "Measured
-on the first nights" before adding one. Run `python3 tools/nightly_check.py` and `tools/nightly/run.py --platform
+corpus). A new Linux job shares the one 180-minute Linux job (ADR-397), which since B761
+holds the legacy stability job alone (7 to 9 minutes). Run `python3 tools/nightly_check.py` and `tools/nightly/run.py --platform
 linux` with a short setting before pushing. The workflow and `verify` never change.
 
 ## Run a drill (monthly)
@@ -88,6 +87,14 @@ The check, `tools/nightly_check.py`, runs in the `fast` target, right after
 Installed at `.github/workflows/nightly.yml` on 2026-11-10 (ADR-393; drafted here 2026-10-10). The drill passed on
 GitHub (run 42931019358, 2026-11-11), and the scheduled nights have run since (B671).
 
+## What left on 2026-12-24 (B761, ADR-437)
+
+The old engine's fuzz and its two soaks went with that engine. Until they are replaced the
+nightly covers the LEGACY core alone. The new engine's fuzz (`tools/engine2_fuzz_check.py`) runs in
+`./verify full` on this Mac; it needs the separate engine repository, which no GitHub runner has,
+and it prints no `KIT-GATE cases=` line, so no job names it: the nightly job on this Mac is B756.
+No long soak of the new engine runs anywhere: B765.
+
 ## Measured on the first nights (B671, B681)
 
 | Night | Run | Linux | macOS |
@@ -97,8 +104,7 @@ GitHub (run 42931019358, 2026-11-11), and the scheduled nights have run since (B
 | 2026-11-13 | 43412915840 | green, 146.5 min (stability 508 s, fuzz 3914 s, soak long-defaults 2082 s, extreme-dense 2274 s) | green, 6.7 min |
 
 Each job's seconds are its receipt's, its build included (11-11 has no Linux receipt: its times are read from the log).
-The Linux limit is 180 minutes since ADR-397; if a night ever needs more, the fuzz job moves to its own runner rather
-than the limit rising again. The cron fires late (03:17 UTC scheduled, about 11:00 started). `brew install llvm` and both
+The fuzz and soak times are the old engine's, kept as the record. The Linux limit is 180 minutes since ADR-397. The cron fires late (03:17 UTC scheduled, about 11:00 started). `brew install llvm` and both
 sanitizer checks ran on the macOS runner every night so far (2026-11-11 to 13), none skipped.
 STILL UNMEASURED: runner memory. UNCHECKED: whether the minutes are billed (see the workflow's macos comment). The stability job runs 3600 simulated seconds per patch, not the proposal's 14400,
 because the check holds the whole render in memory: see `stability_job.py`.
