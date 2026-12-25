@@ -52,8 +52,7 @@ ALLOWED_DIRS = ("docs/design", "reference")
 ALLOWED_FILES = frozenset({
     "docs/H2-PLAN.md", "ROADMAP.md", "DECISIONS.md",            # h2-plan-map.html
     "src/gui/gui.html", "src/gui/gui2.html",                    # the navigator's two GUI links
-    "tools/patchspace/metrics.mjs", "tools/patchspace/calibrate.mjs",
-    "tools/patchspace/dependency_tree.json",                    # edge-correction-lab, listening-pass
+    "tools/patchspace/metrics.mjs",                             # edge-correction-lab
     "docs/design-system/support.js",                            # logo/text-distortion-reference.dc.html
 })
 
