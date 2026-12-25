@@ -1,5 +1,13 @@
 # What the deletion of `h2/` must do to the gates that stay (B761)
 
+**DONE 2026-12-24**, on branch `blade-5-delete` (`traces/2026-12-24-blade-5-delete.md`): every row of both tables below,
+except what only the human may rule. Left red for the human: the sandbox evaluator floor and the `--approve` calls on
+`tools/build_flags_pin.json` (with the class names in `build_flags_check.py`, which are part of that pin). Left as it
+was: the `h2` stub in the parameter lock. The four `h2` notes in `docs/port` stay, because files that stay cite them.
+What this map missed: `engine2_cleanroom_check`'s control that adds `/h2/engine/` to a recipe went red (it plants a file
+now), and the not-built pin needed no edit, since the oracles that left did not move any name to the other shard.
+The rest of this page is the map as it was read before the deletion.
+
 Read on branch `blade-4-prep`, 2026-12-24. Line numbers drift; search for the text. "Simulated" means the retiring paths
 were removed from a scratch copy, without editing `./verify` or `CMakeLists.txt`, and the single check was run there.
 
