@@ -96,38 +96,48 @@ def judge(rc, text):
     return bad
 
 
-def main():
+def run_program(check, target, args=()):
+    """Exports and builds the pinned engine and `target` (tools/engine2_fuzz/), and runs it. Returns (its exit code, its
+    output, the engine commit), or a finished verdict: this check's own exit code, already printed. Shared with
+    engine2_heard_check, so that there is one export, one build and one skip rule."""
     engine, repo, why = rack_check.preview_engine()
     # The repo preview_engine() looks in. It gives one answer for "no repo" and "no such commit"; only the first is a skip.
     if engine is None and not Path(os.environ.get("HORDE_ENGINE2_REPO") or os.path.expanduser("~/Documents/Claude/cleanroom-engine")).is_dir():
-        print(f"KIT-GATE skipped: engine2_fuzz_check ({why})")
-        print(f"engine2_fuzz_check: SKIPPED ({why}); a HOLE: nothing was measured, and this is NOT a pass")
+        print(f"KIT-GATE skipped: {check} ({why})")
+        print(f"{check}: SKIPPED ({why}); a HOLE: nothing was measured, and this is NOT a pass")
         return 0
     if engine is None:   # the engine is here, and the pin that names its commit is broken
-        print(f"engine2_fuzz_check: RED ({why})")
+        print(f"{check}: RED ({why})")
         return 1
     BUILD.mkdir(exist_ok=True)
     source = exported(repo, engine)
     if source is None:
-        print(f"engine2_fuzz_check: RED (could not export engine2 at {engine[:10]})")
+        print(f"{check}: RED (could not export engine2 at {engine[:10]})")
         return 1
     build = BUILD / f"build-{engine[:12]}"
     # No build type here: tools/engine2_fuzz/CMakeLists.txt defaults to Release itself, as the rack's tests do.
     steps = {"configure": ["cmake", "-S", str(ROOT / "tools/engine2_fuzz"), "-B", str(build), "-G", "Unix Makefiles", f"-DHORDE_ENGINE2_DIR={source}"],
-             "build": ["nice", "-n", "10", "cmake", "--build", str(build), "-j4", "--target", "engine2_fuzz"],
-             "run": ["nice", "-n", "10", str(build / "engine2_fuzz")] + sys.argv[1:2]}
+             "build": ["nice", "-n", "10", "cmake", "--build", str(build), "-j4", "--target", target],
+             "run": ["nice", "-n", "10", str(build / target), *args]}
     for name, cmd in steps.items():
-        log = BUILD / f"{name}.log"
+        log = BUILD / (f"{name}.log" if target == "engine2_fuzz" else f"{target}-{name}.log")
         try:
             with open(log, "w", encoding="utf-8") as f:
                 rc = subprocess.run(cmd, stdout=f, stderr=subprocess.STDOUT, timeout=TIMEOUT).returncode
         except subprocess.TimeoutExpired:
-            print(f"engine2_fuzz_check: RED (the {name} was still going after {TIMEOUT} s: {log})")
+            print(f"{check}: RED (the {name} was still going after {TIMEOUT} s: {log})")
             return 1
         if rc != 0 and name != "run":
-            print(f"engine2_fuzz_check: RED (the {name} failed: {log})")
+            print(f"{check}: RED (the {name} failed: {log})")
             return 1
-    text = log.read_text(encoding="utf-8", errors="replace")
+    return rc, log.read_text(encoding="utf-8", errors="replace"), engine
+
+
+def main():
+    ran = run_program("engine2_fuzz_check", "engine2_fuzz", sys.argv[1:2])
+    if isinstance(ran, int):
+        return ran
+    rc, text, engine = ran
     print(text, end="")
     bad = judge(rc, text)
     for b in bad:

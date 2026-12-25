@@ -1629,6 +1629,13 @@ full() {
   # Added under ADR-180 §1.
   gate engine2_fuzz_check python3 tools/engine2_fuzz_check.py || return 1
 
+  # THREE FAULTS THE HUMAN HEARD (B761, ADR-436 R2): steals that click (B459), a default level that clips (B486, B489) and
+  # member spreads that step at the control tick (B460, B485), on the same engine export and build as the fuzz above. Each
+  # judge has its plants, and a missing line is red. It stands in for h2_steal_fade_check, h2_output_headroom_check and
+  # h2_spread_ramp_check when h2/ goes. HERE, not in fast, and SKIPPED without the clean-room repo, as the fuzz. Added
+  # under ADR-180 §1.
+  gate engine2_heard_check python3 tools/engine2_heard_check.py || return 1
+
   # THE GENERIC MODULE SLOT (B714, ADR-410 r4; acceptance (5), (6), (9); critic findings 7-9). tools/rack/tests'
   # rack_test against every module modules.json names, then each of its seven plants, each of which must fail; then the
   # rack's audio path under RealtimeSanitizer (planted malloc reported, empty scope clean, a rack whose process()

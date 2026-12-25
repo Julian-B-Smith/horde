@@ -16,3 +16,8 @@ add_executable(engine2_fuzz fuzz.cpp)
 target_include_directories(engine2_fuzz PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../../shared)
 target_link_libraries(engine2_fuzz PRIVATE horde_engine2)
 target_compile_options(engine2_fuzz PRIVATE -Wall -Wextra)
+# The faults the human heard (tools/engine2_heard_check.py), on the same export and the same engine build.
+add_executable(engine2_heard heard.cpp)
+target_include_directories(engine2_heard PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../../shared)
+target_link_libraries(engine2_heard PRIVATE horde_engine2)
+target_compile_options(engine2_heard PRIVATE -Wall -Wextra)
