@@ -33,7 +33,8 @@ line's note-offs. Four times the level is out.level at +12.04 dB. Motion grain 1
 LIMITS. This Mac only: where there is no engine repo this prints SKIPPED. One engine commit; run it again when the pin
 moves and at S7, when the blades leave and the wavetable's frame spread takes the place of the three kSpread tables
 (until then an engine without blades is RED here, never green). A new note is compared with the same note struck on a free
-voice, so a click in every note's own onset is not seen (QS-4, item 9). Not covered: mono, legato, the pedal, the voice cap,
+voice, so a click in every note's own onset is not seen (QS-4, item 9). Not covered: mono, legato, the pedal, the voice cap
+and its cull (a cull that cuts a note dead reads green here),
 a voice taken twice, which released note is taken (VO-2: the quietest), Retrigger off (SW-10), streams, blades under a
 steal, the bank's presets, rotate spread, the five other blade modes and mirrors by themselves, spreads on the second blade
 or oscillator 2, the quantized cut's jumps (B487), and clipping after the engine. The sound row is coarse: it fires only past
