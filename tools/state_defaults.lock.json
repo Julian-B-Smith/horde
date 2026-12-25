@@ -1,7 +1,15 @@
 {
  "_about": "The defaults lock (MODULARITY.md section 5 rule R4, B745; ADR-197: every default change carries an ADR and a migration). Every default a saved field depends on (section 5's v defaults, kRows' D.2 defaults, every slot-table module key's default) and every diff base (the preview bank's file hash and the pinned engine). APPEND-ONLY: tools/state_contract_check.py is red when an entry origin/main holds is gone or changed. A tree value that differs from its entry needs an approval appended by --approve-default <field> <ADR-n> <migration|pre-release>, whose ADR's text names the changed member; `pre-release` is accepted while first_release is null (set it, with its tag, at horde 2's first release). A new default is recorded by --append in the PR that adds it. Sibling module keys are recorded only where their tree is present; elsewhere the check prints a HOLE for them.",
  "first_release": null,
- "approvals": [],
+ "approvals": [
+  {
+   "field": "base:tools/engine-preview/fixtures/migration-goldens.json#engine",
+   "from": "6cd98b5c6016aced3bef61c55d25c8f237523989",
+   "to": "dde27f8c80e59a26f0bf5d120d231bcd83cbc422",
+   "adr": "ADR-438",
+   "migration": "ADR-438"
+  }
+ ],
  "defaults": {
   "spec5:voice.mode": 0.0,
   "spec5:voice.polyphony": 0.23809523809523808,

@@ -15666,6 +15666,14 @@ The human, 2026-12-16: "Can we also rework the presets so they bench all the FX 
 
 **FX device (ADR-254):** the switch is shared by the rack, which runs on both devices; nothing else changes. **CPU:** none. **State:** none.
 
+## ADR-437 Amendment 1 — RULED by the human: the new engine's one blade fault is fixed now, as an exception to "no blade work" (B761; 2026-12-24)
+
+**Context.** Horde's new fuzz went red on the engine it judges, at 6cd98b5: with both blades of an oscillator on, the lower one in Crush and any one of Upper hears, Collision to pitch or Collision to bite above zero, the summed output is non-finite and the engine plays silence. ADR-422 dropped blade-only work. The lead offered three ways: fix it now (recommended), list it as a known failure, or hold the fuzz and the deletion until blades leave the new engine.
+
+**Ruling.** Asked "Do you want me to have the clean-room builder fix this one blade fault in the new engine now, as an exception to your no-blade-work ruling?", the human answered "Sure".
+
+**The lead's reading.** The exception is this fault alone. RT-3's missing voice reset (B764) stays with the builder's next round. The fuzz's bound, cases and plants do not change for it, and the pinned engine moves only to the commit that holds the fix.
+
 ## ADR-436 — RULED by the human: halve the code. The target is product, test and tool code, net of the 1.0 engine moving in; the old plug-in goes when the new shell passes; a 76,155-line safe list may go behind an archive tag; every web-bench edit records its fate; an interface without a web view is probed after 1.0, for a new way of interacting (B760 to B763; 2026-12-23)
 
 **Context.** The human, 2026-12-23: "I would like you to take an overview and recommend a path to cutting the codebase in half without breaking anything. I believe we can simplify dramatically. I also want to start a post-1.0 probe into an experimental proprietary interface design that doesn't rely on webGUI. And I want to be careful to fold in the edits I'm making to the web bench with the current GUI agent into the current real GUI as we continue to build."
@@ -15949,3 +15957,13 @@ ADR-432 (the human's four rulings by poll, 2026-12-16; the lead's PR #1585) hand
 - **Engine impact:** GN-69 (the silent-partner table and its bit-identity check, ADR-432 (b)).
 - **FX device:** the same button and sheet. Its modules' partners wait on ADR-432 (c).
 - **Master:** not yet. The MorphInspector gains the button and sheet when the human has seen the demo's.
+
+## ADR-438 — The pinned engine moves to the commit that holds the blade fix; no saved sound changes (B761; 2026-12-24)
+
+**Context.** Horde builds and tests the new engine at one pinned commit, the `engine` of `tools/engine-preview/fixtures/migration-goldens.json`. ADR-437 Amendment 1 let the clean-room builder fix one blade fault, and says the pin moves only to the commit that holds the fix. The builder fixed it in one line: engine commit dde27f8.
+
+**Decision (the lead's, under that ruling).** The pin moves from 6cd98b5 to dde27f8. A pin is a base that saved patches are read against (ADR-197), so the move needs an approval in `tools/state_defaults.lock.json`; the human approves it by merging the PR that holds this entry.
+
+**Migration: none is needed, and why.** The fix is the only engine file that differs between the two commits, so the settings table, the defaults and the bank are the same bytes. The two kept migration renders play bit for bit on the new commit, and `./verify full` holds them there from now on. A patch that met the fault played silence and now sounds.
+
+**FX device (ADR-254):** none; the fix is in an oscillator. **CPU:** none expected from one assignment made conditional; not measured. **State:** as above.
