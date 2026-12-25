@@ -125,3 +125,11 @@ fast gate was run on its own, and so was every full-only gate but the ones liste
 - No second archive tag: main's history is never rewritten, so the ten files that the tag lacks or holds in an older version
   can be read there, and `docs/archive/BLADE-ENGINE.md` says so.
 - The charter's sentence on the old composed engine now says that it is gone.
+
+**`./verify full` after the deletion (2026-12-25)**
+- At 0fc6237a, with steps 2 and 3 and the human's answers in: exit 0 in 1,659 s, tree unchanged. One gate skipped,
+  `sluice_hold` (no local folder to scan). The fuzz, the heard-faults check, `rack_check`, both restore-order checks and
+  `state_contract_check --runtime` all ran on the engine at dde27f8. So did the four gates listed above as not run after the
+  deletion: `gui_webview_check`, `rtsan_check`, `admission_check` and `tsan_stress_check`.
+- The GUI session read its pages for loads from the deleted folders: `listening-pass.html` is the only one that breaks. It
+  takes that page, its data, the link and the ledger row in its own PR.
