@@ -23,7 +23,8 @@ is taken while a released one sounds.
 moves by equal shares across the control interval, within item 10.b10's 1e-9, its boundary samples included. The sound at C2
 is read too, against two controls in the same run: nearer to the note whose spreads stand still than to Motion grain 1.
 Both are read in Sync and in FM reset. The engine ramps the spreads in three places: for Sync (the default mode, and the pad
-the human heard), for the other modes, and in the general routine, which FM reset reaches wherever a window opens.
+the human heard), for the other modes, and in the general routine, which FM reset reaches wherever a window opens. The Sync
+rows never read that last one, and a step planted there turns FM reset's value rows red, not its sound rows.
 
 PLANTS, every run: PLANTS below. No fault can be put into the engine from outside, so the steal's cut, short ramp and early
 start are summed from the engine's own separate renders, and the taken held note is an engine that is not told of the
@@ -34,8 +35,9 @@ moves and at S7, when the blades leave and the wavetable's frame spread takes th
 (until then an engine without blades is RED here, never green). A new note is compared with the same note struck on a free
 voice, so a click in every note's own onset is not seen (QS-4, item 9). Not covered: mono, legato, the pedal, the voice cap,
 a voice taken twice, which released note is taken (VO-2: the quietest), Retrigger off (SW-10), streams, blades under a
-steal, the bank's presets, rotate spread, the five other blade modes and mirrors by themselves, spreads on the second blade or oscillator 2, the quantized cut's jumps (B487), and
-clipping after the engine. The sound row is coarse: it fires only past halfway to Motion grain 1; the values are the proof.
+steal, the bank's presets, rotate spread, the five other blade modes and mirrors by themselves, spreads on the second blade
+or oscillator 2, the quantized cut's jumps (B487), and clipping after the engine. The sound row is coarse: it fires only past
+halfway to Motion grain 1; the values are the proof.
 """
 import re
 import sys
