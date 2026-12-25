@@ -15957,3 +15957,13 @@ ADR-432 (the human's four rulings by poll, 2026-12-16; the lead's PR #1585) hand
 - **Engine impact:** GN-69 (the silent-partner table and its bit-identity check, ADR-432 (b)).
 - **FX device:** the same button and sheet. Its modules' partners wait on ADR-432 (c).
 - **Master:** not yet. The MorphInspector gains the button and sheet when the human has seen the demo's.
+
+## ADR-438 — The pinned engine moves to the commit that holds the blade fix; no saved sound changes (B761; 2026-12-24)
+
+**Context.** Horde builds and tests the new engine at one pinned commit, the `engine` of `tools/engine-preview/fixtures/migration-goldens.json`. ADR-437 Amendment 1 let the clean-room builder fix one blade fault, and says the pin moves only to the commit that holds the fix. The builder fixed it in one line: engine commit dde27f8.
+
+**Decision (the lead's, under that ruling).** The pin moves from 6cd98b5 to dde27f8. A pin is a base that saved patches are read against (ADR-197), so the move needs an approval in `tools/state_defaults.lock.json`; the human approves it by merging the PR that holds this entry.
+
+**Migration: none is needed, and why.** The fix is the only engine file that differs between the two commits, so the settings table, the defaults and the bank are the same bytes. The two kept migration renders play bit for bit on the new commit, and `./verify full` holds them there from now on. A patch that met the fault played silence and now sounds.
+
+**FX device (ADR-254):** none; the fix is in an oscillator. **CPU:** none expected from one assignment made conditional; not measured. **State:** as above.

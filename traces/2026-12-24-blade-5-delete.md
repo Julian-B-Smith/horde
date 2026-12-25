@@ -48,8 +48,7 @@ fast gate was run on its own, and so was every full-only gate but the ones liste
 - **Heard, with no successor because the cause leaves with the blades:** the click when voices cross and every blade window
   jumps at once (B461). ADR-436 R2 asks that the human is told.
 - **Fuzz:** growth has no verdict of its own, a sound some 24 dB too loud passes, and there is no nightly deep run.
-- **Soak:** nothing here soaks the new engine. Armor row R5 names it as an open hole, owned by B765; the row still reads
-  partial, because the legacy core has its soak and the register keeps `hole` for a row with no gate.
+- **Soak:** nothing here soaks the new engine. Armor row R5 is a hole, owned by B765, expiring 2027-01-31 (ADR-437 ruling 3).
 - **RealtimeSanitizer:** at least 659 scenarios become one schedule of the test plug-in's shell. The clean room's text lint
   misses several allocation rules and exempts whole files that hold audio-thread code; ours reads stubs until the engine
   lands here.
@@ -108,3 +107,11 @@ fast gate was run on its own, and so was every full-only gate but the ones liste
   engine were still here; comments in `metrics.mjs` pointed at deleted tools.
 - Left: `click_detector.mjs` names a deleted tool in comments, but its two copies are held byte for byte.
 - `engine2_heard_check` now says in its header that it does not see the cull.
+
+**After step 3 was merged in (2026-12-25)**
+- Step 3 at 8972d6f2 (`./verify full` exit 0 there) brings the pin to dde27f8 (ADR-438) and its own text for the same armor
+  rows. Its rows were kept: the gates that leave and each "Until h2/ is deleted" block went, `rt_lint_check` joined R1, and
+  the counts in R10 and R11 are this tree's (36 goldens, 82 targets). S1 is this branch's. So R5 reads `hole` here, which
+  answers the question the first critic raised.
+- `engine2_fuzz_check` is no longer expected red. What stays red until the human answers: `sandbox_check` and
+  `build_flags_check`.
