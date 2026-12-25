@@ -48,6 +48,10 @@ import posixpath
 import re
 import sys
 
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+# the shared/ half of rule 1 outlives h2/, so it lives with the surviving lint (B761)
+from rt_lint_check import shared_include_fails
+
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 FMA_CONTROLS = ("h2_scalpel_fma_control", "h2_engine_fma_control")
 # An include PATH that names h2 code (rule 4 matches captured include paths with it).
@@ -111,9 +115,7 @@ def check_includes(files):
                 fails.append(f"{rel}: includes {path} (h2 never includes src/, ADR-186 item 4)")
             if rel.startswith("src/") and re.search(r"(^|/)h2/", path):
                 fails.append(f"{rel}: includes {path} (legacy never includes h2/, ADR-186 item 4)")
-            if rel.startswith("shared/") and re.search(r"(^|/)(src|h2)/", path):
-                fails.append(f"{rel}: includes {path} (shared/ includes neither src/ nor h2/: both sides include it)")
-    return fails
+    return fails + shared_include_fails(files)
 
 
 def check_dual_includes(files):

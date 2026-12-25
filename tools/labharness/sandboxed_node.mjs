@@ -184,7 +184,7 @@ const PROFILES = {
   'tools/h2_scalpel_render.mjs': { worker: true, read: ['tools/h2_scenarios.mjs'] },
 
   // ---- W3c: patch-space checks (./verify full) and tools ----
-  'tools/patchspace/metrics_check.mjs': { read: PATCHSPACE },
+  'tools/patchspace/metrics_engine_check.mjs': { read: PATCHSPACE },
   'tools/patchspace/fidelity_scan_check.mjs': { read: PATCHSPACE },
   'tools/patchspace/listening_pass_check.mjs': { read: PATCHSPACE },
   'tools/patchspace/dependency_tree_check.mjs': { read: PATCHSPACE, worker: true },

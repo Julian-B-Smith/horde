@@ -2,9 +2,8 @@
 
 This folder is a command-line host that renders macOS Audio Units offline, with
 no Xcode needed. It drives an instrument from a JSON note script, writes a
-float32 WAV, and times every render call. It also has a `--horde` mode that runs
-the same scripts through horde's h2 SCALPEL core, so the two sets of numbers come
-from the same host. It is a measurement tool, not a `./verify` gate.
+float32 WAV, and times every render call. It is a measurement tool, not a
+`./verify` gate.
 
 It is stage 1 of the Serum 2 gauntlet (ROADMAP B381). The plan for stages 2–4 is
 [docs/design/serum-gauntlet-protocol.md](../../docs/design/serum-gauntlet-protocol.md).
@@ -20,7 +19,6 @@ cmake --build <abs>/build-release --target auhost     # or the clang++ line in t
 build-release/auhost --list --type aumu --mfr appl
 build-release/auhost --params aumu 'dls ' appl
 build-release/auhost --render aumu 'dls ' appl --script tools/auhost/scripts/chord.json --out /tmp/x.wav
-build-release/auhost --horde --script tools/auhost/scripts/voices-8.json --block 512
 node tools/auhost/analyse.mjs /tmp/x.wav --note 60 [--ref /tmp/x-192k.wav]
 ```
 
