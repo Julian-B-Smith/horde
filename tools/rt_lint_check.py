@@ -3,9 +3,8 @@
 
 WIRED: ./verify fast
 
-The engine-neutral half of the real-time lint (ROADMAP B448 P16, risk row R1), cut out of
-tools/h2_rt_lint_check.py so that it outlives h2/ (B761, ADR-437). The one rule list is here;
-the h2 check imports it and adds what only h2/ needs (its exempt harness, its frozen waivers).
+The real-time lint (ROADMAP B448 P16, risk row R1). It began as the old blade engine's and was
+cut loose before that engine was deleted (B761, ADR-437).
 
 SCOPE. Two trees, whole, with no exemption: engine2/core/ (the clean-room engine's real-time
 sources, B535) and shared/ (B761, what the engines, the rack and the shell all include).
@@ -25,7 +24,7 @@ a rule cannot trip it). Each class is a row of BANS below:
   growth     a growing call on a container: push_back, emplace_back, push_front,
              emplace_front, emplace, insert, resize, reserve, append, assign,
              shrink_to_fit. The scan cannot see the receiver's type, so ANY
-             member call by these names is red: a fixed-size container in h2/
+             member call by these names is red: a fixed-size container
              names its methods otherwise, or carries a waiver.
   heap       new, delete (not `= delete`), malloc and its family, make_unique,
              make_shared, alloca.
@@ -57,8 +56,8 @@ Every waiver in use is printed on every run, with its file, line, construct and
 reason. A waiver with no reason is red. A waiver on a line with nothing banned is
 red too (stale: the construct left and the excuse stayed).
 
-ONE BOUNDARY RULE (carried from tools/h2_rules_check.py rule 1, the only one of its rules that
-is not about h2/ itself): shared/ includes neither src/ nor h2/, because both sides include it.
+ONE BOUNDARY RULE (kept from the old engine's rules, B761): shared/ does not include src/, because
+the engines, the rack and the shell all include shared/.
 
 MUST-FAIL CONTROLS, every run (LIBRARY L0032), through the same scan() as the verdict:
   EACH    every construct the rules know (FORBIDDEN, written out by hand so that a name dropped
@@ -68,7 +67,7 @@ MUST-FAIL CONTROLS, every run (LIBRARY L0032), through the same scan() as the ve
           same line under engine2/tests/ is not scanned.
   PLANT3  the same in a copy of shared/flush_to_zero.h; a shared/ without that file is red.
   EMPTY   a tree with no code file is red, for both trees.
-  BOUNDARY a planted src/ and h2/ include in a copy of shared/ is red.
+  BOUNDARY a planted src/ include in a copy of shared/ is red.
   CLASS / WAIVER  look-alike lines read clean; a waived line is listed and not red, a bare or
           reasonless waiver is red.
 
@@ -160,16 +159,14 @@ def strip(text):
     return "".join(out)
 
 
-def scan(tree, anchor=None, frozen={}, off_path={}, frozen_dirs=()):
+def scan(tree, anchor=None):
     """One tree -> (reds, waivers, nfiles). anchor: a file that must be among those scanned
-    (None: any code file). frozen/frozen_dirs/off_path are h2/'s (tools/h2_rt_lint_check.py).
+    (None: any code file).
     reds: [(file, line, class, construct, message)]; waivers: [(file, line, class, construct, reason)]."""
-    reds, waivers, nfiles, frozen_hit = [], [], 0, set()
+    reds, waivers, nfiles = [], [], 0
     files = sorted(p for p in tree.rglob("*") if p.is_file())
     for path in files:
         rel = path.relative_to(tree).as_posix()
-        if rel.startswith(tuple(off_path)):
-            continue
         if path.suffix not in CODE:
             if path.suffix not in DATA:
                 reds.append((rel, 0, "scope", path.suffix or path.name, "a file kind this scan does not know: decide whether it is code"))
@@ -181,7 +178,6 @@ def scan(tree, anchor=None, frozen={}, off_path={}, frozen_dirs=()):
             hits = [(cls, why, m.group(0).strip()) for cls, why, rx in BANS for m in [rx.search(line)] if m]
             w = WAIVER.search(src)
             reason = w.group(1).strip() if w else None
-            key = (rel, " ".join(line.split()))
             if w and not hits:
                 reds.append((rel, n, "waiver", "RT-LINT-WAIVER", "a waiver on a line with nothing banned (stale)"))
             if w and hits and not reason:
@@ -189,9 +185,6 @@ def scan(tree, anchor=None, frozen={}, off_path={}, frozen_dirs=()):
             for cls, why, tok in hits:
                 if reason:
                     waivers.append((rel, n, cls, tok, reason))
-                elif key in frozen and rel.startswith(frozen_dirs):
-                    frozen_hit.add(key)
-                    waivers.append((rel, n, cls, tok, "FROZEN: " + frozen[key]))
                 elif not w:
                     reds.append((rel, n, cls, tok, why))
     if anchor is None:
@@ -199,11 +192,6 @@ def scan(tree, anchor=None, frozen={}, off_path={}, frozen_dirs=()):
             reds.append(("", 0, "scope", "absent", "no code file was scanned: the scan is looking at the wrong tree (a scan that saw nothing is not a clean tree)"))
     elif not any(p.relative_to(tree).as_posix() == anchor for p in files):
         reds.append((anchor, 0, "scope", "absent", "the engine's own file was not scanned: the scan is looking at the wrong tree"))
-    for key in frozen:
-        if not key[0].startswith(frozen_dirs):
-            reds.append((key[0], 0, "waiver", "FROZEN", "a FROZEN entry outside the byte-frozen lifted cores"))
-        elif key not in frozen_hit and (tree / key[0]).exists():
-            reds.append((key[0], 0, "waiver", "FROZEN", f"a FROZEN entry that matches no line (stale): `{key[1]}`"))
     return reds, waivers, nfiles
 
 
@@ -272,10 +260,10 @@ def scan_engine2(core):
 
 
 def shared_include_fails(files):
-    """files: {relpath: text}. -> the shared/ files that include src/ or h2/ (both sides include shared/)."""
-    return [f"{rel}: includes {path} (shared/ includes neither src/ nor h2/: both sides include it)"
+    """files: {relpath: text}. -> the shared/ files that include src/ (the engines and the shell both include shared/)."""
+    return [f"{rel}: includes {path} (shared/ does not include src/: the engines and the shell both include shared/)"
             for rel, text in files.items() if rel.startswith("shared/")
-            for path in SHARED_INCLUDE.findall(text) if re.search(r"(^|/)(src|h2)/", path)]
+            for path in SHARED_INCLUDE.findall(text) if re.search(r"(^|/)src/", path)]
 
 
 def read_shared(tree):
@@ -357,10 +345,10 @@ def control_trees():
             bad.append(f"PLANT3: a push_back planted at shared/{SHARED_ANCHOR}:{at} read {new}")
 
         clean = shared_include_fails(read_shared(sh))
-        ftz.write_text(text + '#include "../src/swarm_core.h"\n#include <h2/engine/engine.h>\n#include <cstdint>\n', encoding="utf-8")
+        ftz.write_text(text + '#include "../src/swarm_core.h"\n#include <cstdint>\n', encoding="utf-8")
         got = shared_include_fails(read_shared(sh))
-        if len(got) != len(clean) + 2:
-            bad.append(f"BOUNDARY: a src/ and an h2/ include planted in shared/{SHARED_ANCHOR} read {got}")
+        if len(got) != len(clean) + 1:
+            bad.append(f"BOUNDARY: a src/ include planted in shared/{SHARED_ANCHOR} read {got}")
 
         ftz.rename(sh / "renamed.h")
         if not any(r[0] == SHARED_ANCHOR and r[3] == "absent" for r in scan_shared(sh)[0]):

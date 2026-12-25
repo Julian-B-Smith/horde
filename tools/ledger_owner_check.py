@@ -46,8 +46,7 @@ CODEOWNERS_REL = ".github/CODEOWNERS"
 ACCEPTANCES_REL = "docs/armor/acceptances.json"
 CATALOGUE_REL = "docs/armor/catalogue.json"
 
-# The one list of approval ledgers. A `*` entry is a glob over tracked files (the self-digest
-# references are one file per toolchain key, so the set grows with new keys).
+# The one list of approval ledgers. A `*` entry is a glob over tracked files.
 LEDGERS = [
     "docs/armor/weakening-baseline.json",
     "docs/armor/tolerances.json",
@@ -58,7 +57,6 @@ LEDGERS = [
     "tools/state_defaults.lock.json",   # B745: the saved-state defaults and their approvals (ADR-197; ADR-209 item 3)
     "tools/build_flags_pin.json",
     "tools/license_allowlist.json",
-    "h2/engine/selfdigest.*",
 ]
 
 # The files that keep the ledgers honest (ADR-211 item 4): the owner record itself, this check,
@@ -79,8 +77,6 @@ GUARDS = [
 # Pinned files a check reads that the brief did not list as ledgers. Not owned, not hidden: they
 # print on every run until the human rules each in or out. Adding one here is a visible choice.
 KNOWN_UNLISTED = {
-    "docs/port/divergences.json": "ratified-divergence record; whether it is an approval ledger is the human's ruling",
-    "h2/cores/swarm/lift-ledger.json": "lift record; whether it is an approval ledger is the human's ruling",
     "docs/design/design-ledger.json": "the design chain's record (ADR-336, B595), updated by the GUI session with each hop; its vendoring.known_drift entries pin a drift for the human to rule on, so whether it needs code-owner review is the human's ruling",
 }
 

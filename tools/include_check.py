@@ -24,7 +24,7 @@ Comments are stripped before scanning so a mention in prose never counts.
 
 SCOPE (B535, repo audit 2026-10-21 H4). GLOBS names the roots, and engine2/ is one of
 them, ALL of it (core, tests, tools): the clean-room engine and its suite compile into the
-same MSVC targets as h2/, and the rule is per file. No exclusion.
+same MSVC targets as the tools, and the rule is per file. No exclusion.
 
 MUST-FAIL CONTROLS, every run (LIBRARY L0032): in a scratch tree laid out like the repo, a
 file under engine2/core/, one under engine2/tests/ and one in shared/ that each use std::vector with no
@@ -38,9 +38,8 @@ import tempfile
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 GLOBS = ("tools/*.cpp", "src/*.h", "src/*.cpp", "src/gui/*.h", "src/gui/*.cpp", "src/gui/*.mm",
-         # widened 2026-09-28 (B332 critic review): horde 2's cores and the tools'
-         # shared headers compile into MSVC targets too
-         "tools/*.h", "h2/**/*.h", "h2/**/*.cpp",
+         # widened 2026-09-28 (B332 critic review): the tools' shared headers compile into MSVC targets too
+         "tools/*.h",
          # shared/: code the engines, the rack and the shell all include (B761)
          "shared/**/*.h", "shared/**/*.cpp",
          # B535: the clean-room engine and its suite, whole (no exclusion)
