@@ -151,7 +151,8 @@ the global CLAUDE.md audio-plugin section before any build/install/validate.
   **Scoped again by ADR-224 (RATIFIED 2026-10-15):** the NEW composed engine (ADR-223,
   ROADMAP B494) is held to no JS parity at all: its correctness is its ratified spec
   (`specs/SPEC-ENGINE.md`), its Layer-0 invariant suite and the human's ears on the bank.
-  The current composed engine stays under ADR-187 until the new one replaces it.
+  The old composed engine (`h2/`), which the horde 2 clause of ADR-187 governed, was deleted
+  2026-12-25 (B761, ADR-437 A2), so that clause is history; `docs/archive/BLADE-ENGINE.md` says where to read it.
 - All slew/time-constant math is expressed in seconds and converted to
   per-tick coefficients (16-sample tick = 2756/s at 44.1 kHz). Hand-tuned
   per-tick constants are banned — ADR-009 records the trap.

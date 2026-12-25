@@ -115,3 +115,13 @@ fast gate was run on its own, and so was every full-only gate but the ones liste
   answers the question the first critic raised.
 - `engine2_fuzz_check` is no longer expected red. What stays red until the human answers: `sandbox_check` and
   `build_flags_check`.
+
+**The human's answers (2026-12-25, ADR-437 Amendment 2)**
+- Delete the 77 files; lower both counts; accept three heard faults without a check for now, with B767 to build two of them;
+  let the A/B page go and rebuild it later.
+- `sandbox_check`: the floor on evaluators went from more than 25 to more than 20 (24 are left); its floor on node entries did
+  not move. `build_flags_check --approve` ran 15 times, for exactly the 13 targets, two direct compiles and the loops' reach
+  it had named. Both are green.
+- No second archive tag: main's history is never rewritten, so the ten files that the tag lacks or holds in an older version
+  can be read there, and `docs/archive/BLADE-ENGINE.md` says so.
+- The charter's sentence on the old composed engine now says that it is gone.

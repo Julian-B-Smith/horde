@@ -15674,6 +15674,16 @@ The human, 2026-12-16: "Can we also rework the presets so they bench all the FX 
 
 **The lead's reading.** The exception is this fault alone. RT-3's missing voice reset (B764) stays with the builder's next round. The fuzz's bound, cases and plants do not change for it, and the pinned engine moves only to the commit that holds the fix.
 
+## ADR-437 Amendment 2 — RULED by the human: `h2/` is deleted; two counts that fall with it are lowered; three heard faults have no check in horde for now (B761, B767; 2026-12-25)
+
+**Context.** Ruling 4 let `h2/` go in one PR after the human had seen its file list, the gates before and after, and what is lost. The rehearsal, two critics' findings and that list were put to the human on one page (the Artifact "Deleting the blade engine", private) and as a poll.
+
+**Rulings (the human, 2026-12-25, by poll).**
+1. **"Yes, delete them."** The 77 files, 41,817 lines, listed in `traces/2026-12-24-blade-5-delete.md`'s deletion commit. The human merges the PR.
+2. **"Yes, update both."** `sandbox_check` wants more than 20 scripts that evaluate lab text, not more than 25: 24 are left of 34. `build_flags_check`'s pin drops the 13 deleted targets, two direct compiles and the loops' reach over them. Nothing else in either check moves.
+3. **"Yes, with a roadmap row."** ADR-436 R2 keeps a check on something heard until its replacement fires on a plant. The human accepts three exceptions for now: the click when voices cross and every blade window jumps (B461), whose cause leaves with blades; a note cut dead, not faded, by the voice cap (B313, B323); and clicks across chords, legato and repeated notes (B325). B767 builds the last two on the wavetable engine.
+4. **"Yes, rebuild later."** The level-matched page for two engine builds goes (`h2_ab`, `h2_ab_page`). ADR-220 item 2, which asks for one, waits until there are two versions of the new engine to compare.
+
 ## ADR-436 — RULED by the human: halve the code. The target is product, test and tool code, net of the 1.0 engine moving in; the old plug-in goes when the new shell passes; a 76,155-line safe list may go behind an archive tag; every web-bench edit records its fate; an interface without a web view is probed after 1.0, for a new way of interacting (B760 to B763; 2026-12-23)
 
 **Context.** The human, 2026-12-23: "I would like you to take an overview and recommend a path to cutting the codebase in half without breaking anything. I believe we can simplify dramatically. I also want to start a post-1.0 probe into an experimental proprietary interface design that doesn't rely on webGUI. And I want to be careful to fold in the edits I'm making to the web bench with the current GUI agent into the current real GUI as we continue to build."
