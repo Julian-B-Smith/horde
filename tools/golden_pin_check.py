@@ -14,9 +14,9 @@ pinned file cannot move without a gate in every lane seeing it.
 WHAT IT CHECKS. Every backticked `<path>@<40-hex>` in the pin source
 (PIN_SOURCES) against `git hash-object --no-filters <path>` on the working
 tree. Red when a pinned file is missing or its blob differs; the message names
-the path, the pinned blob and the actual blob. The four source files in MUST_PIN
-must each have a row: a check that reads only the rows that are there would pass
-with one dropped, and the deleted blade engine's lift check was red on that (B761).
+the path, the pinned blob and the actual blob. Every file in MUST_PIN must have a
+row: a check that reads only the rows that are there would pass with one dropped.
+The deleted blade engine's rules, lift and parity checks were red on that (B761).
 
 If a check reads pins from another file, add it to PIN_SOURCES in the same PR.
 
@@ -41,8 +41,11 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 PIN_SOURCES = ["docs/armor/content-pins.md"]
-# The legacy core's sources and its parity gate: a dropped row is red, not a shorter list.
-MUST_PIN = ("src/swarm_core.h", "src/force_core.h", "src/glide_core.h", "tools/parity_check.cpp")
+# A dropped row is red, not a shorter list. First the legacy core's sources and its parity gate, then the
+# references: two of them feed the 48 kHz golden generator and the preset porter.
+MUST_PIN = ("src/swarm_core.h", "src/force_core.h", "src/glide_core.h", "tools/parity_check.cpp",
+            "reference/scalpel/prototype/razor-core.js", "docs/design/scalpel-horde-engine.js",
+            "reference/swarmsaw.html", "reference/scalpel/data/presets.json", "docs/design/scalpel-interface-lab.html")
 # Backticked, so prose that merely mentions "@" never reads as a pin.
 PIN_RE = re.compile(r"`([^`\s@]+)@([0-9a-f]{40})`")
 REPIN = "re-pin on purpose (ADR-187 item 3), never by editing the pin to match"
@@ -152,7 +155,7 @@ def main():
             print("    " + f, file=sys.stderr)
         return 1
     print(f"golden_pin_check: GREEN ({n} pins in {', '.join(PIN_SOURCES)} match their working-tree blobs; "
-          f"must-fail controls fired: one-digit blob, missing path, zero pins, one changed byte, missing pin list, dropped source pin)")
+          f"must-fail controls fired: one-digit blob, missing path, zero pins, one changed byte, missing pin list, dropped required pin)")
     return 0
 
 
