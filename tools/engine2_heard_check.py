@@ -22,17 +22,19 @@ is taken while a released one sounds.
 3 SPREAD STEPS (B460, B485; BL-17, SW-16). At Motion grain 0 every wandering spread value fed to oscillator 1's first blade
 moves by equal shares across the control interval, within item 10.b10's 1e-9, its boundary samples included. The sound at C2
 is read too, against two controls in the same run: nearer to the note whose spreads stand still than to Motion grain 1.
+Both are read in Sync and in FM reset. The engine ramps the spreads in three places: for Sync (the default mode, and the pad
+the human heard), for the other modes, and in the general routine, which FM reset reaches wherever a window opens.
 
 PLANTS, every run: PLANTS below. No fault can be put into the engine from outside, so the steal's cut, short ramp and early
 start are summed from the engine's own separate renders, and the taken held note is an engine that is not told of the
 line's note-offs. Four times the level is out.level at +12.04 dB. Motion grain 1 steps by design: it is the spread's control.
 
 LIMITS. This Mac only: where there is no engine repo this prints SKIPPED. One engine commit; run it again when the pin
-moves and at S7, when the blades leave and the wavetable's frame spread takes the place of kSpreadPatch and kSpreadValues
+moves and at S7, when the blades leave and the wavetable's frame spread takes the place of the three kSpread tables
 (until then an engine without blades is RED here, never green). A new note is compared with the same note struck on a free
 voice, so a click in every note's own onset is not seen (QS-4, item 9). Not covered: mono, legato, the pedal, the voice cap,
 a voice taken twice, which released note is taken (VO-2: the quietest), Retrigger off (SW-10), streams, blades under a
-steal, the bank's presets, rotate spread, spreads on the second blade or oscillator 2, the quantized cut's jumps (B487), and
+steal, the bank's presets, rotate spread, the five other blade modes and mirrors by themselves, spreads on the second blade or oscillator 2, the quantized cut's jumps (B487), and
 clipping after the engine. The sound row is coarse: it fires only past halfway to Motion grain 1; the values are the proof.
 """
 import re
@@ -44,7 +46,7 @@ RATES = ("44100 Hz", "48000 Hz")
 STEALS = [f"{patch}, {score}" for patch in ("plain", "pad")
           for score in ("8 voices, some taken", "3 voices, tails", "3 voices, all held", "a line over a held chord")]
 SOUNDS = ["default", "osc 2 added", "sub added", "noise added", "every source on", "nine locked members"]
-SPREADS = ["position", "width", "depth", "shape", "FM index", "cut", "heard"]
+SPREADS = [f"{name}, {mode}" for mode in ("Sync", "FM reset") for name in ("position", "width", "depth", "shape", "FM index", "cut", "heard")]
 ROWS = [f"{part} {name}, {rate}" for rate in RATES for part, names in (("steal", STEALS), ("headroom", SOUNDS), ("spread", SPREADS)) for name in names]
 STEAL_PLANTS = {"a cut with no ramp": "fade", "a ramp that stops at a sixteenth": "fade", "new notes one sample early": "start",
                 "new notes heard from 20 ms into their attack": "silence", "a note one sample late in the other block plan": "bits",

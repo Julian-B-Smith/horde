@@ -236,22 +236,24 @@ double chord_peak(double rate, const Patch& patch) {   // OU-2's chord
 }
 
 // ---- 3 SPREAD STEPS ----------------------------------------------------------------------------------------------------
-// Every member spread that Motion grain governs, wandering (the drift law), and the value each one feeds. Both tables, and
+// Every member spread that Motion grain governs, wandering (the drift law), and the value each one feeds. These tables, and
 // nothing else here, name a spread: the wavetable's frame spread takes their place when the blades leave (S7).
-const Patch kSpreadPatch = {{"osc1.unison", 5}, {"osc1.spreadLaw", 2}, {"osc1.spreadDrift", 6}, {"osc1.blade1.on", 1}, {"osc1.blade1.mode", 1}, {"osc1.blade1.wave", 5}, {"osc1.blade1.depth", 0.6},
+const Patch kSpreadPatch = {{"osc1.unison", 5}, {"osc1.spreadLaw", 2}, {"osc1.spreadDrift", 6}, {"osc1.blade1.on", 1}, {"osc1.blade1.wave", 5}, {"osc1.blade1.depth", 0.6},
     {"osc1.blade1.positionSpread", 0.3}, {"osc1.blade1.widthSpread", 0.4}, {"osc1.blade1.depthSpread", 0.3}, {"osc1.blade1.shapeSpread", 0.3}, {"osc1.blade1.fmIndexSpread", 0.3}, {"osc1.blade1.cutSpread", 3}};
 const std::pair<const char*, double horde::BladeView::*> kSpreadValues[] = {{"position", &horde::BladeView::centre}, {"width", &horde::BladeView::width}, {"depth", &horde::BladeView::depth},
     {"shape", &horde::BladeView::shape}, {"FM index", &horde::BladeView::fm_index}, {"cut", &horde::BladeView::cut}};
+// Each in both: the engine ramps the spreads once for Sync (its default, and the pad the human heard) and once for the other modes.
+const std::pair<const char*, Patch> kSpreadModes[] = {{"Sync", {{"osc1.blade1.mode", 0}}}, {"FM reset", {{"osc1.blade1.mode", 1}}}};
 constexpr std::size_t kValues = std::size(kSpreadValues);
 struct Ticks { int moved = 0, bent = 0; };   // control intervals in which a value moved, and moved in unequal shares
 
 // The values fed to the blades after every sample, over 0.2 s, one control interval at a time: from the sample after a tick
 // to the next tick's own, in which a ramp moves by equal shares and a step moves whole at the last. Item 10.b10 leaves the
 // samples about a tick out, so an engine that steps at Motion grain 0 passes it; this reads them.
-void fed_values(double rate, double grain, Ticks (&ticks)[kValues]) {
+void fed_values(double rate, const Patch& mode, double grain, Ticks (&ticks)[kValues]) {
   const long interval = std::lround(rate / 1500), from = 100 * interval, frames = from + std::lround(0.2 * rate);   // PA-3's grid
   std::vector<double> v[kValues][5];
-  play(rate, with(kSpreadPatch, {{"osc1.motionGrain", grain}}), {{57, 0, frames}}, frames, {1}, [&](long done, horde::Engine& e) {
+  play(rate, with(with(kSpreadPatch, mode), {{"osc1.motionGrain", grain}}), {{57, 0, frames}}, frames, {1}, [&](long done, horde::Engine& e) {
     horde::VoiceView view;
     if (done < from) return;
     for (int i = 0; i < e.voice_count(); ++i)
@@ -270,9 +272,9 @@ void fed_values(double rate, double grain, Ticks (&ticks)[kValues]) {
 }
 // The sound: the size of its fourth difference at each place in the control interval, over the median place. A step at
 // the tick stands out at one place; a sound that knows nothing of the tick is even, but for its own wave.
-std::vector<double> places(double rate, const Patch& more) {
+std::vector<double> places(double rate, const Patch& mode, const Setting& last) {
   const auto interval = std::size_t(std::lround(rate / 1500));
-  const Sound s = play(rate, with(kSpreadPatch, more), {{36, 0, std::lround(3 * rate)}}, std::lround(3 * rate));
+  const Sound s = play(rate, with(with(kSpreadPatch, mode), {last}), {{36, 0, std::lround(3 * rate)}}, std::lround(3 * rate));
   std::vector<double> e(interval, 0.0);
   for (std::size_t n = std::size_t(0.2 * rate); n < s.l.size(); ++n)
     for (const auto* x : {&s.l, &s.r}) {
@@ -306,24 +308,24 @@ std::string headroom(double rate, const char* name, const Patch& patch) {
   return row(text("headroom %s, %.0f Hz", name, rate), now < kFullScale && now > kAudible, text("the chord peaks at %.3f of full scale", now)) +
          plant(text("four times the level, %s, %.0f Hz", name, rate), !(four < kFullScale), "headroom", text("%.3f of full scale", four));
 }
-std::string spread_fed(double rate) {
+std::string spread_fed(double rate, const char* mode, const Patch& patch) {
   Ticks smooth[kValues], stepped[kValues];
-  fed_values(rate, 0, smooth), fed_values(rate, 1, stepped);
+  fed_values(rate, patch, 0, smooth), fed_values(rate, patch, 1, stepped);
   std::string lines;
   for (std::size_t k = 0; k < kValues; ++k) {
     const char* const name = kSpreadValues[k].first;
     const auto [moved, bent] = smooth[k];
-    lines += row(text("spread %s, %.0f Hz", name, rate), moved > 0 && bent == 0, text("Motion grain 0: %d of %d moves are not a ramp", bent, moved));
-    lines += plant(text("Motion grain 1, %s, %.0f Hz", name, rate), stepped[k].moved > 0 && stepped[k].bent == stepped[k].moved, "spread", text("%d of %d moves are not a ramp", stepped[k].bent, stepped[k].moved));
+    lines += row(text("spread %s, %s, %.0f Hz", name, mode, rate), moved > 0 && bent == 0, text("Motion grain 0: %d of %d moves are not a ramp", bent, moved));
+    lines += plant(text("Motion grain 1, %s, %s, %.0f Hz", name, mode, rate), stepped[k].moved > 0 && stepped[k].bent == stepped[k].moved, "spread", text("%d of %d moves are not a ramp", stepped[k].bent, stepped[k].moved));
   }
   return lines;
 }
-std::string spread_heard(double rate) {   // held still: the gradient law, the same spreads and no walk
-  const auto still = places(rate, {{"osc1.spreadLaw", 0}}), ramps = places(rate, {{"osc1.motionGrain", 0}}), steps = places(rate, {{"osc1.motionGrain", 1}});
+std::string spread_heard(double rate, const char* mode, const Patch& patch) {   // held still: the gradient law, the same spreads and no walk
+  const auto still = places(rate, patch, {"osc1.spreadLaw", 0}), ramps = places(rate, patch, {"osc1.motionGrain", 0}), steps = places(rate, patch, {"osc1.motionGrain", 1});
   const auto at = std::size_t(std::max_element(steps.begin(), steps.end()) - steps.begin());
   const double line = *std::max_element(still.begin(), still.end());
-  return row(text("spread heard, %.0f Hz", rate), std::fabs(ramps[at] - still[at]) < std::fabs(steps[at] - ramps[at]), text("Motion grain 0 reads %.3f at place %zu, nearer to %.3f (held still) than to %.3f (Motion grain 1)", ramps[at], at, still[at], steps[at])) +
-         plant(text("Motion grain 1, heard, %.0f Hz", rate), steps[at] > line, "spread", text("%.3f at place %zu; held still, at most %.3f anywhere", steps[at], at, line));
+  return row(text("spread heard, %s, %.0f Hz", mode, rate), std::fabs(ramps[at] - still[at]) < std::fabs(steps[at] - ramps[at]), text("Motion grain 0 reads %.3f at place %zu, nearer to %.3f (held still) than to %.3f (Motion grain 1)", ramps[at], at, still[at], steps[at])) +
+         plant(text("Motion grain 1, heard, %s, %.0f Hz", mode, rate), steps[at] > line, "spread", text("%.3f at place %zu; held still, at most %.3f anywhere", steps[at], at, line));
 }
 }  // namespace
 
@@ -338,8 +340,7 @@ int main() {
   for (const double rate : {44100.0, 48000.0}) {
     for (const Case& c : steal_cases(rate)) jobs.push_back([c] { return steal_row(c); });
     for (const auto& s : kSounds) jobs.push_back([rate, &s] { return headroom(rate, s.first, s.second); });
-    jobs.push_back([rate] { return spread_fed(rate); });
-    jobs.push_back([rate] { return spread_heard(rate); });
+    for (const auto& m : kSpreadModes) jobs.push_back([rate, &m] { return spread_fed(rate, m.first, m.second); }), jobs.push_back([rate, &m] { return spread_heard(rate, m.first, m.second); });
   }
   std::vector<std::string> lines(jobs.size());   // printed in order, so the report never depends on the threads
   std::atomic<std::size_t> next{0};
