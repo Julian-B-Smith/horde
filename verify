@@ -807,9 +807,9 @@ PY
   # engine2/ and the spec, the old engine's directories, the test author's data, the declared
   # structure, a file named like the twin or the prototypes, a symlink, or an old-engine identifier;
   # it also keeps engine2's copy of the click detector byte-identical to tools/'s and the envelope
-  # data equal to the spec's Appendix A. Eleven must-fail controls (a recipe variant that adds the old
-  # engine, one that adds a source file, one that hands over the version-0 states, one that hands
-  # over the declared structure, and four planted faults, ...) run every time. (2) engine2/build.sh builds the empty library and runs the empty suite and the runner's
+  # data equal to the spec's Appendix A. Its must-fail controls (the old engine's directory put back,
+  # a recipe that adds a source file, one that hands over the version-0 states, one that hands
+  # over the declared structure, and planted faults) run every time. (2) engine2/build.sh builds the empty library and runs the empty suite and the runner's
   # own must-fail control, in a scratch build directory. About 4 s together; needs cmake and git.
   python3 tools/engine2_cleanroom_check.py || ok=1
   engine2_build_dir="$(mktemp -d)"
