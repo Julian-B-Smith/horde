@@ -9,12 +9,13 @@
   "corner_probe": [
    "ADR-436 ruling 3 (the human, 2026-12-23, by poll: Yes, all of it); B760, the 15 unwired probes and SWARM-FX deleted"
   ],
-  "direct_compiles": ["ADR-212 (the human, 2026-10-11: approve the probe's flags)"],
+  "direct_compiles": ["ADR-212 (the human, 2026-10-11: approve the probe's flags)", "B761, ADR-437 Amendment 2"],
   "dynamic_loops": [
    "ADR-205 item 2; approved by the human 2026-10-10",
    "ADR-206 item 5; approved by the human 2026-10-10",
    "ADR-206 item 5; approved by the human 2026-10-10 (preset_probe renamed preset_pitch_check)",
-   "ADR-436 ruling 3 (the human, 2026-12-23, by poll: Yes, all of it); B760, the 15 unwired probes and SWARM-FX deleted"
+   "ADR-436 ruling 3 (the human, 2026-12-23, by poll: Yes, all of it); B760, the 15 unwired probes and SWARM-FX deleted",
+   "B761, ADR-437 Amendment 2"
   ],
   "enable_probe": [
    "ADR-436 ruling 3 (the human, 2026-12-23, by poll: Yes, all of it); B760, the 15 unwired probes and SWARM-FX deleted"
@@ -25,6 +26,19 @@
   "glidepath_probe": [
    "ADR-436 ruling 3 (the human, 2026-12-23, by poll: Yes, all of it); B760, the 15 unwired probes and SWARM-FX deleted"
   ],
+  "h2_engine_fma_control": ["B761, ADR-437 Amendment 2"],
+  "h2_engine_parity_check": ["B761, ADR-437 Amendment 2"],
+  "h2_engine_selfdigest_check": ["B761, ADR-437 Amendment 2"],
+  "h2_engine_selfdigest_product": ["B761, ADR-437 Amendment 2"],
+  "h2_harness_render": ["B761, ADR-437 Amendment 2"],
+  "h2_scalpel_fma_control": ["B761, ADR-437 Amendment 2"],
+  "h2_scalpel_parity_check": ["B761, ADR-437 Amendment 2"],
+  "h2_swarm48_check": ["B761, ADR-437 Amendment 2"],
+  "h2_swarm_lift_check": ["B761, ADR-437 Amendment 2"],
+  "h2_swarm_parity_check": ["B761, ADR-437 Amendment 2"],
+  "measure_h2_engine": ["B761, ADR-437 Amendment 2"],
+  "measure_h2_engine_stages": ["B761, ADR-437 Amendment 2"],
+  "measure_h2_scalpel": ["B761, ADR-437 Amendment 2"],
   "morphscope_probe": [
    "ADR-436 ruling 3 (the human, 2026-12-23, by poll: Yes, all of it); B760, the 15 unwired probes and SWARM-FX deleted"
   ],
@@ -59,38 +73,12 @@
  },
  "classes": {
   "h2_fma_control": {
-   "targets": {
-    "h2_engine_fma_control": [
-     {"compile": ["-O2", "-ffp-contract=fast"], "link": [], "when": "NOT MSVC"},
-     {"compile": ["-mfma"], "link": [], "when": "NOT MSVC AND CMAKE_SYSTEM_PROCESSOR MATCHES ^(x86_64|AMD64|amd64)$"}
-    ],
-    "h2_scalpel_fma_control": [
-     {"compile": ["-O2", "-ffp-contract=fast"], "link": [], "when": "NOT MSVC"},
-     {"compile": ["-mfma"], "link": [], "when": "NOT MSVC AND CMAKE_SYSTEM_PROCESSOR MATCHES ^(x86_64|AMD64|amd64)$"}
-    ]
-   },
+   "targets": {},
    "what": "the deliberate must-fail controls: -ffp-contract=fast. The ONLY targets allowed to contract"
   },
-  "h2_parity": {
-   "targets": {
-    "h2_engine_parity_check": [{"compile": ["-O2", "-ffp-contract=off"], "link": [], "when": "NOT MSVC"}],
-    "h2_engine_selfdigest_check": [{"compile": ["-O2", "-ffp-contract=off"], "link": [], "when": "NOT MSVC"}],
-    "h2_scalpel_parity_check": [{"compile": ["-O2", "-ffp-contract=off"], "link": [], "when": "NOT MSVC"}],
-    "h2_swarm48_check": [{"compile": ["-O2", "-ffp-contract=off"], "link": [], "when": "NOT MSVC"}],
-    "h2_swarm_lift_check": [{"compile": ["-O2", "-ffp-contract=off"], "link": [], "when": "NOT MSVC"}],
-    "h2_swarm_parity_check": [{"compile": ["-O2", "-ffp-contract=off"], "link": [], "when": "NOT MSVC"}]
-   },
-   "what": "horde 2 parity builds: -O2 -ffp-contract=off, doubles; the tested arithmetic"
-  },
+  "h2_parity": {"targets": {}, "what": "horde 2 parity builds: -O2 -ffp-contract=off, doubles; the tested arithmetic"},
   "h2_product": {
-   "targets": {
-    "auhost": [{"compile": ["-O3", "-ffp-contract=off"], "link": [], "when": "APPLE"}],
-    "h2_engine_selfdigest_product": [{"compile": ["-O3", "-ffp-contract=off"], "link": [], "when": "NOT MSVC"}],
-    "h2_harness_render": [{"compile": ["-O3", "-ffp-contract=off"], "link": [], "when": "NOT MSVC"}],
-    "measure_h2_engine": [{"compile": ["-O3", "-ffp-contract=off"], "link": [], "when": "NOT MSVC"}],
-    "measure_h2_engine_stages": [{"compile": ["-O3", "-ffp-contract=off"], "link": [], "when": "NOT MSVC"}],
-    "measure_h2_scalpel": [{"compile": ["-O3", "-ffp-contract=off"], "link": [], "when": "NOT MSVC"}]
-   },
+   "targets": {"auhost": [{"compile": ["-O3", "-ffp-contract=off"], "link": [], "when": "APPLE"}]},
    "what": "horde 2 release builds: -O3 -ffp-contract=off; the shipped arithmetic (ADR-187 A1)"
   },
   "legacy_plugin": {
@@ -192,8 +180,6 @@
  "direct_compiles": {
   ".github/workflows/cpu-derate.yml": ["-O3", "-std=c++20"],
   "tools/embedded_page_policy_check.py": ["-std=c++20", "-O1", "-Wall", "-Wextra", "-Werror"],
-  "tools/h2_engine_rtsan_check.py": ["-std=gnu++20", "-O1", "-g", "-fno-omit-frame-pointer", "-ffp-contract=off", "-fsanitize=realtime"],
-  "tools/h2_libm_count.py": ["-O3", "-DNDEBUG", "-ffp-contract=off", "-O2", "-std=gnu++20"],
   "tools/nan_latch_check.py": ["-std=c++20", "-O1", "-Wall", "-Wextra", "-Werror"],
   "tools/paste_cap_check.py": ["-std=c++20", "-O1", "-Wall", "-Wextra", "-Werror"],
   "tools/rtsan_check.py": ["-O1", "-g", "-fno-omit-frame-pointer", "-fsanitize=realtime"],
@@ -225,16 +211,6 @@
     "gen_state_fixtures",
     "glide_check",
     "gui_webview_check",
-    "h2_engine_fma_control",
-    "h2_engine_parity_check",
-    "h2_engine_selfdigest_check",
-    "h2_engine_selfdigest_product",
-    "h2_harness_render",
-    "h2_scalpel_fma_control",
-    "h2_scalpel_parity_check",
-    "h2_swarm48_check",
-    "h2_swarm_lift_check",
-    "h2_swarm_parity_check",
     "hostile_events_check",
     "identity_store_check",
     "intent_check",
@@ -244,9 +220,6 @@
     "measure_alias",
     "measure_cpu",
     "measure_fx",
-    "measure_h2_engine",
-    "measure_h2_engine_stages",
-    "measure_h2_scalpel",
     "measure_modsources",
     "mixer_check",
     "mod_check",
@@ -326,16 +299,6 @@
     "gen_state_fixtures",
     "glide_check",
     "gui_webview_check",
-    "h2_engine_fma_control",
-    "h2_engine_parity_check",
-    "h2_engine_selfdigest_check",
-    "h2_engine_selfdigest_product",
-    "h2_harness_render",
-    "h2_scalpel_fma_control",
-    "h2_scalpel_parity_check",
-    "h2_swarm48_check",
-    "h2_swarm_lift_check",
-    "h2_swarm_parity_check",
     "hostile_events_check",
     "identity_store_check",
     "intent_check",
@@ -345,9 +308,6 @@
     "measure_alias",
     "measure_cpu",
     "measure_fx",
-    "measure_h2_engine",
-    "measure_h2_engine_stages",
-    "measure_h2_scalpel",
     "measure_modsources",
     "mixer_check",
     "mod_check",

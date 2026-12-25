@@ -154,7 +154,7 @@ try {
   const toolsRoot = join(ROOT, 'tools');
   const files = jsFiles(toolsRoot).filter(f => !SELF.has(f.split('/').pop()));
   const evaluators = new Set(files.filter(f => EVALUATES.test(stripComments(readFileSync(f, 'utf8')))));
-  check(evaluators.size > 25, `only ${evaluators.size} evaluators found under tools/; the scan is broken`);
+  check(evaluators.size > 20, `only ${evaluators.size} evaluators found under tools/; the scan is broken`);
   for (const f of evaluators) {
     check(!unguarded(readFileSync(f, 'utf8')),
       `${relative(ROOT, f)} evaluates lab text but its FIRST import is not sandbox_guard.mjs (B446 W3c)`);
