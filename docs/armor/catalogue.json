@@ -42,8 +42,8 @@
       "title": "Long-run drift",
       "status": "partial",
       "gates": ["stability_check"],
-      "gaps": "Legacy: stability_check holds RMS drift, f0 drift, peak and non-finite count of the legacy SAW core over 60 simulated seconds in verify full, and over 3,600 per patch in the nightly (job stability-legacy-saw, 9 patches). horde 2's engine: no gate and no nightly job. The old engine's soak left with it (B761). The clean room has a four-hour soak run by hand, on four blade presets, with no full run on record found; the fuzz here holds notes for 12 seconds. The human accepted this gap and it is B765 (ADR-437). Not yet, either: spectral centroid and pitch on horde 2; four hours: the legacy run is 3,600 s, not four hours (stability_job.py says why).",
-      "tracked_by": "B448",
+      "gaps": "NAMED HOLE, OPEN: no soak of the 1.0 engine (B765; accepted by the human until release, ADR-437 ruling 3). The row reads partial only because the legacy core still has its soak. Legacy: stability_check holds RMS drift, f0 drift, peak and non-finite count of the legacy SAW core over 60 simulated seconds in verify full, and over 3,600 per patch in the nightly (job stability-legacy-saw, 9 patches). The 1.0 engine: no gate and no nightly job. The old engine's soak left with it (B761). The clean room has a four-hour soak run by hand, on four blade presets, with no full run on record found; the fuzz here holds notes for 12 seconds. Not yet, either, and still B448's: spectral centroid and pitch on horde 2; four hours: the legacy run is 3,600 s, not four hours (stability_job.py says why).",
+      "tracked_by": "B765",
       "tripwire": "Soak 4h: pass"
     },
     {
