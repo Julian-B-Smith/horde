@@ -3,8 +3,7 @@
  * signals, each metric with a must-read-zero and a must-read-high control (L0032, and
  * the detector-shares-assumption trap: a click detector that also fires on a plain saw's
  * periodic jumps, or a roughness that reads a lone sine as rough, would "confirm" any
- * patch). It imports metrics.mjs alone, so it outlives the engine and gauntlet: the rows that
- * run those are in metrics_engine_check.mjs (B761).
+ * patch). It imports metrics.mjs alone and runs no engine.
  * WIRED: ./verify fast.
  * HYPERSAW, 2026-09-27, ROADMAP B316 (records PR #810, branch lead-records-122).
  *

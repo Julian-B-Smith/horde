@@ -1,13 +1,13 @@
-/* onset_ref_check — B335: the ensemble timing of src/swarm_core.h, rendered by the C++ itself, as
- * the reference for its JS transcription in the composed engine.
+/* onset_ref_check — B335: the ensemble timing of src/swarm_core.h, rendered by the C++ itself and
+ * compared with the committed copy. It was the reference for a JS transcription; see WHO READS IT.
  * WIRED: ./verify full.
  *
  * HYPERSAW, 2026-09-28, ROADMAP B335 (records PR #831, branch lead-records-133). The human:
  * "Have we ported gravity over from the original engine? Or the ensemble voice lag correction
  * behavior?" Onset scatter, timing correction, attack scatter, per-partial envelopes and release
  * scatter (ADR-077, ADR-078, B149) exist ONLY in the legacy C++; there is no JS reference. The
- * composed engine (docs/design/scalpel-horde-engine.js) transcribes them, so the C++ is the oracle
- * and the parity is C++ <-> JS.
+ * lab engine (docs/design/scalpel-horde-engine.js) transcribes them, so the C++ was the oracle
+ * and the parity was C++ <-> JS.
  *
  * WHAT THIS DOES. It drives SwarmCore directly (swarm_core.h only: no shell, no impl library, the
  * ncap_check pattern) through fixed, seeded scenarios and writes what it measured as JSON:
@@ -25,14 +25,11 @@
  *                       sit in the mean field).
  *              os2      `ens` at the C++'s 2x oversampling: entries only. A FINDING, not a law:
  *                       the C++ counts the wait per SUB-sample, so its delays halve at 2x.
- * tools/labharness/composed_engine_check.mjs (its ONS rows) reads the committed JSON and compares
- * the transcription against it, with the tolerances and reasons stated there.
- *
- * WHY A COMMITTED FILE and not a live call: composed_engine_check runs in `verify full` before the
- * C++ build and with node alone; this tool, built by that same `verify full`, re-derives the file
- * and fails if the committed copy is STALE (identical structure, integers exact, every other
- * number within 1e-9 relative: see compare()). So the JS is compared with the C++ of the day on
- * every full run, in two legs.
+ * WHO READS IT. Nothing else since B761: the check that compared the JS transcription with the
+ * committed JSON went with the old blade engine. What is left is a CHANGE DETECTOR on the legacy
+ * core: this tool, built by `verify full`, re-derives the file and fails if the committed copy is
+ * STALE (identical structure, integers exact, every other number within 1e-9 relative: see
+ * compare()). It says that swarm_core.h's ensemble timing has not moved, not that it is right.
  *
  * Usage:  onset_ref_check --emit                 print the JSON (regenerate: > the fixture)
  *         onset_ref_check [fixture.json]         exit 1 unless the fixture is this output; with no
@@ -240,8 +237,7 @@ void build()
    exponent: entries, half-times, counts) must agree exactly. Not a byte comparison, because the
    same source is also built on other platforms and flags (the CI sanitize jobs: Linux, glibc's
    libm, RelWithDebInfo), whose exp/log/cos may differ from this Mac's in the last ulp; 1e-9 is
-   four orders looser than any such ulp and four orders tighter than composed_engine_check's own
-   tolerances, so a real change in swarm_core.h's law still reads STALE. Returns the first
+   four orders looser than any such ulp, so a real change in swarm_core.h's law still reads STALE. Returns the first
    mismatching byte offset in `a`, or npos; `worst` is the largest relative difference seen. */
 static size_t compare(const std::string &a, const std::string &b, double &worst, long &nums)
 {

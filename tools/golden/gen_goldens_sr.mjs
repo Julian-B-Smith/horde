@@ -3,18 +3,18 @@
  * set gen_goldens.mjs writes. HYPERSAW, 2026-09-30, ROADMAP B382 (the human's ruling on B379: "a 48 kHz
  * golden set"), in the M1 PR (composed-m1-ksm).
  *
- * WHY. Every legacy L0-1 golden is 44.1 kHz, so the C++ core (src/swarm_core.h and its h2 copy) was
+ * WHY. Every legacy L0-1 golden is 44.1 kHz, so the C++ core (src/swarm_core.h) was
  * never compared with the JS reference at any other rate. B379 found two differences there by hand
  * (docs/port/phase-1b.md: M1, the coupling smoother's per-tick 0.08, and M2, bipolar onset) and put the
  * hypothesis "M1 and M2 are the only 48 kHz differences" on four scenarios. This set tests it on the
- * whole L0-1 matrix: swarm48_check / h2_swarm48_check replay every golden on the C++ at 48 kHz and
- * report EVERY scenario beyond 1e-6.
+ * whole L0-1 matrix: swarm48_check replays every golden on the C++ at 48 kHz and
+ * reports EVERY scenario beyond 1e-6.
  *
  * WHAT IS WRITTEN (build-golden/sr48000/, build artifacts, never committed, like the 44.1 set):
  *   <name>.p.f32   PLAIN: SwarmSynth exactly as reference/swarmsaw.html has it (extract_core.mjs), or
  *                  DynSynth for the dyn scenarios.
- *   <name>.m.f32   MIRRORED: SwarmSynth with every divergence the composed engine registers switched ON
- *                  (docs/design/scalpel-horde-engine.js SWARM_PATCHES, docs/port/divergences.json): the
+ *   <name>.m.f32   MIRRORED: SwarmSynth with every divergence the lab engine registers switched ON
+ *                  (docs/design/scalpel-horde-engine.js SWARM_PATCHES): the
  *                  engine's own patched class, Composed.SwarmSynth, never a copy. So "M1 and M2
  *                  accounted for" is the lab's law itself, and whatever still differs is a difference
  *                  no divergence explains. DynSynth (the dyn scenarios) is run by no engine patch (the

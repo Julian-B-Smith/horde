@@ -5,9 +5,9 @@ WIRED: ./verify full (right after engine2_fuzz_check, on the same export and bui
 
   python3 tools/engine2_heard_check.py
 
-WHY. h2/ goes, and three of its checks guard faults the human heard. ADR-436 R2: none is dropped until its replacement
+WHY. h2/ went, and three of its checks guarded faults the human heard. ADR-436 R2: none is dropped until its replacement
 exists and fires on a plant. ADR-426 ruling 15 points HG-24's checks at the new engine. This stands in for
-h2_steal_fade_check, h2_output_headroom_check and h2_spread_ramp_check. It runs tools/engine2_fuzz/heard.cpp: the public
+its steal fade, output headroom and spread ramp checks. It runs tools/engine2_fuzz/heard.cpp: the public
 API only, seeded, no clock, 44.1 and 48 kHz.
 
 1 STEAL (B459, "very clicky"; VO-2, VO-3). Triads and a fast line that take 7 or 12 voices, on item 10's plain saw and on

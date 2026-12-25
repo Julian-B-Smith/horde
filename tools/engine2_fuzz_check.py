@@ -5,7 +5,7 @@ WIRED: ./verify full (right before rack_check, on the same engine commit)
 
   python3 tools/engine2_fuzz_check.py [seed]
 
-WHY. ADR-426 ruling 15 keeps h2/ until the new engine's fuzz has an output bound whose must-fail plant fires. The clean
+WHY. ADR-426 ruling 15 let h2/ go only once the new engine's fuzz had an output bound whose must-fail plant fires. The clean
 room's own check (4.p) judges three runs against the largest level, mix and volume of the whole run; this one judges each
 case against its own, and reads the engine's counters, because the engine writes zero over a non-finite sample.
 

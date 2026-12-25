@@ -7,10 +7,9 @@
  * docs/proposals/h2-flush-to-zero.md section 8; the lead records it as ADR-213).
  *
  * ONE COPY, EVERY USER. The shell (B398, not built yet) and every tool that
- * replays the engine (through tools/h2_engine_stream.h's replay, which the parity
- * check, its FMA control, both self-digest tools and the probes all use) switch
- * the mode through this file, so the build that is judged, the build that is
- * pinned and the build that ships cannot set it differently (ADR-211 item 1). It
+ * replays an engine switch the mode through this file, so the build that is
+ * judged, the build that is pinned and the build that ships cannot set it
+ * differently (ADR-211 item 1). It
  * sits in shared/ because it is neither an engine nor a module: it makes and
  * processes no sound, it includes nothing from an engine, and engines, the rack
  * and the shell all run under it. (It was h2/flush_to_zero.h until 2026-12-24, B761.)
@@ -108,9 +107,7 @@
  * or roundsToNearest = false.
  *
  * Real-time safe: no allocation, no lock, no system call. Each switch is two
- * register writes (tools/rt_lint_check.py scans this file, and
- * tools/h2_engine_rtsan_probe.cpp runs the switch inside RealtimeSanitizer's
- * realtime scope around every engine call).
+ * register writes (tools/rt_lint_check.py scans this file).
  */
 #pragma once
 
