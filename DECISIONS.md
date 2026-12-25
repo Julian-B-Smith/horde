@@ -12157,6 +12157,20 @@ A plant of an even weight (0.25) turned it red: 29 % against 37 %, then 54 %.
 
 **FX device (ADR-254).** The same, as a Mindlathe plug-in.
 
+### GUI-54 A2 — the splash's test no longer depends on how fast the browser is (the GUI session, 2026-12-24)
+
+**Reported by the lead session, 2026-12-24, and reproduced here.** The splash part of `gui3_browser_check` went red on a clean main with the browser's CPU slowed 4 and 10 times. The splash's own 2.5 s timer ran out while the test was still waiting for a slow page, so the press cases reported a fault nobody had made. The splash itself has no fault and does not change.
+
+**The same race hid a hole.** Under reduced motion, a splash planted to ignore presses PASSED the old test: the 2.5 s timer removed it, and the test took that for the press.
+
+**What changes, in the test only.**
+- **The press cases hold the splash's timer,** as does the plug-in's `first_open: false` case, so only the press, or hello, can take the splash away. A new control keeps one splash from hearing the press: it must stay up.
+- **The timer cases read an order, not a duration.** The test sets its own 1.2, 2 and 4 s timers in the page when the splash sets its own, and a browser runs due timers in the order they are due. At 10 times slower, a splash planted to fade at 1 s was logged fading at 2,266 ms: a 2 s limit would have passed it, and the order did not.
+- **The limits.** 1.2, 2 and 4 s are kept. Two starting points moved: the fade is counted from when the splash sets its timer, not from when the test saw it, and `first_open: false` has its 2 s from hello's answer, not from when the splash was seen.
+- **`--splash N`** runs only this part with the CPU slowed N times. It is a hand tool; the gate runs at full speed.
+
+**Engine impact.** None. **FX device (ADR-254).** None; its page would take the same test.
+
 ## GUI-42 — DIRECTED by the human: the Morph page fits beside its pad; pictures keep moving; the waveform's name (amends GUI-40 and GUI-33; 2026-11-05)
 
 **The human, 2026-11-05:** "The morph grid still gets cut off at the bottom of the scroll by the morph box. I feel like we need to reformat a little to fit everything on the page more sensibly." And: "Also the osc visualizers are all freezing".
