@@ -100,8 +100,8 @@ RULES = [
      "every `<path>@<blob>` pinned in docs/armor/content-pins.md: the references and sources held by content "
      "(same parser as golden_pin_check, so the two cannot disagree about what a pin is)"),
     ("DATA", "glob", ["tests/*.txt", "tests/*.tsv", "tests/*.json",
-                      "tools/*.json", "tools/labharness/*.json",
-                      "docs/armor/*.json", "docs/design/*.json"],
+                      "tools/*.json", "tools/patchspace/*.json", "tools/labharness/*.json",
+                      "docs/armor/*.json", "docs/port/*.json", "docs/design/*.json"],
      "committed machine data in the directories gates read: a new file here is a golden, a ledger or an "
      "input, and must be classified (registered or excluded with a reason) before it merges"),
     ("E2", "glob", ["engine2/**/*.json"],
@@ -133,7 +133,9 @@ EXCLUDED = [
     ("engine2/data/version0-states/*.json", "INPUT: version-0 example states for the migration tests to translate; engine2/data/version0-states/README.md says \"no file says what it must become\", and no ./verify check reads them (there is no check to register them against)"),
     ("engine2/structure/engine-structure.json", "the new engine's declared structure as data (B500), checked against the spec by engine2_structure_check; data about the engine, not an expected result"),
     ("docs/design/listening-pass.json", "INPUT: the patches the blind listening page plays, with the metrics measured on the day; no check judges it since the blade engine's gates went (B761), so nothing holds it to an engine"),
-    ("src/*_core.h", "source held by a content pin (golden_pin_check MUST_PIN), so it cannot change unnoticed; code, not an expected result"),
+    ("src/swarm_core.h", "source held by a content pin (golden_pin_check MUST_PIN), so it cannot change unnoticed; code, not an expected result"),
+    ("src/force_core.h", "source held by a content pin (golden_pin_check MUST_PIN), so it cannot change unnoticed; code, not an expected result"),
+    ("src/glide_core.h", "source held by a content pin (golden_pin_check MUST_PIN), so it cannot change unnoticed; code, not an expected result"),
     ("tools/parity_check.cpp", "source held by a content pin (golden_pin_check MUST_PIN); a judge, not an expected result"),
     ("docs/design/design-ledger.json", "the design chain's ledger (ADR-336, B595): which rulings reached the master, the bundle and the shell, read by design_chain_check; its known_drift entries pin a drift for the human to rule on, not an expected result"),
     ("tests/feature_tests.tsv","the feature-to-test table read by test_table_check; not an expected result"),
