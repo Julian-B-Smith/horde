@@ -11,16 +11,17 @@ h2_steal_fade_check, h2_output_headroom_check and h2_spread_ramp_check. It runs 
 API only, seeded, no clock, 44.1 and 48 kHz.
 
 1 STEAL (B459, "very clicky"; VO-2, VO-3). Triads and a fast line that take 7 or 12 voices, on item 10's plain saw and on
-a pad (two oscillators of nine and seven members, and noise). What must sound is rendered by the same engine with 64
-voices, where nothing is taken: the notes taken at one moment alone, times C.0's fade over 5 ms, plus every other note, the
-late ones struck and released late. The output must be that sum at every sample: inside a fade within item 10.3's
-allowance, elsewhere within its 1e-6. The new notes start at or under its 0.005; two block plans give the same bits; no held
-note is taken while a released one sounds.
+a pad (two oscillators of nine and seven members, the sub and noise; those three kinds have a gain loop each). What must
+sound is rendered by the same engine with 64 voices, where nothing is taken: the notes taken at one moment alone, times
+C.0's fade over 5 ms, plus every other note, the late ones struck and released late. The output must be that sum at every
+sample: inside a fade within item 10.3's allowance, elsewhere within 1e-6 (10.3's number, which it allows inside the fade
+alone). The new notes start at or under its 0.005, read on that reference. Two block plans give the same bits; no held note
+is taken while a released one sounds.
 2 HEADROOM (B486, B489, "brief clipping"; QS-5). OU-2's chord at the default level on six sounds with no blade: under
 0 dBFS, and heard. QS-5 is ratified for the bank's presets; these sounds are held to the same line.
-3 SPREAD STEPS (B460, B485; BL-17, SW-16). At Motion grain 0 every wandering spread value fed to a blade moves by equal
-shares across the control interval, within item 10.b10's 1e-9, its boundary samples included. The sound at C2 is read too,
-against two controls in the same run: nearer to the note whose spreads stand still than to Motion grain 1.
+3 SPREAD STEPS (B460, B485; BL-17, SW-16). At Motion grain 0 every wandering spread value fed to oscillator 1's first blade
+moves by equal shares across the control interval, within item 10.b10's 1e-9, its boundary samples included. The sound at C2
+is read too, against two controls in the same run: nearer to the note whose spreads stand still than to Motion grain 1.
 
 PLANTS, every run: PLANTS below. No fault can be put into the engine from outside, so the steal's cut, short ramp and early
 start are summed from the engine's own separate renders, and the taken held note is an engine that is not told of the
@@ -30,7 +31,8 @@ LIMITS. This Mac only: where there is no engine repo this prints SKIPPED. One en
 moves and at S7, when the blades leave and the wavetable's frame spread takes the place of kSpreadPatch and kSpreadValues
 (until then an engine without blades is RED here, never green). A new note is compared with the same note struck on a free
 voice, so a click in every note's own onset is not seen (QS-4, item 9). Not covered: mono, legato, the pedal, the voice cap,
-a voice taken twice, streams, blades under a steal, the bank's presets, rotate spread, the quantized cut's jumps (B487), and
+a voice taken twice, which released note is taken (VO-2: the quietest), Retrigger off (SW-10), streams, blades under a
+steal, the bank's presets, rotate spread, spreads on the second blade or oscillator 2, the quantized cut's jumps (B487), and
 clipping after the engine. The sound row is coarse: it fires only past halfway to Motion grain 1; the values are the proof.
 """
 import re
@@ -48,7 +50,8 @@ STEAL_PLANTS = {"a cut with no ramp": "fade", "a ramp that stops at a sixteenth"
                 "new notes heard from 20 ms into their attack": "silence", "a note one sample late in the other block plan": "bits",
                 "a wait two samples too long": "wait", "a pool that is never full": "empty", "a taken held note": "held"}
 PLANTS = {   # plant: the judge it must turn red
-    **{f"{name}, {patch}, {STEALS[3 if by == 'held' else 0].split(', ', 1)[1]}, 44100 Hz": by for name, by in STEAL_PLANTS.items() for patch in ("plain", "pad")},
+    **{f"{name}, {patch}, {STEALS[3 if by == 'held' else 0].split(', ', 1)[1]}, 44100 Hz": by for name, by in STEAL_PLANTS.items()
+       for patch in (("plain", "pad") if by in ("fade", "start", "held") else ("plain",))},
     **{f"four times the level, {name}, {rate}": "headroom" for name in SOUNDS for rate in RATES},
     **{f"Motion grain 1, {name}, {rate}": "spread" for name in SPREADS for rate in RATES}}
 

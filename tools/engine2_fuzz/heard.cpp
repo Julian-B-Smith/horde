@@ -21,7 +21,9 @@ namespace {
 using horde::Event, horde::EventType, horde::OutType, horde::ParamInfo;
 
 // Item 10.3's ratified numbers: VO-3's 5 ms; an error of 1.5 of the ramp's steepest step, and 1e-6; a first sample at or
-// under 0.005; and "audible", over 0.02. Item 10.b10's: a ramp bends by at most 1e-9 of 1 + the value. QS-5's: 0 dBFS.
+// under 0.005; and "audible", over 0.02. 10.3 allows the 1e-6 inside the fade alone and wants
+// the same bits before it; here it holds everywhere, because what must sound is a sum of float renders. Item 10.b10's: a ramp
+// bends by at most 1e-9 of 1 + the value. QS-5's: 0 dBFS.
 constexpr double kPi = 3.14159265358979323846, kFade = 0.005, kRampStep = 1.5 * kPi / 2, kSame = 1e-6, kFromSilence = 0.005, kAudible = 0.02, kBend = 1e-9, kFullScale = 1;
 // C.0's raised cosine
 double rising(double n, double N) { return n <= 0 ? 0 : n >= N ? 1 : 0.5 * (1 - std::cos(kPi * n / N)); }
@@ -194,6 +196,7 @@ Why steal(const Case& c, Fault fault, std::string* line) {
   double old_sound = 1;   // the quietest of the taken sounds, by its peak where it fades
   for (const auto& [at, wait, x] : good) if (at >= 0) old_sound = std::min(old_sound, peak(x, at, at + wait));
   if (old_sound <= kAudible) say("empty", text("a taken sound peaks at %.3g: nothing to hear end", old_sound));
+  // On the reference, not the output: "start" has just held the output to it.
   const long first = waits.begin()->first, starts = first + waits.begin()->second;
   const Sound fresh = alone(std::min(c.frames, starts + 2000), 0, [&](std::size_t i) { return late[i] && c.notes[i].on == first; });
   const long from = fault == kMidAttack ? starts + std::lround(0.02 * c.rate) : starts;
@@ -205,7 +208,7 @@ Why steal(const Case& c, Fault fault, std::string* line) {
 std::vector<Case> steal_cases(double rate) {
   const Patch plain = {{"osc1.unison", 1}, {"env1.release", 2}, {"env1.releaseCurve", 0}};   // item 10's own (setup)
   const Patch pad = {{"osc1.unison", 9}, {"osc1.detune", 0.5}, {"osc1.coupling", 0.45}, {"osc1.driftDepth", 10}, {"osc1.phaseRandom", 100}, {"osc2.on", 1},
-                     {"osc2.octave", 1}, {"noise.on", 1}, {"env1.attack", 0.1}, {"env1.release", 3}};
+                     {"osc2.octave", 1}, {"sub.on", 1}, {"noise.on", 1}, {"env1.attack", 0.1}, {"env1.release", 3}};
   std::vector<Case> all;
   const auto at = [&](double s) { return std::lround(s * rate); };
   for (const bool rich : {false, true}) {
@@ -326,12 +329,12 @@ std::string spread_heard(double rate) {   // held still: the gradient law, the s
 
 int main() {
   const auto cases = steal_cases(44100);   // plain 0 to 3, pad 4 to 7; the line over a held chord is the last of each
-  const struct { const char* name; Fault fault; const char* judge; std::size_t which; } kPlants[] = {
-      {"a cut with no ramp", kCut, "fade", 0}, {"a ramp that stops at a sixteenth", kShort, "fade", 0}, {"new notes one sample early", kEarly, "start", 0},
-      {"new notes heard from 20 ms into their attack", kMidAttack, "silence", 0}, {"a note one sample late in the other block plan", kOtherBits, "bits", 0},
-      {"a wait two samples too long", kLongWait, "wait", 0}, {"a pool that is never full", kNoTakes, "empty", 0}, {"a taken held note", kDeaf, "held", 3}};
+  const struct { const char* name; Fault fault; const char* judge; std::size_t which; bool both; } kPlants[] = {   // both: on the pad too; the others test this program, not the patch
+      {"a cut with no ramp", kCut, "fade", 0, true}, {"a ramp that stops at a sixteenth", kShort, "fade", 0, true}, {"new notes one sample early", kEarly, "start", 0, true},
+      {"new notes heard from 20 ms into their attack", kMidAttack, "silence", 0, false}, {"a note one sample late in the other block plan", kOtherBits, "bits", 0, false},
+      {"a wait two samples too long", kLongWait, "wait", 0, false}, {"a pool that is never full", kNoTakes, "empty", 0, false}, {"a taken held note", kDeaf, "held", 3, true}};
   std::vector<std::function<std::string()>> jobs;
-  for (const auto& p : kPlants) for (const std::size_t patch : {0, 4}) jobs.push_back([&cases, p, patch] { return steal_plant(cases[patch + p.which], p.name, p.fault, p.judge); });
+  for (const auto& p : kPlants) for (const std::size_t patch : {0, 4}) if (!patch || p.both) jobs.push_back([&cases, p, patch] { return steal_plant(cases[patch + p.which], p.name, p.fault, p.judge); });
   for (const double rate : {44100.0, 48000.0}) {
     for (const Case& c : steal_cases(rate)) jobs.push_back([c] { return steal_row(c); });
     for (const auto& s : kSounds) jobs.push_back([rate, &s] { return headroom(rate, s.first, s.second); });
