@@ -511,8 +511,8 @@ it must do what a player expects of the waveform manipulation, and sound good (A
 ADR-424 the old bank is no yardstick, not even with blades off: the comparison is reference
 renders from two third-party synths, reported and never a gate. Its acceptance tests and its
 build live in the two private clean-room repositories (B502); in this tree `engine2/`'s suite is
-still empty (`suite: 0 items, 0 failed`). The engine it replaces (`h2/engine/`) stays under
-parity until the cutover.
+still empty (`suite: 0 items, 0 failed`). The engine it replaces (`h2/`) was deleted on
+2026-12-24 (B761); the last commit that holds it is the archive tag `archive-2026-12-23`.
 
 **For both:** every `tools/*_check` is wired into `./verify` or says why not in its header
 (ADR-180 §1); `test_table_check` prints the wired and `UNWIRED:` counts on every run. CI runs
@@ -598,7 +598,6 @@ To remove it, delete those three bundles and, if its presets are not wanted, the
 | `specs/SPEC-ENGINE.md` | The new engine's ratified spec — the only reference its builder reads |
 | `specs/SPEC-WAVETABLE.md` · `docs/wavetable/` | The wavetable member's spec (ADR-387), and its contract, integration plan, test plan and factory tables |
 | `engine2/` | The new engine's clean-room tree as it was made: an empty library and an empty suite here; the tests and the build are in the two private clean-room repositories, B502 (`engine2/README.md`, `engine2/CLEANROOM.md`) |
-| `h2/` | horde 2's current engine (`h2/engine/`, the composed engine the rebuild replaces), its test harness, and the lifted cores it is checked against |
 | `shared/` | Code the engines, the FX rack and the shell all run under and none owns: the flush-to-zero switch |
 | `reference/` | The spec-in-code prototypes the parity oracles extract from — protected; an edit there is a spec change. Design labs stay in `docs/design/` |
 | `src/*_core.h` | The legacy plugin's engines: header-only, pure, framework-free |

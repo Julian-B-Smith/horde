@@ -7,7 +7,7 @@
 > - A gate name in brackets means an existing gate already enforces the line.
 > - An unmarked line is checked by a reviewer.
 > - `L0nnn` is a horde LIBRARY lesson. A sibling's lesson carries its repo's name. An audit finding is cited by audit date and id.
-> - Never take a pattern from frozen `src/` (ADR-186 §1) or retiring `h2/` (ADR-224). Both break several lines below; LINT-SPEC §2.5 lists what not to copy forward.
+> - Never take a pattern from frozen `src/` (ADR-186 §1) or from the old engine in the archive tag (ADR-224). Both break several lines below; LINT-SPEC §2.5 lists what not to copy forward.
 
 ## 1. Where code goes
 
@@ -33,7 +33,7 @@
 
 - **Include what you use.** Every `std` symbol gets its header in the file that uses it, because PR #607 broke only MSVC (ADR-174). 47 of the 164 C/C++ files under `tools/` are outside `include_check`: 40 of them are in the shell donor and the paused FX trees, and 11 of the 47 fail it. `[LINT-05]`
 - **No `M_PI`** (L0003). Use the registered constant. `[portability_gate]`
-- **A header `#undef`s each function-like macro it defines,** at the end of the file, because macros ignore namespaces. Eight `H2E_*` macros once leaked to every includer (2026-10-10 L6; `h2_rules_check` rule 4). `[LINT-07]`
+- **A header `#undef`s each function-like macro it defines,** at the end of the file, because macros ignore namespaces. Eight `H2E_*` macros once leaked to every includer (2026-10-10 L6). `[LINT-07]`
 
 ## 4. Comments
 
@@ -66,7 +66,7 @@
   - takes no lock and throws nothing;
   - does no I/O and reads no clock or environment;
   - builds no strings.
-  - The `rt` list sets where `h2_rt_lint_check` and `playbook_check` scan for these `[LINT-05]`. The rtsan gates prove it on running code (armor R1).
+  - The `rt` list sets where `rt_lint_check` and `playbook_check` scan for these `[LINT-05]`. The rtsan gates prove it on running code (armor R1).
 - **No lazy statics on the audio path.** That means no function-local static with a dynamic initialiser, no `thread_local` and no `call_once`. Warm them at prepare instead (rack-slot contract RS-7.10; Bulwark's `statics_scan`). `[LINT-05]`
 - **Size everything at prepare, and clamp a capacity at the core's own boundary.** A core once trusted the shell to cap `n` (2026-09-18 saw-engine audit 1.2).
 - **Look up by index on the audio thread.** Keyed lookups belong on the main thread. The 70-branch `paramSlot` chain was rated LOW, at about 0.9% of a 128-sample budget (2026-09-30 F12). The CPU bench decides whether a cost matters (ADR-347).
@@ -112,7 +112,7 @@
 - **Scratch files come from `mktemp`,** never `/tmp/<name>.$$`. `verify` has 141 lines of the second kind, under 41 names.
 - **Force a rebuild before a plant runs.** Make 3.81 compares mtimes to the whole second (Weir L0003).
 - **A timing figure is a report, never a verdict.** Record the machine's load beside it: loaded runs read high (Weir L0001, Kiln L0007). The convention is `tools/station_check.cpp:1176` and `tools/subosc_check.cpp:2103`, which print "CPU (REPORT, not gated)".
-- **New targets carry the pinned warning set:** `-Wall -Wextra -Wshadow`, plus `/W4` on MSVC. Legacy targets and targets linked against src or h2 are excluded (ADR-186 §1). `[LINT-10]`
+- **New targets carry the pinned warning set:** `-Wall -Wextra -Wshadow`, plus `/W4` on MSVC. Legacy targets and targets linked against src are excluded (ADR-186 §1). `[LINT-10]`
 
 ## 11. Where tests go
 
