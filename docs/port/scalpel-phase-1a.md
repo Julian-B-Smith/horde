@@ -1,5 +1,8 @@
 # SCALPEL port, phase 1a: the blade engine
 
+> **History.** What this page describes, the port, its harness and its parity checks, was deleted on 2026-12-24 (ROADMAP B761).
+> The rules and commands below no longer run here; read the code in the tag `archive-2026-12-23`.
+
 ROADMAP B332. Rulings: ADR-186 (horde 2 is a new shell; cores are copied forward),
 ADR-187 (parity strength, the divergence ledger, CPU as Layer-E). Written
 2026-09-28, and revised the same day after an independent Opus critic's review

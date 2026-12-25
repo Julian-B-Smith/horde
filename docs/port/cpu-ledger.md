@@ -1,5 +1,8 @@
 # The CPU ledger of horde 2's composed engine, `h2/engine/`
 
+> **History.** What this page describes, the engine and the tools that measured it, was deleted on 2026-12-24 (ROADMAP B761).
+> The rules and commands below no longer run here; read the code in the tag `archive-2026-12-23`.
+
 ROADMAP B441 phase 1(A), the CPU campaign (human, 2026-10-04: "I feel like we really
 need to start doing research and running optimization audits and constructing
 experiments to whittle down the CPU weight"). The budget is B439's, in

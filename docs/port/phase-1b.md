@@ -1,5 +1,8 @@
 # SCALPEL port, phase 1b: step 1 (the swarm lift) and what stops the composed layer
 
+> **History.** What this page describes, the lifted cores and `h2_lift_check`, was deleted on 2026-12-24 (ROADMAP B761).
+> The rules and commands below no longer run here; read the code in the tag `archive-2026-12-23`.
+
 ROADMAP B379 (B332 phase 1b). Rulings: ADR-186 item 4 (cores are copied forward),
 ADR-187 (parity strength, the divergence ledger, L3: a byte-identical lift is the
 core's parity proof). Written 2026-09-30.

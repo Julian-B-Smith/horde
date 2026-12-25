@@ -512,7 +512,8 @@ ADR-424 the old bank is no yardstick, not even with blades off: the comparison i
 renders from two third-party synths, reported and never a gate. Its acceptance tests and its
 build live in the two private clean-room repositories (B502); in this tree `engine2/`'s suite is
 still empty (`suite: 0 items, 0 failed`). The engine it replaces (`h2/`) was deleted on
-2026-12-24 (B761); the last commit that holds it is the archive tag `archive-2026-12-23`.
+2026-12-24 (B761); the archive tag `archive-2026-12-23` holds its source, and
+`docs/archive/BLADE-ENGINE.md` says what else the tag holds and lacks.
 
 **For both:** every `tools/*_check` is wired into `./verify` or says why not in its header
 (ADR-180 §1); `test_table_check` prints the wired and `UNWIRED:` counts on every run. CI runs

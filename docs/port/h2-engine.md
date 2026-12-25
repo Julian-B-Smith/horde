@@ -1,5 +1,8 @@
 # horde 2's composed engine, `h2/engine/`: design and parity plan
 
+> **History.** What this page describes, the engine, its checks and its tools, was deleted on 2026-12-24 (ROADMAP B761).
+> The rules and commands below no longer run here; read the code in the tag `archive-2026-12-23`.
+
 ROADMAP B385 (phase 1b re-scoped; B379, B332). Rulings: ADR-186 item 4 (copy
 forward), ADR-187 with A1 (parity strength, the divergence ledger, CPU as
 Layer-E), ADR-184 A2, ADR-189 with A1. Written 2026-10-01 as checkpoint 1 of the
