@@ -5,6 +5,7 @@
  *
  *   node tools/labharness/gui3_browser_check.mjs        the check and its control
  *   HORDE_CHROME=/path/to/chrome node ...                use that browser
+ *   node tools/labharness/gui3_browser_check.mjs --splash 10   ONLY the splash part, with the browser's CPU slowed 10 times (GUI-54 A2); never the gate
  *
  * WHY (the human, 2026-11-05: "Everything is still frozen on all the osc views", the third report). GUI 3's ~83 self-checks run only when a page
  * loads in a browser, and no gate loads it in one: `gui3_seam_check` reads its text and runs its pure parts in node, and `lab_load_check`
@@ -145,70 +146,104 @@ async function run(chrome, url, plant) {
   } finally { b.ws.close(); b.proc.kill(); await sleep(200); await rm(dir, { recursive: true, force: true }); }
 }
 
-/* GUI-54 (the human): the Mindlathe logo over the window when it first opens, fading on the first press or after 2.5 s. Real mouse through CDP, and the
-   splash's life timestamped by a MutationObserver installed before the page loads (added, starts fading, removed), so the timings hold under load.
-   - press: the art is painted (cyan and magenta pixels, under the plug-in page's policy too: no image loads, the bytes are decoded), the splash covers
-     the window, a real click on the Mix tab under it changes no page and starts the fade, and the splash goes. CONTROL: the same click once it has
-     gone opens Mix, so the first click was swallowed, not missed.
-   - timer: with no input the fade starts 2 to 4 s after the splash is SEEN (the observer stamps "added" when its callback runs, after the shell's
-     first script, so a 2.5 s timer reads about 2.4 s). CONTROL: it is still up, not fading, at 1.2 s.
-   - reduce: under prefers-reduced-motion a press removes it at once, with no fade.
-   - plug-in: hello's answer with first_open false takes it away before any fade; with first_open true (the CONTROL) it fades on its timer. */
-const SPLOG = `window.__splash = []; new MutationObserver(ms => { const t = performance.now(), is = n => n && n.classList && n.classList.contains('hd-splash');
-  for (const m of ms) { m.addedNodes.forEach(n => { if (is(n)) window.__splash.push(['add', t]); }); m.removedNodes.forEach(n => { if (is(n)) window.__splash.push(['remove', t]); });
-    if (m.type === 'attributes' && is(m.target) && m.target.classList.contains('out')) window.__splash.push(['out', t]); } }).observe(document, { subtree: true, childList: true, attributes: true, attributeFilter: ['class'] });`;
-const SPLASH = `(() => { const s = document.querySelector('.hd-splash'), c = s && s.querySelector('canvas'), w = document.getElementById('win'); if (!s) return { up: false, log: window.__splash };
+/* GUI-54 (the human): the Mindlathe logo over the window when it first opens, fading on the first press or after 2.5 s. Real mouse through CDP.
+   NOTHING HERE IS TIMED ON THIS PROCESS'S CLOCK (GUI-54 A2, the lead's report 2026-12-24: red on a clean main with the CPU slowed 4 and 10 times).
+   A slow page used to lose its splash to its own 2.5 s timer before the test looked or pressed, so the press cases read a fault nobody made; and
+   the other way round, that same timer took the splash away for a page that IGNORED the press, so the reduced-motion case passed it. So:
+   - THE HOLD: the first timer set once the splash is in the page is the splash's own (Splash sets it as it is built). The press cases, and the
+     plug-in's first_open false, hold that timer: only the press, or hello, can take the splash away, however slow the page is.
+   - THE MARKS: the timer cases let it run, and at the same moment set the probe's own timers at 1.2, 2 and 4 s in the same page. A browser runs due
+     timers in the order they are due, so "between 2 and 4 s" is read as an ORDER in one log, which a stall delays but can't rearrange.
+   What each case holds:
+   - press: the art is painted (cyan and magenta pixels; the bytes are decoded, no image loads), the splash covers the window, a real click on the
+     Mix tab under it changes no page and starts the fade, and the splash goes. CONTROL: the same click once it has gone opens Mix, so the first
+     click was swallowed, not missed.
+   - timer: with no input the fade starts 2 to 4 s after the splash sets its timer. CONTROL: it is not fading at 1.2 s.
+   - reduce: under prefers-reduced-motion a press removes it at once, with no fade. CONTROL (deaf): the same press on a page whose splash is kept
+     from hearing it must leave it up, or the case can't tell a splash that ignores a press.
+   - plug-in: hello's answer with first_open false takes it away with no fade, within 2 s of the answer; with first_open true (the CONTROL) it
+     fades on its timer, and the art is painted under the plug-in page's policy (read from the kept canvas, so a slow decode is waited for). */
+const SPLOG = hold => `window.__splash = []; { const put = k => window.__splash.push([k, performance.now()]), later = window.setTimeout.bind(window); let armed = false;
+  window.__splashMark = (k, at) => { put(k); at.forEach(ms => later(() => put(k + ms), ms)); };
+  window.setTimeout = (fn, ms, ...a) => { const s = armed ? null : document.querySelector('.hd-splash'); if (!s) return later(fn, ms, ...a);
+    armed = true; window.__splashCv = s.querySelector('canvas'); window.__splashMs = ms; window.__splashMark('set', [1200, 2000, 4000]); return ${hold} ? 0 : later(fn, ms, ...a); };
+  new MutationObserver(ms => { const is = n => n && n.classList && n.classList.contains('hd-splash');
+    for (const m of ms) { m.removedNodes.forEach(n => { if (is(n)) put('remove'); }); if (m.type === 'attributes' && is(m.target) && m.target.classList.contains('out')) put('out'); }
+  }).observe(document, { subtree: true, childList: true, attributes: true, attributeFilter: ['class'] }); }`;
+/* the deaf control's plant: a press on the splash never reaches it */
+const DEAF = `window.addEventListener('pointerdown', e => { if (e.target.closest && e.target.closest('.hd-splash')) { e.stopImmediatePropagation(); e.preventDefault(); } }, true);`;
+const SPLASH = `(() => { const s = document.querySelector('.hd-splash'), w = document.getElementById('win'); if (!s) return { up: false };
   const R = s.getBoundingClientRect(), B = w.getBoundingClientRect(), W = { left: B.left + w.clientLeft, top: B.top + w.clientTop, width: w.clientWidth, height: w.clientHeight },   // the window's inside: its border stays
     covers = Math.abs(R.left - W.left) < 1 && Math.abs(R.top - W.top) < 1 && Math.abs(R.width - W.width) < 1 && Math.abs(R.height - W.height) < 1;
-  let op = 0, cy = 0, mg = 0; if (c && c.width) { const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data; for (let i = 3; i < d.length; i += 28) if (d[i] > 200) { op++; const r = d[i - 3], g = d[i - 2], b = d[i - 1]; if (b > 200 && g > 170 && r < 170) cy++; if (r > 200 && b > 200 && g < 150) mg++; } }
-  return { up: true, out: s.classList.contains('out'), covers, op, cy, mg, log: window.__splash }; })()`;
+  return { up: true, out: s.classList.contains('out'), covers }; })()`;
+const ART = `(() => { const c = window.__splashCv; let op = 0, cy = 0, mg = 0; if (c && c.width) { const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data; for (let i = 3; i < d.length; i += 28) if (d[i] > 200) { op++; const r = d[i - 3], g = d[i - 2], b = d[i - 1]; if (b > 200 && g > 170 && r < 170) cy++; if (r > 200 && b > 200 && g < 150) mg++; } } return { op, cy, mg }; })()`;
+const unpainted = a => !a || a.op < 1000 || a.cy < 50 || a.mg < 50, artSays = a => a ? `${a.op} opaque samples, ${a.cy} cyan, ${a.mg} magenta` : 'no canvas';
 const PAGE = `(document.querySelector('.page:not([hidden])') || {}).id || ''`, MIXAT = `(() => { const e = [...document.querySelectorAll('button,[role=tab]')].find(e => e.textContent.trim() === 'Mix'); if (!e) return null; const r = e.getBoundingClientRect(); return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) }; })()`;
 const span = (log, a, b) => { const x = log.find(e => e[0] === a), y = log.find(e => e[0] === b); return x && y ? Math.round(y[1] - x[1]) : null; };
+/* did `a` happen, and before `b`? By place in the log, never by the difference of two times. */
+const before = (log, a, b) => { const i = log.findIndex(e => e[0] === a), j = log.findIndex(e => e[0] === b); return i >= 0 && (j < 0 || i < j); };
 async function click(b, at) { await b.call('Input.dispatchMouseEvent', { type: 'mouseMoved', x: at.x, y: at.y }); await b.call('Input.dispatchMouseEvent', { type: 'mousePressed', x: at.x, y: at.y, button: 'left', buttons: 1, clickCount: 1 }); await b.call('Input.dispatchMouseEvent', { type: 'mouseReleased', x: at.x, y: at.y, button: 'left', buttons: 0, clickCount: 1 }); }
-async function runSplash(chrome, url, mode, hello) {
-  const dir = await mkdtemp(join(tmpdir(), 'gui3-splash-')), b = await cdp(chrome, dir);
+/* Polls until `expr` is true in the page. The bound only ends a run on a page that never gets there; no verdict reads how long it took. */
+async function until(b, expr) { for (let i = 0; i < 1200; i++) { try { if (await b.evalIn(expr)) return true; } catch {} await sleep(50); } return false; }
+const READY = `/Ready/.test((document.getElementById('status') || {}).textContent || '')`, LOGGED = (...k) => `(window.__splash || []).some(e => ${JSON.stringify(k)}.includes(e[0]))`;
+async function runSplash(chrome, url, mode, { hold = false, first = '', slow = 1 } = {}) {
+  const dir = await mkdtemp(join(tmpdir(), 'gui3-splash-')), b = await cdp(chrome, dir), log = () => b.evalIn('window.__splash || []');
   try {
     if (mode === 'reduce') await b.call('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] });
-    await b.call('Page.addScriptToEvaluateOnNewDocument', { source: SPLOG + (hello ? hello : '') });
+    if (slow > 1) await b.call('Emulation.setCPUThrottlingRate', { rate: slow });
+    await b.call('Page.addScriptToEvaluateOnNewDocument', { source: SPLOG(hold) + first });
     await b.call('Page.navigate', { url });
-    let s = null; for (let i = 0; i < 120; i++) { await sleep(50); try { s = await b.evalIn(SPLASH); } catch { continue; } if (s.up || (s.log || []).some(e => e[0] === 'remove')) break; }
-    for (let i = 0; i < 30 && s && s.up && !s.op && !s.out; i++) { await sleep(50); s = await b.evalIn(SPLASH); }   // the art decodes after it appears; a splash that never paints is still pressed
-    const first = s || { up: false };
     if (mode === 'press' || mode === 'reduce') {
-      const p0 = await b.evalIn(PAGE), at = await b.evalIn(MIXAT); if (!at || !first.up) return { first };
-      await click(b, at); await sleep(60); const mid = await b.evalIn(SPLASH), p1 = await b.evalIn(PAGE);
-      for (let i = 0; i < 120 && (await b.evalIn(SPLASH)).up; i++) await sleep(50);
+      // the page is loaded before the press, so what the click changes is the click's; the held splash is still up, or it never was
+      await until(b, READY); const up = await b.evalIn(SPLASH); if (!up.up) return { up, log: await log() };
+      if (mode === 'press') await until(b, `(${ART}).op > 0 || !(${LOGGED('set')})`);
+      const art = await b.evalIn(ART), held = await b.evalIn('window.__splashMs'), p0 = await b.evalIn(PAGE), at = await b.evalIn(MIXAT); if (!at) return { up, art, held, log: await log() };
+      await click(b, at); await sleep(60); const mid = await b.evalIn(SPLASH); if (mode === 'reduce') return { up, held, mid, log: await log() };
+      const p1 = await b.evalIn(PAGE); for (let i = 0; i < 120 && (await b.evalIn(SPLASH)).up; i++) await sleep(50);
       // the control: the tab measured again (the page can shift while it loads, and a stale point misses), and the switch polled for, not slept on
       // (a fixed 300 ms read red under load on main, the lead's report 2026-11-08: the splash had gone, the page hadn't switched yet)
-      const gone = !(await b.evalIn(SPLASH)).up, at2 = await b.evalIn(MIXAT) || at; await click(b, at2);
-      let p2 = p0; for (let i = 0; i < 60 && p2 === p0; i++) { await sleep(50); p2 = await b.evalIn(PAGE); }
-      return { first, mid, swallowed: p1 === p0, gone, control: p2 !== p0 && /mix/i.test(p2), log: (await b.evalIn(SPLASH)).log };
+      const gone = !(await b.evalIn(SPLASH)).up, p2 = await b.evalIn(PAGE), at2 = await b.evalIn(MIXAT) || at; await click(b, at2);
+      let p3 = p2; for (let i = 0; i < 60 && p3 === p2; i++) { await sleep(50); p3 = await b.evalIn(PAGE); }
+      return { up, art, held, mid, swallowed: p1 === p0 && p2 === p0, gone, control: p3 !== p2 && /mix/i.test(p3), log: await log() };
     }
-    for (let i = 0; i < 160 && !(await b.evalIn(`(window.__splash || []).some(e => e[0] === 'remove')`)); i++) await sleep(50);
-    return { first, log: await b.evalIn('window.__splash'), csp: await b.evalIn('window.__csp || []').catch(() => []) };
+    await until(b, LOGGED('remove', ...(hold ? ['hello2000'] : ['set4000'])));
+    if (!hold) await until(b, `(${ART}).op > 0 || !(${LOGGED('set')})`);
+    return { art: await b.evalIn(ART), held: await b.evalIn('window.__splashMs'), log: await log(), csp: await b.evalIn('window.__csp || []').catch(() => []) };
   } finally { b.ws.close(); b.proc.kill(); await sleep(200); await rm(dir, { recursive: true, force: true }); }
 }
 function splashVerdict(sp, red) {
-  const P = 'splash (GUI-54): ', f = sp.press.first;
-  if (!f.up) red.push(P + 'no splash over the lab page at load');
+  const P = 'splash (GUI-54): ', C = 'CONTROL: ' + P, f = sp.press, has = (log, k) => log.some(e => e[0] === k);
+  if (!f.up.up) red.push(P + 'no splash over the lab page at load');
   else {
-    if (!f.covers) red.push(P + 'it does not cover the window');
-    if (f.op < 1000 || f.cy < 50 || f.mg < 50) red.push(P + `the art is not painted (${f.op} opaque samples, ${f.cy} cyan, ${f.mg} magenta)`);
-    if (!sp.press.swallowed) red.push(P + 'a click on the Mix tab under it changed the page: the first click must do nothing else');
-    if (!sp.press.mid || !(sp.press.mid.out || !sp.press.mid.up)) red.push(P + 'a click did not start the fade');
-    if (!sp.press.gone) red.push(P + 'it was still up 2 s after a click');
-    if (!sp.press.control) red.push('CONTROL: ' + P + 'the same click on Mix once it had gone did not open Mix, so the swallow proves nothing');
+    if (!f.up.covers) red.push(P + 'it does not cover the window');
+    if (unpainted(f.art)) red.push(P + `the art is not painted (${artSays(f.art)})`);
+    if (!f.swallowed) red.push(P + 'a click on the Mix tab under it changed the page: the first click must do nothing else');
+    if (f.up.out || !f.mid || !(f.mid.out || !f.mid.up)) red.push(P + 'a click did not start the fade');
+    if (!f.gone) red.push(P + 'it never went after a click');
+    if (!f.control) red.push(C + 'the same click on Mix once it had gone did not open Mix, so the swallow proves nothing');
   }
-  const o = span(sp.timer.log, 'add', 'out'), still = sp.timer.log.filter(e => e[0] === 'out' || e[0] === 'remove').every(e => e[1] - sp.timer.log[0][1] > 1200);
-  if (o === null || o < 2000 || o > 4000) red.push(P + `with no input the fade started ${o === null ? 'never' : o + ' ms'} after it appeared, not at 2.5 s`);
-  if (!still) red.push('CONTROL: ' + P + 'it was gone or fading before 1.2 s with no input');
-  const rl = sp.reduce.log || []; if (!sp.reduce.first.up || rl.some(e => e[0] === 'out') || !sp.reduce.gone) red.push(P + 'under reduced motion a press ' + (rl.some(e => e[0] === 'out') ? 'faded it instead of removing it at once' : 'did not remove it'));
-  const n = sp.notFirst.log || [], y = sp.first.log || [], nr = span(n, 'add', 'remove');
-  if (n.some(e => e[0] === 'out') || nr === null || nr > 2000) red.push(P + `on the plug-in, hello's first_open false ${nr === null ? 'never took it away' : 'took it away only after ' + (n.some(e => e[0] === 'out') ? 'a fade' : nr + ' ms')}`);
-  const yo = span(y, 'add', 'out'); if (yo === null || yo < 2000) red.push('CONTROL: ' + P + `on the plug-in with first_open true it ${yo === null ? 'never faded' : 'faded at ' + yo + ' ms'}, not on its timer`);
-  if (sp.first.first.up && (sp.first.first.op < 1000 || sp.first.first.mg < 50)) red.push(P + 'under the plug-in page’s policy the art is not painted');
+  const t = sp.timer.log, o = span(t, 'set', 'out');
+  if (!before(t, 'out', 'set4000') || before(t, 'out', 'set2000')) red.push(P + `with no input the fade ${o === null ? 'never started' : 'started ' + o + ' ms after its timer was set'}, not at 2.5 s`);
+  if (before(t, 'out', 'set1200') || before(t, 'remove', 'set1200')) red.push(C + 'it was gone or fading before 1.2 s with no input');
+  const r = sp.reduce; if (!r.up.up) red.push(P + 'under reduced motion there was no splash to press');
+  else if (has(r.log, 'out')) red.push(P + 'under reduced motion a press faded it instead of removing it at once');
+  else if (!r.mid || r.mid.up) red.push(P + 'under reduced motion a press did not remove it');
+  if (!sp.deaf.mid || !sp.deaf.mid.up) red.push(C + 'under reduced motion a splash that never heard the press still went, so the press proves nothing');
+  // the hold must have caught the splash's own timer, the 2.5 s one: holding some other would let the splash leave by itself mid-press
+  Object.entries({ press: f, reduce: r, deaf: sp.deaf, 'first_open false': sp.notFirst }).forEach(([k, x]) => { if (!(x.held >= 2000 && x.held <= 4000)) red.push(C + `the ${k} case held ${x.held === undefined || x.held === null ? 'no timer' : 'a ' + x.held + ' ms timer'}, not the splash’s own`); });
+  const n = sp.notFirst.log, y = sp.first.log, nr = span(n, 'hello', 'remove');
+  if (!has(n, 'hello')) red.push(C + 'on the plug-in the stand-in never answered hello');
+  else if (has(n, 'out') || !before(n, 'hello', 'remove') || !before(n, 'remove', 'hello2000')) red.push(P + `on the plug-in, hello's first_open false ${!has(n, 'remove') ? 'never took it away' : has(n, 'out') ? 'took it away only after a fade' : 'took it away ' + nr + ' ms after the answer'}`);
+  if (!has(y, 'out') || before(y, 'out', 'set2000')) red.push(C + `on the plug-in with first_open true it ${has(y, 'out') ? 'faded at ' + span(y, 'set', 'out') + ' ms' : 'never faded'}, not on its timer`);
+  if (unpainted(sp.first.art)) red.push(P + `under the plug-in page’s policy the art is not painted (${artSays(sp.first.art)})`);
   (sp.first.csp || []).concat(sp.notFirst.csp || []).forEach(v => red.push(P + 'blocked by the page policy: ' + v));
-  return `${f.op} opaque samples`;
+}
+/* The splash's six loads and their verdict. `slow` slows the page's CPU that many times (--splash N); the gate runs at 1. */
+async function splashPart(chrome, base, eb, frames, red, slow) {
+  const csp = 'window.__csp = []; document.addEventListener("securitypolicyviolation", e => window.__csp.push(e.violatedDirective + " " + (e.blockedURI || "inline")));';
+  const lab = (mode, o) => runSplash(chrome, base + '?fast#osc1', mode, { slow, ...o }), plug = (first_open, hold) => runSplash(chrome, eb, 'plugin', { slow, hold, first: NATIVE(frames, { first_open }) + csp });
+  splashVerdict({ press: await lab('press', { hold: true }), timer: await lab('timer'), reduce: await lab('reduce', { hold: true }), deaf: await lab('reduce', { hold: true, first: DEAF }),
+    notFirst: await plug(false, true), first: await plug(true, false) }, red);
 }
 
 /* THE BRIDGE'S PAGE SIDE (B628, docs/proposals/gui-on-engine.md section 7). The page loads on GUI3_REPLAY, the frames the plug-in's
@@ -281,7 +316,7 @@ async function runReplay(chrome, url, frames, frozen) {
    description and status are gone and the device sits at the view's top-left); hello went out first with shell-data's hash;
    the build label reads the bridge's build; a mismatch the bridge reports shows as a banner naming a row, and goes when cleared. */
 const NATIVE = (frames, more) => `window.__sent = []; window.hordeNativeSend = t => { const m = JSON.parse(t); window.__sent.push(m);
-  if (m.type === 'hello') setTimeout(() => window.hordeNativeSnapshot(Object.assign({}, ${JSON.stringify(frames[0])}, { ack: m.seq, hello: Object.assign({ build: 'stand-in', manifest_hash: m.manifest_hash }, ${JSON.stringify(more || {})}), mismatch: null, plugin: { build: 'stand-in' } })), 0); };`;
+  if (m.type === 'hello') setTimeout(() => { if (window.__splashMark) window.__splashMark('hello', [2000]); window.hordeNativeSnapshot(Object.assign({}, ${JSON.stringify(frames[0])}, { ack: m.seq, hello: Object.assign({ build: 'stand-in', manifest_hash: m.manifest_hash }, ${JSON.stringify(more || {})}), mismatch: null, plugin: { build: 'stand-in' } })); }, 0); };`;
 const NPROBE = `(async () => {
   const wait = ms => new Promise(r => setTimeout(r, ms)), R = e => e ? e.getBoundingClientRect() : null, vis = e => !!e && getComputedStyle(e).display !== 'none' && e.getClientRects().length > 0;
   const win = R(document.getElementById('win')), first = window.__sent[0] || null;
@@ -473,6 +508,11 @@ const chrome = findChrome();
 if (!chrome) { console.log('gui3_browser_check: HOLE -- no headless Chrome found (set HORDE_CHROME); nothing was checked'); process.exit(3); }
 const srv = await serve(), base = `http://127.0.0.1:${srv.address().port}/design/gui3.html`;
 let red = [];
+if (process.argv[2] === '--splash') {   // a hand tool for a slow page (GUI-54 A2). Its line never reads like the gate's.
+  const slow = +process.argv[3] || 1; embedded = embedPage();
+  try { await splashPart(chrome, base, base.replace('/design/gui3.html', EMBEDDED), existsSync(FIXTURE) ? JSON.parse(await readFile(FIXTURE, 'utf8')) : syntheticFrames(), red, slow); } finally { srv.close(); }
+  console.log(`splash part ONLY, CPU slowed ${slow} times: ` + (red.length ? 'RED\n  ' + red.join('\n  ') : 'green')); process.exit(red.length ? 1 : 0);
+}
 try {
   const r = await run(chrome, base + '#osc1');
   if (!r.st || !r.st.ready) red.push('the page never finished its self-checks');
@@ -500,14 +540,11 @@ try {
   const fitPlant = await runNative(chrome, eb, frames, false, '#page-main::before { content: ""; display: block; flex: 0 0 30px; height: 30px; }'); fitVerdict(nat.fit, fitPlant, red);
   previewVerdict(await runPreview(chrome, eb, frames, PV_DESC), await runPreview(chrome, eb, frames, null), await runPreview(chrome, eb, frames, PV_DESC, true), red);
   nativeVerdict(await runNative(chrome, eb, frames, true), red, frames, true);
-  const csp = 'window.__csp = []; document.addEventListener("securitypolicyviolation", e => window.__csp.push(e.violatedDirective + " " + (e.blockedURI || "inline")));';
-  const sp = { press: await runSplash(chrome, base + '?fast#osc1', 'press'), timer: await runSplash(chrome, base + '?fast#osc1', 'timer'), reduce: await runSplash(chrome, base + '?fast#osc1', 'reduce'),
-    notFirst: await runSplash(chrome, eb, 'plugin', NATIVE(frames, { first_open: false }) + csp), first: await runSplash(chrome, eb, 'plugin', NATIVE(frames, { first_open: true }) + csp) };
-  splashVerdict(sp, red);
+  await splashPart(chrome, base, eb, frames, red, 1);
   console.log(red.length ? 'gui3_browser_check: RED\n  ' + red.join('\n  ')
     : `gui3_browser_check: GREEN -- ${r.st.ok} self-checks pass in a real browser, ${MOVERS.join(', ')} move after them, and with frames stopped they read frozen (control); ` +
       `a knob and the Morph pad dragged onto a paragraph make the page unselectable mid-drag and selectable again on release, where a drag across the paragraph sets nothing and selects ${r.sel.control.sel} characters (control; headless Chrome can't show the WebKit bug itself); ` +
-      `the Mindlathe splash covers the window painted (under the plug-in's policy too), swallows the first click and fades, fades on its own at 2.5 s, goes at once under reduced motion, and goes at once when hello says it isn't the first opening (controls: a later click opens Mix, it's still up at 1.2 s, and first_open true keeps it); ` +
+      `the Mindlathe splash covers the window painted (under the plug-in's policy too), swallows the first click and fades, fades on its own at 2.5 s, goes at once on a press under reduced motion, and goes when hello says it isn't the first opening (controls: a later click opens Mix, it's still up at 1.2 s, a splash that can't hear the press stays, and first_open true keeps it); ` +
       `the plug-in's one-file page runs under its policy with no violation, its bridge side holds on ${recorded ? 'the recorded' : 'SYNTHETIC'} frames, and a frozen replay reads frozen (control); ` +
       `in plug-in mode the ${nat.n.w} x ${nat.n.h} device fills the view's top-left with no lab chrome, says hello with its hash, shows and clears a mismatch with the engine's and the page's hashes each named as theirs, and paints its bank and build with no frames drawn; Main fits the window there with no scroll, its pad ${nat.fit.pad.w} px and XY ${nat.fit.xy.w} px square and inside, the dimmed-controls note in the header meeting nothing (control: a 30 px line planted back on Main reads red); on the bridge's preview keys the FX page draws the test strip, the Test filter card before Scape's and Scape's card bound to them, a Decay drag is one gesture of preview sets, a frame repaints it and Undo stays off (controls: no hello.preview draws none of it, and an engine drag turns Undo on)`);
 } finally { srv.close(); }
