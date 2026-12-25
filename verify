@@ -219,12 +219,9 @@ fast() {
   # model pin). Through tgate: with no Lean toolchain or no Mathlib build folder it prints SKIPPED (public CI),
   # and the Python half (pin, text guard, controls) still runs. ~25 s with Lean. Added under ADR-180 §1.
   tgate lean_proof python3 tools/lean_proof_check.py || ok=1
-  # horde 2's structural rules (ADR-186 item 4, ADR-187 item 3; B332 critic
-  # review): h2 and src never include each other, no h2 target links the legacy
-  # shell, every h2 build is contraction-off (ruled 2026-09-30: the shipped
-  # build is the tested build), and the SCALPEL oracle's blob pin is current.
-  # Self-calibrating.
-  python3 tools/h2_rules_check.py || ok=1
+  # EVERY ENGINE IS ENROLLED IN THE HARNESS OR SAYS WHY NOT (B448 P2; docs/armor/engines.json). engine2/core
+  # holds stubs until the clean-room engine lands: the first real line there is red until it is enrolled.
+  # Self-calibrating. Added under ADR-180 §1.
   python3 tools/engine_enrolment_check.py || ok=1
   # HOST-VISIBLE PARAMETER IDS ARE APPEND-ONLY (B448 C2, ADR-197 risk row 7). A host
   # stores the id, not the name, in every saved session and automation lane, so a
@@ -239,9 +236,8 @@ fast() {
   # ADR-180 §1.
   python3 tools/param_id_lock_check.py || ok=1
   # THE BUILD FLAGS THAT DECIDE NUMERICS AND SAFETY ARE PINNED (B448 C2, ADR-197 risk
-  # row 11). tools/build_flags_pin.json holds, per target class (legacy plugin, h2
-  # parity, h2 product, the FMA controls, tools/oracles), the explicit compile and link
-  # options and their conditions, plus the global settings (C++ standard, deployment
+  # row 11). tools/build_flags_pin.json holds, per target class (see
+  # tools/build_flags_check.py), the explicit compile and link options and their conditions, plus the global settings (C++ standard, deployment
   # target, architectures), the sanitizer loops and each script's build type. Any
   # difference is red until `--approve <target> <ref>`, except that a NEW target whose flags
   # equal its class's is recorded by `--append` (never alters an entry); any fast-math-family flag in
@@ -265,18 +261,10 @@ fast() {
   # Self-calibrating (eighteen planted faults, each must read red with its own tag).
   # ~0.6 s. Added under ADR-180 §1. Its built-bundle and run-time halves are in `full`.
   python3 tools/test_identity_check.py || ok=1
-  # A LIFTED h2 core is its legacy source plus its lift ledger, byte for byte
-  # (B379; ADR-187 L3: a byte-identical lift carries the legacy parity proof).
-  # Any unledgered difference, or a ledger entry the tree no longer carries, is
-  # red. Self-calibrating. Added under ADR-180 §1.
-  python3 tools/h2_lift_check.py || ok=1
-  # EVERY GOLDEN PINNED IN h2/README.md still IS its pinned blob (B419, L0073), and
-  # every pin in docs/armor/content-pins.md, the home that outlives h2/ (B761).
-  # ci.yml skips docs/** (paths-ignore), so a docs-only PR never runs the sanitize
-  # lanes that hold the parity check's PIN row; docs.yml runs only `verify fast`.
-  # B407 moved a pinned golden under docs/** and merged unseen. This is that row's
-  # cheap half, in `fast`. Self-calibrating (blob, missing, zero-pin controls). Added under
-  # ADR-180 §1.
+  # EVERY FILE PINNED IN docs/armor/content-pins.md still IS its pinned blob (B419, L0073, B761).
+  # ci.yml skips docs/** (paths-ignore), so a docs-only PR runs
+  # only `verify fast` (docs.yml). B407 moved a pinned golden under docs/** and merged unseen.
+  # Self-calibrating (blob, missing, zero-pin, dropped-pin controls). Added under ADR-180 §1.
   python3 tools/golden_pin_check.py || ok=1
   python3 tools/golden_registry_check.py || ok=1
   # THE USER MANUAL'S PLACEHOLDERS AND ITS FIGURE REGISTRY AGREE (B451). Every
@@ -415,14 +403,14 @@ fast() {
   portability_gate || ok=1   # MSVC-only breakage, caught locally not in CI
 
   # BANNED C LIBRARY CALLS (B446 W1b): no strcpy/strcat/sprintf/vsprintf/gets/
-  # system/popen in src/ or h2/, code only (comments and strings are blanked
+  # system/popen in src/, engine2/ or shared/, code only (comments and strings are blanked
   # first). The tree was clean when this landed, so this is a ratchet, not a
   # cleanup. Self-calibrating (planted-line control in a scratch repo). Added under
   # ADR-180 §1.
   python3 tools/banned_api_check.py || ok=1
   # GATE-WEAKENING COUNTER (B448 A2, ADR-197 "Quiet disabling" and "Symptom
   # clamping"). Skips, suppressions, disabled sanitizers, soft-failed steps,
-  # UNWIRED declarations and new isfinite/isnan/clamp guards in src/ and h2/ are
+  # UNWIRED declarations and new isfinite/isnan/clamp guards in src/ and engine2/core are
   # counted per (category, file) against docs/armor/weakening-baseline.json; ANY
   # increase is red until the human's approval is recorded as a ref in that
   # entry. A ratchet, not a cleanup: the baseline is today's tree. Self-calibrating
@@ -747,38 +735,12 @@ PY
     # measures rendered patches (aliasing, noise, root presence, roughness, DC, level,
     # silence, clicks, non-finite, CPU) — MEASUREMENTS, not gates. This validates each
     # metric on constructed signals with a must-read-zero and a must-read-high control
-    # (a saw's periodic jumps are not clicks; a lone sine is not rough). The three
-    # engine controls (a pure sine through the engine reads zero; raw sync aliases more
-    # than clean; heavy costs more than light, as a ratio) and the gauntlet's
-    # classification rows are in metrics_engine_check.mjs, which goes with h2/ (B761).
-    # Added under ADR-180 §1.
+    # (a saw's periodic jumps are not clicks; a lone sine is not rough). It judges
+    # no engine: the engine controls went with the blade engine (B761). Added under ADR-180 §1.
     node tools/patchspace/metrics_check.mjs > /tmp/patchmetrics.$$ 2>&1 || {
       echo "verify: patch-space metrics check FAILED" >&2; cat /tmp/patchmetrics.$$ >&2; ok=1; }
     tail -1 /tmp/patchmetrics.$$   # the harness prints its own name; do not prefix it twice
     rm -f /tmp/patchmetrics.$$
-    node tools/patchspace/metrics_engine_check.mjs > /tmp/patchengine.$$ 2>&1 || {
-      echo "verify: patch-space engine metrics check FAILED" >&2; cat /tmp/patchengine.$$ >&2; ok=1; }
-    tail -1 /tmp/patchengine.$$
-    rm -f /tmp/patchengine.$$
-
-    # THE SCALPEL DIVERGENCE LEDGER SAYS WHAT THE ENGINE DOES (B355, ADR-187 §5, ADR-189;
-    # extended by B382 and B465). docs/port/divergences.json lists every divergence of
-    # the composed engine from the oracles it calls; each built entry's flag must exist
-    # in the engine at its ledgered default (0, or 1 where the human ruled it on), its
-    # oracle must be the pinned blob, all flags off must render the pinned pre-B355
-    # fingerprints bit for bit, each flag on alone must change a scenario and stay in
-    # its declared scope (a scenario may carry a note script, for a divergence that acts
-    # on event timing), the engine's SwarmSynth patches and their entries must be one
-    # set, every divergence flag the engine has (read from the lab's push list and the
-    # engine's patches) must have a built entry and every built entry's flag must be one
-    # of those, and the entries' order must change no finding. Its controls C1 to C13
-    # are planted faults that must come back red, one per flag where the fault is a
-    # flag's (about 16 s, measured 2026-10-13 on a busy machine; it took about 3 s
-    # before B465). Added under ADR-180 §1.
-    node tools/labharness/divergence_ledger_check.mjs > /tmp/divledger.$$ 2>&1 || {
-      echo "verify: divergence ledger check FAILED" >&2; cat /tmp/divledger.$$ >&2; ok=1; }
-    tail -1 /tmp/divledger.$$   # the harness prints its own name; do not prefix it twice
-    rm -f /tmp/divledger.$$
 
     # GUI 3'S ENGINE SEAM HOLDS ITS CONTRACT (ROADMAP B584, ADR-316; added under ADR-180 §1). The shell runs on a
     # no-audio stub engine behind one adapter (docs/design/gui3/engine-stub.js, device.js) and a swappable
@@ -817,29 +779,9 @@ PY
   # writers must agree, and no engine source may read a clock or an unseeded
   # RNG (SPEC §5.7's invariant, which no gate enforced). Sub-second.
   python3 tools/playbook_check.py || ok=1
-  python3 tools/h2_rt_lint_check.py || ok=1
-  # The same rule list over engine2/core and shared/ alone, so it still runs when h2/ is
-  # deleted (B761). It reads stubs for most of engine2/core: see its header.
+  # What the audio thread must not do (allocate, lock, throw, touch files), read from the source of
+  # engine2/core and shared/ (B761). It reads stubs for most of engine2/core: see its header.
   python3 tools/rt_lint_check.py || ok=1
-
-  # THE A/B TOOL READS WHAT IT CLAIMS (B488 step 0, ADR-220). tools/h2_ab.mjs renders a
-  # fixed phrase set on a fixed preset set from two engine builds and measures each pair
-  # (the difference's level, the level match, bit-identity) for the human to play. Its
-  # controls: the same binary as A and B reads bit-identical (and one sample moved by an
-  # ulp reads different, at that sample); B = A x 0.5 reads -6.02 dB and a +6.02 dB match;
-  # the 24-bit WAV writer round-trips bit for bit; the page (tools/h2_ab_page.mjs, in
-  # stub objects) starts both sources together and looping and switches by gain ramps
-  # only, with planted faults as the must-fails. With no h2_harness_render built (this
-  # target builds none) the first two run on a synthetic signal and print SKIP for the
-  # engine half, which `./verify full` runs on the engine. Added under ADR-180 §1.
-  if command -v node >/dev/null; then
-    node tools/h2_ab.mjs --self-test > /tmp/h2ab.$$ 2>&1 || {
-      echo "verify: h2_ab self-test FAILED" >&2; cat /tmp/h2ab.$$ >&2; ok=1; }
-    tail -1 /tmp/h2ab.$$   # the tool prints its own name; do not prefix it twice
-    rm -f /tmp/h2ab.$$
-  else
-    echo "verify: node missing — h2_ab self-test NOT RUN (the other node gates above say the same)" >&2
-  fi
 
   # THE CLICK DETECTOR'S CONTROLS, synthetic half (ROADMAP B490, ADR-225 item 12; added under
   # ADR-180 §1). tools/click_detector.mjs judges a sample against what the samples before it
@@ -847,7 +789,8 @@ PY
   # its bar. Here, on signals built in the check (no engine): smooth signals read no event, 0.05
   # steps on a sine and on band-limited saws at C2 and C6 are caught every time, the pitch stage
   # is load-bearing, the same events at gains 0.01, 1 and 4, a NaN throws. About 5 s. Its numbers
-  # are RATIFIED (ADR-227, k 10). The engine half is in full.
+  # are RATIFIED (ADR-227, k 10). It judges the detector itself: no gate here runs
+  # it on an engine since the blade engine went (B761).
   if command -v node >/dev/null; then
     node tools/click_detector_check.mjs --synthetic > /tmp/clickdet.$$ 2>&1 || {
       echo "verify: click_detector_check (synthetic) FAILED" >&2; cat /tmp/clickdet.$$ >&2; ok=1; }
@@ -976,78 +919,6 @@ full() {
     echo "verify[full]: node missing — SUB OSC lab check SKIPPED" >&2
   fi
 
-  # COMPOSED ENGINE (B298, tools/labharness/composed_engine_check.mjs): horde's
-  # swarm under SCALPEL's blades, docs/design/scalpel-horde-engine.js. O1 swarm
-  # parity with SwarmSynth, O2 blade parity with RazorCore, O3 the neutral case,
-  # each with a must-fail control. Added under ADR-180 §1; HERE, not in fast(), for
-  # station_check's reason: ~10 s of DSP (~30 s since B335 added gravity vs DynSynth and
-  # the ensemble timing vs the C++ reference). Same capture idiom as above.
-  if command -v node >/dev/null; then
-    node tools/labharness/composed_engine_check.mjs > /tmp/labcomposed.$$ 2>&1 || {
-      echo "verify[full]: composed engine check FAILED" >&2; cat /tmp/labcomposed.$$ >&2
-      rm -f /tmp/labcomposed.$$; return 1; }
-    echo "composed_engine_check.mjs: $(tail -1 /tmp/labcomposed.$$)"
-    rm -f /tmp/labcomposed.$$
-  else
-    echo "verify[full]: node missing — composed engine check SKIPPED" >&2
-  fi
-
-  # THE PATCH-SPACE DEPENDENCY TREE (B316 P1, tools/patchspace/dependency_tree_check.mjs):
-  # which parameters are LIVE given which switches, for the composed engine, derived
-  # from the engine's guards (each pinned to its source line) and confirmed by a seeded
-  # perturbation probe. Re-runs the generator and byte-compares the committed
-  # dependency_tree.json (stale = red), requires zero structural static-vs-probe
-  # disagreements, and plants three wrong conditions that must be caught plus a
-  # vanished anchor that must throw. Added under ADR-180 §1; HERE, not in fast():
-  # ~35 s of DSP across worker threads on an idle machine (~115 s under load).
-  # Same capture idiom as above.
-  if command -v node >/dev/null; then
-    node tools/patchspace/dependency_tree_check.mjs > /tmp/patchtree.$$ 2>&1 || {
-      echo "verify[full]: patch-space dependency tree check FAILED" >&2; cat /tmp/patchtree.$$ >&2
-      rm -f /tmp/patchtree.$$; return 1; }
-    echo "dependency_tree_check.mjs: $(tail -1 /tmp/patchtree.$$)"
-    rm -f /tmp/patchtree.$$
-  else
-    echo "verify[full]: node missing — patch-space dependency tree check SKIPPED" >&2
-  fi
-
-  # DSP FIDELITY SCAN (B325, tools/patchspace/fidelity_scan_check.mjs): on a fixed
-  # seeded preset subset, the composed engine adds no click and no noise over the
-  # SCALPEL oracle beyond a stated tolerance (the audit's own finding,
-  # docs/patchspace/2026-09-28-fidelity-audit.md), with planted composed-engine
-  # defects (a split-integrator slip, a rampless start, per-tick jitter) that must be
-  # caught and a must-read-zero twin. Added under ADR-180 §1; HERE, not in fast():
-  # ~30 s of DSP. Same capture idiom as above.
-  if command -v node >/dev/null; then
-    node tools/patchspace/fidelity_scan_check.mjs > /tmp/patchfid.$$ 2>&1 || {
-      echo "verify[full]: DSP fidelity scan FAILED" >&2; cat /tmp/patchfid.$$ >&2
-      rm -f /tmp/patchfid.$$; return 1; }
-    echo "fidelity_scan_check.mjs: $(tail -1 /tmp/patchfid.$$)"
-    rm -f /tmp/patchfid.$$
-  else
-    echo "verify[full]: node missing — DSP fidelity scan SKIPPED" >&2
-  fi
-
-  # THE BLIND LISTENING PASS PLAYS WHAT WAS MEASURED (B324, tools/patchspace/
-  # listening_pass_check.mjs). docs/design/listening-pass.html regenerates each patch
-  # from its committed gauntlet seed; this slices the page's pure block and proves its
-  # sampler is gauntlet.mjs's, its phrase starts with the measured renders bit for bit,
-  # every seed re-measures to the committed metrics, the views before the reveal are
-  # blind, and its export passes calibrate.mjs's validator — with seven must-fail
-  # controls (a perturbed seed, the reveal's own text, timestamped and malformed
-  # exports, a coin-flip rater). Added under ADR-180 §1; HERE, not in fast(): ~60 s of
-  # DSP, and the sample is a golden against the engine of the day (an engine edit that
-  # moves a patch reddens it by design; listening_sample.mjs regenerates it).
-  if command -v node >/dev/null; then
-    node tools/patchspace/listening_pass_check.mjs > /tmp/listenpass.$$ 2>&1 || {
-      echo "verify[full]: listening pass check FAILED" >&2; cat /tmp/listenpass.$$ >&2
-      rm -f /tmp/listenpass.$$; return 1; }
-    echo "listening_pass_check.mjs: $(tail -1 /tmp/listenpass.$$)"
-    rm -f /tmp/listenpass.$$
-  else
-    echo "verify[full]: node missing — listening pass check SKIPPED" >&2
-  fi
-
   # FX-CHAIN MORPH FUZZER (tools/labharness/fxmorph_check.mjs, B266) — the
   # property-based check over docs/design/fx-chain-morph-lab.html's own model
   # (its first <script> block, sliced, not re-implemented). ASSERTS: the lab's
@@ -1114,17 +985,10 @@ full() {
   node tools/golden/gen_goldens.mjs --selfcheck || return 1
   node tools/golden/gen_goldens.mjs > /dev/null || return 1
   "$build_dir/parity_check" "$(dirname "$build_dir")/build-golden" || return 1
-  # The SAME chain on horde 2's lifted copy (B379, critic H1; ADR-186 item 4):
-  # tools/h2_swarm_parity_check.cpp is parity_check.cpp with only its include and
-  # namespace changed (ledgered and gated by h2_lift_check), built contraction-off
-  # as every h2 target is. Same goldens. Its own lines print "parity_check:" (the
-  # copy is verbatim), so this label says which core they measure. ADR-180 §1.
-  echo "h2_swarm_parity_check — the lifted core h2/cores/swarm, -O2 -ffp-contract=off:"
-  "$build_dir/h2_swarm_parity_check" "$(dirname "$build_dir")/build-golden" || { echo "verify[full]: h2_swarm_parity_check FAILED" >&2; return 1; }
   # THE 48 kHz SET (B382; ADR-180 §1, additive): the same matrix, plus negative
   # onset and law 3, rendered at 48 kHz twice (SwarmSynth as it is, and with the
   # composed engine's divergences mirrored: tools/golden/gen_goldens_sr.mjs), and
-  # both copies of the core replayed against it (tools/swarm_sr_parity.h). Every
+  # the core replayed against it (tools/swarm_sr_parity.h). Every
   # scenario beyond 1e-6 is printed (KNOWN: a named divergence not yet mirrored;
   # FAIL: one nothing explains, or a KNOWN that vanished); a plain within-eps OK
   # line is not. The coefficient rows compare M1's per-rate coupling smoother
@@ -1133,8 +997,6 @@ full() {
   rm -f /tmp/gsr.$$
   node tools/golden/gen_goldens_sr.mjs || return 1
   "$build_dir/swarm48_check" "$(dirname "$build_dir")/build-golden/sr48000" > /tmp/s48.$$ 2>&1 || { echo "verify[full]: swarm48_check FAILED" >&2; grep -v '^OK  ' /tmp/s48.$$ >&2; rm -f /tmp/s48.$$; return 1; }
-  grep -v '^OK  ' /tmp/s48.$$; rm -f /tmp/s48.$$
-  "$build_dir/h2_swarm48_check" "$(dirname "$build_dir")/build-golden/sr48000" > /tmp/s48.$$ 2>&1 || { echo "verify[full]: h2_swarm48_check FAILED" >&2; grep -v '^OK  ' /tmp/s48.$$ >&2; rm -f /tmp/s48.$$; return 1; }
   grep -v '^OK  ' /tmp/s48.$$; rm -f /tmp/s48.$$
   "$build_dir/trajectory_check" || return 1
   "$build_dir/state_check" || return 1
@@ -1187,270 +1049,6 @@ full() {
   node tools/labharness/sandboxed_node.mjs reference/scalpel/verify/verify.js > /tmp/scalpel.$$ 2>&1 || {
     echo "verify: SCALPEL oracle battery FAILED" >&2; cat /tmp/scalpel.$$ >&2; rm -f /tmp/scalpel.$$; return 1; }
   echo "scalpel oracle: $(grep -c '^PASS' /tmp/scalpel.$$) checks PASS ($(tail -1 /tmp/scalpel.$$))"; rm -f /tmp/scalpel.$$
-  # horde 2's SCALPEL blade engine, h2/cores/scalpel/razor_core.h (B332 phase 1a;
-  # ADR-186 copy-forward, ADR-187 item 6 parity strength). The check spawns
-  # `node tools/h2_scalpel_render.mjs` (here: once, to a file it reads), which renders 386 scenarios (all 83 bench
-  # presets x phrases, plus targeted rows) through the protected oracle above, and
-  # demands rms < 1e-6, max-abs < 1e-6 and identical blade events for each. A
-  # chaotic exclusion is exempt from max-abs only, is re-justified every run
-  # (ADR-065's rule) and its count is pinned; planted port faults (samples-only,
-  # events-only, both) must each turn a row red, and the detection floor is
-  # printed. Wired in the PR that adds it (ADR-180 §1). ~30 s here, almost all
-  # Node. Captured (a row per scenario); the exclusion evidence, the floor and the
-  # verdict are echoed on green runs too, so a reader sees what was exempted.
-  # The FMA control is the same source built with contraction forced on, run over
-  # the full stream: exit 0 = the parity gate CAUGHT the fused build, 1 = it did
-  # not fire, 2 = the run itself broke (never counted as firing).
-  # THE SCENARIO FLOOR (ADR-206 item 1, B455 H1 follow-up): the stream is rendered ONCE to a
-  # file (the gate and its FMA control used to render it twice), and all three read it with
-  # --full-from. The gate pins the total (kMinScenarios, its own source): a stream with a scenario
-  # dropped and its header and END rewritten to agree used to pass. This run of the gate on the
-  # untouched file is the POSITIVE control; tools/parity_floor_check.py --stream then runs the
-  # must-fail controls (DROP, HEADER-ONLY, EMPTY, ABSENT) against files derived from it.
-  local h2sc="/tmp/h2scalpelstream.$$" h2sr="/tmp/h2scalpelrender.$$"
-  node tools/h2_scalpel_render.mjs > "$h2sc" 2> "$h2sr" || {
-    echo "verify[full]: tools/h2_scalpel_render.mjs FAILED (the oracle's stream)" >&2; cat "$h2sr" >&2
-    rm -f "$h2sc" "$h2sr"; return 1; }
-  tail -1 "$h2sr"; rm -f "$h2sr"
-  "$build_dir/h2_scalpel_parity_check" --full-from "$h2sc" > /tmp/h2scalpel.$$ 2>&1 || {
-    echo "verify[full]: h2_scalpel_parity_check FAILED" >&2; grep -v '^PASS  rms' /tmp/h2scalpel.$$ >&2
-    rm -f /tmp/h2scalpel.$$ "$h2sc"; return 1; }
-  grep -E '^(EXCL|PASS  (PIN|FLOOR)|OK   h2_scalpel_parity|NOTE h2_scalpel_parity)|chaotic\?' /tmp/h2scalpel.$$
-  tail -1 /tmp/h2scalpel.$$; rm -f /tmp/h2scalpel.$$
-  local h2fma=0
-  "$build_dir/h2_scalpel_fma_control" --full-from "$h2sc" > /tmp/h2fma.$$ 2>&1 || h2fma=$?
-  if [ "$h2fma" -ne 0 ]; then
-    if [ "$h2fma" -eq 1 ]; then
-      echo "verify[full]: h2_scalpel_fma_control did not fire (the FMA-contracted build passed parity)" >&2
-    else
-      echo "verify[full]: h2_scalpel_fma_control run broke (exit $h2fma) — infrastructure, not a verdict" >&2
-    fi
-    grep -v '^PASS  rms' /tmp/h2fma.$$ >&2; rm -f /tmp/h2fma.$$ "$h2sc"; return 1
-  fi
-  tail -1 /tmp/h2fma.$$; rm -f /tmp/h2fma.$$
-  python3 tools/parity_floor_check.py --stream "$build_dir" h2_scalpel_parity_check "$h2sc" || {
-    echo "verify[full]: h2_scalpel_parity_check scenario-floor controls FAILED" >&2; rm -f "$h2sc"; return 1; }
-  rm -f "$h2sc"
-  # horde 2's ONE engine, the composed engine h2/engine/ (B385; wired by B405 under
-  # ADR-187 A2 and ADR-180 §1). `node tools/h2_engine_render.mjs` renders the
-  # scenarios through the composed JS golden ONCE, to a temp file both binaries read
-  # with --full-from (B405 rework, critic M4: it used to render twice). The check
-  # pins their COUNT in its own source (kMinScenarios, 543 today; ADR-206 item 1,
-  # B455 H1 follow-up): the header/END/row agreement it always checked is a
-  # consistency check, not a floor, so a stream with a scenario dropped and its
-  # header and END rewritten to agree passed until then. tools/parity_floor_check.py
-  # --stream runs that shape as a must-fail control (DROP) beside HEADER-ONLY, EMPTY
-  # and ABSENT, after the real run below, which is the POSITIVE. The check
-  # demands rms < 1e-6, max-abs < 1e-6, identical blade events and identical load
-  # readouts for each. The three Cross-mod ring (watch) rows, pinned by name, are
-  # judged on a measured onset window, events, readouts and a finite render instead
-  # (A2 item 1). Planted engine faults must each turn their row red (X1-late must
-  # turn a NON-chaotic xm row red), the five golden blobs must match h2/README.md's
-  # pins, the bit-exact floor gates on its keyed platform only (A2 item 2), and
-  # determinism is checked across host block sizes and a child process. TRUNC, the
-  # file path's own must-fire: the stream cut at 8 MB (no END record) must turn the
-  # check red on its STREAM row and make the FMA control report BROKEN (exit 2),
-  # never fired. Captured (a row per scenario); echoed on green runs too: the
-  # exclusions with their onset profiles, every control with X1-late's red rows,
-  # its margin sweep and the ring's blind spot, the floor, and its upgrade WARNING
-  # (also sent to stderr; it does not change the exit, which is the human's call).
-  # The FMA control: exit 0 = caught, 1 = not, 2 = the run broke. Every temp file is
-  # removed on every path.
-  local h2s="/tmp/h2stream.$$" h2e="/tmp/h2engine.$$" h2f="/tmp/h2efma.$$" h2r="/tmp/h2render.$$" h2c="/tmp/h2cut.$$"
-  local h2tmp="$h2s $h2e $h2f $h2r $h2c" h2x=0
-  node tools/h2_engine_render.mjs > "$h2s" 2> "$h2r" || {
-    echo "verify[full]: tools/h2_engine_render.mjs FAILED (the composed golden's stream)" >&2; cat "$h2r" >&2
-    rm -f $h2tmp; return 1; }
-  tail -1 "$h2r"
-  head -c 8000000 "$h2s" > "$h2c"
-  "$build_dir/h2_engine_parity_check" --full-from "$h2c" > "$h2e" 2>&1 || h2x=$?
-  if [ "$h2x" -ne 1 ] || ! grep -q '^FAIL  STREAM' "$h2e"; then
-    echo "verify[full]: TRUNC did not fire: a stream file cut short (no END) was not red on STREAM (exit $h2x)" >&2
-    grep -v '^PASS  rms' "$h2e" >&2; rm -f $h2tmp; return 1
-  fi
-  h2x=0
-  "$build_dir/h2_engine_fma_control" --full-from "$h2c" > "$h2f" 2>&1 || h2x=$?
-  if [ "$h2x" -ne 2 ]; then
-    echo "verify[full]: TRUNC did not fire: the FMA control on a cut stream exited $h2x, want 2 (broken, never fired)" >&2
-    tail -3 "$h2f" >&2; rm -f $h2tmp; return 1
-  fi
-  echo "PASS  TRUNC  the stream cut at 8 MB (no END): h2_engine_parity_check red on STREAM (exit 1), h2_engine_fma_control broken (exit 2)"
-  rm -f "$h2c"
-  "$build_dir/h2_engine_parity_check" --full-from "$h2s" > "$h2e" 2>&1 || {
-    echo "verify[full]: h2_engine_parity_check FAILED" >&2; grep -v '^PASS  rms' "$h2e" >&2
-    rm -f $h2tmp; return 1; }
-  grep '^WARNING: bit-exact floor' "$h2e" >&2
-  grep -E '^(EXCL|SKIP|WARNING|OK   h2_engine_parity|NOTE h2_engine_parity|PASS  (STREAM|PIN|FLOOR|BITEXACT|control X1|control BF|control FZ|control ROUND))|^        (onset profile|red: |margin sweep|\(ring, not judged\))' "$h2e"
-  tail -1 "$h2e"
-  python3 tools/parity_floor_check.py --stream "$build_dir" h2_engine_parity_check "$h2s" || {
-    echo "verify[full]: h2_engine_parity_check scenario-floor controls FAILED" >&2; rm -f $h2tmp; return 1; }
-  h2x=0
-  "$build_dir/h2_engine_fma_control" --full-from "$h2s" > "$h2f" 2>&1 || h2x=$?
-  if [ "$h2x" -ne 0 ]; then
-    if [ "$h2x" -eq 1 ]; then
-      echo "verify[full]: h2_engine_fma_control did not fire (the FMA-contracted build passed the gate)" >&2
-    else
-      echo "verify[full]: h2_engine_fma_control run broke (exit $h2x) — infrastructure, not a verdict" >&2
-    fi
-    grep -v '^PASS  rms' "$h2f" >&2; rm -f $h2tmp; return 1
-  fi
-  tail -1 "$h2f"
-  # The composed engine against ITSELF (B441 phase 2; ADR-187 item 5's "output-
-  # neutral work must leave every digest unchanged"): on the same stream, every
-  # scenario's C++ samples, events and readouts digested (FNV-1a 64) and compared
-  # with the committed h2/engine/selfdigest.<build>.<key>.txt; on an unkeyed
-  # platform printed and SKIPPED, never passed. Two builds of one source, each
-  # against its own reference: the parity build (-O2, fault hooks; controls: a
-  # 1-ULP nudge to one row, red by name, and fault K1 planted, >= 100 rows red)
-  # and the product build (-O3, no hooks; ADR-187 A1; the ULP control, and how many
-  # rows share the parity digest, printed as context, never judged). The controls,
-  # the context line and the verdicts are echoed; a digest row per scenario is
-  # captured. Added under ADR-180 §1. ~23 s + ~12 s here (the stream is reused).
-  # Two literal invocations, not a loop over names: test_table_check detects
-  # wiring by the quoted "$build_dir/<name>" form, and a loop variable hides it.
-  "$build_dir/h2_engine_selfdigest_check" --full-from "$h2s" > "$h2e" 2>&1 || {
-    echo "verify[full]: h2_engine_selfdigest_check FAILED" >&2; grep -vE '^[0-9a-f]{16}  ' "$h2e" >&2
-    rm -f $h2tmp; return 1; }
-  grep '^WARNING: self-digest' "$h2e" >&2
-  # COVERAGE (B441 C3/C3b: every specialised kernel and serial order reached) was
-  # always judged by the exit code; it is echoed too (output only, ADR-180 §1).
-  grep -E '^(TOTAL|SKIP|PASS  (control|KEYSELF|SELFDIGEST|COVERAGE))' "$h2e"
-  tail -1 "$h2e"
-  "$build_dir/h2_engine_selfdigest_product" --full-from "$h2s" > "$h2e" 2>&1 || {
-    echo "verify[full]: h2_engine_selfdigest_product FAILED" >&2; grep -vE '^[0-9a-f]{16}  ' "$h2e" >&2
-    rm -f $h2tmp; return 1; }
-  grep '^WARNING: self-digest' "$h2e" >&2
-  grep -E '^(TOTAL|SKIP|CONTEXT|PASS  (control|KEYSELF|SELFDIGEST))' "$h2e"
-  tail -1 "$h2e"; rm -f $h2tmp
-  # The engine harness's gates (B448 phase 2, h2/harness/). First its own selftest: each
-  # enrolled engine's adapter makes sound, and an adapter that returns silence must fail.
-  node h2/harness/selftest.mjs --bin "$build_dir/h2_harness_render" || {
-    echo "verify[full]: h2 harness selftest FAILED" >&2; return 1; }
-  # Each later package adds its ONE line under its own marker below. The blank comment
-  # lines between markers keep parallel pull requests from colliding.
-  #
-  # [harness gate: P3 parameter fuzz]
-  # Judged twice: by exit code, and by its last line, which must say GREEN with a case count
-  # above zero. A run that printed nothing once read as a pass (found 2026-10-11).
-  h2fz="$(mktemp)"
-  node tools/h2_fuzz_check.mjs --bin "$build_dir/h2_harness_render" > "$h2fz" 2>&1 || {
-    cat "$h2fz" >&2; rm -f "$h2fz"; echo "verify[full]: h2 fuzz FAILED" >&2; return 1; }
-  cat "$h2fz"
-  tail -1 "$h2fz" | grep -Eq '^h2_fuzz_check: GREEN \([1-9][0-9]* cases judged' || {
-    rm -f "$h2fz"; echo "verify[full]: h2 fuzz printed no GREEN verdict line with a case count" >&2; return 1; }
-  rm -f "$h2fz"
-  #
-  #
-  # [harness gate: P4 invariance matrix]
-  #
-  #
-  # [harness gate: P6 soak, the short local cell]
-  node tools/h2_soak_check.mjs --bin "$build_dir/h2_harness_render" || { echo "verify[full]: h2 soak FAILED" >&2; return 1; }
-  #
-  #
-  # [engine gate: B461 the frame hold, ADR-216 D6]
-  # tools/h2_frame_hold_check.mjs, on the C++ engine through the harness: one held note
-  # of the pad the human heard click (its settings pinned in the check), with Position
-  # spread 0, at C3, G3 and C4, at os 2 and at os 1, reads no isolated jump with
-  # frameHold 1 (the human's ruling of 2026-10-12 on B461's acceptance 2); its CONTROL,
-  # the present law (frameHold 0), must read at least one at C3 and at C4 at each os, or
-  # the check is red. The pad as shipped is printed and not judged: that row is B460's.
-  # Every flag-on render must be audible (LIVENESS), and with the swarm locked, in
-  # unison and coupled, the flag moves no reference patch above a measured ceiling.
-  # Its last line is its verdict. Added under ADR-180 §1.
-  node tools/h2_frame_hold_check.mjs --bin "$build_dir/h2_harness_render" || {
-    echo "verify[full]: h2_frame_hold_check FAILED" >&2; return 1; }
-  #
-  #
-  # [engine gate: B459 the steal fade, ADR-216 D7]
-  # tools/h2_steal_fade_check.mjs, on the C++ engine through the harness: triads on
-  # the pad (its settings pinned in the check), each struck 0.1 s after the last
-  # release, at a pool of 6 and of 8 (the quietest tails taken) and at a pool of 3
-  # taken whole (loud tails, and held voices). With stealFade 1 the jump at each chord
-  # that takes sounding voices is under a measured ceiling of its class, the old sound
-  # ends through a fade (what is left of it in the ramp's last tenth is under a
-  # ceiling, and every sample of the ramp is within a ceiling of the gain it should
-  # have), its notes start exactly 0.005 s after the take and add nothing there, a
-  # held chord under a back-to-back line keeps its notes, and host blocks of 16, 37
-  # and 128 frames agree as well as they do with the flag off, with keep-phase too
-  # (and bit for bit where a voice dies under its ramp). Its CONTROLS: the present law
-  # (stealFade 0) must read at least 5 % at every taken chord; a chord on free voices
-  # must read under 1 % either way; the same job through each of the harness's five
-  # plants (h2/harness/control_steal.h: no ramp, a cut inside the ramp, a ramp that
-  # stops short, a start that steps, a start one sample early) must be read as that
-  # fault by the row named for it; and a line at a pool the chord fills must read the
-  # lost note, or the check is red. Mono and legato must render the same samples with
-  # the flag on and off. The header says which rows have the pad's noise blade off,
-  # and why. Its last line is its verdict. Added under ADR-180 §1.
-  node tools/h2_steal_fade_check.mjs --bin "$build_dir/h2_harness_render" || {
-    echo "verify[full]: h2_steal_fade_check FAILED" >&2; return 1; }
-  #
-  # [engine gate: B488 step 0, ADR-220] tools/h2_ab.mjs --self-test on the engine just
-  # built: the same binary as A and B reads bit-identical on every pair of a heavy pad's
-  # four phrases (the engine half the fast target prints SKIP for), and the A/B tool's
-  # other controls (a known -6.02 dB difference, the WAV round trip). Added under ADR-180 §1.
-  node tools/h2_ab.mjs --self-test --bin "$build_dir/h2_harness_render" || {
-    echo "verify[full]: h2_ab self-test FAILED" >&2; return 1; }
-  #
-  # [engine gate: B460 the spread ramp, ADR-216 D8]
-  # tools/h2_spread_ramp_check.mjs, on the C++ engine through the harness: are the
-  # spread law's steps gone with spreadRamp 1? What it judges is PROPOSED (ADR-216 A4).
-  # THE VALUES ARE THE PROOF: each of the eighteen spread values, on a job that moves it,
-  # is read sample by sample through the engine's public voice view and scored per tick
-  # against equal shares, per kind and per blade, with a plant that leaves that kind
-  # stepped (h2/harness/control_spread.h). THE SOUND: one-kind plants turn a row red for
-  # position, cut, width and index; rotation rate, depth and the band-limit pair are
-  # NOT heard and rest on their values (the check says so on every run). A COARSE COUNT:
-  # on the pad with mode2 0 and depth2 0, where the spread walks alike with the flag on
-  # and off (shown by a probe on every run), at C2 to C4, seeds 1 to 8, os 1 and 2, the
-  # frame-hold detector's raw hits at a tick boundary with the ramp must be at most 5 %
-  # of those without it, on at least 100; a skipped-tick plant must read over 5 %.
-  # B460's own measure (the second difference's energy at the first samples of each
-  # 32-sample tick over the median position) must read at or under a 1.0 dB ceiling
-  # with the flag on, and over it with the flag off, on the pad at drift rates 0.1 and
-  # 1; one job it is printed on and not judged reads over it (ROADMAP B483). The bank's
-  # pad AS SHIPPED is printed with every jump attributed and NOT judged: ROADMAP B460's
-  # first added acceptance (0 on it) is not met at os 1, where its noise blade steps by
-  # itself (ROADMAP B481). About 3 minutes. Its last line is its verdict. Added under
-  # ADR-180 §1.
-  node tools/h2_spread_ramp_check.mjs --bin "$build_dir/h2_harness_render" || {
-    echo "verify[full]: h2_spread_ramp_check FAILED" >&2; return 1; }
-  #
-  #
-  # [engine gate: B489 the output headroom, ADR-221]
-  # tools/h2_output_headroom_check.mjs, on the C++ engine through the harness: the default
-  # output level is gain 0.0875 to the bit (a render at the default equals one with 0.0875
-  # written), the drive into the output tanh at it is 0.25 times the drive at the old 0.35
-  # within the bus reading's own tolerance, and a four-note chord at velocity 0.85 on the
-  # engine's defaults (os 1) drives the tanh under 1, and so does the same chord on every one
-  # of the 83 bank presets as the preview plays them (BANK). Its CONTROLS: the old default
-  # 0.35 must drive it over 1, the bank at 0.35 must read over 1 on at least 60 presets, and
-  # a level 1 % off must fail the scale comparison. The JS twin's half is
-  # composed_engine_check's GAIN rows. About 30 s. Its last line is its verdict. Added
-  # under ADR-180 §1.
-  node tools/h2_output_headroom_check.mjs --bin "$build_dir/h2_harness_render" || {
-    echo "verify[full]: h2_output_headroom_check FAILED" >&2; return 1; }
-  #
-  #
-  # [engine gate: B490 the click detector for bright tones, ADR-225 item 12]
-  # tools/click_detector_check.mjs, engine half, on the C++ engine through the harness as the
-  # preview plays it: 0.05 steps caught every time on a sine at C4, the engine's band-limited saw
-  # at C2 and C6, and Crushed bells at C4, and B490's own 0.05 of full scale on Crushed bells; the
-  # sine and that saw held at C1 to C7 read no event; the analysis band and the first difference
-  # are load-bearing; the same events at gains 0.01, 1 and 4. Printed, not judged: the patches it
-  # cannot see a 0.05 step on (their own steps are that large), the 83 bank presets on a chord and
-  # four patches at C1 to C7 with every event by class, the old detector on the same plants, and
-  # the catch and event counts against k. Its numbers are RATIFIED (ADR-227, k 10). About a
-  # minute. Its last line is its verdict. Added under ADR-180 §1.
-  node tools/click_detector_check.mjs --bin "$build_dir/h2_harness_render" || {
-    echo "verify[full]: click_detector_check FAILED" >&2; return 1; }
-  #
-  # horde 2's lifted swarm core (B379 step 1, h2/cores/swarm/): lift edit E1
-  # re-proven. A Voice the caller owns, started with initVoice() and ticked
-  # through the one public forwarder E1 adds, must match the core's own voice
-  # bit for bit (coupling, drift, inertia and onset lock on; 44.1 and 48 kHz),
-  # and a one-sample schedule slip must be caught. Added under ADR-180 §1.
-  "$build_dir/h2_swarm_lift_check" || { echo "verify[full]: h2_swarm_lift_check FAILED" >&2; return 1; }
 
   # THE B159 BACKLOG, ruled one at a time on evidence (2026-09-21). Nine checks
   # sat unwired: five stated no reason at all, four cited a "standing human
@@ -1499,10 +1097,9 @@ full() {
   # SwarmCore at the audit's level, like alias_check above; both are sub-second.
   "$build_dir/ncap_check"                               || return 1   # B148 n can never index past kMaxV
   "$build_dir/tseed_check"                              || return 1   # B149 ensemble-timing stream seeded + in the chunk
-  # B335: the same ensemble timing rendered by swarm_core.h itself is the reference the
-  # composed engine's JS transcription is compared with (composed_engine_check ONS/VENV,
-  # above, reads the committed file); this re-derives it from the C++ of the day and fails
-  # when the committed copy is stale. Added under ADR-180 §1; sub-second.
+  # B335: the ensemble timing rendered by swarm_core.h itself, held to its committed copy: it fails
+  # when the C++ of the day no longer gives those numbers. (The JS transcription that read the same
+  # file went with composed_engine_check, B761.) Added under ADR-180 §1; sub-second.
   "$build_dir/onset_ref_check" tools/labharness/onset_ref_cpp.json || return 1
   # Note-lifecycle guard (ADR-038): seeded note on/off streams must decay to
   # silence — the oracle for the 2026-07-18 "doesn't stop when you let go" hang.
@@ -1617,7 +1214,6 @@ full() {
   # WARNING + SKIPPED, never GREEN. Never baselined or allowlisted. Added under
   # ADR-180 §1.
   gate rtsan_check python3 tools/rtsan_check.py || return 1
-  gate h2_engine_rtsan_check python3 tools/h2_engine_rtsan_check.py || return 1
 
   # THE HOSTED-MODULE ADMISSION TEST, MODULE-ONLY ROWS (B561, ADR-295; specified in
   # docs/proposals/rack-slot-contract.md §2.2 with §12). Builds a hosted module's own sources
@@ -1641,8 +1237,8 @@ full() {
 
   # THREE FAULTS THE HUMAN HEARD (B761, ADR-436 R2): steals that click (B459), a default level that clips (B486, B489) and
   # member spreads that step at the control tick (B460, B485), on the same engine export and build as the fuzz above. Each
-  # judge has its plants, and a missing line is red. It stands in for h2_steal_fade_check, h2_output_headroom_check and
-  # h2_spread_ramp_check when h2/ goes. HERE, not in fast, and SKIPPED without the clean-room repo, as the fuzz. Added
+  # judge has its plants, and a missing line is red. It stands in for the old blade engine's steal-fade, output-headroom
+  # and spread-ramp checks. HERE, not in fast, and SKIPPED without the clean-room repo, as the fuzz. Added
   # under ADR-180 §1.
   gate engine2_heard_check python3 tools/engine2_heard_check.py || return 1
 
@@ -1865,9 +1461,8 @@ full() {
   # (must read green), an empty manifest and the manifest minus its last scenario
   # (both must read RED, by the floor's own message), in symlinked scratch copies
   # so no golden is touched. Every golden directory exists by here. ~25 s. It also
-  # floors, from outside their sources, the verbatim h2_swarm_parity_check and the
-  # swarm48 pair (swarm48_check, h2_swarm48_check); the other seven carry their floor
-  # in their own source (tools/scenario_floor.h).
+  # floors swarm48_check. parity_check and swarm48_check are floored from outside their
+  # sources; the other seven carry their floor in their own (tools/scenario_floor.h).
   python3 tools/parity_floor_check.py "$build_dir" || return 1
 
   # Intent-bus resolver oracle (B89 phase 2a/2b, ADR-176): fixtures sliced live
@@ -1882,7 +1477,7 @@ full() {
   "$build_dir/intent_check" "$(dirname "$build_dir")/build-golden/intent" || return 1
 
   # THE FLUSH-TO-ZERO SWITCH, ON ITS OWN (B761; added under ADR-180 §1). shared/flush_to_zero.h is what the test
-  # plug-in, the FX rack and the h2 gates run under. Entered from the four rounding modes with flush-to-zero off and
+  # plug-in and the FX rack run under. Entered from the four rounding modes with flush-to-zero off and
   # on: subnormal results and inputs are zero inside, rounding is to nearest, only its two fields move, and the caller's
   # control word is back on return and on a throw. The same measurements with no switch must read "not flushed" and "not
   # nearest" (must-fail, every run). Under a second. LAST on purpose: tools/sanitize_oracles.sh deals the oracles into
