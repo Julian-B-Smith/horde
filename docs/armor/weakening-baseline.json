@@ -1,21 +1,5 @@
 {
   "dsp_guard": {
-    "h2/cores/scalpel/razor_core.h": {
-      "approved": "baseline 2026-10-08",
-      "count": 9
-    },
-    "h2/cores/swarm/force_core.h": {
-      "approved": "baseline 2026-10-08",
-      "count": 1
-    },
-    "h2/engine/engine.h": {
-      "approved": "baseline 2026-10-08",
-      "count": 2
-    },
-    "h2/engine/js.h": {
-      "approved": "baseline 2026-10-08",
-      "count": 8
-    },
     "src/delay_core.h": {
       "approved": "baseline 2026-10-08",
       "count": 1
@@ -54,7 +38,7 @@
   "skip": {
     "verify": {
       "approved": "baseline 2026-10-08",
-      "count": 9
+      "count": 5
     }
   },
   "soft_fail": {
@@ -80,10 +64,6 @@
       "approved": "baseline 2026-10-08",
       "count": 1
     },
-    "tools/h2_lift_check.py": {
-      "approved": "baseline 2026-10-08",
-      "count": 1
-    },
     "tools/release_path_check.py": {
       "approved": "baseline 2026-10-08",
       "count": 2
@@ -99,10 +79,6 @@
   },
   "unwired": {
     "tools/auhost/auhost.cpp": {
-      "approved": "baseline 2026-10-08",
-      "count": 1
-    },
-    "tools/h2_libm_count.py": {
       "approved": "baseline 2026-10-08",
       "count": 1
     },
@@ -122,35 +98,7 @@
       "approved": "baseline 2026-10-08",
       "count": 1
     },
-    "tools/measure_h2_engine.cpp": {
-      "approved": "baseline 2026-10-08",
-      "count": 1
-    },
-    "tools/measure_h2_scalpel.cpp": {
-      "approved": "baseline 2026-10-08",
-      "count": 1
-    },
     "tools/measure_modsources.cpp": {
-      "approved": "baseline 2026-10-08",
-      "count": 1
-    },
-    "tools/patchspace/README.md": {
-      "approved": "baseline 2026-10-08",
-      "count": 1
-    },
-    "tools/patchspace/alias_sources.mjs": {
-      "approved": "baseline 2026-10-08",
-      "count": 1
-    },
-    "tools/patchspace/antialias_scope.mjs": {
-      "approved": "baseline 2026-10-08",
-      "count": 1
-    },
-    "tools/patchspace/fidelity_audit.mjs": {
-      "approved": "baseline 2026-10-08",
-      "count": 1
-    },
-    "tools/patchspace/os_quality.mjs": {
       "approved": "baseline 2026-10-08",
       "count": 1
     },

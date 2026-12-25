@@ -776,78 +776,6 @@
     },
     {
       "approved": "baseline 2026-10-08",
-      "file": "tools/h2_engine_parity_check.cpp",
-      "governs": "rounding and nothing more: 2^-23 at the output's |x| <= 1.",
-      "id": "tools/h2_engine_parity_check.cpp::kFloatTailTol",
-      "locator": "(?<![\\w])kFloatTailTol(?:\\s*:\\s*[\\w\\[\\], .]+?)?\\s*=(?!=)\\s*([-+]?(?:\\d[\\d_.]*(?:[eE][-+]?\\d+)?[fFuUlL]*|0[xX][0-9a-fA-F]+)(?:\\s*[-+*/]\\s*\\(?\\s*[-+]?(?:\\d[\\d_.]*(?:[eE][-+]?\\d+)?[fFuUlL]*|0[xX][0-9a-fA-F]+)\\)?)*)(?=\\s*(?:[;,)\\]}]|$))",
-      "ref": "unattributed",
-      "value": "1.1920928955078125e-07"
-    },
-    {
-      "approved": "baseline 2026-10-08",
-      "file": "tools/h2_engine_parity_check.cpp",
-      "governs": "named tolerance constant `kMaxTol`",
-      "id": "tools/h2_engine_parity_check.cpp::kMaxTol",
-      "locator": "(?<![\\w])kMaxTol(?:\\s*:\\s*[\\w\\[\\], .]+?)?\\s*=(?!=)\\s*([-+]?(?:\\d[\\d_.]*(?:[eE][-+]?\\d+)?[fFuUlL]*|0[xX][0-9a-fA-F]+)(?:\\s*[-+*/]\\s*\\(?\\s*[-+]?(?:\\d[\\d_.]*(?:[eE][-+]?\\d+)?[fFuUlL]*|0[xX][0-9a-fA-F]+)\\)?)*)(?=\\s*(?:[;,)\\]}]|$))",
-      "ref": "unattributed",
-      "value": "1e-6"
-    },
-    {
-      "approved": "baseline 2026-10-08",
-      "file": "tools/h2_engine_parity_check.cpp",
-      "governs": "the excluded rows' onset window: the gate stays 1e-6",
-      "id": "tools/h2_engine_parity_check.cpp::kOnsetTol",
-      "locator": "(?<![\\w])kOnsetTol(?:\\s*:\\s*[\\w\\[\\], .]+?)?\\s*=(?!=)\\s*([-+]?(?:\\d[\\d_.]*(?:[eE][-+]?\\d+)?[fFuUlL]*|0[xX][0-9a-fA-F]+)(?:\\s*[-+*/]\\s*\\(?\\s*[-+]?(?:\\d[\\d_.]*(?:[eE][-+]?\\d+)?[fFuUlL]*|0[xX][0-9a-fA-F]+)\\)?)*)(?=\\s*(?:[;,)\\]}]|$))",
-      "ref": "unattributed",
-      "value": "1e-6"
-    },
-    {
-      "approved": "baseline 2026-10-08",
-      "file": "tools/h2_engine_parity_check.cpp",
-      "governs": "named tolerance constant `kRmsTol`",
-      "id": "tools/h2_engine_parity_check.cpp::kRmsTol",
-      "locator": "(?<![\\w])kRmsTol(?:\\s*:\\s*[\\w\\[\\], .]+?)?\\s*=(?!=)\\s*([-+]?(?:\\d[\\d_.]*(?:[eE][-+]?\\d+)?[fFuUlL]*|0[xX][0-9a-fA-F]+)(?:\\s*[-+*/]\\s*\\(?\\s*[-+]?(?:\\d[\\d_.]*(?:[eE][-+]?\\d+)?[fFuUlL]*|0[xX][0-9a-fA-F]+)\\)?)*)(?=\\s*(?:[;,)\\]}]|$))",
-      "ref": "unattributed",
-      "value": "1e-6"
-    },
-    {
-      "approved": "baseline 2026-10-08",
-      "file": "tools/h2_engine_parity_check.cpp",
-      "governs": "the output stage is tanh: |x| <= 1 (header)",
-      "id": "tools/h2_engine_parity_check.cpp::kTailBound",
-      "locator": "(?<![\\w])kTailBound(?:\\s*:\\s*[\\w\\[\\], .]+?)?\\s*=(?!=)\\s*([-+]?(?:\\d[\\d_.]*(?:[eE][-+]?\\d+)?[fFuUlL]*|0[xX][0-9a-fA-F]+)(?:\\s*[-+*/]\\s*\\(?\\s*[-+]?(?:\\d[\\d_.]*(?:[eE][-+]?\\d+)?[fFuUlL]*|0[xX][0-9a-fA-F]+)\\)?)*)(?=\\s*(?:[;,)\\]}]|$))",
-      "ref": "unattributed",
-      "value": "1"
-    },
-    {
-      "approved": "baseline 2026-10-08",
-      "file": "tools/h2_scalpel_parity_check.cpp",
-      "governs": "the stated max-abs bound (header)",
-      "id": "tools/h2_scalpel_parity_check.cpp::kMaxTol",
-      "locator": "(?<![\\w])kMaxTol(?:\\s*:\\s*[\\w\\[\\], .]+?)?\\s*=(?!=)\\s*([-+]?(?:\\d[\\d_.]*(?:[eE][-+]?\\d+)?[fFuUlL]*|0[xX][0-9a-fA-F]+)(?:\\s*[-+*/]\\s*\\(?\\s*[-+]?(?:\\d[\\d_.]*(?:[eE][-+]?\\d+)?[fFuUlL]*|0[xX][0-9a-fA-F]+)\\)?)*)(?=\\s*(?:[;,)\\]}]|$))",
-      "ref": "unattributed",
-      "value": "1e-6"
-    },
-    {
-      "approved": "baseline 2026-10-08",
-      "file": "tools/h2_scalpel_parity_check.cpp",
-      "governs": "ACCEPTANCE L0-1's epsilon (ADR-187 item 6)",
-      "id": "tools/h2_scalpel_parity_check.cpp::kRmsTol",
-      "locator": "(?<![\\w])kRmsTol(?:\\s*:\\s*[\\w\\[\\], .]+?)?\\s*=(?!=)\\s*([-+]?(?:\\d[\\d_.]*(?:[eE][-+]?\\d+)?[fFuUlL]*|0[xX][0-9a-fA-F]+)(?:\\s*[-+*/]\\s*\\(?\\s*[-+]?(?:\\d[\\d_.]*(?:[eE][-+]?\\d+)?[fFuUlL]*|0[xX][0-9a-fA-F]+)\\)?)*)(?=\\s*(?:[;,)\\]}]|$))",
-      "ref": "ADR-187, L0-1",
-      "value": "1e-6"
-    },
-    {
-      "approved": "baseline 2026-10-08",
-      "file": "tools/h2_swarm_parity_check.cpp",
-      "governs": "named tolerance constant `kEps`",
-      "id": "tools/h2_swarm_parity_check.cpp::kEps",
-      "locator": "(?<![\\w])kEps(?:\\s*:\\s*[\\w\\[\\], .]+?)?\\s*=(?!=)\\s*([-+]?(?:\\d[\\d_.]*(?:[eE][-+]?\\d+)?[fFuUlL]*|0[xX][0-9a-fA-F]+)(?:\\s*[-+*/]\\s*\\(?\\s*[-+]?(?:\\d[\\d_.]*(?:[eE][-+]?\\d+)?[fFuUlL]*|0[xX][0-9a-fA-F]+)\\)?)*)(?=\\s*(?:[;,)\\]}]|$))",
-      "ref": "unattributed",
-      "value": "1e-6"
-    },
-    {
-      "approved": "baseline 2026-10-08",
       "file": "tools/intent_check.cpp",
       "governs": "non-zero float literals in comparisons (over-inclusive: also float loop bounds and clamps)",
       "id": "tools/intent_check.cpp::inline-float-compare",
@@ -1387,27 +1315,6 @@
       "locator": "((?<![<>=!\\-])(?:<=|>=|<|>)(?![<>=])\\s*-?(?!0*(?:\\.0*)?(?:[eE][-+]?\\d+)?[fF]?(?![\\w.]))(?:\\d+\\.\\d*|\\.\\d+|\\d+(?=[eE]))(?:[eE][-+]?\\d+)?[fF]?(?![\\w.])|(?<![\\w.])-?(?!0*(?:\\.0*)?(?:[eE][-+]?\\d+)?[fF]?(?![\\w.]))(?:\\d+\\.\\d*|\\.\\d+|\\d+(?=[eE]))(?:[eE][-+]?\\d+)?[fF]?\\s*(?:<=|>=|<|>)(?![<>=]))",
       "reason": "HTML generator logic (selected/checked attributes), not a check threshold",
       "value": ">=0.5"
-    },
-    {
-      "file": "tools/h2_engine_parity_check.cpp",
-      "id": "tools/h2_engine_parity_check.cpp::floorEps",
-      "locator": "(?<![\\w])floorEps(?:\\s*:\\s*[\\w\\[\\], .]+?)?\\s*=(?!=)\\s*([-+]?(?:\\d[\\d_.]*(?:[eE][-+]?\\d+)?[fFuUlL]*|0[xX][0-9a-fA-F]+)(?:\\s*[-+*/]\\s*\\(?\\s*[-+]?(?:\\d[\\d_.]*(?:[eE][-+]?\\d+)?[fFuUlL]*|0[xX][0-9a-fA-F]+)\\)?)*)(?=\\s*(?:[;,)\\]}]|$))",
-      "reason": "search accumulator initialised to 0 (the measured floor), not a threshold",
-      "value": "0 | 0"
-    },
-    {
-      "file": "tools/h2_engine_stream.h",
-      "id": "tools/h2_engine_stream.h::eps",
-      "locator": "(?<![\\w])eps(?:\\s*:\\s*[\\w\\[\\], .]+?)?\\s*=(?!=)\\s*([-+]?(?:\\d[\\d_.]*(?:[eE][-+]?\\d+)?[fFuUlL]*|0[xX][0-9a-fA-F]+)(?:\\s*[-+*/]\\s*\\(?\\s*[-+]?(?:\\d[\\d_.]*(?:[eE][-+]?\\d+)?[fFuUlL]*|0[xX][0-9a-fA-F]+)\\)?)*)(?=\\s*(?:[;,)\\]}]|$))",
-      "reason": "fault-injection magnitude parameter, default 0 (a planted fault size, not a comparison tolerance)",
-      "value": "0"
-    },
-    {
-      "file": "tools/h2_scalpel_stream.h",
-      "id": "tools/h2_scalpel_stream.h::eps",
-      "locator": "(?<![\\w])eps(?:\\s*:\\s*[\\w\\[\\], .]+?)?\\s*=(?!=)\\s*([-+]?(?:\\d[\\d_.]*(?:[eE][-+]?\\d+)?[fFuUlL]*|0[xX][0-9a-fA-F]+)(?:\\s*[-+*/]\\s*\\(?\\s*[-+]?(?:\\d[\\d_.]*(?:[eE][-+]?\\d+)?[fFuUlL]*|0[xX][0-9a-fA-F]+)\\)?)*)(?=\\s*(?:[;,)\\]}]|$))",
-      "reason": "fault-injection magnitude parameter, default 0 (a planted fault size, not a comparison tolerance)",
-      "value": "0"
     },
     {
       "file": "tools/measure_modsources.cpp",

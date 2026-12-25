@@ -17,12 +17,12 @@ WHAT IS INVENTORIED (four sources, see `--list`):
       tol, tolerance, thresh, threshold, margin, slack, atol, rtol, max_err, limit,
       bound), kwargs such as rel_tol=1e-9, and name-vs-literal comparisons.
   (c) C++ checks           the same, plus EXPECT_NEAR/ASSERT_NEAR third arguments.
-      The checks live in tools/**/*.cpp,*.h (src/ and h2/ hold only cores; a src/ or
-      h2/ file whose basename says test/probe/check would be scanned too).
+      The checks live in tools/**/*.cpp,*.h (src/ holds only cores; a src/
+      file whose basename says test/probe/check would be scanned too).
       engine2/ (B535, repo audit 2026-10-21 H4): every C/C++ file under engine2/tests/ is
       scanned (the clean-room acceptance suite is where its thresholds live, so it is the
       engine2 counterpart of tools/), and elsewhere under engine2/ a C/C++ file is scanned
-      by the same basename rule as src/ and h2/ (engine2/core holds the engine, not checks).
+      by the same basename rule as src/ (engine2/core holds the engine, not checks).
   (d) verify               NAME=number assignments and --tol-ish=number flags.
   PLUS, in (b) and (c), one `inline-float-compare` entry per file: the NON-ZERO FLOAT
   literals in comparison position (`x >= 0.95`, `fabs(a-b) < 1e-6`). The checks here
@@ -241,7 +241,7 @@ def scan_files(root):
             keep.append(rel)
         elif rel.startswith("tools/") and (rel.endswith(".py") or rel.endswith(C_SUFFIX)):
             keep.append(rel)
-        elif rel.startswith(("src/", "h2/", "engine2/")) and rel.endswith(C_SUFFIX) \
+        elif rel.startswith(("src/", "engine2/")) and rel.endswith(C_SUFFIX) \
                 and re.search(r"(?i)test|probe|check", base):
             keep.append(rel)
         elif rel.startswith("engine2/tests/") and rel.endswith(C_SUFFIX):
