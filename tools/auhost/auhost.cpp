@@ -5,8 +5,8 @@
  * gauntlet; the plan for stages 2-4 is docs/design/serum-gauntlet-protocol.md).
  *
  * UNWIRED: a measurement tool, not a pass/fail gate — it prints, never judges,
- * and carries no threshold to weaken (the measure_cpu / measure_h2_scalpel
- * contract). It is outside tools/test_table_check.py's census by location.
+ * and carries no threshold to weaken (the measure_cpu contract). It is outside
+ * tools/test_table_check.py's census by location.
  *
  * THE THIRD-PARTY LATCH. Stage 1 was ruled to load NOTHING but Apple's AUs and
  * horde's own (the human, 2026-10-01: the third-party load "may end up
@@ -21,10 +21,9 @@
  *   auhost --list [--type aumu] [--mfr appl]
  *   auhost --params <type> <subtype> <mfr>
  *   auhost --render <type> <subtype> <mfr> --script s.json [options]
- *   auhost --horde --script s.json [options]       (h2 SCALPEL core, no AU)
  * options: --sr 48000  --block 128  --repeat 5  --warmup 8  --prime 1  --out x.wav
  *          --set <id|name>=<value> (repeatable; applied at sample 0)
- *          --seed 1 (horde only)  --allow-third-party (stage 2+, human-gated)
+ *          --allow-third-party (stage 2+, human-gated)
  *
  * SCRIPT FORMAT (JSON; times are SAMPLE frames "at", or seconds "sec" so one
  * script serves several sample rates):
@@ -38,9 +37,7 @@
  * Notes, bends, CCs and program changes reach the AU sample-accurately (the
  * offset argument of MusicDeviceMIDIEvent). Parameter changes are passed with
  * their in-block offset too, but most AUs apply a parameter at the block start:
- * the host cannot make an AU sample-accurate, only offer it the offset. In
- * --horde mode "param" is a core key (razor_core.h's set() table) and is
- * applied at the start of the block containing it.
+ * the host cannot make an AU sample-accurate, only offer it the offset.
  *
  * TIMING. Each repeat instantiates a FRESH unit (instantiation and Initialize
  * are not timed), replays the script from sample 0, and times every
@@ -69,21 +66,13 @@
  * repeats 1..3 (max 5.0e-2 from 0.191 s on; repeats 1..3 agreed with each
  * other bit for bit); with --prime 1 all four were bit-identical. The first
  * instance in a process is not the same instrument as the next (state the
- * plug-in builds once per process). --prime 0 shows it. The --horde core is seeded (mulberry32, --seed) and is
- * deterministic by construction (razor_core.h's header).
- *
- * WHY THE --horde MODE IS A DIRECT CORE LOOP. Same-host comparable: the same
- * script reader, the same block loop, the same clock and statistics as the AU
- * path, with nothing between the clock and the core. The core holds 8 voices,
- * so a script with more simultaneous notes runs ceil(voices/8) cores, notes
- * dealt round-robin by note-on order, outputs summed. Its float instantiation
- * (render<float>) is the bench's own output type.
+ * plug-in builds once per process). --prime 0 shows it.
  *
  * Build: the `auhost` CMake target (macOS only), or directly:
  *   clang++ -std=c++20 -O3 -ffp-contract=off tools/auhost/auhost.cpp \
  *     -framework AudioToolbox -framework CoreFoundation -o auhost
- * (-ffp-contract=off is required: tools/h2_rules_check.py rule 2 — this file
- * compiles an h2 core, and the shipped build is the tested build.)
+ * (-ffp-contract=off is kept from when this file also compiled an h2 core;
+ * tools/build_flags_pin.json pins it.)
  */
 #include <AudioToolbox/AudioToolbox.h>
 #include <CoreFoundation/CoreFoundation.h>
@@ -98,12 +87,8 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
-#include <map>
-#include <memory>
 #include <string>
 #include <vector>
-
-#include "../../h2/cores/scalpel/razor_core.h"
 
 namespace {
 
@@ -293,7 +278,6 @@ bool writeWav(const char* path, const std::vector<float>& L, const std::vector<f
 struct Opts {
   double sr = 48000;
   int block = 128, repeat = 5, warmup = 8, prime = 1;   // prime: header, DETERMINISM
-  uint32_t seed = 1;
   const char* script = nullptr;
   const char* out = nullptr;
   bool thirdParty = false;
@@ -332,7 +316,7 @@ Diff compare(const std::vector<float>& L0, const std::vector<float>& R0, const s
   return d;
 }
 
-// The shared report: one line per run, the same for the AU and --horde paths.
+// The report: one line per run.
 // `blockSec` holds the post-warm-up block times of every repeat.
 void report(const char* who, const Script& sc, const Opts& o, const std::vector<double>& blockSec,
             const std::vector<Diff>& diffs) {
@@ -558,82 +542,15 @@ int cmdRender(const char* t, const char* s, const char* m, const Opts& o) {
   return 0;
 }
 
-// ---------------------------------------------------------------- the horde core
-int cmdHorde(const Opts& o) {
-  using horde2::scalpel::RazorCore;
-  Script sc;
-  std::string err;
-  if (!loadScript(o.script, o.sr, sc, err)) { std::fprintf(stderr, "auhost: %s\n", err.c_str()); return 1; }
-  const int nCores = (sc.voices + RazorCore::kVoices - 1) / RazorCore::kVoices;
-  const int nb = static_cast<int>((sc.frames + o.block - 1) / o.block);
-  std::vector<float> L0, R0, L, R, bl(static_cast<size_t>(nCores) * o.block), br(bl.size());
-  std::vector<double> timed;
-  std::vector<Diff> diffs;
-  for (int r = -o.prime; r < o.repeat; r++) {   // r < 0: a priming render, neither timed nor kept
-    std::vector<std::unique_ptr<RazorCore>> cores;
-    for (int c = 0; c < nCores; c++) {
-      cores.emplace_back(new RazorCore(o.sr));   // large (8 voices x 9 members): heap, never stack
-      cores[c]->seedRandom(o.seed + static_cast<uint32_t>(c));
-      cores[c]->set("poly", RazorCore::kVoices);
-      for (const auto& kv : o.sets)
-        if (!cores[c]->set(kv.first.c_str(), kv.second)) { std::fprintf(stderr, "auhost: --set: no core key '%s'\n", kv.first.c_str()); return 1; }
-      cores[c]->snap();
-    }
-    std::map<int, int> owner;   // note -> core it was dealt to
-    int dealt = 0;
-    L.assign(static_cast<size_t>(sc.frames), 0); R.assign(static_cast<size_t>(sc.frames), 0);
-    size_t ei = 0;
-    for (int b = 0; b < nb; b++) {
-      const int64_t t0 = static_cast<int64_t>(b) * o.block;
-      for (; ei < sc.events.size() && sc.events[ei].at < t0 + o.block; ei++) {
-        const Event& e = sc.events[ei];
-        if (e.type == Ev::On) {
-          const int c = dealt++ % nCores;
-          owner[e.note] = c;
-          cores[c]->noteOn(e.note, 440.0 * std::pow(2.0, (e.note - 69) / 12.0), e.vel / 127.0);
-        } else if (e.type == Ev::Off) {
-          const auto it = owner.find(e.note);
-          if (it != owner.end()) cores[it->second]->noteOff(e.note);
-        } else if (e.type == Ev::Param) {
-          if (!e.byName) { std::fprintf(stderr, "auhost: --horde params are core keys by name, not ids\n"); return 1; }
-          for (auto& c : cores) if (!c->set(e.name.c_str(), e.value)) { std::fprintf(stderr, "auhost: no core key '%s'\n", e.name.c_str()); return 1; }
-        }
-        // bend / cc / program have no meaning for the bare core: ignored, as stated in the header.
-      }
-      // render() overwrites its buffers, so the clock covers the cores and nothing
-      // else; summing the cores into the take happens after it stops (as the AU
-      // path copies out after AudioUnitRender returns).
-      const auto c0 = std::chrono::steady_clock::now();
-      for (int c = 0; c < nCores; c++) cores[c]->render(bl.data() + c * o.block, br.data() + c * o.block, o.block);
-      const double sec = std::chrono::duration<double>(std::chrono::steady_clock::now() - c0).count();
-      if (r >= 0 && b >= o.warmup) timed.push_back(sec);
-      for (int c = 0; c < nCores; c++)
-        for (int i = 0; i < o.block && t0 + i < sc.frames; i++) { L[t0 + i] += bl[c * o.block + i]; R[t0 + i] += br[c * o.block + i]; }
-    }
-    if (r == 0) { L0 = L; R0 = R; }
-    else if (r > 0) diffs.push_back(compare(L0, R0, L, R));
-  }
-  char who[96];
-  std::snprintf(who, sizeof who, "horde h2 SCALPEL core (%d core%s x %d voices, seed %u)", nCores, nCores > 1 ? "s" : "",
-                RazorCore::kVoices, o.seed);
-  report(who, sc, o, timed, diffs);
-  if (o.out) {
-    if (!writeWav(o.out, L0, R0, o.sr)) { std::fprintf(stderr, "auhost: cannot write %s\n", o.out); return 1; }
-    std::printf("  wrote %s (repeat 0, float32 stereo)\n", o.out);
-  }
-  return 0;
-}
-
 void usage() {
   std::fprintf(stderr,
                "auhost — offline AudioUnit host (ROADMAP B381)\n"
                "  auhost --list [--type aumu] [--mfr appl]\n"
                "  auhost --params <type> <subtype> <mfr>\n"
                "  auhost --render <type> <subtype> <mfr> --script s.json [options]\n"
-               "  auhost --horde --script s.json [options]\n"
                "options: --sr 48000 --block 128 --repeat 5 --warmup 8 --out x.wav\n"
                "         --prime 1 (discarded renders first) --set <id|name>=<value> (repeatable)\n"
-               "         --seed 1 (horde) --allow-third-party\n");
+               "         --allow-third-party\n");
 }
 
 }  // namespace
@@ -651,7 +568,6 @@ int main(int argc, char** argv) {
     else if (a == "--block") o.block = std::atoi(next());
     else if (a == "--repeat") o.repeat = std::max(1, std::atoi(next()));
     else if (a == "--warmup") o.warmup = std::max(0, std::atoi(next()));
-    else if (a == "--seed") o.seed = static_cast<uint32_t>(std::strtoul(next(), nullptr, 10));
     else if (a == "--script") o.script = next();
     else if (a == "--out") o.out = next();
     else if (a == "--type") type = next();
@@ -672,7 +588,6 @@ int main(int argc, char** argv) {
   if (c == "--list") return cmdList(type, mfr);
   if (c == "--params" && pos.size() == 3) return cmdParams(pos[0], pos[1], pos[2], o);
   if (c == "--render" && pos.size() == 3 && o.script) { calibration(); return cmdRender(pos[0], pos[1], pos[2], o); }
-  if (c == "--horde" && pos.empty() && o.script) { calibration(); return cmdHorde(o); }
   usage();
   return 2;
 }

@@ -270,7 +270,8 @@ fast() {
   # Any unledgered difference, or a ledger entry the tree no longer carries, is
   # red. Self-calibrating. Added under ADR-180 §1.
   python3 tools/h2_lift_check.py || ok=1
-  # EVERY GOLDEN PINNED IN h2/README.md still IS its pinned blob (B419, L0073).
+  # EVERY GOLDEN PINNED IN h2/README.md still IS its pinned blob (B419, L0073), and
+  # every pin in docs/armor/content-pins.md, the home that outlives h2/ (B761).
   # ci.yml skips docs/** (paths-ignore), so a docs-only PR never runs the sanitize
   # lanes that hold the parity check's PIN row; docs.yml runs only `verify fast`.
   # B407 moved a pinned golden under docs/** and merged unseen. This is that row's
@@ -746,13 +747,19 @@ PY
     # measures rendered patches (aliasing, noise, root presence, roughness, DC, level,
     # silence, clicks, non-finite, CPU) — MEASUREMENTS, not gates. This validates each
     # metric on constructed signals with a must-read-zero and a must-read-high control
-    # (a saw's periodic jumps are not clicks; a lone sine is not rough), plus three
+    # (a saw's periodic jumps are not clicks; a lone sine is not rough). The three
     # engine controls (a pure sine through the engine reads zero; raw sync aliases more
-    # than clean; heavy costs more than light, as a ratio) (~4 s). Added under ADR-180 §1.
+    # than clean; heavy costs more than light, as a ratio) and the gauntlet's
+    # classification rows are in metrics_engine_check.mjs, which goes with h2/ (B761).
+    # Added under ADR-180 §1.
     node tools/patchspace/metrics_check.mjs > /tmp/patchmetrics.$$ 2>&1 || {
       echo "verify: patch-space metrics check FAILED" >&2; cat /tmp/patchmetrics.$$ >&2; ok=1; }
     tail -1 /tmp/patchmetrics.$$   # the harness prints its own name; do not prefix it twice
     rm -f /tmp/patchmetrics.$$
+    node tools/patchspace/metrics_engine_check.mjs > /tmp/patchengine.$$ 2>&1 || {
+      echo "verify: patch-space engine metrics check FAILED" >&2; cat /tmp/patchengine.$$ >&2; ok=1; }
+    tail -1 /tmp/patchengine.$$
+    rm -f /tmp/patchengine.$$
 
     # THE SCALPEL DIVERGENCE LEDGER SAYS WHAT THE ENGINE DOES (B355, ADR-187 §5, ADR-189;
     # extended by B382 and B465). docs/port/divergences.json lists every divergence of
@@ -811,6 +818,9 @@ PY
   # RNG (SPEC §5.7's invariant, which no gate enforced). Sub-second.
   python3 tools/playbook_check.py || ok=1
   python3 tools/h2_rt_lint_check.py || ok=1
+  # The same rule list over engine2/core and shared/ alone, so it still runs when h2/ is
+  # deleted (B761). It reads stubs for most of engine2/core: see its header.
+  python3 tools/rt_lint_check.py || ok=1
 
   # THE A/B TOOL READS WHAT IT CLAIMS (B488 step 0, ADR-220). tools/h2_ab.mjs renders a
   # fixed phrase set on a fixed preset set from two engine builds and measures each pair
