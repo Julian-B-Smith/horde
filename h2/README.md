@@ -158,7 +158,7 @@ one replay every tool uses (`h2engine_stream::replay` in
 construction, every event call, every render. The parity check, its FMA
 control, both self-digest tools and the RealtimeSanitizer probe therefore judge
 one engine, the one that ships, and the references pin its bits.
-- The switch is `flush_to_zero.h`, at the top of this directory: the one copy
+- The switch is `shared/flush_to_zero.h`, outside this directory: the one copy
   the tools use today and the shell will use. arm64 is measured on the dev Mac;
   x86-64 is written from the documentation, and what it has and has not run on
   is in `docs/proposals/h2-flush-to-zero.md`, section 7. Any other target is a

@@ -35,7 +35,7 @@ unless stated, and one combined regex per category so overlapping spellings coun
   unwired        A check declared not wired into verify: any `UNWIRED:` text. The
                  test_table_check rule (wired-or-explained) allows it, so this counter is
                  what makes the explanation visible and capped.
-  dsp_guard      Symptom clamping (armor: "Symptom clamping"). In src/ and h2/ only:
+  dsp_guard      Symptom clamping (armor: "Symptom clamping"). In src/, h2/, engine2/core/ and shared/ only:
                  std::isfinite, std::isnan, std::clamp, bare isfinite( and isnan(. C/C++
                  files are matched on code only (comments, strings blanked with
                  banned_api_check.strip_noncode) so prose never counts. An approval here
@@ -106,7 +106,7 @@ DSP_GUARD APPROVALS (B448 P14; the law's "Symptom clamping" rule and its edit D)
   (ledger_owner_check and code-owner review are the guard for hand edits).
 
 SCOPE. Tracked files, and new files that are not ignored (`git ls-files --cached --others
---exclude-standard`): src/ h2/ engine2/ tools/ tests/ verify
+--exclude-standard`): src/ h2/ engine2/ shared/ tools/ tests/ verify
 .github/workflows/ CMakeLists.txt cmake/. (engine2/ joined in B535, repo audit 2026-10-21 H4:
 the clean-room engine replaces h2/engine, and a skipped test or a muted warning there must
 not be invisible. Every category sees all of engine2/, except dsp_guard and dsp_guard_tagged,
@@ -162,7 +162,7 @@ from banned_api_check import strip_noncode  # noqa: E402  (reuse the C/C++ lexer
 
 BASELINE_REL = "docs/armor/weakening-baseline.json"
 SELF_REL = "tools/weakening_check.py"
-SCOPE = ("src", "h2", "engine2", "tools", "tests", "verify", ".github/workflows", "CMakeLists.txt", "cmake")
+SCOPE = ("src", "h2", "engine2", "shared", "tools", "tests", "verify", ".github/workflows", "CMakeLists.txt", "cmake")
 EXCLUDE_PREFIXES = ("libs/", "reference/")
 EXCLUDE_FILES = (SELF_REL, BASELINE_REL)
 CPP_EXTS = {".c", ".cc", ".cpp", ".cxx", ".h", ".hh", ".hpp", ".ipp", ".tpp", ".inc", ".m", ".mm"}
@@ -170,7 +170,7 @@ CPP_EXTS = {".c", ".cc", ".cpp", ".cxx", ".h", ".hh", ".hpp", ".ipp", ".tpp", ".
 # (regex, restrict) per category; restrict is None (whole scope), or a tuple of path
 # prefixes/names the category applies to.
 VERIFY_AND_CI = ("verify", ".github/workflows/")
-DSP_PATHS = ("src/", "h2/", "engine2/core/")
+DSP_PATHS = ("src/", "h2/", "engine2/core/", "shared/")
 DSP_GUARD = re.compile(r"\bstd::(?:isfinite|isnan|clamp)\b|(?<![\w:.>])(?:isfinite|isnan)\s*\(")
 # The tag that moves a marker from dsp_guard to dsp_guard_tagged. Same physical line only: a
 # counter cannot tell which following line a tag on its own line was meant for.
@@ -569,6 +569,7 @@ LAYOUT = {
     "src/a.cpp": "int f() { return 1; }\n",
     "h2/b.h": "#pragma once\n",
     "engine2/core/e.h": "#pragma once\n",
+    "shared/s.h": "#pragma once\n",
     "engine2/tests/t.cpp": "int t() { return 0; }\n",
     "engine2/CMakeLists.txt": "project(e)\n",
     "tools/t.py": "print(1)\n",
@@ -598,6 +599,11 @@ ENGINE2_PLANTS = {
     "sanitizer_off": ("engine2/CMakeLists.txt", "add_compile_options(-fno-sanitize=undefined)\n"),
     "unwired": ("engine2/tests/t.cpp", "// UNWIRED: not yet\n"),
     "dsp_guard": ("engine2/core/e.h", "inline bool g(float v) { return std::isfinite(v); }\n"),
+}
+# B761: the same in shared/, the code the engines, the rack and the shell all include.
+SHARED_PLANTS = {
+    "suppress": ("shared/s.h", "int x;  // NOLINT\n"),
+    "dsp_guard": ("shared/s.h", "inline bool g(float v) { return std::isfinite(v); }\n"),
 }
 # text that must count as nothing: scope, strengthening-flag and comment/prose traps
 MUST_READ_ZERO = {
@@ -655,10 +661,10 @@ def selftest():
             got = with_text(rel, extra)
             if got != [(cat, rel, 0, 1)]:
                 return f"selftest: a planted {cat} marker in {rel} did NOT read red as exactly 0 -> 1 (got {got})"
-        for cat, (rel, extra) in ENGINE2_PLANTS.items():
+        for cat, (rel, extra) in [*ENGINE2_PLANTS.items(), *SHARED_PLANTS.items()]:
             got = with_text(rel, extra)
             if got != [(cat, rel, 0, 1)]:
-                return f"selftest: a planted {cat} marker in {rel} (engine2/) did NOT read red as exactly 0 -> 1 (got {got})"
+                return f"selftest: a planted {cat} marker in {rel} did NOT read red as exactly 0 -> 1 (got {got})"
         for what, (rel, extra) in MUST_READ_ZERO.items():
             got = with_text(rel, extra)
             if got:

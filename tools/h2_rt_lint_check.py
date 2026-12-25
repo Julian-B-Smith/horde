@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""h2_rt_lint_check -- no construct in h2/ or engine2/core/ that can allocate, lock, block or throw.
+"""h2_rt_lint_check -- no construct in h2/, engine2/core/ or shared/ that can allocate, lock, block or throw.
 
 WIRED: ./verify fast
 
@@ -7,7 +7,7 @@ ROADMAP B448 phase 2, package P16 (docs/strategy/blind-spot-armor-phase2.md §3)
 risk row R1, the engine-level slice. h2/README.md rule 5 says "render() allocates
 nothing, locks nothing"; until now nothing read the text to hold it there.
 
-SCOPE (B535, repo audit 2026-10-21 H4). Two trees, one rule set: h2/ (all of it, bar the
+SCOPE (B535, repo audit 2026-10-21 H4). Three trees, one rule set: h2/ (all of it, bar the
 OFF_AUDIO_PATH harness) and engine2/core/ (the clean-room engine's real-time sources, which
 ADR-223 says replace h2/engine). engine2/tests, engine2/tools, engine2/wasm and engine2/data
 are NOT scanned, on purpose: the suite, the click detector and the build stub are not on the
@@ -15,7 +15,8 @@ audio thread, and a lint applied to them would force waivers onto code the rule 
 (the same reason OFF_AUDIO_PATH exempts h2/harness/). engine2/core is scanned whole, with no
 FROZEN entry and no exemption. Its anchor is "some code file was scanned" rather than a
 named file, because the builder adapts that layout (engine2/README.md, BD-1); a scan that
-saw no code at all is red.
+saw no code at all is red. And shared/ (B761), the code the engines, the rack and the shell
+all include, whole, with no FROZEN entry and no exemption; its anchor is flush_to_zero.h.
 
 WHY A TEXT SCAN beside tools/h2_engine_rtsan_check.py. RealtimeSanitizer judges
 the calls one build makes on the scenarios it is given. A growth call on a path
@@ -83,6 +84,9 @@ verdict:
           and the unplanted copy reads the same as the tree (the plant is the
           only difference). The anchor the plant hangs on is asserted, so a plant
           that planted nothing cannot pass as a clean scan.
+  PLANT3  a temporary copy of shared/ with one `push_back` planted in flush_to_zero.h: exactly
+          that line is red, by number, and the unplanted copy reads the same as the tree; the
+          copy without flush_to_zero.h is red (the anchor).
   CLASS   one synthetic line per ban class must fire, and lines that only look
           banned (comments, strings, `= delete`, identifiers that contain a
           banned word) must not.
@@ -100,6 +104,7 @@ import tempfile
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 CODE = {".h", ".hh", ".hpp", ".hxx", ".inc", ".ipp", ".tpp", ".c", ".cc", ".cpp", ".cxx", ".m", ".mm"}
 DATA = {".md", ".json", ".txt"}   # anything else under h2/ is red: decide whether it is code
+SHARED_ANCHOR = "flush_to_zero.h"
 ANCHOR = "engine/engine.h"        # must be among the scanned files, or the scan is looking at nothing
 WAIVER = re.compile(r"//.*?RT-LINT-WAIVER:(.*)$")
 
@@ -365,13 +370,43 @@ def selftest():
     return bad
 
 
+def selftest_shared():
+    """PLANT3 (B761): the same fault in a copy of shared/. -> failures."""
+    bad = []
+    with tempfile.TemporaryDirectory() as d:
+        copy = pathlib.Path(d) / "shared"
+        shutil.copytree(ROOT / "shared", copy)
+        base = scan_shared(copy)
+        if base != scan_shared(ROOT / "shared"):
+            bad.append("PLANT3: the unplanted copy of shared/ does not read the same as the tree")
+        ftz = copy / SHARED_ANCHOR
+        text = ftz.read_text(encoding="utf-8")
+        at = text.count("\n") + 2
+        ftz.write_text(text + "inline void f() {\n" + ENGINE2_PLANT + "}\n", encoding="utf-8")
+        new = [r for r in scan_shared(copy)[0] if r not in base[0]]
+        if new != [(SHARED_ANCHOR, at, "growth", ".push_back(", "a growing call on a container can allocate")]:
+            bad.append(f"PLANT3: a push_back planted at shared/{SHARED_ANCHOR}:{at} read {new}")
+        ftz.rename(copy / "renamed.h")
+        if not any(r[0] == SHARED_ANCHOR and r[3] == "absent" for r in scan_shared(copy)[0]):
+            bad.append(f"PLANT3: a shared/ without {SHARED_ANCHOR} did not read red (the anchor is dead)")
+    if not bad:
+        print(f"PASS  control PLANT3  a temporary copy of shared/ with `push_back` planted in {SHARED_ANCHOR} is RED at line {at} "
+              "[growth], the copy without that file is RED, and the unplanted copy reads the same as the tree")
+    return bad
+
+
+def scan_shared(tree):
+    """The shared/ verdict: whole, no FROZEN entry, no exemption."""
+    return scan(tree, anchor=SHARED_ANCHOR, frozen={}, off_path={})
+
+
 def scan_engine2(core):
     """The engine2 verdict: engine2/core, whole, no FROZEN entry, no exemption, no named anchor."""
     return scan(core, anchor=None, frozen={}, off_path={})
 
 
 def main():
-    bad = selftest()
+    bad = selftest() + selftest_shared()
     if bad:
         for b in bad:
             print("FAIL  control  " + b)
@@ -385,15 +420,16 @@ def main():
         if (ROOT / "h2" / d).is_dir():
             print(f"EXEMPT  h2/{d}  not scanned — {why}")
     r2, w2, n2 = scan_engine2(ROOT / "engine2" / "core")
+    r3, w3, n3 = scan_shared(ROOT / "shared")
     # prefix each tree's paths so a line names its real file
-    reds = [("h2/" + r[0],) + r[1:] for r in reds] + [("engine2/core/" + r[0].lstrip("/"),) + r[1:] for r in r2]
-    waivers = [("h2/" + w[0],) + w[1:] for w in waivers] + [("engine2/core/" + w[0],) + w[1:] for w in w2]
+    reds = [("h2/" + r[0],) + r[1:] for r in reds] + [("engine2/core/" + r[0].lstrip("/"),) + r[1:] for r in r2] + [("shared/" + r[0],) + r[1:] for r in r3]
+    waivers = [("h2/" + w[0],) + w[1:] for w in waivers] + [("engine2/core/" + w[0],) + w[1:] for w in w2] + [("shared/" + w[0],) + w[1:] for w in w3]
     for rel, n, cls, tok, reason in waivers:
         print(f"WAIVER  {rel}:{n}  [{cls}] {tok}  — {reason}")
     for rel, n, cls, tok, why in reds:
         print(f"FAIL  {rel}:{n}  [{cls}] {tok}  — {why}")
     in_file = sum(1 for w in waivers if not w[4].startswith("FROZEN: "))
-    print(f"h2_rt_lint_check: {'RED' if reds else 'GREEN'} — {nfiles} source files under h2/, {n2} under engine2/core/, "
+    print(f"h2_rt_lint_check: {'RED' if reds else 'GREEN'} — {nfiles} source files under h2/, {n2} under engine2/core/, {n3} under shared/, "
           f"{len(reds)} banned construct(s), "
           f"{len(waivers)} waiver(s) in use ({in_file} in-file, {len(waivers) - in_file} FROZEN)")
     return 1 if reds else 0

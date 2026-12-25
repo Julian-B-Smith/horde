@@ -84,8 +84,8 @@ function(horde_rack_library NAME)
   cmake_parse_arguments(ARG "" "" "DEFINES" ${ARGN})
   add_library(${NAME} STATIC ${HORDE_RACK_SOURCES})
   target_link_libraries(${NAME} PUBLIC horde_rack_iface)
-  # h2/ for flush_to_zero.h alone (the FP control word the rack checks; it includes nothing of the engine).
-  target_include_directories(${NAME} PRIVATE "${HORDE_RACK_CHOC_DIR}" "${HORDE_RACK_ROOT}/h2")
+  # shared/ for flush_to_zero.h (the FP control word the rack checks).
+  target_include_directories(${NAME} PRIVATE "${HORDE_RACK_CHOC_DIR}" "${HORDE_RACK_ROOT}/shared")
   if(ARG_DEFINES)
     target_compile_definitions(${NAME} PRIVATE ${ARG_DEFINES})
   endif()

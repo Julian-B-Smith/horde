@@ -1127,6 +1127,14 @@ if(NOT MSVC)
   target_compile_options(bank_check PRIVATE -O2)
 endif()
 
+# flush_to_zero_check (B761): the flush-to-zero and rounding switch, shared/flush_to_zero.h, on its own: what it
+# sets, what it leaves alone, what it gives back, each with its no-switch control. Includes that header and no
+# engine. Runs in ./verify full.
+add_executable(flush_to_zero_check tools/flush_to_zero_check.cpp)
+if(NOT MSVC)
+  target_compile_options(flush_to_zero_check PRIVATE -O2)
+endif()
+
 # LAST IN THE FILE, with the sanitizer loop below (B454 item 8): a loop over "every executable so far"
 # skips any declared after it -- anchor_check .. bank_check had the default 1 MB stack on Windows.
 # Add every new add_executable ABOVE both loops; tools/build_flags_check.py goes RED on one below either.

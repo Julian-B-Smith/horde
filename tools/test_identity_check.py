@@ -17,7 +17,7 @@ WHAT IS READ. Statically, no build: src/plugin_identity.h (CLAP id, display name
 and the one #ifdef that selects between the two), CMakeLists.txt's identity block (output name,
 bundle identifier, AU subtype, and the option), the two consumers (the descriptor in
 src/hypersaw_clap.cpp, the path helper in src/gui/preset_store.h), and every file under src/,
-h2/ and tools/ for hard-coded copies.
+h2/, shared/ and tools/ for hard-coded copies.
 
 ROWS (each failure carries a tag; the controls below assert the TAG, so a control cannot pass
 by going red for some other reason).
@@ -35,7 +35,7 @@ by going red for some other reason).
              and the store path read kIdentity; the plugin target takes its output name, bundle
              identifier and AU subtype from the identity block; each identity's bundle
              identifier equals its CLAP id.
-  hardcode   outside the identity header, no code in src/ or h2/ spells either CLAP id or either
+  hardcode   outside the identity header, no code in src/, h2/ or shared/ spells either CLAP id or either
              store folder as a string, and the selecting macro appears nowhere else. A file that
              names a CLAP id only in a COMMENT must be listed in COMMENT_SITES with a reason, and
              a listed file that no longer names one is a stale allowance. In CMakeLists.txt the
@@ -165,7 +165,7 @@ def tree_files():
     """Tracked AND untracked files (--others is load-bearing: a brand-new source is exactly the
     case, and plain ls-files does not list it), minus ignored ones."""
     r = subprocess.run(["git", "-C", str(ROOT), "ls-files", "--cached", "--others", "--exclude-standard",
-                        "--", "src", "h2", "tools", CMAKE, *HARNESS_FILES, *HARNESS_DIRS],
+                        "--", "src", "h2", "shared", "tools", CMAKE, *HARNESS_FILES, *HARNESS_DIRS],
                        capture_output=True, text=True)
     if r.returncode != 0:
         raise SystemExit(f"test_identity_check: FAILED -- git ls-files: {r.stderr.strip()}")
@@ -340,7 +340,7 @@ def judge(files):
     for rel, text in files.items():
         if rel in (HEADER, SELF):
             continue
-        in_src = rel.startswith(("src/", "h2/"))
+        in_src = rel.startswith(("src/", "h2/", "shared/"))
         in_tools = rel.startswith("tools/")
         if in_src and rel.endswith(CODE_EXT):
             code, strings = cpp_split(text)

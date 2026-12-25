@@ -123,6 +123,7 @@
 import { realpathSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import { jobFor, loadPatches, mtof, patch, patchCmds, run } from '../h2/harness/harness.mjs';
+import { isolatedJumps } from './click_detector_check.mjs';   // the detector (header)
 
 const SR = 48000;
 // The host random stream. The literal JUMP C3 row reads 0 on some host seeds (3, 8, 9,
@@ -136,9 +137,6 @@ const NOTES = [{ name: 'C3', note: 48, vel: 0.9 }, { name: 'G3', note: 55, vel: 
 const kJumpSeconds = 8;
 const kControlMustFire = ['C3', 'C4'];
 const kOsList = [2, 1];   // both judged (header)
-// the detector (header): a step over kStepFloor AND over kRatio x the local 99th percentile
-const kStepFloor = 0.02, kRatio = 3, kPercentile = 0.99;
-const kWindow = Math.round(0.1 * SR), kFlank = kWindow / 2, kMerge = 480;
 // liveness (header): flag on within this many dB of flag off, and neither silent.
 // Measured 2026-10-12: the largest |difference| over the 30 pairs was 0.56 dB (the pad
 // at os 1, C3), so 3 dB is about five times that.
@@ -156,26 +154,6 @@ const kUnisonCeil = 3e-12, kCoupledCeil = 6e-10;
 const kMaySkip = ['corner/continuous-max', 'corner/continuous-max-toggles-on'];
 const kLockMinJudged = 5;
 
-/* isolated jumps in one channel -> [{ at, step, ratio }], merged (header) */
-export function isolatedJumps(x) {
-  const n = x.length, d = new Float64Array(n);
-  for (let i = 1; i < n; i++) d[i] = Math.abs(x[i] - x[i - 1]);
-  const hits = [];
-  for (let a = 0; a < n; a += kWindow) {
-    const lo = Math.max(1, a - kFlank), hi = Math.min(n, a + kWindow + kFlank);
-    const s = Float64Array.from(d.subarray(lo, hi)).sort();
-    const p = s[Math.min(s.length - 1, Math.floor(kPercentile * s.length))];
-    for (let i = Math.max(1, a); i < Math.min(n, a + kWindow); i++)
-      if (d[i] > kStepFloor && d[i] > kRatio * p) hits.push({ at: i, step: d[i], ratio: d[i] / p });
-  }
-  const out = [];
-  for (const h of hits) {
-    const l = out[out.length - 1];
-    if (l && h.at - l.last <= kMerge) { l.last = h.at; if (h.step > l.step) { l.at = h.at; l.step = h.step; l.ratio = h.ratio; } }
-    else out.push({ ...h, last: h.at });
-  }
-  return out;
-}
 const describe = j => (j.length ? `${j.length} (${j.map(e => `${e.step.toFixed(3)} at ${e.at}, ${e.ratio.toFixed(1)}x`).join('; ')})` : '0');
 const nextUp = x => { const f = new Float64Array([x]), b = new BigUint64Array(f.buffer); b[0] += 1n; return f[0]; };
 /* largest |a - b| over both output channels, frames [from, to) */

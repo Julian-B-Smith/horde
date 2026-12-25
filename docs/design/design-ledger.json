@@ -9322,6 +9322,10 @@
       "reason": "Make blendable (the human's poll of 2026-12-16): source and module on/off left to the existing fade, the silent-partner table, its Layer-0 bit-identity check and the RS-4 field are engine and spec rulings, the lead's, with nothing in the design master; the design items (the review sheet in the morph panel, its groups and ticks, the 'couldn't be made blendable' list, the normalise-to-corner buttons, the one undo step) ride the GUI session's own GUI-n line."
     },
     {
+      "adr": "ADR-437",
+      "reason": "How the blade engine is retired (the human's poll of 2026-12-24): a fuzz, where it runs, a soak listed as a gap and old render records deleted are engine and test rulings, the lead's; nothing under docs/design/ changes."
+    },
+    {
       "adr": "ADR-435",
       "reason": "The visible build (the human's poll of 2026-12-18): a nightly job, per-commit and stage-close CPU gates, a provisional whole-oscillator target and a tracer plug-in are build-process and engine-budget rulings, the lead's; the build page is an Artifact outside docs/design/, and nothing under docs/design/ changes."
     },

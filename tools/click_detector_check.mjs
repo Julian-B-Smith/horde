@@ -45,7 +45,8 @@
  *   LEVEL (judged)    the saw at C2 with three plants (0.02, 0.05, 0.2), at gains 0.01, 1 and 4:
  *                     the same event samples, scores equal within kLevelTol relative.
  *   NONFINITE (judged) a NaN in the input throws.
- *   OLD (printed)     the isolated-jump detector of tools/h2_frame_hold_check.mjs (unchanged) on the
+ *   OLD (printed)     the isolated-jump detector of tools/h2_frame_hold_check.mjs (unchanged; it lives
+ *                     in this file since B761, isolatedJumps below, and that check imports it) on the
  *                     same 0.05 step plants of the saws at C2 and C6, at peak 1.
  *
  * THE ENGINE HALF (full). Every render: 48 kHz, host seed 1, the preview's flags kPreview (os 1,
@@ -96,7 +97,6 @@ import { readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { DEFAULTS, detectClicks, scores, eventsOf, warmup } from './click_detector.mjs';
-import { isolatedJumps } from './h2_frame_hold_check.mjs';
 
 const SR = 48000;
 const kSeed = 0x0C11C4;
@@ -193,6 +193,30 @@ function levelRow(row, tag, name, x) {
     for (let i = 0; i < ev.length; i++) worst = Math.max(worst, Math.abs(ev[i].score - ref[i].score) / ref[i].score);
   }
   row(ok && worst <= kLevelTol, tag, `${name}: ${ref.length} event(s) at ${ref.map(e => e.sample).join(', ')}; at gains ${kGains.join(', ')} the same samples, largest relative score difference ${worst.toExponential(2)} (tolerance ${kLevelTol})${detail ? '; ' + detail : ''}`);
+}
+// THE OLD DETECTOR (B461), moved here from tools/h2_frame_hold_check.mjs, which still judges with it: a step over
+// kStepFloor AND over kRatio x the 99th percentile of the steps in its 100 ms window and kFlank samples either side.
+const kStepFloor = 0.02, kRatio = 3, kPercentile = 0.99;
+const kWindow = Math.round(0.1 * SR), kFlank = kWindow / 2, kMerge = 480;
+/* isolated jumps in one channel -> [{ at, step, ratio }], merged within kMerge samples */
+export function isolatedJumps(x) {
+  const n = x.length, d = new Float64Array(n);
+  for (let i = 1; i < n; i++) d[i] = Math.abs(x[i] - x[i - 1]);
+  const hits = [];
+  for (let a = 0; a < n; a += kWindow) {
+    const lo = Math.max(1, a - kFlank), hi = Math.min(n, a + kWindow + kFlank);
+    const s = Float64Array.from(d.subarray(lo, hi)).sort();
+    const p = s[Math.min(s.length - 1, Math.floor(kPercentile * s.length))];
+    for (let i = Math.max(1, a); i < Math.min(n, a + kWindow); i++)
+      if (d[i] > kStepFloor && d[i] > kRatio * p) hits.push({ at: i, step: d[i], ratio: d[i] / p });
+  }
+  const out = [];
+  for (const h of hits) {
+    const l = out[out.length - 1];
+    if (l && h.at - l.last <= kMerge) { l.last = h.at; if (h.step > l.step) { l.at = h.at; l.step = h.step; l.ratio = h.ratio; } }
+    else out.push({ ...h, last: h.at });
+  }
+  return out;
 }
 const oldCatches = (x, ats, s) => ats.filter(at => isolatedJumps(plant(x, at, 'step', s)).some(e => Math.abs(e.at - at) <= kCatch)).length;
 const fmtSc = rd => rd.map(q => q.score.toFixed(1)).join(' ');

@@ -18,7 +18,7 @@
  * self-digest builds' own flags, and runs it. It reads the pinned references and
  * NEVER writes one: there is no re-pin path in this file.
  *
- * WHAT IS SET. The switch is h2/flush_to_zero.h's, the one copy every tool's
+ * WHAT IS SET. The switch is shared/flush_to_zero.h's, the one copy every tool's
  * replay uses and the shell will: on arm64, bit 24 (FZ) of FPCR for the calling
  * thread, the whole register restored on the way out. The SET line prints the
  * register before, inside and after, and the SEMANTICS line prints what the bit
@@ -98,7 +98,7 @@
 
 namespace {
 
-// The control register and the switch are h2/flush_to_zero.h's (included through
+// The control register and the switch are shared/flush_to_zero.h's (included through
 // the self-digest source above). Only the status register is read here, for FLAGS.
 #if defined(__aarch64__)
 constexpr bool kArm64 = true;
@@ -118,7 +118,7 @@ inline uint64_t fpcrGet() { return horde2::fpControlWord(); }
 template <class F>
 __attribute__((noinline)) void callOut(F&& f) { f(); }
 
-/* THE switch: h2/flush_to_zero.h's two calls behind one name. Every narrower scope
+/* THE switch: shared/flush_to_zero.h's two calls behind one name. Every narrower scope
    and both controls go through it, so the DENORMAL control proves the switch the
    counts depend on, which is the switch every tool's replay pins with. */
 template <class F>

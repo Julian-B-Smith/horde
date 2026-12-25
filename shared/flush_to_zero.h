@@ -11,8 +11,10 @@
  * check, its FMA control, both self-digest tools and the probes all use) switch
  * the mode through this file, so the build that is judged, the build that is
  * pinned and the build that ships cannot set it differently (ADR-211 item 1). It
- * sits at the top of h2/ because it is neither an engine nor a module: it makes
- * and processes no sound, and it includes nothing from the engine.
+ * sits in shared/ because it is neither an engine nor a module: it makes and
+ * processes no sound, it includes nothing from an engine, and engines, the rack
+ * and the shell all run under it. (It was h2/flush_to_zero.h until 2026-12-24, B761.)
+ * Its own check is tools/flush_to_zero_check.cpp, in ./verify full.
  *
  * WHAT THE SWITCH OWNS, AND WHAT IT LEAVES ALONE. Inside its scope it sets two
  * fields of the calling thread's control word:
@@ -88,7 +90,7 @@
  * THE WORD COMES BACK ON EVERY WAY OUT. The restore is a destructor
  * (flush_detail::Restore), so it runs when `f` returns and when `f` throws. It
  * is one register write: no allocation, no lock, no call. (A longjmp across the
- * scope runs no destructor and is not covered; nothing in h2/ makes one.)
+ * scope runs no destructor and is not covered; nothing here makes one.)
  *
  * WHY A CALL, WITH THE GUARD ONLY FOR THE RESTORE. The compiler does not know
  * that writing the control word changes arithmetic, so it may move a
@@ -106,9 +108,9 @@
  * or roundsToNearest = false.
  *
  * Real-time safe: no allocation, no lock, no system call. Each switch is two
- * register writes (tools/h2_rt_lint_check.py scans this file with the rest of
- * h2/, and tools/h2_engine_rtsan_probe.cpp runs the switch inside
- * RealtimeSanitizer's realtime scope around every engine call).
+ * register writes (tools/h2_rt_lint_check.py scans this file, and
+ * tools/h2_engine_rtsan_probe.cpp runs the switch inside RealtimeSanitizer's
+ * realtime scope around every engine call).
  */
 #pragma once
 
@@ -118,7 +120,7 @@
 #include <xmmintrin.h>
 #endif
 
-// Local to this file and undefined at its end: no macro leaves h2/ but HZ_CULL_ENV.
+// Local to this file and undefined at its end: this header leaves no macro behind.
 #if defined(_MSC_VER) && !defined(__clang__)
 #define H2_FTZ_NOINLINE __declspec(noinline)
 #else
@@ -159,7 +161,7 @@ inline constexpr uint64_t kOtherFields = 0x3full;
 inline uint64_t word() noexcept { return _mm_getcsr(); }
 inline void setWord(uint64_t v) noexcept { _mm_setcsr(static_cast<unsigned int>(v)); }
 #else
-#error "h2/flush_to_zero.h: no flush-to-zero switch is written for this target (known: arm64 under GCC or Clang, x86-64). Add and measure one; never build without it (ADR-211 item 1)."
+#error "shared/flush_to_zero.h: no flush-to-zero switch is written for this target (known: arm64 under GCC or Clang, x86-64). Add and measure one; never build without it (ADR-211 item 1)."
 #endif
 inline constexpr uint64_t kRoundingField = 3ull << kRoundingShift;
 constexpr Rounding roundingOf(uint64_t w) noexcept { return kRoundingCode[(w >> kRoundingShift) & 3]; }

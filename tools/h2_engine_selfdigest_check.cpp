@@ -56,7 +56,7 @@
  * became zero): tools/h2_engine_fz_probe.py re-measures both statements.
  * THE PINNED BITS ALSO NEED ROUND-TO-NEAREST, AND THE SAME SWITCH SETS IT (the
  * human's ruling of 2026-10-12, which the lead records as ADR-213;
- * h2/flush_to_zero.h). A host's rounding mode therefore cannot move a row.
+ * shared/flush_to_zero.h). A host's rounding mode therefore cannot move a row.
  * Measured on the keyed platform, 2026-10-12, with every replay of this tool
  * entered rounding toward zero (a scratch copy; then upward, then downward): 543
  * of 543 rows bit-identical to the references, in both builds. Until that ruling
@@ -118,7 +118,7 @@
  *          not a broken switch. So a build in which the switch silently does
  *          nothing is red here, on platforms with no reference too, and never
  *          "bit-identical for the wrong reason". An architecture with no switch
- *          in h2/flush_to_zero.h does not compile.
+ *          in shared/flush_to_zero.h does not compile.
  *   ROUND  (both builds, every platform; the same file's) the switch SETS
  *          round-to-nearest. Every clean replay ran rounding to nearest, ties to
  *          even, judged by arithmetic inside the switch. A host that calls in
@@ -184,7 +184,7 @@
 #define H2_ENGINE_KERNELS 1   // the COVERAGE counter (measurement only; never in the product build)
 #endif
 #include "../h2/engine/engine.h"
-#include "h2_engine_stream.h"   // its replay() sets flush-to-zero (h2/flush_to_zero.h)
+#include "h2_engine_stream.h"   // its replay() sets flush-to-zero (shared/flush_to_zero.h)
 
 using horde2::engine::EventLog;
 using h2engine_stream::ReplayInfo;

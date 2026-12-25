@@ -14,7 +14,8 @@ WHAT IT CHECKS.
      nothing under src/ includes a file from h2/, and no CMake target that
      compiles an h2 core links the legacy shell (${PROJECT_NAME}-impl /
      HYPERSAW-impl). One link that saw a legacy core and its horde-2 copy is the
-     ODR hazard the namespace exists to prevent.
+     ODR hazard the namespace exists to prevent. shared/ (B761), which both sides
+     may include, includes neither.
   2. CONTRACTION (RULED by the human 2026-09-30, ROADMAP B332: the shipped
      build is arithmetically the tested one). Every CMake target that compiles
      an h2 core carries -ffp-contract=off, because clang and GCC otherwise fuse
@@ -28,7 +29,7 @@ WHAT IT CHECKS.
      A changed oracle is a changed parity target and must be re-pinned on
      purpose, not discovered.
   4. NO TU SEES BOTH COPIES (B379 critic L5, N2). No file in tools/ (.cpp and
-     .h), h2/ or src/ #includes both a legacy core (src/*_core.h) and an h2 core
+     .h), h2/, shared/ or src/ #includes both a legacy core (src/*_core.h) and an h2 core
      header, directly or through another scanned file. The
      lifted swarm core keeps the legacy names nested (horde2::swarm::hypersaw),
      so such a TU compiles and binds correctly today; the rule keeps it from
@@ -110,6 +111,8 @@ def check_includes(files):
                 fails.append(f"{rel}: includes {path} (h2 never includes src/, ADR-186 item 4)")
             if rel.startswith("src/") and re.search(r"(^|/)h2/", path):
                 fails.append(f"{rel}: includes {path} (legacy never includes h2/, ADR-186 item 4)")
+            if rel.startswith("shared/") and re.search(r"(^|/)(src|h2)/", path):
+                fails.append(f"{rel}: includes {path} (shared/ includes neither src/ nor h2/: both sides include it)")
     return fails
 
 
@@ -178,6 +181,8 @@ def selftest():
         return "selftest: an h2 -> src include was not caught"
     if len(check_includes({"src/b.h": '#include "../h2/cores/scalpel/razor_core.h"'})) != 1:
         return "selftest: a src -> h2 include was not caught"
+    if len(check_includes({"shared/s.h": '#include "../h2/engine/js.h"\n#include "../src/swarm_core.h"\n#include <cstdint>\n'})) != 2:
+        return "selftest: a shared/ -> h2/ or src/ include was not caught"
     if check_includes({"h2/cores/a.h": "#include <cmath>"}):
         return "selftest: a std include was flagged"
     if len(check_dual_includes({"tools/t.cpp": '#include "../src/swarm_core.h"\n#include "../h2/cores/swarm/swarm_core.h"\n'})) != 1:
@@ -220,7 +225,7 @@ def main():
 
     fails, h2 = check_cmake((ROOT / "CMakeLists.txt").read_text(), source_includes_h2)
     files = {str(p.relative_to(ROOT)): p.read_text(errors="ignore")
-             for g in ("h2/**/*.h", "h2/**/*.hpp", "h2/**/*.cpp", "src/**/*.h", "src/**/*.cpp", "src/**/*.mm")
+             for g in ("h2/**/*.h", "h2/**/*.hpp", "h2/**/*.cpp", "shared/**/*.h", "shared/**/*.cpp", "src/**/*.h", "src/**/*.cpp", "src/**/*.mm")
              for p in sorted(ROOT.glob(g))}
     fails += check_includes(files)
     tus = dict(files)
