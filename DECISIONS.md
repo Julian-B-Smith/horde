@@ -15582,6 +15582,13 @@ ADR-436 rules that the safe list may be deleted in small PRs once a tag holds it
 
 The pin that let the engine audit past `engine_words_check` goes with the page. **State, engine, FX device:** none.
 
+**A2 (2026-12-26, the blind listening pass).** The human, asked what should happen to the page once the old engine is gone: "Delete it". `listening-pass.html` and its data file `listening-pass.json` are deleted.
+- **Why it cannot stay.** The page loads `tools/patchspace/calibrate.mjs` and `dependency_tree.json`, which leave with `h2/` (ADR-437, B761), so it would stop at start.
+- **Why in the same change as `h2/`.** `golden_registry_check` finds every `.json` in `docs/design/` by rule. With `listening_pass_check` gone, the data file is red whether its registry entry stays (a check that does not run) or leaves (a golden with no entry).
+- **What is kept.** Both files are at the tag `archive-2026-12-23`. Both rating passes were exported (B344), and the thresholds they gave are in B350.
+
+**State, engine, FX device:** none.
+
 ## GUI-96 — The job demo's Osc pages get their wavetable viewer, corner tables and phase ring back
 
 The human, 2026-12-16: "The oscillator pages aren't caught up to the oscillator tabs in terms of UI and visualizers". Main's deck tabs for Osc 1 and Osc 2 showed GUI-86's viewer (Frame, Sync ratio, Bend), the four corner tables and the phase ring; the Osc pages showed only the small table stack.

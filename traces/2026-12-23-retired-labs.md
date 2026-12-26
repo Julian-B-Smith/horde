@@ -21,3 +21,12 @@
   byte-identical.
   In a browser, the index lists 21 deleted pages with no link to one, and the logo page draws with the shared support.js.
 - **Verify:** `./verify fast` (result and hash in the PR).
+
+## 2026-12-26: the blind listening pass (GUI-98 A2)
+
+- **What:** `docs/design/listening-pass.html` and `listening-pass.json` deleted; the design ledger and the index follow.
+- **Why:** the human's "Delete it", for when the old engine is gone. The page loads files that leave with `h2/` (B761).
+- **Evidence:** at main e013f9ba both files are the same blobs as at the tag `archive-2026-12-23`. No other page in
+  `docs/design/` loads either one. `edge-correction-lab.html` still loads `tools/patchspace/metrics.mjs`, which stays.
+- **Order:** lands inside the `h2/` deletion, not before it: `./verify full` runs `listening_pass_check` until then.
+- **Verify:** the deletion PR's own run.
