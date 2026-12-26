@@ -133,3 +133,11 @@ fast gate was run on its own, and so was every full-only gate but the ones liste
   deletion: `gui_webview_check`, `rtsan_check`, `admission_check` and `tsan_stress_check`.
 - The GUI session read its pages for loads from the deleted folders: `listening-pass.html` is the only one that breaks. It
   takes that page, its data, the link and the ledger row in its own PR.
+
+**The listening page joins this PR (2026-12-26)**
+- The GUI session's commit ca48ef66 (GUI-98 A2) is cherry-picked here: the page, its data file, the link and the ledger row.
+  It cannot land alone, because on main `./verify full` still runs the page's check. The human's "Delete it" was read in that
+  session's own transcript, not taken from its message.
+- `golden_registry_check` loses the exclusion that this branch had given `listening-pass.json`. In all: 79 files, 44,302 lines.
+- Two records ride along: ADR-385 A2 (a private backup for `horde-wavetable`) and Loupe's exchange 007 (its brief, horde's
+  reply, its closing notice).

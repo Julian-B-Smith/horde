@@ -132,7 +132,6 @@ EXCLUDED = [
     ("engine2/data/phrases/phrases.json", "INPUT: the four phrases as event lists, for the tests (engine2_cleanroom_check holds its sha256); it stores no result"),
     ("engine2/data/version0-states/*.json", "INPUT: version-0 example states for the migration tests to translate; engine2/data/version0-states/README.md says \"no file says what it must become\", and no ./verify check reads them (there is no check to register them against)"),
     ("engine2/structure/engine-structure.json", "the new engine's declared structure as data (B500), checked against the spec by engine2_structure_check; data about the engine, not an expected result"),
-    ("docs/design/listening-pass.json", "INPUT: the patches the blind listening page plays, with the metrics measured on the day; no check judges it since the blade engine's gates went (B761), so nothing holds it to an engine"),
     ("src/swarm_core.h", "source held by a content pin (golden_pin_check MUST_PIN), so it cannot change unnoticed; code, not an expected result"),
     ("src/force_core.h", "source held by a content pin (golden_pin_check MUST_PIN), so it cannot change unnoticed; code, not an expected result"),
     ("src/glide_core.h", "source held by a content pin (golden_pin_check MUST_PIN), so it cannot change unnoticed; code, not an expected result"),

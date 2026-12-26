@@ -13507,6 +13507,13 @@ The GUI session built it as GUI-55 A2 (#1455). Its reading, for the human to con
 
 **ADR-385 A1 (the human, 2026-11-08, by poll: "Plan 3 with a PM matrix").** The wavetable build plans THREE oscillators: the contract makes the oscillator count a build parameter from stage 1, and specifies PM between them, any oscillator to any with feedback, so three-operator FM stacks (electric pianos, bells, growls) are possible. WT-BUDGET stays 4 % per oscillator, so three oscillators budget 12 %. The real engine's third oscillator block (ids, a mixer channel, a fifth source in MO-26's shared switch pick, morph keys, modulation destinations, GUI pages) is a separate ruling and spec round; the wavetable build does not decide it. **FX device (ADR-254):** none.
 
+**ADR-385 A2 (the human, 2026-12-26: "yes, create the private repo and push all branches").** `horde-wavetable` gets a private GitHub repository as a backup. This replaces ruling 1's "not pushed", and answers ADR-436 R8: the project had no other copy, and this Mac has no Time Machine disk set up.
+- **Checked first, over every commit on every branch:** no secret, no machine path, no private project name, no file from another instrument.
+- **Who pushes:** the human or the lead. The builder still never pushes. `git push --all` is blocked for the lead by the harness, so the human runs it.
+- **Unchanged:** no CI runs there (ADR-435), and the gates stay on this Mac. CONTRACT §5.1 and TEST-PLAN still say "never pushed"; they follow at the next contract round, since the build's copy of CONTRACT is taken from horde's.
+
+**FX device (ADR-254):** none.
+
 ## ADR-388 — RULED by the human: the wavetable integration's first decisions — old patches bake their blades into tables; the budget is ruled after the timed run; retired rows; the seam at three oscillators (B658)
 
 **Context.** B656's integration inventory (`docs/wavetable/INTEGRATION.md`, PROPOSED, PR open) named seven decisions needed before the spec rework (its §12 items 1–5, 7, 14). The human answered by poll, 2026-11-08.
@@ -15690,6 +15697,8 @@ The human, 2026-12-16: "Can we also rework the presets so they bench all the FX 
 2. **"Yes, update both."** `sandbox_check` wants more than 20 scripts that evaluate lab text, not more than 25: 24 are left of 34. `build_flags_check`'s pin drops the 13 deleted targets, two direct compiles and the loops' reach over them. Nothing else in either check moves.
 3. **"Yes, with a roadmap row."** ADR-436 R2 keeps a check on something heard until its replacement fires on a plant. The human accepts three exceptions for now: the click when voices cross and every blade window jumps (B461), whose cause leaves with blades; a note cut dead, not faded, by the voice cap (B313, B323); and clicks across chords, legato and repeated notes (B325). B767 builds the last two on the wavetable engine.
 4. **"Yes, rebuild later."** The level-matched page for two engine builds goes (`h2_ab`, `h2_ab_page`). ADR-220 item 2, which asks for one, waits until there are two versions of the new engine to compare.
+
+**Added 2026-12-26: the blind listening page goes in the same PR** (GUI-98 A2, the GUI session's record; the human, asked there: "Delete it"). `docs/design/listening-pass.html` and its data file make it 79 files, 44,302 lines. This branch had excused the data file from `golden_registry_check` with a reason; that exclusion leaves with the file.
 
 ## ADR-436 — RULED by the human: halve the code. The target is product, test and tool code, net of the 1.0 engine moving in; the old plug-in goes when the new shell passes; a 76,155-line safe list may go behind an archive tag; every web-bench edit records its fate; an interface without a web view is probed after 1.0, for a new way of interacting (B760 to B763; 2026-12-23)
 
