@@ -49,6 +49,16 @@ all of them constants below with their reasons, and no new registry kind:
   anywhere else in engine2/   a code file outside core/ and E2_NON_ENGINE is STRAY, as TOPLEVEL is
                 for h2/: a new engine directory dropped beside core/ is seen, not skipped.
 
+WITHOUT h2/ (B761). When no file at all is left under h2/ the harness is gone with it, and
+judge_without_h2() holds what remains: the SHAPE of the registry, TOPLEVEL for shared/, STRAY and
+the engine2/core stub rule. Real code in engine2/core is then red whether or not an entry
+names it, because nothing can check an adapter; so is an entry for anything outside h2/. A
+tree with no code under engine2/core is BLIND, not clean. Registry entries that still name h2/
+are counted on the green line and not judged: removing them is the deletion's own edit. While
+any file is left under h2/, every rule above applies unchanged.
+A GREEN in that state proves little: it says engine2/core is still stubs, not that any engine
+is tested.
+
 WHAT IT DOES NOT PROVE, AND WHERE THAT IS PROVED. This check is STATIC: it reads
 files and builds nothing. It cannot tell an adapter that drives its engine from one
 that returns silence. That is h2/harness/selftest.mjs's job: on the built render
@@ -91,6 +101,7 @@ import os
 import pathlib
 import posixpath
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -182,6 +193,12 @@ def stray_top_level(files):
                   and f not in TOP_LEVEL_SUPPORT)
 
 
+def has_h2(files):
+    """Any file at all, not only code: a h2/ with its code gone but its harness notes left is
+    still judged by the full rules, which are red there."""
+    return any(f.startswith("h2/") for f in files)
+
+
 def load_model(cwd):
     """-> (model, error). The model is everything judge() reads, so a control can
     plant a fault in a copy of it without touching the tree."""
@@ -194,7 +211,8 @@ def load_model(cwd):
         if posixpath.splitext(f)[1] in CODE_EXTS:
             texts[f] = (root / f).read_text(encoding="utf-8", errors="replace")
     model = {"files": files, "texts": texts}
-    for key, rel in (("registry", REGISTRY), ("patches", PATCHES)):
+    wanted = [("registry", REGISTRY)] + ([("patches", PATCHES)] if has_h2(files) else [])
+    for key, rel in wanted:
         try:
             model[key] = json.loads((root / rel).read_text(encoding="utf-8"))
         except FileNotFoundError:
@@ -212,10 +230,58 @@ def includes_of(rel, text):
     return [posixpath.normpath(posixpath.join(base, p)) for p in INCLUDE.findall(text)]
 
 
+def judge_outside_h2(files):
+    """-> the failures that need neither h2/ nor the registry: shared/, the top of h2/, engine2/ strays."""
+    fails = []
+    for f in stray_top_level(files):
+        fails.append(f"TOPLEVEL: {f} is code directly in h2/ or in shared/ that nothing names. Move it into a unit, or "
+                     f"enter it in TOP_LEVEL_SUPPORT with the reason it is support code and no engine")
+    for f in sorted(TOP_LEVEL_SUPPORT):
+        if f not in files:
+            fails.append(f"TOPLEVEL: {f} is named in TOP_LEVEL_SUPPORT and does not exist (a stale entry)")
+    for f in stray_engine2(files):
+        fails.append(f"STRAY: {f} is engine2 code outside {E2_CORE}/ and outside {', '.join(sorted(E2_NON_ENGINE))}. "
+                     f"Move it into {E2_CORE}/ (one unit), or name its directory in E2_NON_ENGINE with the reason it is no engine")
+    return fails
+
+
+def retired_entries(model):
+    """Registry paths under h2/ in a tree that has no h2/."""
+    units = model["registry"].get("units") if isinstance(model["registry"], dict) else None
+    return sorted(u["path"] for u in units or [] if isinstance(u, dict) and str(u.get("path", "")).startswith("h2/"))
+
+
+def judge_without_h2(model):
+    """-> the failures of a tree whose h2/, and with it the engine harness, is gone."""
+    files, texts = model["files"], model["texts"]
+    if not core_code(files):
+        return [f"BLIND: h2/ is gone and no C or C++ file was found under {E2_CORE}/ (a scan that saw nothing is not a clean tree)"]
+    reg = model["registry"]
+    units = reg.get("units") if isinstance(reg, dict) else None
+    if not isinstance(units, list):
+        return [f"SHAPE: {REGISTRY} has no `units` list"]
+    fails = judge_outside_h2(files)
+    for u in units:
+        path = u.get("path") if isinstance(u, dict) else None
+        if not isinstance(path, str) or not path:
+            fails.append(f"SHAPE: {REGISTRY} has an entry with no path")
+        elif not path.startswith("h2/"):
+            fails.append(f"ADAPTER: {REGISTRY} lists {path}, but h2/ and its engine harness are gone, so nothing can check "
+                         f"that it is enrolled. A surviving harness and its rules come first")
+    real = [f for f in core_code(files) if not is_stub(texts.get(f, ""))]
+    if real:
+        more = f" and {len(real) - 1} more" if len(real) > 1 else ""
+        fails.append(f"UNENROLLED: {E2_CORE} holds code ({real[0]}{more}) and there is no engine harness to enrol it in "
+                     f"(h2/ is gone). The engine has arrived: give it a harness before it is trusted")
+    return sorted(set(fails))
+
+
 def judge(model):
     """-> sorted list of failure strings, each starting with its verdict name. Pure."""
     fails = []
     files, texts = model["files"], model["texts"]
+    if not has_h2(files):
+        return judge_without_h2(model)
     found = units_of(files)
     if not found:
         return ["BLIND: no directory with C or C++ code was found under h2/ (a scan that saw nothing is not a clean tree)"]
@@ -252,16 +318,7 @@ def judge(model):
         else:
             fails.append(f"SHAPE: {path} has kind {kind!r}; the kinds are {', '.join(ENROLLED_KINDS + EXEMPT_KINDS)}")
 
-    for f in stray_top_level(files):
-        fails.append(f"TOPLEVEL: {f} is code directly in h2/ or in shared/ that nothing names. Move it into a unit, or "
-                     f"enter it in TOP_LEVEL_SUPPORT with the reason it is support code and no engine")
-    for f in sorted(TOP_LEVEL_SUPPORT):
-        if f not in files:
-            fails.append(f"TOPLEVEL: {f} is named in TOP_LEVEL_SUPPORT and does not exist (a stale entry)")
-
-    for f in stray_engine2(files):
-        fails.append(f"STRAY: {f} is engine2 code outside {E2_CORE}/ and outside {', '.join(sorted(E2_NON_ENGINE))}. "
-                     f"Move it into {E2_CORE}/ (one unit), or name its directory in E2_NON_ENGINE with the reason it is no engine")
+    fails += judge_outside_h2(files)
     for d in found:
         if d == E2_CORE and d not in by_path:
             real = [f for f in core_code(files) if not is_stub(texts.get(f, ""))]
@@ -455,6 +512,55 @@ def plants(model):
     ]
 
 
+def without_h2(model):
+    """The same tree after the deletion: every h2/ file gone, the registry not yet edited."""
+    m = copy.deepcopy(model)
+    m["files"] = [f for f in m["files"] if not f.startswith("h2/")]
+    m["texts"] = {f: t for f, t in m["texts"].items() if not f.startswith("h2/")}
+    m.pop("patches", None)
+    return m
+
+
+def plants_without_h2():
+    """-> [(name, mutate, verdict, needle)] for a tree with no h2/."""
+    support = sorted(TOP_LEVEL_SUPPORT)[0]
+
+    def real_code(m):
+        add_file(m, "engine2/core/planted/planted.cpp", "int planted() { return 1; }\n")
+
+    def real_code_entered(m):
+        real_code(m)
+        m["registry"]["units"].append({"path": E2_CORE, "kind": "engine", "id": "planted", "adapter": "planted.h"})
+
+    def entry(path):
+        return lambda m: m["registry"]["units"].append({"path": path, "kind": "test-reference", "why_not_enrolled": "planted"})
+
+    def drop(prefix):
+        def mutate(m):
+            m["files"] = [f for f in m["files"] if not f.startswith(prefix)]
+            m["texts"] = {f: t for f, t in m["texts"].items() if not f.startswith(prefix)}
+        return mutate
+
+    def no_units(m):
+        m["registry"] = {}
+
+    def add(rel):
+        return lambda m: add_file(m, rel, "#pragma once\n")
+
+    return [
+        ("real code in engine2/core, no entry", real_code, "UNENROLLED", "no engine harness"),
+        ("real code in engine2/core with an entry nothing can check", real_code_entered, "ADAPTER", "lists engine2/core,"),
+        ("an entry outside h2/", entry("engine2/core"), "ADAPTER", "nothing can check"),
+        ("a code file in an unnamed engine2 directory", add("engine2/newengine/newengine.h"), "STRAY", "engine2/newengine/newengine.h "),
+        ("a code file directly in engine2/", add("engine2/rogue.cpp"), "STRAY", "engine2/rogue.cpp "),
+        ("a new code file in shared/", add("shared/rogue_engine.h"), "TOPLEVEL", "shared/rogue_engine.h "),
+        ("a new directory in shared/", add("shared/newengine/engine.cpp"), "TOPLEVEL", "shared/newengine/engine.cpp "),
+        ("the named support header gone", drop(support), "TOPLEVEL", support),
+        ("engine2/core gone", drop(E2_CORE + "/"), "BLIND", E2_CORE),
+        ("a registry with no units list", no_units, "SHAPE", "units"),
+    ]
+
+
 def discovery_control():
     """-> problem string or None. Runs list_h2_files + units_of in a scratch repository."""
     env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
@@ -478,6 +584,13 @@ def discovery_control():
             return (f"the discovery control found {got}, want {want} (a staged directory and a new one are units; "
                     f"an ignored one, one with no code, and h2/ itself are not; engine2/core is one unit, tracked or new)")
         e2 = sorted(f for f in files if f.startswith("engine2/"))
+        # the same repository with h2/ gone, tracked files included: discovery must still run
+        shutil.rmtree(root / "h2")
+        after, err = list_h2_files(tmp)
+        if err:
+            return f"the discovery control without h2/: {err}"
+        if has_h2(after) or units_of(after) != ["engine2/core"]:
+            return f"the discovery control without h2/ found {units_of(after)}, want ['engine2/core'] and no h2/ file"
         want_e2 = ["engine2/core/api/a.cpp", "engine2/core/fresh/b.h", "engine2/data/x.json", "engine2/tests/t.cpp"]
         if e2 != want_e2:
             return f"the discovery control listed {e2} under engine2/, want {want_e2} (staged and new files are both seen)"
@@ -492,16 +605,21 @@ def controls(model):
     if zero:
         problems.append(f"must-read-zero: the conforming synthetic tree read red: {zero[0]}")
     bases = [("synthetic", clean_model())]
+    gone = [("synthetic, no h2/", without_h2(clean_model())), ("real, no h2/", without_h2(model))]
     # The real tree too, when it is whole enough to plant in: the judge must catch
     # each fault in the files as they really are (the real table's row format, the
     # real adapter's include), not only in a tree written to suit it.
     eng = first_enrolled(model)
-    if (eng and TABLE in model["texts"] and eng["adapter"] in model["texts"]
+    if (has_h2(model["files"]) and eng and TABLE in model["texts"] and eng["adapter"] in model["texts"]
             and isinstance(model["patches"], dict) and isinstance(model["patches"].get("patches"), list)
             and any(posixpath.dirname(f) == eng["path"] for f in model["texts"])):
         bases.append(("real", model))
-    for base_name, base in bases:
-        for name, mutate, verdict, needle in plants(base):
+    zero = judge(without_h2(clean_model()))
+    if zero:
+        problems.append(f"must-read-zero: the conforming synthetic tree without h2/ read red: {zero[0]}")
+    jobs = [(n, b, plants(b)) for n, b in bases] + [(n, b, plants_without_h2()) for n, b in gone]
+    for base_name, base, planted in jobs:
+        for name, mutate, verdict, needle in planted:
             m = copy.deepcopy(base)
             mutate(m)
             if m == base:
@@ -516,7 +634,7 @@ def controls(model):
     quiet = [("a new stub header in engine2/core", lambda m: add_file(m, "engine2/core/newconcept/newconcept.h",
                                                                        "#pragma once\n// Pan and density.\n#include \"x.h\"\n")),
              ("a code file under engine2/tests", lambda m: add_file(m, "engine2/tests/items/item_x.cpp", "int x() { return 1; }\n"))]
-    for base_name, base in bases:
+    for base_name, base in bases + gone:
         for name, mutate in quiet:
             m = copy.deepcopy(base)
             mutate(m)
@@ -531,7 +649,7 @@ def controls(model):
         problems.append(err)
     else:
         fired += 1
-    return problems, fired, [b[0] for b in bases]
+    return problems, fired, [b[0] for b in bases + gone]
 
 
 def main():
@@ -551,15 +669,22 @@ def main():
         for f in fails:
             print("    " + f, file=sys.stderr)
         return 1
-    units = model["registry"]["units"]
+    trees = " and the ".join(bases)
     core = core_code(model["files"])
+    if not has_h2(model["files"]):
+        old = retired_entries(model)
+        note = f"; {len(old)} entries of {REGISTRY} still name h2/ and are not judged: remove them" if old else ""
+        print(f"engine_enrolment_check: GREEN (h2/ is gone; {E2_CORE}: {len(core)} stub files, NO engine code and so NO engine "
+              f"is tested; no stray code in engine2/ or shared/{note}; {fired} must-fail controls fired on the {trees} tree)")
+        return 0
+    units = model["registry"]["units"]
     e2_state = (f"{E2_CORE} enrolled" if any(u["path"] == E2_CORE for u in units) else
                 f"{E2_CORE} PENDING: {len(core)} stub files, no engine code yet; the first real line there turns this red until it is enrolled")
     enrolled = [f"{u['id']} ({u['path']})" for u in units if u["kind"] in ENROLLED_KINDS]
     exempt = [f"{u['path']} ({u['kind']})" for u in units if u["kind"] in EXEMPT_KINDS]
     print(f"engine_enrolment_check: GREEN ({e2_state}; {len(units)} units under h2/: {len(enrolled)} enrolled [{', '.join(enrolled)}], "
           f"{len(exempt)} not enrolled with a reason [{', '.join(exempt)}]; {len(model['patches']['patches'])} reference patches; "
-          f"{fired} must-fail controls fired on the {' and the '.join(bases)} tree, the conforming tree read green. "
+          f"{fired} must-fail controls fired on the {trees} tree, the conforming trees read green. "
           f"STATIC: that each adapter makes sound is {SELFTEST}'s to show, in ./verify full)")
     return 0
 

@@ -602,16 +602,19 @@ def selftest(files):
     n[0] += 1
     if not FASTMATH.search("x -ffast-math") or FASTMATH.search("x -fno-finite-math-only"):
         bad.append("FASTMATH pattern: -ffast-math must match and -fno-finite-math-only must not")
-    red("changed -O level", cm(lambda t: t.replace("target_compile_options(measure_h2_engine PRIVATE -O3",
-                                                   "target_compile_options(measure_h2_engine PRIVATE -O2", 1)),
-        "target measure_h2_engine")
-    red("changed -ffp-contract", cm(lambda t: t.replace("h2_swarm_parity_check PRIVATE -O2 -ffp-contract=off",
-                                                        "h2_swarm_parity_check PRIVATE -O2 -ffp-contract=fast", 1)),
-        "target h2_swarm_parity_check")
+    # The plants that edit or remove a real target use auhost (-O3, contraction off: an explicit
+    # pin) and swarm48_check, neither of which goes with h2/ (B761).
+    red("changed -O level", cm(lambda t: t.replace("target_compile_options(auhost PRIVATE -O3",
+                                                   "target_compile_options(auhost PRIVATE -O2", 1)),
+        "target auhost")
+    red("changed -ffp-contract", cm(lambda t: t.replace("auhost PRIVATE -O3 -ffp-contract=off",
+                                                        "auhost PRIVATE -O3 -ffp-contract=fast", 1)),
+        "target auhost")
     red("contraction on outside a control", cm(lambda t: t + "\ntarget_compile_options(sr_check PRIVATE -ffp-contract=fast)\n"),
         "allowed only on a *_fma_control")
-    red("removed target", cm(lambda t: "\n".join(l for l in t.splitlines() if "h2_swarm48_check" not in l)),
-        "target h2_swarm48_check: pinned but REMOVED")
+    # \b: "_" is a word character, so this leaves h2_swarm48_check alone.
+    dropped = lambda t: "\n".join(l for l in t.splitlines() if not re.search(r"\bswarm48_check\b", l))
+    red("removed target", cm(dropped), "target swarm48_check: pinned but REMOVED")
     newt = lambda opt: cm(lambda t: before_san_loop(t, "\nadd_executable(zz_new tools/zz.cpp)\n"
                           f"if(NOT MSVC)\n  target_compile_options(zz_new PRIVATE {opt})\nendif()\n"))
     red("new target, identical flags: red until --append", newt("-O2"),
@@ -632,11 +635,9 @@ def selftest(files):
     for label, f, fm in (
             ("--append of a new target with a different -O", newt("-O1"), []),
             ("--append that alters an existing entry",
-             cm(lambda t: before_san_loop(t.replace("measure_h2_engine PRIVATE -O3",
-                                                    "measure_h2_engine PRIVATE -O2", 1), NEW_ZZ)), []),
+             cm(lambda t: before_san_loop(t.replace("auhost PRIVATE -O3", "auhost PRIVATE -O2", 1), NEW_ZZ)), []),
             ("--append that removes a target",
-             cm(lambda t: before_san_loop("\n".join(l for l in t.splitlines() if "h2_swarm48_check" not in l),
-                                          NEW_ZZ)), []),
+             cm(lambda t: before_san_loop(dropped(t), NEW_ZZ)), []),
             ("--append with a new global flag", cm(lambda t: before_san_loop(
                 t + "\nadd_compile_options(-march=native)\n", NEW_ZZ)), []),
             ("--append while fast-math is present", newt("-O2"), ["f: fast-math"])):
@@ -696,27 +697,27 @@ def selftest(files):
         "entry_points")
     red("sanitizer flags changed", cm(lambda t: t.replace("-fsanitize=${HYPERSAW_SANITIZE} -fno-omit-frame-pointer -g",
                                                           "-fsanitize=${HYPERSAW_SANITIZE} -g", 1)), "dynamic_loops")
-    tree = extract_all(cm(lambda t: t.replace("measure_h2_engine PRIVATE -O3", "measure_h2_engine PRIVATE -O2", 1)))
+    tree = extract_all(cm(lambda t: t.replace("auhost PRIVATE -O3", "auhost PRIVATE -O2", 1)))
     for ref in ("", "  ", None):
         n[0] += 1
         try:
-            approve(pin, tree, "measure_h2_engine", ref, [])
+            approve(pin, tree, "auhost", ref, [])
             bad.append(f"control 'approve with ref {ref!r}' was NOT refused")
         except ValueError:
             pass
     n[0] += 1
     try:
-        approve(pin, tree, "measure_h2_engine", "ADR-test", ["f: fast-math"])
+        approve(pin, tree, "auhost", "ADR-test", ["f: fast-math"])
         bad.append("control 'approve while fast-math is present' was NOT refused")
     except ValueError:
         pass
     n[0] += 1
-    ok = approve(pin, tree, "measure_h2_engine", "ADR-test", [])
-    if compare(ok, tree) or ok["approved"].get("measure_h2_engine") != ["ADR-test"]:
+    ok = approve(pin, tree, "auhost", "ADR-test", [])
+    if compare(ok, tree) or ok["approved"].get("auhost") != ["ADR-test"]:
         bad.append("control 'valid approval' did not leave the pin matching the tree with its ref recorded")
     n[0] += 1
     try:
-        approve(pin, extract_all(files), "measure_h2_engine", "ADR-test", [])
+        approve(pin, extract_all(files), "auhost", "ADR-test", [])
         bad.append("control 'approve with nothing to approve' was NOT refused")
     except ValueError:
         pass
