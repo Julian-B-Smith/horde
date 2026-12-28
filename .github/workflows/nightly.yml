@@ -19,9 +19,10 @@
 # 42931019358). The schedule fires late: the 03:17 cron started runs at 10:54 to 11:02
 # UTC on 2026-11-11 to 13. `brew install llvm` worked on the macOS runner and both
 # sanitizer checks ran there every night so far, none skipped. The Linux job was
-# cancelled at 120 minutes on 11-11 (the dearest soak pair; the soak cells rotate over
-# three nights, tools/h2_soak_check.mjs RUN TIME) and took 96 on 11-12, so its limit
-# became 180 (ADR-397); 11-13 then took 146.5. macOS takes 6 to 7. STILL UNMEASURED:
+# cancelled at 120 minutes on 11-11 and took 96 on 11-12, so its limit became 180
+# (ADR-397); 11-13 then took 146.5. Nearly all of that was the old engine's fuzz and
+# soaks, which left with it (B761, ADR-437); the legacy stability job is what remains
+# on Linux (7 to 9 minutes on those nights). macOS takes 6 to 7. STILL UNMEASURED:
 # the runners' memory. The macOS jobs print SKIPPED, recorded as skipped and never as
 # ran, when they cannot measure.
 name: nightly
@@ -47,8 +48,8 @@ jobs:
   linux:
     runs-on: ubuntu-latest
     # 180 since 2026-11-13 (ADR-397, B679): 120 cancelled the night of 11-11, and the green 11-12 night took 96
-    # (the h2 fuzz alone 56). The first night under 180, 11-13, took 146.5 (fuzz 65); the dearest pair projects to
-    # about 123 to 148 (B682). A backstop, not a budget: run.py sets no clock and the job floors are unchanged.
+    # (the old engine's fuzz alone 56). That fuzz and the soaks are gone (B761), so the job is minutes now; the limit
+    # is unchanged. A backstop, not a budget: run.py sets no clock and the job floors are unchanged.
     timeout-minutes: 180
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0

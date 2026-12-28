@@ -26,6 +26,12 @@ accepted.
 measured against, is already pinned by the tag `engine2-reference-renders-v1` and its pre-release of reference renders.
 No new tag is added for it.
 
+**Added 2026-12-25 (ROADMAP B761): `h2/` was deleted from main.** Read the older engine in the tag
+`archive-2026-12-23`. All its source is there as it was deleted. Of the 77 files that went, one tool is not in that tag
+(`tools/patchspace/metrics_engine_check.mjs`) and nine more changed after it (`h2/README.md` and eight tools and probes);
+git history holds those, up to the last commit before the deletion. `engine2-reference-renders-v1` is the state the
+reference renders were made on.
+
 **The plug-in's identity:** bundle id `com.mindlathe.horde-engine-preview` (`.clap`, `.vst3`, `.auv2`), AU `aumu HsEp
 LfTk`, version 0.0.1. The wavetable test plug-in takes a different id (ADR-406 ruling 4), so this one installs beside it,
 and Live sets saved with it open in it.

@@ -10,7 +10,7 @@
  *
  * Every function is PURE: a deterministic function of the samples (and the note / sample
  * rate it is told). No clock, no RNG. The one exception is cpuFraction(), which is a pure
- * function of TIMINGS the caller measured (gauntlet.mjs reads process.hrtime around the
+ * function of TIMINGS the caller measured (process.hrtime around the
  * engine's render() calls only — the clock never enters the DSP).
  *
  * METHODS, stated (so a number can be argued with):
@@ -302,7 +302,7 @@ export function aliasing(Stest, Sref) {
    dynamics: a loop whose delay is one internal sample, a limit cycle locked to the internal rate) also
    makes N differ from finer rates, but no finer render's content predicts it. So, on five renders of one
    patch at os N, 2N, 4N, 8N, 16N (every one at the output rate, frame-aligned) plus the PRE-DECIMATION
-   stream of the 8N render (the caller captures it; see alias_sources.mjs):
+   stream of the 8N render (the caller captures it):
      (1) EXCESS at N against TWO references, 4N and 8N (not 2N: 2N's own aliases would mask N's;
          broad#511 E5 read about 7 dB low against {2N, 4N}). Units as in aliasing() (2 frames, sliding
          one), the band 20 Hz..20 kHz, and REGIONS of 33 bins (193 Hz). Every spectrum is first divided
@@ -343,8 +343,8 @@ export function aliasing(Stest, Sref) {
    WHAT IT CANNOT SEE, STATED: anything every os shares. The engine's final tanh runs at the OUTPUT rate
    and its decimator is a 4th-order Butterworth at 0.45 sr followed by picking one sample in os; both
    make the same aliases at every N, so neither this estimator nor aliasing() above can see them (the
-   harness measures them against an ideal decimator and an oversampled tanh: alias_sources.mjs
-   outputStage). And the source test is only as sharp as the fine stream is sparse: where that stream is
+   deleted alias_sources.mjs measured them against an ideal decimator and an oversampled tanh;
+   archive tag, B761). And the source test is only as sharp as the fine stream is sparse: where that stream is
    broadband (a noise source runs on above N's Nyquist), it "explains" any excess at N, and the class
    then rests on convergence (metrics_check X4 reads its planted tone as folding for that reason). At
    A1 (harmonics 9.4 bins apart, lobes 8 wide) the per-bin rule is blind, and the region power
@@ -357,7 +357,7 @@ const toDb = f => (f > 0 ? Math.max(-120, 10 * Math.log10(f)) : -120);
    functions of Hz (each render's decimation filter; absent = 1); `pred` (optional, per unit: (u) ->
    Float64Array of predicted folded power per output bin) splits the counted power into explained and
    not. A single reference may be given twice: the region is then always "the same realisation" (right
-   for deterministic transforms of one stream, as alias_sources.mjs outputStage compares). */
+   for deterministic transforms of one stream). */
 export function excessJoint(Stest, refs, pred, gains) {
   if (refs.length !== 2) throw new Error('excessJoint: two references (give one twice for a deterministic transform)');
   for (const R of refs) {

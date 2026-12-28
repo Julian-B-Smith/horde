@@ -7,15 +7,11 @@ WIRED: ./verify fast (static, from the sources); ./verify full adds --built (the
 WHY. One stray -ffast-math licenses the compiler to assume no NaN and no inf, folds away the
 very tests that guard the output, and reassociates sums so a parity golden stops meaning
 anything -- while every test still "passes" because the tests were compiled under it too. One
-changed -O level or -ffp-contract moves bits (h2's whole parity story is contraction-off, ruled
-2026-09-30). Review does not see a flag in a 1100-line CMakeLists. A diff against a pin does.
+changed -O level or -ffp-contract moves bits. Review does not see a flag in a 1100-line CMakeLists. A diff against a pin does.
 
-WHAT ALREADY EXISTED, AND WHAT THIS ADDS. tools/h2_rules_check.py rule 2 enforces that every
-target compiling h2 code carries -ffp-contract=off (and the two FMA controls =fast). It does not
-look at the legacy plugin, the -O level, fast-math, sanitizers, the C++ standard, the deployment
-target, build types, or compiler lines outside CMake, and a flag changed on a target it does not
-classify passes it. This file pins ALL of them and defers contraction-on-h2 to that rule (not
-duplicated: the pin merely also records the flags it demands, so removing one is a pin diff).
+THE ONLY FLAG CHECK. The old engine's own rule (contraction off on every target that compiled it)
+went with that engine (B761). No rule here says which arithmetic a NEW engine target must use: the
+pin records what each target has, so a change is a diff.
 
 THE PIN. tools/build_flags_pin.json records, extracted STATICALLY from CMakeLists.txt (no
 configure, no network, ~0.1 s):
@@ -24,7 +20,8 @@ configure, no network, ~0.1 s):
                  NEW global flag setter is a diff.
   classes        per target, the explicit compile and link options and the condition they sit
                  under (NOT MSVC, x86_64...), grouped as legacy_plugin / h2_parity / h2_product /
-                 h2_fma_control / tools_oracles. Optimisation level, -ffp-contract, -mfma etc. are
+                 h2_fma_control / tools_oracles (the h2_ names are from the old engine; since
+                 B761 auhost is the only target left in the three, and the names are part of the pin). Optimisation level, -ffp-contract, -mfma etc. are
                  all just flags here. A removed or new target is a diff.
   dynamic_loops  the sanitizer and MSVC-stack loops that stamp flags on "every executable
                  declared so far": the flags and WHICH executables they reach.
@@ -612,7 +609,7 @@ def selftest(files):
         "target auhost")
     red("contraction on outside a control", cm(lambda t: t + "\ntarget_compile_options(sr_check PRIVATE -ffp-contract=fast)\n"),
         "allowed only on a *_fma_control")
-    # \b: "_" is a word character, so this leaves h2_swarm48_check alone.
+    # \b: "_" is a word character, so this takes the whole name only.
     dropped = lambda t: "\n".join(l for l in t.splitlines() if not re.search(r"\bswarm48_check\b", l))
     red("removed target", cm(dropped), "target swarm48_check: pinned but REMOVED")
     newt = lambda opt: cm(lambda t: before_san_loop(t, "\nadd_executable(zz_new tools/zz.cpp)\n"

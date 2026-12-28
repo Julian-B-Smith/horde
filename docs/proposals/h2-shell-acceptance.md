@@ -7,6 +7,18 @@
 **Status: DRAFT, for the human to ratify with B398.** Nothing here is ruled except where a row
 cites a ruling. Last verified 2026-10-10 against `origin/main` at `27047c2`.
 
+**The engine these rows were written against is gone (2026-12-24, ROADMAP B761).** The gaps, gates and
+controls below still ask the new shell for the same things. These parts no longer hold:
+
+- **Nothing may be put under `h2/`.** `engine_enrolment_check` is red for any file there. The "Lifting"
+  rule in section 0, its ledger and `h2/README.md` are history. Where the new shell and its lifted
+  headers live is not decided here; it is B398's to say.
+- **Cites of `h2/...`, `h2_engine_stream.h` and `h2_rt_lint_check`** (among them RT-2, RT-3, OG-1 and OG-4)
+  describe the deleted engine and its tools; read them in the tag `archive-2026-12-23`. Whether the 1.0
+  engine has the same gap is to be checked when it lands: its output stage already zeroes and counts a
+  non-finite sample (SPEC-ENGINE RT-3), and `rt_lint_check` is the lint that reads `shared/` and
+  `engine2/core/` now.
+
 **What this is.** The horde 2 plugin shell does not exist yet (B398; `docs/H2-PLAN.md` step A2).
 ADR-209 item 1 adopted the rule "engine now, shell at birth, legacy frozen": a risk that lives in
 the shell gets no new gate on the legacy shell. It is written down now and built with the new

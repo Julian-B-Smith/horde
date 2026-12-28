@@ -3,39 +3,35 @@
 
 WIRED: ./verify fast
 
-WHY. h2_engine_parity_check judges the composed engine against golden files
-pinned BY CONTENT (ADR-187 item 3): h2/README.md carries `<path>@<git blob>`.
-That check lives in `./verify full`, and ci.yml's sanitize lanes run it.
+WHY. Some files are judged against, or are read as a reference, BY CONTENT
+(ADR-187 item 3): docs/armor/content-pins.md carries `<path>@<git blob>`.
 B407 (#897) edited one meta line in docs/design/scalpel-interface-lab.html, a
-pinned golden; the PIN row went red, but ci.yml skips docs/** (paths-ignore), so a
-docs-only PR never runs the sanitize lanes that hold the PIN row, and docs.yml runs
-only `verify fast`. The break merged unseen and was reverted in #905
-(LIBRARY L0073). This check is the cheap half of that PIN row, moved into
-`fast`, so a pinned file cannot move without a gate in every lane seeing it.
+pinned golden; the only check that held the pin ran in lanes a docs-only PR skips
+(ci.yml has paths-ignore for docs/**; docs.yml runs only `verify fast`), so the
+break merged unseen and was reverted in #905 (LIBRARY L0073). In `fast`, a
+pinned file cannot move without a gate in every lane seeing it.
 
 WHAT IT CHECKS. Every backticked `<path>@<40-hex>` in the pin source
 (PIN_SOURCES) against `git hash-object --no-filters <path>` on the working
 tree. Red when a pinned file is missing or its blob differs; the message names
-the path, the pinned blob and the actual blob.
+the path, the pinned blob and the actual blob. Every file in MUST_PIN must have a
+row: a check that reads only the rows that are there would pass with one dropped.
+The deleted blade engine's rules, lift and parity checks were red on that (B761).
 
-TWO PIN SOURCES, FOR NOW. h2/README.md is the file the pin logic of
-h2_engine_parity_check (its `slurp("h2/README.md")` PIN rows) and of
-h2_scalpel_parity_check / h2_rules_check (check_pin) reads.
-docs/armor/content-pins.md is the home that stays when h2/ goes (B761): it holds
-the README's pins and the source blobs of h2/cores/swarm/lift-ledger.json. If a
-check reads pins from another file, add it to PIN_SOURCES in the same PR.
+If a check reads pins from another file, add it to PIN_SOURCES in the same PR.
 
 MUST-FAIL CONTROLS (LIBRARY L0032), on in-memory data, every run, never
 touching the repo's files: (1) a pin altered by one hex digit reads red, (2) a
-missing path reads red, (3) a README holding zero pins fails as BLIND (a
-pattern that stops matching must not read as "all pins hold"). A positive
+missing path reads red, (3) a list holding zero pins fails as BLIND (a
+pattern that stops matching must not read as "all pins hold"), (7) a list that
+lost a MUST_PIN row reads red. A positive
 control (an intact pin reads green) keeps the judge from being always-red.
 On real files in a temp directory, through the same reader and hasher as the run:
 (4) a pinned file with one byte changed reads red, (5) a missing pin list reads
 red, (6) a pin list holding zero pins reads red.
 
---no-filters: the parity stream hashes raw bytes (createHash over the file), so
-an autocrlf/eol filter must not be allowed to make this check disagree with it.
+--no-filters: the pin is of the raw bytes, so an autocrlf/eol filter must not be
+allowed to change what is compared.
 """
 import re
 import subprocess
@@ -44,9 +40,13 @@ import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-PIN_SOURCES = ["h2/README.md", "docs/armor/content-pins.md"]
-# Backticked, so prose that merely mentions "@" never reads as a pin; the same
-# `<path>@<blob>` shape the parity check's PIN row searches for.
+PIN_SOURCES = ["docs/armor/content-pins.md"]
+# A dropped row is red, not a shorter list. First the legacy core's sources and its parity gate, then the
+# references: two of them feed the 48 kHz golden generator and the preset porter.
+MUST_PIN = ("src/swarm_core.h", "src/force_core.h", "src/glide_core.h", "tools/parity_check.cpp",
+            "reference/scalpel/prototype/razor-core.js", "docs/design/scalpel-horde-engine.js",
+            "reference/swarmsaw.html", "reference/scalpel/data/presets.json", "docs/design/scalpel-interface-lab.html")
+# Backticked, so prose that merely mentions "@" never reads as a pin.
 PIN_RE = re.compile(r"`([^`\s@]+)@([0-9a-f]{40})`")
 REPIN = "re-pin on purpose (ADR-187 item 3), never by editing the pin to match"
 
@@ -76,6 +76,11 @@ def judge(source, text, blob_of):
         elif actual != pinned:
             fails.append(f"{source}: {path} pinned {pinned} but the file is now {actual}; {REPIN}")
     return fails
+
+
+def unpinned(paths, must=MUST_PIN):
+    """Failures for the MUST_PIN files no pin source names."""
+    return [f"{p} has no pin: its row was dropped from {', '.join(PIN_SOURCES)}" for p in must if p not in paths]
 
 
 def git_blob(path, root=ROOT):
@@ -125,7 +130,9 @@ def selftest():
     if len(judge("synthetic", readme, {"a/b.js": "1" * 40}.get)) != 1:
         return "control 2: a missing path did not read red"
     if not judge("synthetic", "no pins here, only a@b and `x@123`", blobs.get):
-        return "control 3: a README holding zero pins passed instead of failing as blind"
+        return "control 3: a list holding zero pins passed instead of failing as blind"
+    if unpinned(MUST_PIN) or [len(unpinned([q for q in MUST_PIN if q != p])) for p in MUST_PIN] != [1] * len(MUST_PIN):
+        return "control 7: a dropped MUST_PIN row did not read red, or the full list did"
     return None
 
 
@@ -134,18 +141,21 @@ def main():
     if err:
         print("golden_pin_check: FAILED (the check itself is broken) -- " + err, file=sys.stderr)
         return 1
-    fails, n = [], 0
+    fails, n, named = [], 0, set()
     for src in PIN_SOURCES:
         src_fails, count = judge_source(src)
         fails += src_fails
         n += count
+        if (ROOT / src).is_file():
+            named |= {p for p, _ in parse_pins((ROOT / src).read_text(encoding="utf-8"))}
+    fails += unpinned(named)
     if fails:
         print(f"golden_pin_check: FAILED -- {len(fails)} pin problem(s):", file=sys.stderr)
         for f in fails:
             print("    " + f, file=sys.stderr)
         return 1
     print(f"golden_pin_check: GREEN ({n} pins in {', '.join(PIN_SOURCES)} match their working-tree blobs; "
-          f"must-fail controls fired: one-digit blob, missing path, zero pins, one changed byte, missing pin list)")
+          f"must-fail controls fired: one-digit blob, missing path, zero pins, one changed byte, missing pin list, dropped required pin)")
     return 0
 
 

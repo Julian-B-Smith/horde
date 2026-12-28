@@ -35,7 +35,7 @@ unless stated, and one combined regex per category so overlapping spellings coun
   unwired        A check declared not wired into verify: any `UNWIRED:` text. The
                  test_table_check rule (wired-or-explained) allows it, so this counter is
                  what makes the explanation visible and capped.
-  dsp_guard      Symptom clamping (armor: "Symptom clamping"). In src/, h2/, engine2/core/ and shared/ only:
+  dsp_guard      Symptom clamping (armor: "Symptom clamping"). In src/, engine2/core/ and shared/ only:
                  std::isfinite, std::isnan, std::clamp, bare isfinite( and isnan(. C/C++
                  files are matched on code only (comments, strings blanked with
                  banned_api_check.strip_noncode) so prose never counts. An approval here
@@ -46,7 +46,7 @@ unless stated, and one combined regex per category so overlapping spellings coun
                  tag counts only inside a comment that OPENS on the marker's own physical line
                  (`// ...` or `/* ... */`). A tag in a string literal, in code, on the line
                  above or below, or in a block comment opened on an earlier line tags nothing.
-                 Other file kinds under src/ and h2/ have no lexer here, so there the tag
+                 Other file kinds under src/ have no lexer here, so there the tag
                  counts anywhere on the marker's line. A tagged marker is counted here INSTEAD
                  of under dsp_guard, never in neither, so a tag cannot lower the total.
 
@@ -106,9 +106,9 @@ DSP_GUARD APPROVALS (B448 P14; the law's "Symptom clamping" rule and its edit D)
   (ledger_owner_check and code-owner review are the guard for hand edits).
 
 SCOPE. Tracked files, and new files that are not ignored (`git ls-files --cached --others
---exclude-standard`): src/ h2/ engine2/ shared/ tools/ tests/ verify
+--exclude-standard`): src/ engine2/ shared/ tools/ tests/ verify
 .github/workflows/ CMakeLists.txt cmake/. (engine2/ joined in B535, repo audit 2026-10-21 H4:
-the clean-room engine replaces h2/engine, and a skipped test or a muted warning there must
+the clean-room engine is the one that ships, and a skipped test or a muted warning there must
 not be invisible. Every category sees all of engine2/, except dsp_guard and dsp_guard_tagged,
 which see engine2/core/ only: the suite under engine2/tests asserts isfinite on outputs, which
 is a test, not a guard on the signal, and the same split already holds for tests/ and tools/.)
@@ -162,7 +162,7 @@ from banned_api_check import strip_noncode  # noqa: E402  (reuse the C/C++ lexer
 
 BASELINE_REL = "docs/armor/weakening-baseline.json"
 SELF_REL = "tools/weakening_check.py"
-SCOPE = ("src", "h2", "engine2", "shared", "tools", "tests", "verify", ".github/workflows", "CMakeLists.txt", "cmake")
+SCOPE = ("src", "engine2", "shared", "tools", "tests", "verify", ".github/workflows", "CMakeLists.txt", "cmake")
 EXCLUDE_PREFIXES = ("libs/", "reference/")
 EXCLUDE_FILES = (SELF_REL, BASELINE_REL)
 CPP_EXTS = {".c", ".cc", ".cpp", ".cxx", ".h", ".hh", ".hpp", ".ipp", ".tpp", ".inc", ".m", ".mm"}
@@ -170,7 +170,7 @@ CPP_EXTS = {".c", ".cc", ".cpp", ".cxx", ".h", ".hh", ".hpp", ".ipp", ".tpp", ".
 # (regex, restrict) per category; restrict is None (whole scope), or a tuple of path
 # prefixes/names the category applies to.
 VERIFY_AND_CI = ("verify", ".github/workflows/")
-DSP_PATHS = ("src/", "h2/", "engine2/core/", "shared/")
+DSP_PATHS = ("src/", "engine2/core/", "shared/")
 DSP_GUARD = re.compile(r"\bstd::(?:isfinite|isnan|clamp)\b|(?<![\w:.>])(?:isfinite|isnan)\s*\(")
 # The tag that moves a marker from dsp_guard to dsp_guard_tagged. Same physical line only: a
 # counter cannot tell which following line a tag on its own line was meant for.
@@ -567,7 +567,7 @@ def increase_message(cat, f, old, new, hidden=0):
 
 LAYOUT = {
     "src/a.cpp": "int f() { return 1; }\n",
-    "h2/b.h": "#pragma once\n",
+    "src/b.h": "#pragma once\n",
     "engine2/core/e.h": "#pragma once\n",
     "shared/s.h": "#pragma once\n",
     "engine2/tests/t.cpp": "int t() { return 0; }\n",
@@ -589,7 +589,7 @@ PLANTS = {
     "dsp_guard": ("src/a.cpp", "bool g(float v) { return std::isfinite(v); }\n"),
     # exactly (dsp_guard_tagged, 0, 1) also proves the tag did not ALSO leave it in dsp_guard,
     # and that a tagged guard is still an increase: a tag never reads green on its own
-    "dsp_guard_tagged": ("h2/b.h", "inline bool gb(float v) { return std::isfinite(v); }  // dsp_guard: boundary\n"),
+    "dsp_guard_tagged": ("src/b.h", "inline bool gb(float v) { return std::isfinite(v); }  // dsp_guard: boundary\n"),
 }
 # B535: the same kinds of marker planted under engine2/, one per file kind that lives there. Each
 # must read exactly (cat, file, 0, 1), through the same scan() as the verdict.
@@ -610,13 +610,13 @@ MUST_READ_ZERO = {
     "the strengthening flag -fno-sanitize-recover": ("tools/t.py", "# -fno-sanitize-recover=all\n"),
     "isfinite in a C++ comment": ("src/a.cpp", "// std::isfinite(v) is NOT used here\n"),
     "isfinite in a C++ string": ("src/a.cpp", 'const char* s = "std::isnan(";\n'),
-    "isfinite outside src/ and h2/": ("tools/t.py", "# std::isfinite(v)\n"),
+    "isfinite outside src/": ("tools/t.py", "# std::isfinite(v)\n"),
     "|| true outside verify and workflows": ("tools/t.py", "x = 'a || true'\n"),
     "-Wno- inside an identifier": ("src/a.cpp", "int a-Wno-b = 0;\n"),
     "a member isnan(": ("src/a.cpp", "int y = obj.isnan(1);\n"),
     "isfinite in the engine2 suite (outside engine2/core/)": ("engine2/tests/t.cpp", "bool ok(float v) { return std::isfinite(v); }\n"),
     "a dsp_guard tag on a line with no guard": ("src/a.cpp", "int z = 0;  // dsp_guard: boundary\n"),
-    "a tagged guard outside src/ and h2/": ("tools/t.py", "# std::isnan(v)  dsp_guard: latch\n"),
+    "a tagged guard outside src/": ("tools/t.py", "# std::isnan(v)  dsp_guard: latch\n"),
 }
 
 
@@ -821,7 +821,7 @@ def selftest():
             return "selftest: an untagged guard beside an approved tagged one did not read red as dsp_guard"
         bpath.write_bytes(before)
 
-        # RETAG OR NEW: the docstring's table, one row per case, on h2/b.h. `two_old` is a ledger
+        # RETAG OR NEW: the docstring's table, one row per case, on src/b.h. `two_old` is a ledger
         # that allows the two old untagged guards. Each row: (ledger, the file's guard lines,
         # increases, decreases, may_hide).
         old1 = "inline bool o1(float v) { return std::isnan(v); }"
@@ -862,7 +862,7 @@ def selftest():
         if err or out != {T: {rel: {"count": 2, "approved": "ADR-TEST"}}}:
             return f"selftest: approving two retagged guards did not remove the untagged allowance they left behind ({err}, {out})"
         said = "\n".join(approval_lines(T, rel, "ADR-TEST", seen, two_old, out, (td / rel).read_text()))
-        for words in ("also LOWERING the allowed 'dsp_guard' markers in h2/b.h from 2 to 0", "APPROVING 2 NEWLY TAGGED GUARDS"):
+        for words in ("also LOWERING the allowed 'dsp_guard' markers in src/b.h from 2 to 0", "APPROVING 2 NEWLY TAGGED GUARDS"):
             if words not in said:
                 return f"selftest: --approve of two retagged guards did not print {words!r}"
         if "dashboard.html" in said:
@@ -891,7 +891,7 @@ def selftest():
         if err or out != {D: {rel: {"count": 2, "approved": "traces/b.md"}}}:
             return f"selftest: approving two untagged guards did not remove the tagged allowance they left behind ({err}, {out})"
         said = "\n".join(approval_lines(D, rel, "traces/b.md", seen, two_tagged, out, ""))
-        for words in ("APPROVING 2 NEW GUARDS", "traces/b.md names h2/b.h", "also LOWERING the allowed 'dsp_guard_tagged'"):
+        for words in ("APPROVING 2 NEW GUARDS", "traces/b.md names src/b.h", "also LOWERING the allowed 'dsp_guard_tagged'"):
             if words not in said:
                 return f"selftest: --approve of two guards under one trace did not print {words!r}"
         bpath.write_text(dump_baseline(out))
@@ -906,7 +906,7 @@ def selftest():
         seen, _ = reads(two_old, [old1 + tag, old2, new1])
         out, err = approved(seen, two_old, T, rel, "ADR-TEST", root=td)
         said = "\n".join(approval_lines(T, rel, "ADR-TEST", seen, two_old, out or {}, (td / rel).read_text()))
-        must_say = (f"h2/b.h:2: [tagged] {old1}", f"h2/b.h:3: [UNTAGGED] {old2}", f"h2/b.h:4: [UNTAGGED] {new1}",
+        must_say = (f"src/b.h:2: [tagged] {old1}", f"src/b.h:3: [UNTAGGED] {old2}", f"src/b.h:4: [UNTAGGED] {new1}",
                     "dsp_guard: ledger 2 -> 2; the tree holds 2", "dsp_guard_tagged: ledger 0 -> 1; the tree holds 1",
                     "cannot tell which guard is new", "up to 1 NEW UNTAGGED guard(s)", "dashboard.html")
         for words in must_say:

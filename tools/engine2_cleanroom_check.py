@@ -320,11 +320,15 @@ def main():
                 "a planted twin-named file": "old-name",
                 "a planted file at the root": "outside-recipe",
                 "a planted symlink": "symlink",
+                "the old engine's directory put back": "denied-directory",
             }
             plant("a planted old identifier", "engine2/core/note.h", b"// see SwarmSynth\n")
             plant("a planted twin-named file", "engine2/core/swarmsaw.h")
             plant("a planted file at the root", "README.md")
             plant("a planted symlink", "engine2/core/out", link_to="/")
+            # Planted as a file, not through a recipe line: h2/ left the repo in B761, so a recipe that asks for it
+            # adds nothing. The rule stays because the directory is in the history a builder must not be given.
+            plant("the old engine's directory put back", "h2/engine/engine.h")
 
             if args.build:
                 code, output = build_in_tree(tree)
@@ -333,7 +337,6 @@ def main():
                 expect("the empty suite says so", "suite: 0 items, 0 failed" in output, output[-800:])
 
         for label, also, want_tag in (
-            ("a recipe that adds the old engine's directory", ["/h2/engine/"], "denied-directory"),
             ("a recipe that adds one legacy source file", ["/src/hypersaw_clap.cpp"], "denied-directory"),
             ("a recipe that gives the builder the version-0 states", ["/engine2/data/version0-states/"],
              "test-author-only"),

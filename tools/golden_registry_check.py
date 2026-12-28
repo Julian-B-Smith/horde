@@ -69,6 +69,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 REGISTRY = "docs/armor/goldens.json"
+PIN_LIST = "docs/armor/content-pins.md"
 
 KINDS = ("closed_form", "prototype_plus_signoff", "measurement", "prototype_parity_at_pin")
 INDEPENDENT_KINDS = ("closed_form", "prototype_plus_signoff", "measurement")
@@ -95,13 +96,12 @@ RULES = [
     ("NAME", "name", None,
      "any data file whose path names a golden, digest, fixture, baseline, pin, lock, "
      ".ref. or expected (NAME_RE; DATA_EXT only), anywhere in the tree: catches the next one by convention"),
-    ("PINS", "readme_pins", "h2/README.md",
-     "every `<path>@<blob>` pinned in h2/README.md: the prototype files horde 2's parity is judged against "
+    ("PINS", "pin_list", PIN_LIST,
+     "every `<path>@<blob>` pinned in docs/armor/content-pins.md: the references and sources held by content "
      "(same parser as golden_pin_check, so the two cannot disagree about what a pin is)"),
     ("DATA", "glob", ["tests/*.txt", "tests/*.tsv", "tests/*.json",
                       "tools/*.json", "tools/patchspace/*.json", "tools/labharness/*.json",
-                      "docs/armor/*.json", "docs/port/*.json", "docs/design/*.json",
-                      "h2/**/*.json"],
+                      "docs/armor/*.json", "docs/port/*.json", "docs/design/*.json"],
      "committed machine data in the directories gates read: a new file here is a golden, a ledger or an "
      "input, and must be classified (registered or excluded with a reason) before it merges"),
     ("E2", "glob", ["engine2/**/*.json"],
@@ -119,9 +119,7 @@ RULES = [
 EXCLUDED = [
     ("docs/armor/tolerances.json", "approval ledger: the pinned comparison tolerances (S3), approved by the human; not an expected result"),
     ("docs/armor/acceptances.json", "approval ledger: accepted limits and hole expiries (ADR-209 item 2), approved by the human; not an expected result"),
-    ("docs/armor/engines.json", "the engine enrolment registry (B448 P2): which units under h2/ are enrolled and why; a ledger, not an expected result"),
-    ("h2/harness/patches.json", "inputs: the harness's reference patches, generated from the ledger presets and the declared ranges; its loud/silent label is checked live by the harness selftest, it stores no result"),
-    ("tools/h2_fuzz_kept.json", "inputs: fuzz cases that once failed (B448 P3), replayed first by h2_fuzz_check and judged live against its own thresholds; it stores no result"),
+    ("docs/armor/engines.json", "the engine enrolment registry (B448 P2): which engine units are enrolled and why; a ledger, not an expected result"),
     ("docs/armor/weakening-baseline.json", "approval ledger: the accepted count of gate-weakening patterns (S4); not an expected result"),
     ("docs/armor/catalogue.json", "the risk catalogue: data about gates, not an expected result"),
     ("docs/armor/goldens.json", "the registry itself"),
@@ -129,13 +127,15 @@ EXCLUDED = [
     ("tools/build_flags_pin.json", "approval ledger: the pinned build flags (R11); not an expected result"),
     ("tools/license_allowlist.json", "approval ledger: the ratified license allow list (R12); not an expected result"),
     ("tools/license_inventory.json", "an inventory of dependency licences read by license_audit_check; not an expected result"),
-    ("docs/port/divergences.json", "approval ledger: divergences from the prototype the human ratified (ADR-187 item 5); it explains golden changes, it is not one"),
-    ("h2/cores/*/lift-ledger.json", "provenance ledger of a verbatim source lift (which blob, which edits); pins where code came from, not an output"),
     ("engine2/data/bank/presets.json", "INPUT: the bank in the spec's input format (B.1), read by engine2_cleanroom_check (count, format) and patch_check (each preset translates in range; its sha256 is held by engine2_cleanroom_check, and no check compares its values with reference/scalpel/data/presets.json, the file it was copied from; see engine2_cleanroom_check's DATA note); it stores no result"),
     ("engine2/data/envelopes/presets.json", "INPUT: the 12 envelope presets of Appendix A, equal to the spec on every verify; it stores no result"),
     ("engine2/data/phrases/phrases.json", "INPUT: the four phrases as event lists, for the tests (engine2_cleanroom_check holds its sha256); it stores no result"),
     ("engine2/data/version0-states/*.json", "INPUT: version-0 example states for the migration tests to translate; engine2/data/version0-states/README.md says \"no file says what it must become\", and no ./verify check reads them (there is no check to register them against)"),
     ("engine2/structure/engine-structure.json", "the new engine's declared structure as data (B500), checked against the spec by engine2_structure_check; data about the engine, not an expected result"),
+    ("src/swarm_core.h", "source held by a content pin (golden_pin_check MUST_PIN), so it cannot change unnoticed; code, not an expected result"),
+    ("src/force_core.h", "source held by a content pin (golden_pin_check MUST_PIN), so it cannot change unnoticed; code, not an expected result"),
+    ("src/glide_core.h", "source held by a content pin (golden_pin_check MUST_PIN), so it cannot change unnoticed; code, not an expected result"),
+    ("tools/parity_check.cpp", "source held by a content pin (golden_pin_check MUST_PIN); a judge, not an expected result"),
     ("docs/design/design-ledger.json", "the design chain's ledger (ADR-336, B595): which rulings reached the master, the bundle and the shell, read by design_chain_check; its known_drift entries pin a drift for the human to rule on, not an expected result"),
     ("tests/feature_tests.tsv","the feature-to-test table read by test_table_check; not an expected result"),
     ("tests/state_fixtures/*.txt", "INPUT state blobs; the .f32 render beside each is the golden (tests/state_fixtures/README.md)"),
@@ -189,11 +189,11 @@ def read(root, rel):
 
 
 def parse_pins(root):
-    """The h2 README's pinned paths, via golden_pin_check's own parser."""
+    """The pin list's paths, via golden_pin_check's own parser."""
     spec = importlib.util.spec_from_file_location("golden_pin_check", ROOT / "tools/golden_pin_check.py")
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
-    return [p for p, _ in mod.parse_pins(read(root, "h2/README.md") or "")]
+    return [p for p, _ in mod.parse_pins(read(root, PIN_LIST) or "")]
 
 
 # --- discovery -------------------------------------------------------------------------
@@ -208,7 +208,7 @@ def discover(root, files):
             got = [f for f in files if any(matches(g, f) for g in spec)]
         elif kind == "name":
             got = [f for f in files if f.endswith(DATA_EXT) and NAME_RE.search(f.lower())]
-        elif kind == "readme_pins":
+        elif kind == "pin_list":
             got = [p for p in parse_pins(root) if p in fileset]
         elif kind == "token":
             base, tokens = spec
@@ -401,8 +401,8 @@ def judge(root, ev_root):
 
 def build_world(dest, found, entries):
     """A skeletal copy of the inputs: everything a rule found, everything an entry points at,
-    ./verify, the registry, h2/README.md and the tools' sources (headers and tokens)."""
-    want = set(found) | {"verify", REGISTRY, "h2/README.md"}
+    ./verify, the registry, the pin list and the tools' sources (headers and tokens)."""
+    want = set(found) | {"verify", REGISTRY, PIN_LIST}
     cited = {c for e in entries if isinstance(e, dict) for c in [e.get("check")] + list(e.get("also_checks") or [])}
     for f in walk(ROOT):
         if f.startswith("tools/") and f.endswith(READ_EXT):
@@ -417,7 +417,7 @@ def build_world(dest, found, entries):
             (dest / f).parent.mkdir(parents=True, exist_ok=True)
             # Only text the judge READS is copied; a golden's bytes are never read here, so a
             # placeholder is enough (the f32 renders alone are a megabyte).
-            if f in ("verify", REGISTRY, "h2/README.md") or f.endswith(READ_EXT):
+            if f in ("verify", REGISTRY, PIN_LIST) or f.endswith(READ_EXT):
                 shutil.copy2(src, dest / f)
             else:
                 (dest / f).write_bytes(b"")

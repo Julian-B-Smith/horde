@@ -91,7 +91,6 @@ const LAB_HTML_EXCLUDE = new Map([]);
 //   facts     answers to commands the child may not run: 'registry' | 'git-ignored'
 //   gitIgnored extra repo-relative paths to ask `git check-ignore` about
 const GOLDEN = ['tools/golden'];
-const PATCHSPACE = ['tools/patchspace'];
 // A golden generator renders into build-golden/<dir>; --selfcheck writes nothing.
 const gen = (dir, extra = {}) => ({ read: GOLDEN, write: [{ path: `build-golden/${dir}/`, unless: '--selfcheck' }], ...extra });
 // A fidelity/oracle check that slices a lab through tools/golden/extract_core.mjs: reads only.
@@ -145,13 +144,6 @@ const PROFILES = {
   'tools/labharness/subosc_check.mjs': check(),
   'tools/labharness/reverb_check.mjs': check(),
   'tools/labharness/filter_fidelity_check.mjs': check(),
-  // The composed engine: also the C++ header it cross-reads, and metrics.mjs.
-  'tools/labharness/composed_engine_check.mjs': check({ read: [...GOLDEN, ...PATCHSPACE, 'h2/cores/swarm'] }),
-  // The ledger (docs/port) names evidence files; the check asserts each exists, and
-  // existsSync on an ungranted path THROWS under the model, so the evidence trees are read-granted.
-  'tools/labharness/divergence_ledger_check.mjs': {
-    read: ['docs/port', 'docs/patchspace', 'traces', 'tools/swarm_sr_parity.h', ...GOLDEN, ...PATCHSPACE],
-  },
   // The porter's check: fixtures only, but loadContext() needs the registry and the
   // ignore answers that were child processes (facts, above).
   'tools/labharness/port_legacy_presets_check.mjs': {
@@ -176,40 +168,6 @@ const PROFILES = {
     readArgs: { '--store': '~/Library/Application Support/LiftedTruck/HYPERSAW' },
     writeDirArgs: { '--out': 'local/legacy-presets' },
     facts: ['registry', 'git-ignored'],
-  },
-
-  // ---- W3c: h2 parity renderers (spawned by C++ checks as `node tools/h2_*_render.mjs`) ----
-  // Stream to stdout, fan out over workers.
-  'tools/h2_engine_render.mjs': { worker: true, read: ['tools/h2_scenarios.mjs'] },
-  'tools/h2_scalpel_render.mjs': { worker: true, read: ['tools/h2_scenarios.mjs'] },
-
-  // ---- W3c: patch-space checks (./verify full) and tools ----
-  'tools/patchspace/metrics_engine_check.mjs': { read: PATCHSPACE },
-  'tools/patchspace/fidelity_scan_check.mjs': { read: PATCHSPACE },
-  'tools/patchspace/listening_pass_check.mjs': { read: PATCHSPACE },
-  'tools/patchspace/dependency_tree_check.mjs': { read: PATCHSPACE, worker: true },
-  // Manual: each writes under local/patchspace (git-ignored) or one named file.
-  'tools/patchspace/gen_dependency_tree.mjs': {
-    read: PATCHSPACE, worker: true,
-    write: [{ path: 'tools/patchspace/dependency_tree.json', unless: '--stdout' }],
-  },
-  'tools/patchspace/gauntlet.mjs': { read: [...PATCHSPACE, 'local/patchspace/'], worker: true, write: ['local/patchspace/'] },
-  'tools/patchspace/gauntlet_report.mjs': {
-    read: [...PATCHSPACE, 'local/patchspace/'], writeArgs: { '--out': null },
-    write: [{ path: 'docs/patchspace/', unless: '--out' }],
-  },
-  'tools/patchspace/fidelity_audit.mjs': { read: [...PATCHSPACE, 'local/patchspace/'], worker: true, write: ['local/patchspace/fidelity/'] },
-  'tools/patchspace/alias_sources.mjs': { read: [...PATCHSPACE, 'local/patchspace/'], worker: true, write: ['local/patchspace/alias_sources/'] },
-  'tools/patchspace/antialias_scope.mjs': {
-    read: PATCHSPACE, write: [{ path: 'docs/patchspace/2026-09-29-b355-d3-scope.md', if: '--write' }],
-  },
-  'tools/patchspace/listening_sample.mjs': {
-    read: [...PATCHSPACE, 'local/patchspace/'],
-    write: ['docs/design/listening-pass.json'],
-  },
-  'tools/patchspace/calibrate.mjs': { read: [...PATCHSPACE, 'local/patchspace/'] },
-  'tools/patchspace/os_quality.mjs': {
-    read: PATCHSPACE, writeDirArgs: { '--out': 'local/listening/b445' }, facts: ['git-ignored'],
   },
 };
 

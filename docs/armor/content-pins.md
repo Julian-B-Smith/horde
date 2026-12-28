@@ -4,8 +4,8 @@ Files that must not change unnoticed, each held by its git blob. `tools/golden_p
 (`./verify fast`) reads every backticked path-and-blob pair in this file and is red when a file
 is missing or differs.
 
-These pins were held only by the blade engine's lift ledger and README, which leave with that
-engine (B761, ADR-437). Those two still hold them until then, so a re-pin changes both places.
+This is the only home of these pins: the blade engine's lift ledger and README, which also held them,
+left with that engine (B761, ADR-437). The check requires every row below by name (`MUST_PIN`), so a dropped row is red.
 
 Re-pin on purpose, in the PR that changes the file, with the reason in that PR:
 `git hash-object --no-filters <path>`.

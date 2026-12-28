@@ -1,6 +1,7 @@
 # TEST-STANDARD: what earns a test
 
-**Status: ADOPTED 2026-12-08 (ADR-426). Last verified 2026-12-08.** The triage list is its appendix. Every change it
+**Status: ADOPTED 2026-12-08 (ADR-426). Last verified 2026-12-08.** The triage list is its appendix, as ruled that day. Done since: rows HG-23 and HG-24 on
+2026-12-24, with ruling 15 (B761; `traces/2026-12-24-blade-5-delete.md` says what was lost). Every change it
 makes to an existing check is one of the appendix's 17 rulings, all accepted.
 
 **Origin: horde lead session, 2026-12-08, the human's request for a more judicious, risk-based testing standard.**

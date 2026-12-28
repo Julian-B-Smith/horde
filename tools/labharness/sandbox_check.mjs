@@ -34,9 +34,7 @@
  *      SPAWNS a process (and, for the generators and the report tool, one that writes
  *      beside its own granted target): the golden generators (tools/golden, the 48 kHz
  *      one too), the fidelity/oracle checks (tools/labharness, the worker-thread one
- *      too), the patch-space engine check, the h2 parity renderer, the legacy-preset
- *      porter, and a manual report tool. The patch-space and h2 rows leave with h2/
- *      (B761); the other six stay. Each runs by its
+ *      too), the legacy-preset porter, and a manual report tool. Each runs by its
  *      real command (`node tools/x.mjs`, so the guard and launcher are on the path).
  *      Under the sandbox the run must fail with a permission refusal and leave no
  *      marker; the CONTROL for each is the same command under a node with every grant
@@ -156,7 +154,7 @@ try {
   const toolsRoot = join(ROOT, 'tools');
   const files = jsFiles(toolsRoot).filter(f => !SELF.has(f.split('/').pop()));
   const evaluators = new Set(files.filter(f => EVALUATES.test(stripComments(readFileSync(f, 'utf8')))));
-  check(evaluators.size > 25, `only ${evaluators.size} evaluators found under tools/; the scan is broken`);
+  check(evaluators.size > 20, `only ${evaluators.size} evaluators found under tools/; the scan is broken`);
   for (const f of evaluators) {
     check(!unguarded(readFileSync(f, 'utf8')),
       `${relative(ROOT, f)} evaluates lab text but its FIRST import is not sandbox_guard.mjs (B446 W3c)`);
@@ -232,11 +230,6 @@ try {
         cmd: ['tools/labharness/morph_editor_check.mjs'] },
       { fam: '48 kHz golden generator', file: 'reference/scalpel/prototype/razor-core.js', plant: 'prefix',
         cmd: ['tools/golden/gen_goldens_sr.mjs'], beside: join(fx, 'build-golden/force/m_beside') },
-      // These two leave with h2/ (B761). Until then ./verify runs both subjects, so their grants stay planted.
-      { fam: 'patch-space check', file: 'reference/scalpel/prototype/razor-core.js', plant: 'prefix',
-        cmd: ['tools/patchspace/metrics_engine_check.mjs'] },
-      { fam: 'h2 parity renderer', file: 'reference/scalpel/prototype/razor-core.js', plant: 'prefix',
-        cmd: ['tools/h2_scalpel_render.mjs', '--bench'] },
       { fam: 'legacy preset porter', file: 'reference/scalpel/prototype/razor-core.js', plant: 'prefix',
         cmd: ['tools/labharness/port_legacy_presets_check.mjs'] },
       { fam: 'manual report tool', file: 'docs/design/bend-lab.html', plant: 'firstScript',
@@ -294,4 +287,4 @@ try {
 }
 
 if (fails.length) { console.log(`\nRED — sandbox_check: ${fails.length} failure(s)`); process.exit(1); }
-console.log('sandbox_check: GREEN — lab JS is refused write/spawn/read-outside/binding/worker under the permission model, every plant fired outside it, an untracked lab is not executed, and every evaluator under tools/ is guarded (8 harness families planted)');
+console.log('sandbox_check: GREEN — lab JS is refused write/spawn/read-outside/binding/worker under the permission model, every plant fired outside it, an untracked lab is not executed, and every evaluator under tools/ is guarded (6 harness families planted)');

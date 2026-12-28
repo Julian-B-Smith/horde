@@ -324,10 +324,6 @@
       "adr": "GUI-8",
       "note": "Harvested at 1793657919-9064. The same caution as bank-lab.html: it ran on the shell before GUI-8."
     },
-    "listening-pass.html": {
-      "status": "exploring",
-      "note": "B324: the blind calibration pass; 'nobody has listened' (its golden note). Calibration, not design."
-    },
     "main-layout-lab.html": {
       "status": "harvested",
       "master_version": "1793658873-4f0e",
@@ -569,6 +565,12 @@
       "tag": "archive-2026-12-23",
       "adr": "GUI-98",
       "note": "An inventory of what horde Legacy has that horde 2 lacks (B386, ratified 2026-10-03, no ADR), not a research bench."
+    },
+    "listening-pass.html": {
+      "title": "Listening pass v2 — blind calibration, with controls",
+      "tag": "archive-2026-12-23",
+      "adr": "GUI-98",
+      "note": "B324, B340: the blind listening pass that fitted the metric thresholds (B344, B350). Both passes were rated and exported. It loads the patch-space tools, which leave with h2/ (ADR-437, B761), so it could no longer start. Its data file listening-pass.json is at the same tag."
     },
     "mod-lab.html": {
       "title": "horde mod lab — Kuro rotor · LFOs · env · matrix",
@@ -9698,6 +9700,7 @@
     "GUI-97": "carried: docs/design/gui3/device.js: function drawOffsets(key, T, h, S)",
     "GUI-98": "not bench: retired lab pages deleted (ADR-436); no page of the bench changes",
     "GUI-98 A1": "not bench: the second group of retired pages deleted; no page of the bench changes",
+    "GUI-98 A2": "not bench: the blind listening pass page deleted; no page of the bench changes",
     "GUI-99": "not bench: the carry records themselves"
   }
 }

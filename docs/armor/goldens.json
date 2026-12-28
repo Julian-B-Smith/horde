@@ -22,11 +22,8 @@
    "path": "tools/golden/gen_goldens.mjs",
    "pins": "156 renders of SwarmSynth (SAW) and DynSynth (dynamics) at 44.1 kHz, sliced live from reference/swarmsaw.html and reference/swarmdynamics.html: the L0-1 parity set",
    "check": "parity_check",
-   "also_checks": [
-    "h2_swarm_parity_check"
-   ],
    "kind": "prototype_parity_at_pin",
-   "evidence": "ADR-003 (DECISIONS.md:9); count 156 at tools/parity_floor_check.py:62; sign-offs at ROADMAP.md:8853 and ROADMAP.md:8863",
+   "evidence": "ADR-003 (DECISIONS.md:9); count 156 at tools/parity_floor_check.py:40; sign-offs at ROADMAP.md:8853 and ROADMAP.md:8863",
    "independent": false,
    "note": "Not credited as independent. ROADMAP.md:8853 and ROADMAP.md:8863 record the human's Layer-E sign-offs for the SAW gate (E-1, E-2, E-5) and the dynamics gate (E-3), but they are by criterion, not by scenario, and this set has grown since 2026-07-21 (stretch, pan-fan, pivot and later scenarios). If the human rules which scenarios those sign-offs cover, that part could become prototype_plus_signoff."
   },
@@ -34,11 +31,8 @@
    "path": "tools/golden/gen_goldens_sr.mjs",
    "pins": "171 scenarios of the same matrix at 48 kHz (B382), the set that tested the 48 kHz differences of the swarm core",
    "check": "swarm48_check",
-   "also_checks": [
-    "h2_swarm48_check"
-   ],
    "kind": "prototype_parity_at_pin",
-   "evidence": "tools/golden/gen_goldens_sr.mjs:2-3 (B382, the human asked for a 48 kHz set); ADR-003; count 171 at tools/parity_floor_check.py:63",
+   "evidence": "tools/golden/gen_goldens_sr.mjs:2-3 (B382, the human asked for a 48 kHz set); ADR-003; count 171 at tools/parity_floor_check.py:41",
    "independent": false,
    "note": "The human asked for the set (B382); no listening sign-off of its renders is recorded."
   },
@@ -126,82 +120,48 @@
   },
   {
    "path": "reference/swarmsaw.html",
-   "pins": "SwarmSynth, pinned by blob e47da6c9: the swarm law the composed engine copies",
+   "pins": "SwarmSynth, pinned by blob e47da6c9: the reference the legacy swarm core is judged against",
    "check": "golden_pin_check",
-   "also_checks": [
-    "h2_engine_parity_check"
-   ],
    "kind": "prototype_parity_at_pin",
-   "evidence": "h2/README.md:119; ADR-187 item 3 (DECISIONS.md:6589); ROADMAP.md:8853 (SAW gate sign-offs, by criterion)",
+   "evidence": "docs/armor/content-pins.md:21; ADR-187 item 3 (DECISIONS.md:6589); ROADMAP.md:8853 (SAW gate sign-offs, by criterion)",
    "independent": false,
-   "note": "A pin by content: the file cannot move unnoticed. It says which prototype the engine is judged against, not that the prototype is right."
+   "note": "A pin by content: the file cannot move unnoticed. It does not say that the prototype is right."
   },
   {
    "path": "docs/design/scalpel-horde-engine.js",
-   "pins": "the composed JS engine as B460 left it (main c64cfdb plus ADR-216's D6, D7 and D8), pinned by blob 4c0d25ab: horde 2's parity target",
+   "pins": "the composed JS engine, pinned by blob 27dbb5bd: the 48 kHz golden generator and the preset porter load it",
    "check": "golden_pin_check",
-   "also_checks": [
-    "h2_engine_parity_check"
-   ],
    "kind": "prototype_parity_at_pin",
-   "evidence": "h2/README.md:119; ADR-187 item 3 (DECISIONS.md:6589)",
+   "evidence": "docs/armor/content-pins.md:20; ADR-187 item 3 (DECISIONS.md:6589)",
    "independent": false,
-   "note": "A pin by content: the file cannot move unnoticed. It says which prototype the engine is judged against, not that the prototype is right."
+   "note": "A pin by content: the file cannot move unnoticed. It does not say that the prototype is right."
   },
   {
    "path": "reference/scalpel/prototype/razor-core.js",
-   "pins": "the SCALPEL blade oracle v1.1, pinned by blob 0ce6a713",
+   "pins": "the SCALPEL blade reference v1.1, pinned by blob 0ce6a713: the 48 kHz golden generator and the preset porter load it",
    "check": "golden_pin_check",
-   "also_checks": [
-    "h2_scalpel_parity_check",
-    "h2_engine_parity_check"
-   ],
    "kind": "prototype_parity_at_pin",
-   "evidence": "h2/README.md:118; ADR-184 (DECISIONS.md:6474); ADR-187 item 3 (DECISIONS.md:6589)",
+   "evidence": "docs/armor/content-pins.md:19; ADR-184 (DECISIONS.md:6474); ADR-187 item 3 (DECISIONS.md:6589)",
    "independent": false,
-   "note": "A pin by content: the file cannot move unnoticed. It says which prototype the engine is judged against, not that the prototype is right."
+   "note": "A pin by content: the file cannot move unnoticed. It does not say that the prototype is right."
   },
   {
    "path": "reference/scalpel/data/presets.json",
-   "pins": "the SCALPEL preset bank, pinned by blob 7b9d55ef: scenario source for the engine parity set",
+   "pins": "the reference preset bank, pinned by blob 7b9d55ef",
    "check": "golden_pin_check",
-   "also_checks": [
-    "h2_engine_parity_check"
-   ],
    "kind": "prototype_parity_at_pin",
-   "evidence": "h2/README.md:119; ADR-187 item 3 (DECISIONS.md:6589)",
+   "evidence": "docs/armor/content-pins.md:22; ADR-187 item 3 (DECISIONS.md:6589)",
    "independent": false,
-   "note": "A pin by content: the file cannot move unnoticed. It says which prototype the engine is judged against, not that the prototype is right."
+   "note": "A pin by content: the file cannot move unnoticed. It does not say that the prototype is right."
   },
   {
    "path": "docs/design/scalpel-interface-lab.html",
-   "pins": "the lab's B366 presets, pinned by blob c9e72459",
+   "pins": "the interface lab and the presets it holds, pinned by blob 577c5221",
    "check": "golden_pin_check",
-   "also_checks": [
-    "h2_engine_parity_check"
-   ],
    "kind": "prototype_parity_at_pin",
-   "evidence": "h2/README.md:119; traces/2026-10-02-b419-golden-pin-check.md:1",
+   "evidence": "docs/armor/content-pins.md:23; traces/2026-10-02-b419-golden-pin-check.md:1",
    "independent": false,
-   "note": "A pin by content: the file cannot move unnoticed. It says which prototype the engine is judged against, not that the prototype is right."
-  },
-  {
-   "path": "h2/engine/selfdigest.parity.darwin-arm64.appleclang-16.node24.txt",
-   "pins": "543 digests of the composed engine's C++ output with flush-to-zero on over the whole replay, -O2 parity build, keyed darwin-arm64 / Apple clang 16 / Node 24",
-   "check": "h2_engine_selfdigest_check",
-   "kind": "prototype_parity_at_pin",
-   "evidence": "h2/README.md:121; ADR-187 A1 (DECISIONS.md:6771); traces/2026-10-04-b441-e1-selfdigest.md:1; flush-to-zero on since 2026-10-11, eight rows re-pinned: ADR-211 item 1 (DECISIONS.md:7771), h2/README.md:136, traces/2026-10-11-h2-flush-to-zero.md:1",
-   "independent": false,
-   "note": "A self-digest records the code's own output on the day it was pinned, so it proves only that nothing changed. That is its purpose (output-neutral changes); it is not a correctness claim."
-  },
-  {
-   "path": "h2/engine/selfdigest.product.darwin-arm64.appleclang-16.node24.txt",
-   "pins": "543 digests of the composed engine's C++ output with flush-to-zero on over the whole replay, -O3 product build with the release flags, same key",
-   "check": "h2_engine_selfdigest_product",
-   "kind": "prototype_parity_at_pin",
-   "evidence": "h2/README.md:121; ADR-187 A1 (DECISIONS.md:6771); traces/2026-10-04-b441-e1-selfdigest-product.md:1; flush-to-zero on since 2026-10-11, eight rows re-pinned: ADR-211 item 1 (DECISIONS.md:7771), h2/README.md:136, traces/2026-10-11-h2-flush-to-zero.md:1",
-   "independent": false,
-   "note": "A self-digest records the code's own output on the day it was pinned, so it proves only that nothing changed. That is its purpose (output-neutral changes); it is not a correctness claim."
+   "note": "A pin by content: the file cannot move unnoticed. It does not say that the prototype is right."
   },
   {
    "path": "specs/ACCEPTANCE.md",
@@ -254,33 +214,12 @@
   },
   {
    "path": "tools/labharness/onset_ref_cpp.json",
-   "pins": "the ensemble timing of src/swarm_core.h rendered by the C++ itself, the reference for the composed engine's JS transcription (B335)",
+   "pins": "the ensemble timing of src/swarm_core.h rendered by the C++ itself (B335)",
    "check": "onset_ref_check",
-   "also_checks": [
-    "composed_engine_check"
-   ],
    "kind": "prototype_parity_at_pin",
    "evidence": "tools/onset_ref_check.cpp:2-12 (B335: no JS reference exists; the C++ is the oracle)",
    "independent": false,
-   "note": "The C++ of the day is the reference by construction, so there is no second opinion on the numbers."
-  },
-  {
-   "path": "tools/patchspace/dependency_tree.json",
-   "pins": "which parameters are live under which conditions, probed on the engine (B316)",
-   "check": "dependency_tree_check",
-   "kind": "measurement",
-   "evidence": "tools/patchspace/dependency_tree_check.mjs:5-12 (T1 byte-for-byte fresh, T2 zero structural disagreement with the declared roles); B316",
-   "independent": false,
-   "note": "Not credited: the pinned file is the engine's own probe output, held byte for byte. T2 compares it with declared roles, which is a real second source, but both come from the lab's own tables. A candidate for the human to rule on."
-  },
-  {
-   "path": "docs/design/listening-pass.json",
-   "pins": "the stratified gauntlet sample (36 patches) and their measured metrics for the blind listening pass (B324)",
-   "check": "listening_pass_check",
-   "kind": "prototype_parity_at_pin",
-   "evidence": "ROADMAP.md:7364 (B324: built, 'nobody has listened'); tools/patchspace/listening_pass_check.mjs:1-3",
-   "independent": false,
-   "note": "The sample is a golden against the engine of the day. No ratings are committed (they are gitignored), so no sign-off is citable."
+   "note": "The C++ of the day is the reference by construction, so there is no second opinion on the numbers. The JS transcription it was compared with went with the blade engine's gates (B761)."
   },
   {
    "path": "docs/design/fx-chain-morph-gallery.json",
@@ -354,40 +293,13 @@
    "note": "A pinned count of the generator's scenarios today; it stops a shrunken corpus reading green. It records a count, not a reason."
   },
   {
-   "path": "tools/h2_scalpel_parity_check.cpp",
-   "pins": "scenario-count floor kMinScenarios = 386, and 3 chaotic scenarios excluded by name",
-   "check": "h2_scalpel_parity_check",
-   "kind": "prototype_parity_at_pin",
-   "evidence": "tools/scenario_floor.h:1-12 (B455 H1); h2/README.md:118 (383 of 386 at parity, 3 excluded as chaotic); ADR-065 (DECISIONS.md:278)",
-   "independent": false,
-   "note": "A pinned count of the generator's scenarios today; it stops a shrunken corpus reading green. It records a count, not a reason."
-  },
-  {
-   "path": "tools/h2_engine_parity_check.cpp",
-   "pins": "scenario-count floor kMinScenarios = 543, the 3 chaotic cross-mod rows by name, and the bit-exact share floor 30% keyed darwin-arm64 / Apple clang 16 / Node 24",
-   "check": "h2_engine_parity_check",
-   "kind": "prototype_parity_at_pin",
-   "evidence": "h2/README.md:119 (540 of 543 at parity, floor 30%); ADR-187 A2 (DECISIONS.md:6783, ruled by the human); tools/scenario_floor.h:1-12",
-   "independent": false,
-   "note": "The 30% floor was ruled by the human (ADR-187 A2 item 2) from a measured 37.00%. It guards drift, not correctness."
-  },
-  {
    "path": "tools/parity_floor_check.py",
-   "pins": "scenario-count floors PARITY_FLOOR = 156 and SWARM48_FLOOR = 171 for the verbatim-lift gates",
+   "pins": "scenario-count floors PARITY_FLOOR = 156 and SWARM48_FLOOR = 171 for parity_check and swarm48_check",
    "check": "parity_floor_check",
    "kind": "prototype_parity_at_pin",
-   "evidence": "tools/parity_floor_check.py:62-63 (B455 H1, ADR-180 section 1)",
+   "evidence": "tools/parity_floor_check.py:40-41 (B455 H1, ADR-180 section 1)",
    "independent": false,
    "note": "A pinned count of the generator's scenarios today; it stops a shrunken corpus reading green. It records a count, not a reason."
-  },
-  {
-   "path": "tools/h2_engine_rtsan_check.py",
-   "pins": "scenario-count floor 543 for the engine RealtimeSanitizer probe, the same number as the parity gate's kMinScenarios",
-   "check": "h2_engine_rtsan_check",
-   "kind": "prototype_parity_at_pin",
-   "evidence": "tools/h2_engine_rtsan_check.py:80-82 (B448 P16, ADR-206 item 1)",
-   "independent": false,
-   "note": "A pinned count, so a probe that judged fewer scenarios cannot read green. It records a count, not a reason."
   },
   {
    "path": "tools/engine-preview/fixtures/migration-goldens.json",

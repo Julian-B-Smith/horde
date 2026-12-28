@@ -498,8 +498,7 @@ if(NOT MSVC)
 endif()
 
 # B335 swarm_core.h's ensemble timing (onset scatter, timing correction, per-voice
-# envelopes), rendered as the reference for its JS transcription in the composed
-# engine (onset_ref_check). Core-direct, links nothing (the ncap_check pattern). It
+# envelopes), held to its committed copy (onset_ref_check). Core-direct, links nothing (the ncap_check pattern). It
 # re-derives tools/labharness/onset_ref_cpp.json and fails when the committed copy is
 # stale, so the fixture must be regenerated with THIS target's binary (its flags
 # decide the last bits). Wired into ./verify full in the PR that adds it (ADR-180 §1).
@@ -894,46 +893,6 @@ if(APPLE)
   target_link_libraries(renderer_bench PRIVATE "-framework Accelerate")
 endif()
 
-# ---- horde 2 cores (h2/, ADR-186) ----------------------------------------------
-# These targets NEVER link ${PROJECT_NAME}-impl: horde 2's cores are copied
-# forward into their own directory and namespace (ADR-186 item 4), and a link
-# that saw a legacy core and its horde-2 copy together is the ODR hazard the
-# namespace exists to prevent. Placed ABOVE the MSVC-stack and sanitizer loops
-# so both reach them (those loops only see targets already declared).
-#
-# h2_scalpel_parity_check (B332): the PARITY build — doubles, -O2 and
-# -ffp-contract=off, because clang (and GCC in gnu++ mode) would otherwise fuse
-# a*b+c, which V8 never does (ADR-187 item 6). Named apart from any shipped
-# build on purpose. Wired in ./verify full.
-add_executable(h2_scalpel_parity_check tools/h2_scalpel_parity_check.cpp)
-if(NOT MSVC)
-  target_compile_options(h2_scalpel_parity_check PRIVATE -O2 -ffp-contract=off)
-endif()
-# h2_scalpel_fma_control: the same source with contraction FORCED ON — the
-# must-fail control for "FMA contraction on", and the ONE declared exception to
-# the contraction-off rule (tools/h2_rules_check.py). Exit 0 means the parity
-# gate caught the fused build over the full stream; exit 2 means the run itself
-# broke, never counted as firing. On x86-64 contraction needs -mfma to have an
-# instruction to emit; arm64 always has one. Wired in ./verify full.
-add_executable(h2_scalpel_fma_control tools/h2_scalpel_parity_check.cpp)
-target_compile_definitions(h2_scalpel_fma_control PRIVATE H2_SCALPEL_FMA_CONTROL)
-if(NOT MSVC)
-  target_compile_options(h2_scalpel_fma_control PRIVATE -O2 -ffp-contract=fast)
-  if(CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64|amd64)$")
-    target_compile_options(h2_scalpel_fma_control PRIVATE -mfma)
-  endif()
-endif()
-# measure_h2_scalpel: CPU per voice vs the JS oracle (ADR-187 item 8, Layer-E).
-# The RELEASE build: -O3, a separate target from the parity build — but with
-# contraction OFF, like every target that compiles an h2 core (RULED by the human
-# 2026-09-30, B332: the shipped build is arithmetically the tested one. At
-# clang's default contraction the same core misses parity on 19 of 386
-# scenarios; tools/h2_rules_check.py enforces the flag, docs/port/scalpel-phase-1a.md
-# has the numbers). Prints, never judges; unwired.
-add_executable(measure_h2_scalpel tools/measure_h2_scalpel.cpp)
-if(NOT MSVC)
-  target_compile_options(measure_h2_scalpel PRIVATE -O3 -ffp-contract=off)
-endif()
 # auhost (B381 stage 1): the offline AudioUnit host for the reference gauntlet. A
 # tool, not a gate (prints, never judges; unwired). macOS only: AudioToolbox.
 # Contraction stays off, as tools/build_flags_pin.json pins it.
@@ -942,102 +901,12 @@ if(APPLE)
   target_compile_options(auhost PRIVATE -O3 -ffp-contract=off)
   target_link_libraries(auhost PRIVATE "-framework AudioToolbox" "-framework CoreFoundation")
 endif()
-# h2_swarm_lift_check (B379 step 1): the lifted swarm core (h2/cores/swarm/,
-# ADR-186 copy-forward) compiled as an h2 target, contraction off like every
-# other, and lift edit E1 re-proven: a caller-owned Voice ticked through the
-# public tickVoice() forwarder matches the core's own voice bit for bit, with a
-# must-fail schedule-slip control. Wired in ./verify full; the byte-identity half
-# (tools/h2_lift_check.py) is in ./verify fast.
-add_executable(h2_swarm_lift_check tools/h2_swarm_lift_check.cpp)
-if(NOT MSVC)
-  target_compile_options(h2_swarm_lift_check PRIVATE -O2 -ffp-contract=off)
-endif()
-# h2_swarm_parity_check (B379 rework, critic H1): the legacy L0-1 parity chain
-# DUPLICATED onto the lifted core (ADR-186 item 4: "re-pointed or duplicated at
-# the lift"). The source is a COPY of tools/parity_check.cpp with only its include
-# and namespace changed (h2/cores/swarm/lift-ledger.json holds it, with its source
-# blob, and tools/h2_lift_check.py gates it). Built as an h2 target, contraction
-# OFF, because the legacy parity_check is built at clang's default contraction and
-# so never measured the flags horde 2 ships. Wired in ./verify full beside it,
-# reading the same goldens.
-add_executable(h2_swarm_parity_check tools/h2_swarm_parity_check.cpp)
-if(NOT MSVC)
-  target_compile_options(h2_swarm_parity_check PRIVATE -O2 -ffp-contract=off)
-endif()
-# swarm48_check / h2_swarm48_check (B382): the swarm core against the JS reference
-# at 48 kHz (tools/golden/gen_goldens_sr.mjs), every scenario beyond 1e-6
-# reported; one body (tools/swarm_sr_parity.h), one core per TU (h2 rule 4). The
-# legacy one is built like parity_check, the h2 one as every h2 target is.
+# swarm48_check (B382): the swarm core against the JS reference at 48 kHz
+# (tools/golden/gen_goldens_sr.mjs), every scenario beyond 1e-6 reported. Built like
+# parity_check. The body is tools/swarm_sr_parity.h.
 add_executable(swarm48_check tools/swarm48_check.cpp)
 if(NOT MSVC)
   target_compile_options(swarm48_check PRIVATE -O2)
-endif()
-add_executable(h2_swarm48_check tools/h2_swarm48_check.cpp)
-if(NOT MSVC)
-  target_compile_options(h2_swarm48_check PRIVATE -O2 -ffp-contract=off)
-endif()
-# h2_engine_parity_check (B385): horde 2's ONE engine, the composed engine
-# (h2/engine/, horde2::engine), against its golden, the composed JS
-# (tools/h2_engine_render.mjs renders it). The parity build: doubles, -O2,
-# -ffp-contract=off, like every h2 target (h2 rule 7). In ./verify full (B405,
-# ADR-187 A2).
-add_executable(h2_engine_parity_check tools/h2_engine_parity_check.cpp)
-if(NOT MSVC)
-  target_compile_options(h2_engine_parity_check PRIVATE -O2 -ffp-contract=off)
-endif()
-# h2_engine_fma_control: the same source with contraction FORCED ON, the engine's
-# must-fail control for "FMA contraction on" and a declared exception to the
-# contraction-off rule (tools/h2_rules_check.py), as h2_scalpel_fma_control is for
-# the blade port. Exit 0: over the full stream the fused build missed parity AND
-# (where the floor is keyed) its mean bit-exact share fell under the floor; 1: not
-# both; 2: the run broke. In ./verify full, after its check.
-add_executable(h2_engine_fma_control tools/h2_engine_parity_check.cpp)
-target_compile_definitions(h2_engine_fma_control PRIVATE H2_ENGINE_FMA_CONTROL)
-if(NOT MSVC)
-  target_compile_options(h2_engine_fma_control PRIVATE -O2 -ffp-contract=fast)
-  if(CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64|amd64)$")
-    target_compile_options(h2_engine_fma_control PRIVATE -mfma)
-  endif()
-endif()
-# h2_engine_selfdigest_check (B441 phase 2): the composed engine against ITSELF,
-# a bit-identity digest of every parity scenario against the committed
-# h2/engine/selfdigest.parity.<key>.txt. The parity build's flags, so it digests
-# the build the parity check judges. In ./verify full, after the parity check.
-add_executable(h2_engine_selfdigest_check tools/h2_engine_selfdigest_check.cpp)
-if(NOT MSVC)
-  target_compile_options(h2_engine_selfdigest_check PRIVATE -O2 -ffp-contract=off)
-endif()
-# h2_engine_selfdigest_product: the same source at the release flags (-O3, as
-# measure_h2_engine; ADR-187 A1, the shipped build is the tested build), without
-# the fault hooks, against h2/engine/selfdigest.product.<key>.txt. In ./verify
-# full, beside the parity build's.
-add_executable(h2_engine_selfdigest_product tools/h2_engine_selfdigest_check.cpp)
-target_compile_definitions(h2_engine_selfdigest_product PRIVATE H2_SELFDIGEST_PRODUCT)
-if(NOT MSVC)
-  target_compile_options(h2_engine_selfdigest_product PRIVATE -O3 -ffp-contract=off)
-endif()
-# measure_h2_engine (B385 checkpoint 4): the composed engine's CPU per voice
-# against the golden's (ADR-187 item 8, Layer-E). The release build, -O3 with
-# contraction off like every h2 target (h2 rule 7). Prints, never judges; unwired.
-add_executable(measure_h2_engine tools/measure_h2_engine.cpp)
-if(NOT MSVC)
-  target_compile_options(measure_h2_engine PRIVATE -O3 -ffp-contract=off)
-endif()
-# h2_harness_render (B448 P2): the engine harness's render tool, one adapter per enrolled
-# engine (h2/harness/). The harness gates in ./verify full drive it: the selftest
-# (each adapter makes sound; a silent one must fail), then the fuzz, invariance and soak
-# packages. Release flags, contraction off like every h2 target (h2 rule 7).
-add_executable(h2_harness_render h2/harness/render_cli.cpp)
-if(NOT MSVC)
-  target_compile_options(h2_harness_render PRIVATE -O3 -ffp-contract=off)
-endif()
-# measure_h2_engine_stages (B441): the same file with H2_ENGINE_STAGES, the
-# measurement-only stage toggles in h2/engine/engine.h (--stages; the cost
-# attribution in docs/port/cpu-ledger.md). Never the shipped or the parity build.
-add_executable(measure_h2_engine_stages tools/measure_h2_engine.cpp)
-target_compile_definitions(measure_h2_engine_stages PRIVATE H2_ENGINE_STAGES)
-if(NOT MSVC)
-  target_compile_options(measure_h2_engine_stages PRIVATE -O3 -ffp-contract=off)
 endif()
 
 # anchor_check: the wheel lane must not transpose held notes when its anchor

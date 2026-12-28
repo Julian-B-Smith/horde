@@ -28,7 +28,6 @@
 /tools/state_defaults.lock.json @Julian-B-Smith
 /tools/build_flags_pin.json @Julian-B-Smith
 /tools/license_allowlist.json @Julian-B-Smith
-/h2/engine/selfdigest.* @Julian-B-Smith
 
 # Guards (tools/ledger_owner_check.py, GUARDS).
 /.github/CODEOWNERS @Julian-B-Smith

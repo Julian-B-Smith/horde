@@ -114,14 +114,11 @@ in_list() { case " $2 " in *" $1 "*) return 0 ;; esac; return 1; }
 # oracles (HEAVY) are dealt round-robin in the order below; every other oracle goes to
 # shard (its index among the non-heavy, in ./verify's order) mod n. Each shard
 # prints its list and the parsed total, so the union is checkable from the
-# logs. HEAVY is also the launch order inside a shard. The ORDER is the
-# balance, from the sharded run 39008555080: shard 1 got selfdigest_check 586 s,
-# selfdigest_product 510, stability_check 668 (the longest single oracle) and
-# scalpel_fma 214, and took 21.4 min; shard 2 got parity 351, fma_control 334
-# and scalpel_parity 157, and took 12.5. A shard's batch is bounded by its
-# longest oracle, so stability_check moves to shard 2 (position 4 below):
-# shard 1 is then bounded by selfdigest_check, shard 2 by stability_check.
-HEAVY="h2_engine_selfdigest_check h2_engine_parity_check h2_engine_selfdigest_product stability_check h2_engine_fma_control h2_scalpel_parity_check h2_scalpel_fma_control"
+# logs. HEAVY is also the launch order inside a shard. A shard's batch is
+# bounded by its longest oracle: stability_check, 668 s in the sharded run
+# 39008555080. The six old-engine oracles that balanced it went with that
+# engine (B761), so it is alone here, in shard 1; the balance is unmeasured.
+HEAVY="stability_check"
 ALLNAMES=$(echo "$ORACLES" | cut -d' ' -f1 | tr '\n' ' ')
 NALL=$(echo "$ORACLES" | grep -c .)
 SHARD_I=1 SHARD_N=1 SHARDTAG=""
@@ -228,8 +225,7 @@ NOT_UNDER_SANITIZER="rtsafety_probe"
 # file, and the verdicts are printed below in ./verify's order once all have
 # finished, so the output reads exactly as the serial loop's did.
 #
-# SHARED PATHS, audited before going parallel (2026-10-17, every oracle source
-# and the node scripts the h2 parity checks popen):
+# SHARED PATHS, audited before going parallel (2026-10-17, every oracle source):
 #   - endprobe and trace_check both press PANIC, which writes
 #     $HOME/<store>/logs/panic-<trace counter>.txt; two oracles at the same
 #     counter would write one file, and trace_check reads its dump back.
@@ -238,7 +234,7 @@ NOT_UNDER_SANITIZER="rtsafety_probe"
 #     from each other, but the temp dir is the one place a new oracle would
 #     collide unseen.
 #   - the golden dirs are written by the generators above, before any run,
-#     and only read after; the h2 render scripts write nothing.
+#     and only read after.
 # Resolution: every oracle runs with its OWN HOME and TMPDIR under
 # $BUILD/sandbox/<name>/ (std::filesystem::temp_directory_path honours
 # TMPDIR; the two macOS-only mkdtemp callers make unique names anyway), so no

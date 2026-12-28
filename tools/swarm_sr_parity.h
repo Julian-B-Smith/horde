@@ -1,18 +1,18 @@
 /*
- * swarm_sr_parity.h — the body of swarm48_check (src/swarm_core.h) and h2_swarm48_check (the lifted
- * copy, h2/cores/swarm/): the swarm core against the JS reference at 48 kHz, every scenario reported.
+ * swarm_sr_parity.h — the body of swarm48_check (src/swarm_core.h): the swarm core against the JS
+ * reference at 48 kHz, every scenario reported.
  * HYPERSAW, 2026-09-30, ROADMAP B382 (the human's ruling on B379: "a 48 kHz golden set").
  *
- * ONE BODY, TWO TUs, ON PURPOSE. h2_rules_check rule 4 forbids a TU that includes both the legacy
- * core and its h2 copy, so each check is a two-line .cpp that includes ITS core and defines SWARM_NS
- * (the namespace that holds SwarmCore, kTick and kKsmTauSeconds) and SWARM_TOOL (its name in the
- * output), then includes this file, which includes no core.
+ * WHY A HEADER. It was one body for two checks, the second on the old engine's copy of the core
+ * (gone, B761). The .cpp includes the core and defines SWARM_NS (the namespace that holds
+ * SwarmCore, kTick and kKsmTauSeconds) and SWARM_TOOL (its name in the output), then includes
+ * this file, which includes no core.
  *
  * WHAT IT DOES. Reads build-golden/sr48000/ (tools/golden/gen_goldens_sr.mjs; the header there says
  * what each file is) and, per scenario, renders the C++ core under parity_check's protocol at 48 kHz
  * (A3, 4 s, 1024-sample blocks, note-off at the first block at or after 3 s, params in the manifest's
  * order) and compares it with BOTH goldens:
- *   MIRRORED  SwarmSynth with every divergence the composed engine registers ON (the lab's law);
+ *   MIRRORED  SwarmSynth with every divergence the lab engine registers ON (the lab's law);
  *   PLAIN     SwarmSynth as the reference has it (DynSynth for the dyn scenarios).
  * The verdict is on the MIRRORED golden and the manifest's expectation:
  *   match        rms < 1e-6, or the row is an UNEXPECTED DIFFERENCE (red): something no ledgered
@@ -23,7 +23,7 @@
  * `(mirrored)`: that difference from SwarmSynth IS a ledgered divergence (the lab's law explains it).
  * THE COEFFICIENT (M1): for each rate in ksm.tsv, the C++ constructor's expression for the coupling
  * smoother's per-tick coefficient (swarm_core.h's SwarmCore(), B150: 0.08 at 44.1 kHz, else
- * 1 - exp(-(kTick/sr)/kKsmTauSeconds), here with this TU's libm) must equal the composed engine's, bit
+ * 1 - exp(-(kTick/sr)/kKsmTauSeconds), here with this TU's libm) must equal the lab engine's, bit
  * for bit. The expression is the constructor's, verbatim, over the core's own constants.
  * Exit 1 on any red row. Deterministic; no clock.
  */

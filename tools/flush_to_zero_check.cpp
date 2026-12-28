@@ -3,9 +3,8 @@
  *
  * WIRED: ./verify full
  *
- * Standalone: it includes that header and no engine. It carries over what the FZ, ROUND and WORD controls in
- * tools/h2_engine_stream.h judge about the SWITCH, so those can leave with the h2 engine. (What they judge about the
- * h2 engine's own replays, that each ran inside the switch, stays theirs.)
+ * Standalone: it includes that header and no engine. It carries what the old engine's replay controls (FZ, ROUND,
+ * WORD) judged about the SWITCH. That a replay of an engine ran INSIDE the switch is judged by nothing here.
  *
  * The switch is entered from eight hosts: each of the four rounding modes, with flush-to-zero off and on. Rows:
  *   CONTROL  must-fail: the same measurements with NO switch. This thread as it started must read "not flushed", and
