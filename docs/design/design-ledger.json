@@ -9328,6 +9328,10 @@
       "reason": "How the blade engine is retired (the human's poll of 2026-12-24): a fuzz, where it runs, a soak listed as a gap and old render records deleted are engine and test rulings, the lead's; nothing under docs/design/ changes."
     },
     {
+      "adr": "ADR-439",
+      "reason": "The build plan the human approved on 2026-12-28: where the engine is built, the check per change and what moves after 1.0 are process and scope rulings, the lead's; no element of the design master changes."
+    },
+    {
       "adr": "ADR-438",
       "reason": "The pinned engine commit moves to the one that holds the blade fix (2026-12-24): a test pin and a saved-default approval, the lead's; no setting, preset or control changes, and nothing under docs/design/ does."
     },

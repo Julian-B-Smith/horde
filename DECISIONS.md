@@ -15993,3 +15993,20 @@ ADR-432 (the human's four rulings by poll, 2026-12-16; the lead's PR #1585) hand
 **Migration: none is needed, and why.** The fix is the only engine file that differs between the two commits, so the settings table, the defaults and the bank are the same bytes. The two kept migration renders play bit for bit on the new commit, and `./verify full` holds them there from now on. A patch that met the fault played silence and now sounds.
 
 **FX device (ADR-254):** none; the fix is in an oscillator. **CPU:** none expected from one assignment made conditional; not measured. **State:** as above.
+
+## ADR-439 — Build horde as one instrument: the clean room ends, the wavetable joins the engine now, a 5-minute check per change, and the cut list for 1.0 (2026-12-28)
+
+**The human, 2026-12-28:** "yes, I approve the plan, start building". It answers this question, asked in the lead's words: "Do you approve ending the clean room, combining the wavetable and engine in the private engine repo, switching to a 5-minute check per change with a nightly full one, and moving the listed items (Windows, the built-in Arp, the full intent bus, ORBITAL, the Kuramoto LFO, 2-D random, true stereo, microtuning, the Random page and looping FM) to after 1.0?" The plan came from their request of 2026-12-26 to step back and propose against the design spec, not the plan map.
+
+1. **The clean room ends.** The engine keeps its spec, suite and history; the wall between its builder, its test author and the lead is gone. Whoever builds a feature writes its tests, and one fresh reader checks each large feature. Amends ADR-223 item 2, ADR-247, ADR-278, ADR-422 and ADR-424 Q0.
+2. **The wavetable joins the engine now, in the private engine repo.** The separate wavetable repo stays as it is, as history. The engine is not published by this ruling; ADR-219 (GPL at 1.0) stands and is settled at release. Amends ADR-385 rulings 1 and 3, ADR-421 rulings 1 to 3 and 6, ADR-423 and ADR-435 ruling 4 (the joined plug-in is what the tracer was for).
+3. **The test plug-in becomes the product,** under a new name and id beside the old one, so projects saved with the preview keep opening.
+4. **A short check of about 5 minutes per change; the full one nightly and before a release.** Privacy, saves, clicks, loudness, bad numbers, audio-thread safety and CPU stay on every change. Until the nightly runs, the lead runs the full check by hand once a day. Per-change traces, rows and ledger entries pause until 1.0; a decision or a change to saved work still gets an entry here. Amends ADR-393 ruling 2, the charter's "done", and ADR-435 ruling 2: a feature states its CPU cost, and an unexplained rise over 3 % is red.
+5. **After 1.0:** Windows; the built-in Arp; the full intent bus (eight plain macros instead); ORBITAL, the Kuramoto LFO and the 2-D random; true stereo; microtuning; the Random page; FM that loops back between oscillators (3 into 2 into 1, self-feedback and noise stay). Amends the placements in ADR-190 (platform, A5, A8, A9), ADR-264, ADR-371 MQ12, ADR-385 A1, ADR-425 R3 and ADR-431 ruling 2.
+6. **Blades leave last,** once nothing uses them. Until then the 83 old presets prove that the settings speed-up changes no sound. Amends ADR-424 Q1.
+
+**Stop lines, told to the human the same day:** the wavetable isn't playing in Live by the end of the first day, or one oscillator times over 10 % of an M3 core at 8 voices.
+
+**Not decided here:** 64 frames (ADR-421 A7) stands until measured in the joined engine; free wiring between effects stays planned for 1.0 (ADR-410); the module cutoff date.
+
+**FX device (ADR-254):** the rack stays its own part, so the device's path is unchanged. **CPU:** read at 8 and 16 voices beside every build. **State:** a new plug-in id with its own saved format; nothing saved by the preview or the legacy plug-in changes.
