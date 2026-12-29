@@ -18,6 +18,8 @@
 #include <utility>
 #include <vector>
 
+#include "bridge_ext.h"
+
 namespace {
 int failures = 0;
 void check(bool ok, const char* what) {
@@ -232,6 +234,38 @@ void web_window(const clap_plugin_t* plugin, const clap_plugin_params_t* params,
   }
   check(data && [data writeToFile:[NSString stringWithUTF8String:png] atomically:YES], "the picture is saved");
 }
+
+// The trip guard's strip, in whichever window is built: hidden while sound passes, it says what muted the output, and its
+// own Clear button brings the sound back. `png`: the strip as drawn.
+void trip_strip(const clap_plugin_t* plugin, NSView* content, const std::string& png) {
+  const auto* bridge = static_cast<const preview_bridge_ext*>(plugin->get_extension(plugin, kPreviewBridgeExt));
+  const auto clear_button = [&]() -> NSButton* {
+    NSMutableArray* buttons = [NSMutableArray array];
+    collect<NSButton>(content, buttons);
+    for (NSButton* b in buttons) if ([b.title isEqualToString:@"Clear"]) return b;
+    return nil;
+  };
+  NSButton* clear = clear_button();
+  check(clear != nil && clear.superview.hidden, "the trip guard's strip is in the window, hidden while sound passes");
+  if (!clear) return;
+  bridge->plant_output(plugin, 10, 2000);
+  for (int i = 0; i < 20; ++i) block(plugin, false);
+  pump(0.4);
+  NSMutableArray* labels = [NSMutableArray array];
+  collect<NSTextField>(clear.superview, labels);
+  bool says = false;
+  for (NSTextField* f in labels) says = says || [f.stringValue containsString:@"Output muted: "];
+  check(!clear.superview.hidden && says && NSEqualRects(NSIntersectionRect(content.bounds, clear.superview.frame), clear.superview.frame),
+        "a planted burst shows it, whole, with what happened");
+  check([content.subviews indexOfObject:clear.superview] == content.subviews.count - 1 || clear.superview.superview != content, "above everything else in the window");
+  NSBitmapImageRep* rep = [clear.superview bitmapImageRepForCachingDisplayInRect:clear.superview.bounds];
+  [clear.superview cacheDisplayInRect:clear.superview.bounds toBitmapImageRep:rep];
+  [[rep representationUsingType:NSBitmapImageFileTypePNG properties:@{}] writeToFile:[NSString stringWithUTF8String:png.c_str()] atomically:YES];
+  [clear performClick:nil];
+  block(plugin, false);
+  pump(0.3);
+  check(clear.superview.hidden && !*bridge->trip(plugin), "pressing Clear hides it and ends the mute");
+}
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -318,6 +352,9 @@ int main(int argc, char** argv) {
       check([png writeToFile:[NSString stringWithUTF8String:argv[2]] atomically:YES], "the picture is saved");
       (void)info;
     }
+
+    const std::string shot = argv[2];
+    trip_strip(plugin, window.contentView, shot.substr(0, shot.rfind('.')) + "-muted.png");
 
     gui->hide(plugin);
     gui->destroy(plugin);

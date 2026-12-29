@@ -65,6 +65,7 @@
 #include "rack/descriptor.h"
 #include "rack/rack.h"
 #include "rack/slot_table.h"
+#include "trip_guard.h"
 
 namespace {
 
@@ -357,6 +358,14 @@ struct Load {
   std::uint64_t after = 0;     // preset: slots built up to this generation are too early
 };
 
+// What tripped the output guard (trip_guard.h), from the audio thread to the log and the window.
+struct TripRecord {
+  preview::TripGuard::Why why = preview::TripGuard::Why::Level;
+  float peak = 0;
+  int preset = 0;
+  double at_s = 0;   // seconds of audio since activation, as the overrun records
+};
+
 struct Session {
   preview::bridge::Want want;
   std::vector<double> sent;      // per manifest row, the v last sent in `params` (NaN: never)
@@ -593,6 +602,20 @@ struct Plugin {
   Pitch pitch;                            // audio thread
   std::int32_t next_note_id = 1 << 24;   // above any id a host's own counter reaches in a session
   std::atomic<std::uint64_t> nonfinite{0};
+  // The trip guard. A trip lives in this instance alone and in no chunk, so what a project reopens as is never muted.
+  // Clear names the trip it answers, by its number: a second click can't clear a later one.
+  preview::TripGuard trip;                       // audio thread
+  std::atomic<std::uint64_t> trip_count{0};      // trips so far; the audio thread's
+  std::atomic<bool> trip_on{false};              // muted; the audio thread's
+  std::atomic<std::uint64_t> trip_cleared{0};    // the latest trip the user cleared; the main thread's
+  std::atomic<bool> trip_clear_on_preset{false}; // the user's choice in the window: a preset load clears it too
+  Published<TripRecord> trip_record;
+  std::uint64_t trip_noted = 0;                  // main thread: trips written to the log
+  std::string trip_text;                         // main thread: the latest, as the window says it
+  std::vector<std::string> trip_log;             // main thread
+  // Tests only (preview_bridge_ext::plant_output): the next `frames` output samples are replaced by `level`.
+  std::atomic<float> test_plant_level{0};
+  std::atomic<std::uint32_t> test_plant_frames{0};
   std::atomic<std::uint64_t> idle_blocks{0};   // blocks skipped while the engine was silent (OU-4)
 
   // The morph system's state (RC-11.1, B636). The corners and the settings are atomics the audio thread writes (an
@@ -718,6 +741,31 @@ std::uint32_t host_values_in(const clap_input_events_t* in) {
   return k;
 }
 
+std::string wall_clock(const char* form) {
+  char out[32];
+  const std::time_t now = std::time(nullptr);
+  std::strftime(out, sizeof out, form, std::localtime(&now));
+  return out;
+}
+
+// Main thread: a trip the audio thread made, put into words once, for the window and the log.
+void note_trip(Plugin& s) {
+  const std::uint64_t count = s.trip_count.load(std::memory_order_acquire);
+  if (count == s.trip_noted) return;
+  const TripRecord t = s.trip_record.read();
+  char what[96];
+  if (t.why == preview::TripGuard::Why::NonFinite) std::snprintf(what, sizeof what, "gave samples that aren't numbers");
+  else std::snprintf(what, sizeof what, "reached %+.1f dBFS (the limit is %+.0f)", 20 * std::log10(double(t.peak)), 20 * std::log10(double(preview::TripGuard::kLevel)));
+  s.trip_text = std::string(kBank[t.preset].name) + " " + what + " at " + wall_clock("%H:%M:%S");
+  char at[48];
+  std::snprintf(at, sizeof at, ", %.3f s after activation", t.at_s);
+  s.trip_log.push_back("output muted (trip " + std::to_string(count) + "): " + s.trip_text + at);
+  s.trip_noted = count;
+}
+bool trip_shown(const Plugin& s) {   // a Clear shows at once, though the audio thread takes it at its next block
+  return s.trip_on.load(std::memory_order_acquire) && s.trip_cleared.load(std::memory_order_relaxed) != s.trip_count.load(std::memory_order_relaxed);
+}
+
 // Main thread: moves the audio thread's overrun records into the log's list (B642).
 void drain_overruns(Plugin& s) {
   OverrunRing& r = s.overrun_ring;
@@ -732,16 +780,14 @@ void drain_overruns(Plugin& s) {
 
 void write_stats(Plugin& s) {
   drain_overruns(s);
+  note_trip(s);
   note_host_counts(s);
   if (s.log_path.empty()) {
     const std::string dir = preview::identity::log_dir();
     if (dir.empty()) return;
     mkdir(dir.substr(0, dir.rfind('/')).c_str(), 0755);
     mkdir(dir.c_str(), 0755);
-    char stamp[32];
-    const std::time_t now = std::time(nullptr);
-    std::strftime(stamp, sizeof stamp, "%Y%m%d-%H%M%S", std::localtime(&now));
-    s.log_path = dir + "/session-" + stamp + "-" + std::to_string(getpid()) + "-" + std::to_string(reinterpret_cast<std::uintptr_t>(&s) % 100000) + ".tsv";
+    s.log_path = dir + "/session-" + wall_clock("%Y%m%d-%H%M%S") + "-" + std::to_string(getpid()) + "-" + std::to_string(reinterpret_cast<std::uintptr_t>(&s) % 100000) + ".tsv";
   }
   const std::string temp = s.log_path + ".tmp";
   std::FILE* f = std::fopen(temp.c_str(), "w");
@@ -770,6 +816,8 @@ void write_stats(Plugin& s) {
   // comment line each, after the overruns, so the per-overrun lines read as they did.
   std::fprintf(f, "# state loads and the rack: %zu lines\n", s.load_log.size());
   for (const std::string& line : s.load_log) std::fprintf(f, "# %s\n", line.c_str());
+  std::fprintf(f, "# trip guard (the output muted past the limit): %zu lines\n", s.trip_log.size());
+  for (const std::string& line : s.trip_log) std::fprintf(f, "# %s\n", line.c_str());
   // ADR-418 r10: the host session, after the state loads, one comment line each, oldest first.
   std::fprintf(f, "# host session (activate, deactivate, host values by flush or process, saves): %zu lines, %llu earlier not kept (the newest %zu are)\n",
                s.host_log.size(), (unsigned long long)s.host_log_dropped, kHostLines);
@@ -2147,17 +2195,37 @@ void note_overrun(Plugin& s, int preset, std::uint32_t frames, double share) {
 // Output guard (Blind-Spot Armor: latch and report, never clamp silently): a bad sample must not reach the host, and the
 // session log shows the count. Also the output meter's peak.
 void guard_output(Plugin& s, float* left, float* right, std::uint32_t frames) {
-  std::uint64_t bad = 0;
+  if (const std::uint32_t planted = std::min(frames, s.test_plant_frames.load(std::memory_order_relaxed))) {
+    std::fill_n(left, planted, s.test_plant_level.load(std::memory_order_relaxed));
+    std::fill_n(right, planted, s.test_plant_level.load(std::memory_order_relaxed));
+    s.test_plant_frames.fetch_sub(planted, std::memory_order_relaxed);
+  }
+  const preview::TripGuard::Result trip = s.trip.process(left, right, frames);   // zeroes the non-finite ones too
+  if (trip.tripped) {
+    s.trip_record.write({s.trip.why(), s.trip.peak(), s.live->preset, (double(s.frames_total) + trip.at) / s.sample_rate});
+    s.trip_count.fetch_add(1, std::memory_order_release);
+    s.trip_on.store(true, std::memory_order_release);
+    s.host->request_callback(s.host);
+  }
+  const std::uint64_t bad = trip.bad;
   if (s.out_peak_reset.exchange(false, std::memory_order_relaxed)) s.out_peak_accum = 0;
   float peak = s.out_peak_accum;
   for (std::uint32_t i = 0; i < frames; ++i) {
-    if (!std::isfinite(left[i])) { left[i] = 0; ++bad; }
-    if (!std::isfinite(right[i])) { right[i] = 0; ++bad; }
     peak = std::max({peak, std::fabs(left[i]), std::fabs(right[i])});
   }
   if (bad) s.nonfinite.fetch_add(bad, std::memory_order_relaxed);
   s.out_peak_accum = peak;
   s.out_peak.store(peak, std::memory_order_relaxed);
+}
+
+void plugin_reset(const clap_plugin_t* p);
+
+// Audio thread: sound may return. Whatever ran away may still be in the engine or a slot, so both start again from
+// nothing (the host's own reset). Notes held through the mute are gone.
+void clear_trip(Plugin& s) {
+  plugin_reset(&s.plugin);
+  s.trip.clear();
+  s.trip_on.store(false, std::memory_order_release);
 }
 
 clap_process_status plugin_process(const clap_plugin_t* p, const clap_process_t* proc) {
@@ -2185,6 +2253,8 @@ clap_process_status plugin_process(const clap_plugin_t* p, const clap_process_t*
     }
     forget_late(s, fresh->late_since);
     fresh->fx_done.store(true, std::memory_order_release);
+    // `fx`: a preset's load. A project's or an undo's state isn't one, and leaves a mute as it is.
+    if (fresh->fx && s.trip.tripped() && s.trip_clear_on_preset.load(std::memory_order_relaxed)) clear_trip(s);
 #ifdef HORDE_PREVIEW_PLANT_SWAP_ALLOC   // B718's must-fire build (tools/rack_check.py part D): one allocation in the swap
     {
       // Through a volatile pointer to malloc: a new-expression whose result is only read back may be elided whole (the
@@ -2199,6 +2269,7 @@ clap_process_status plugin_process(const clap_plugin_t* p, const clap_process_t*
     want_callback = true;
   }
   if (proc->audio_outputs_count == 0 || proc->frames_count == 0) return CLAP_PROCESS_CONTINUE;
+  if (s.trip.tripped() && s.trip_cleared.load(std::memory_order_acquire) == s.trip_count.load(std::memory_order_relaxed)) clear_trip(s);
   // ADR-418 r10: a block that carries host values is counted for the session log (atomics; the main thread writes it).
   if (const std::uint32_t k = s.live ? host_values_in(proc->in_events) : 0) {
     s.process_param_blocks.fetch_add(1, std::memory_order_relaxed);
@@ -2232,6 +2303,7 @@ clap_process_status plugin_process(const clap_plugin_t* p, const clap_process_t*
 #endif
     });
     if (rang) guard_output(s, left, right, frames);
+    else s.trip.skip(frames);
     if (s.live->resolver && s.want_morph.load(std::memory_order_relaxed)) publish_heard_sets(s, *s.live);
     tap(s, left, right, frames);
     s.engine_silent.store(true, std::memory_order_relaxed);
@@ -2349,6 +2421,11 @@ bool plugin_activate(const clap_plugin_t* p, double sample_rate, std::uint32_t, 
   // The rack's modules at this rate. Allocates (a module may hold tens of MiB whether on or off), so here and never on
   // the audio thread. A slot that fails is left out of the chain and said in the log and in hello.slots, never silent.
   s.rack.prepare(sample_rate);
+  s.trip.prepare(sample_rate);
+  if (s.trip.tripped() && s.trip_cleared.load(std::memory_order_acquire) == s.trip_count.load(std::memory_order_relaxed)) {   // cleared while inactive
+    s.trip.clear();
+    s.trip_on.store(false, std::memory_order_release);
+  }
   for (const std::string& e : s.rack.errors()) note_load(s, "rack: " + e);
   s.events.reserve(kMaxEvents + 1);
   s.morph_events.reserve(kMorphEvents);
@@ -3661,9 +3738,18 @@ void ext_page_load_seam(const clap_plugin_t* p, void (*seam)(void*), void* ctx) 
   self(p)->test_page_load_ctx.store(ctx, std::memory_order_relaxed);
   self(p)->test_page_load_seam.store(seam, std::memory_order_release);
 }
+const char* ext_trip(const clap_plugin_t* p) { return preview::trip_text(self(p)); }
+void ext_trip_clear(const clap_plugin_t* p) { preview::trip_clear(self(p)); }
+void ext_trip_clear_on_preset(const clap_plugin_t* p, bool on) { preview::trip_set_clear_on_preset(self(p), on); }
+std::uint64_t ext_nonfinite(const clap_plugin_t* p) { return self(p)->nonfinite.load(std::memory_order_relaxed); }
+void ext_plant_output(const clap_plugin_t* p, float level, std::uint32_t frames) {
+  self(p)->test_plant_level.store(level, std::memory_order_relaxed);
+  self(p)->test_plant_frames.store(frames, std::memory_order_relaxed);
+}
 int ext_page_load_waits(const clap_plugin_t* p) { return self(p)->restores_waiting_page.load(std::memory_order_seq_cst); }
 const preview_bridge_ext kBridgeExt = {ext_receive, ext_frame, ext_engine_v, ext_note_pitch, ext_overrun_at, ext_rack_never_cut, ext_edit, ext_late_lost,
-                                       ext_replay_seam, ext_restores_waiting, ext_build_seam, ext_save_seam, ext_page_load_seam, ext_page_load_waits};
+                                       ext_replay_seam, ext_restores_waiting, ext_build_seam, ext_save_seam, ext_page_load_seam, ext_page_load_waits,
+                                       ext_trip, ext_trip_clear, ext_trip_clear_on_preset, ext_nonfinite, ext_plant_output};
 
 const void* plugin_get_extension(const clap_plugin_t*, const char* id) {
   if (!std::strcmp(id, CLAP_EXT_PARAMS)) return &kParams;
@@ -3767,6 +3853,20 @@ void bridge_resend(void* plugin) {
 }
 void bridge_open(void* plugin) { open_session(*static_cast<Plugin*>(plugin)); }
 const char* build_label() { return kBuildLabel; }
+const char* trip_text(void* plugin) {
+  Plugin& s = *static_cast<Plugin*>(plugin);
+  note_trip(s);   // the window asks at its own pace; a host's callback may come later
+  return trip_shown(s) ? s.trip_text.c_str() : "";
+}
+void trip_clear(void* plugin) {
+  Plugin& s = *static_cast<Plugin*>(plugin);
+  if (!trip_shown(s)) return;
+  note_trip(s);
+  s.trip_cleared.store(s.trip_noted, std::memory_order_release);
+  s.trip_log.push_back("cleared (trip " + std::to_string(s.trip_noted) + ") at " + wall_clock("%H:%M:%S"));
+}
+bool trip_clear_on_preset(void* plugin) { return static_cast<Plugin*>(plugin)->trip_clear_on_preset.load(std::memory_order_relaxed); }
+void trip_set_clear_on_preset(void* plugin, bool on) { static_cast<Plugin*>(plugin)->trip_clear_on_preset.store(on, std::memory_order_relaxed); }
 }  // namespace preview
 
 extern "C" {

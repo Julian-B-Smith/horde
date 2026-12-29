@@ -36,6 +36,13 @@ void edit(void* plugin, clap_id id, double host_value);
 void*& gui_slot(void* plugin);
 const char* build_label();   // "engine <commit>, build <n>"
 
+// The trip guard (trip_guard.h): "" while sound passes, else what muted the output. Only trip_clear ends it, or, when
+// the user turned that on, the next preset load.
+const char* trip_text(void* plugin);
+void trip_clear(void* plugin);
+bool trip_clear_on_preset(void* plugin);
+void trip_set_clear_on_preset(void* plugin, bool on);
+
 // GUI 3's bridge (B628, bridge_core.h): a page message in, and the next snapshot out, valid until the next call.
 void bridge_receive(void* plugin, const char* json);
 const char* bridge_frame(void* plugin);

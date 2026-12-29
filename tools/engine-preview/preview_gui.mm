@@ -14,11 +14,13 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <memory>
 #include <string>
 #include <vector>
 
 #include "preview_gui.h"
 #include "product_identity.h"
+#include "trip_banner.h"
 
 namespace {
 
@@ -46,6 +48,7 @@ struct GuiState {
   NSPopUpButton* polyphony = nil;
   NSTextField* readout = nil;
   std::vector<RowControls> rows;
+  std::unique_ptr<preview::TripBanner> banner;
   double preset_touched_at = 0, polyphony_touched_at = 0;
 };
 
@@ -129,6 +132,7 @@ void act_imp(id self, SEL, id sender) {
 void tick_imp(id self, SEL, id) {
   GuiState& g = *state_of(self);
   const double t = now();
+  g.banner->tick();
   const int preset = preview::preset(g.plugin);
   if (t - g.preset_touched_at > kTouchHoldSeconds && g.preset.indexOfSelectedItem != preset) [g.preset selectItemAtIndex:preset];
   const NSInteger voices = preview::polyphony(g.plugin) - preview::polyphony_lo();
@@ -260,6 +264,8 @@ void build(GuiState& g) {
   scroll.documentView = doc;
   [doc scrollPoint:NSMakePoint(0, doc_height)];
   [g.root addSubview:scroll];
+  g.banner = std::make_unique<preview::TripBanner>(g.plugin, kWidth);
+  g.banner->attach(g.root);
 
   tick_imp(g.target, @selector(tick:), nil);
   g.timer = [NSTimer timerWithTimeInterval:0.2 target:g.target selector:@selector(tick:) userInfo:nil repeats:YES];
@@ -288,6 +294,7 @@ void gui_destroy(const clap_plugin_t* p) {
   auto* g = static_cast<GuiState*>(slot);
   if (!g) return;
   [g->timer invalidate];   // first: the timer retains the target and would tick into freed state
+  g->banner.reset();
   [g->root removeFromSuperview];
   [g->root release];
   [g->target release];

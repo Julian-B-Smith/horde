@@ -48,4 +48,12 @@ struct preview_bridge_ext {
   // inside state_load for that drain to finish (preview_plugin.cpp, Plugin::state_restores).
   void (*page_load_seam)(const clap_plugin_t* plugin, void (*seam)(void*), void* ctx);
   int (*page_load_waits)(const clap_plugin_t* plugin);
+  // The trip guard as the window sees it (preview_gui.h's calls of the same names).
+  const char* (*trip)(const clap_plugin_t* plugin);
+  void (*trip_clear)(const clap_plugin_t* plugin);
+  void (*trip_clear_on_preset)(const clap_plugin_t* plugin, bool on);
+  // Tests only: the non-finite output samples zeroed so far, and a plant: the next `frames` output samples read `level`,
+  // where a runaway module's would, before the guards.
+  std::uint64_t (*nonfinite)(const clap_plugin_t* plugin);
+  void (*plant_output)(const clap_plugin_t* plugin, float level, std::uint32_t frames);
 };

@@ -1,6 +1,8 @@
 #!/bin/bash
 # Builds and smoke-tests horde ENGINE PREVIEW against one committed version of the clean-room engine (B624).
-#   tools/engine-preview/build.sh <engine commit> [--install]
+#   tools/engine-preview/build.sh <engine commit> [--play] [--install]
+# --play (ADR-439): the plug-in alone in CLAP, VST3 and AU, signed, with the programs tools/short_check.py drives, and no
+# must-fail builds: what a change is played on. It runs no check itself; it builds horde (HORDE_PRODUCT) with GUI 3's page.
 # The engine comes from `git archive` of that commit, never the builder's working tree, whose unfinished edits would
 # otherwise end up in what the human plays. The output goes outside the repo.
 #   HORDE_ENGINE2_REPO   the engine's git repo   (default: ~/Documents/Claude/cleanroom-engine)
@@ -10,19 +12,35 @@
 #   HORDE_PREVIEW_PAGE   the page the window shows (default: the stand-in, standin_page.html); GUI 3's comes from
 #                        tools/gui3_inline.py, one self-contained file
 #   HORDE_PREVIEW_WEBVIEW=OFF   the AppKit window instead of the page
+#   HORDE_PRODUCT        ON: horde, the product, OFF: the preview (default: ON with --play, else OFF; product_identity.h)
 #   each hosted module's tree (read only): the variable tools/rack/modules.json names for it (tree.var, with its ~-relative
 #                        default there). Its HEAD must be its .pin's commit and its clean paths clean, or the configure stops.
 #                        Run tools/admission_check.py on that commit first (ADR-408): the module played is the one admitted.
 #   HORDE_FOUNDATIONS_DIR  a FOUNDATIONS checkout (read only) whose core/include is tools/rack/pins/foundations.pin's (B714)
 set -euo pipefail
-commit="${1:?usage: build.sh <engine commit> [--install]}"
-install="${2:-}"
+usage="usage: build.sh <engine commit> [--play] [--install]"
+commit="${1:?$usage}"
+shift
+play="" install=""
+for a in "$@"; do
+  case "$a" in
+    --play) play=1 ;;
+    --install) install=1 ;;
+    *) echo "$usage" >&2; exit 64 ;;
+  esac
+done
 here="$(cd "$(dirname "$0")" && pwd)"
 repo="${HORDE_ENGINE2_REPO:-$HOME/Documents/Claude/cleanroom-engine}"
 out="${HORDE_PREVIEW_OUT:-${TMPDIR:-/tmp}/horde-engine-preview}"
 full="$(git -C "$repo" rev-parse --short "$commit")"
 export_dir="$out/engine-$full"
+product="${HORDE_PRODUCT:-$([ -n "$play" ] && echo ON || echo OFF)}"
+if [ "$product" = ON ]; then name=mindlathe-horde; shown=horde; au_code="Hord Mndl"
+else name=horde-engine-preview; shown="horde ENGINE PREVIEW"; au_code="HsEp LfTk"; fi
+# One tree per identity and kind: switching either in place would recompile everything.
 build_dir="$out/build-$full"
+[ "$product" = ON ] && build_dir="$build_dir-horde"
+[ -n "$play" ] && build_dir="$build_dir-play"
 
 if [ ! -d "$export_dir/engine2" ]; then
   mkdir -p "$export_dir"
@@ -45,7 +63,63 @@ done
 if [ -n "${HORDE_SDK_CACHE:-}" ]; then
   args+=("-DFETCHCONTENT_SOURCE_DIR_HORDE_VST3SDK=$HORDE_SDK_CACHE/horde_vst3sdk-src" "-DFETCHCONTENT_SOURCE_DIR_HORDE_AUDIOUNITSDK=$HORDE_SDK_CACHE/horde_audiounitsdk-src")
 fi
+args+=("-DHORDE_PRODUCT=$product")
+if [ -n "$play" ] && [ -z "${HORDE_PREVIEW_PAGE:-}" ]; then
+  python3 "$here/../gui3_inline.py" "$out/gui3.html.new" > /dev/null
+  # Moved only when it differs: an untouched page must not re-embed.
+  if cmp -s "$out/gui3.html.new" "$out/gui3.html"; then rm "$out/gui3.html.new"; else mv "$out/gui3.html.new" "$out/gui3.html"; fi
+  args+=("-DHORDE_PREVIEW_PAGE=$out/gui3.html")
+fi
+# Levelling the bank takes minutes and depends on the engine commit and these files alone, so it is done once for each.
+bank_key="$(cat "$here"/demo_bank.json "$here"/demo_bank.h "$here"/demo_bank.cpp "$here"/gen_bank.cpp "$here"/morph_core.h "$here"/morph_core.cpp "$here"/bank.h | shasum -a 256 | cut -c1-12)"
+bank="$out/bank-$full-$bank_key.inc"
+if [ -n "$play" ]; then
+  if [ ! -f "$bank" ]; then
+    cmake "${args[@]}" -DHORDE_PREVIEW_BANK_INC=
+    nice -n 10 cmake --build "$build_dir" -j4 --target bank_embedded
+    cp "$build_dir/generated/bank_embedded.inc" "$bank.new" && mv "$bank.new" "$bank"
+  fi
+  args+=("-DHORDE_PREVIEW_BANK_INC=$bank")
+fi
 cmake "${args[@]}"
+
+# Every configure rewrites the AU bundle's Info.plist from CMake's template, and only a relink copies the wrapper's real
+# one back. So a second run with nothing to relink leaves an AU with no identity, and auval "didn't find the component".
+seal_au() {
+  local au
+  au="$(find "$build_dir" -name "$name.component" -maxdepth 3 | head -1)"
+  cp "$build_dir/horde-engine-preview_auv2-build-helper-output/auv2_Info.plist" "$au/Contents/Info.plist"
+  /usr/libexec/PlistBuddy -c "Set :AudioComponents:0:name Mindlathe: $shown" "$au/Contents/Info.plist"
+  codesign --force -s - "$au"
+}
+install_bundles() {
+  local plugins="$HOME/Library/Audio/Plug-Ins" pair src dir dst
+  mkdir -p "$plugins/VST3" "$plugins/Components" "$plugins/CLAP"
+  for pair in vst3:VST3 component:Components clap:CLAP; do
+    src="$(find "$build_dir" -name "$name.${pair%%:*}" -maxdepth 3 | head -1)"; dir="$plugins/${pair##*:}"
+    dst="$dir/$(basename "$src")"
+    # ditto over the same name replaces files in place; cp -R into an existing bundle would nest a second copy.
+    ditto "$src" "$dst"
+    codesign --force -s - "$dst"
+    codesign --verify --deep "$dst"
+  done
+  killall -9 AudioComponentRegistrar 2>/dev/null || true
+  # shellcheck disable=SC2086  # two words on purpose
+  auval -v aumu $au_code | tail -3
+}
+
+if [ -n "$play" ]; then
+  nice -n 10 cmake --build "$build_dir" -j4 --target horde-engine-preview_all preview-smoke preview-short-probe
+  seal_au
+  for ext in clap vst3 component; do
+    bundle="$(find "$build_dir" -name "$name.$ext" -maxdepth 3 | head -1)"
+    codesign --verify --deep --strict "$bundle"
+    echo "$bundle"
+  done
+  if [ -n "$install" ]; then install_bundles; fi
+  echo "built: $shown, $label"
+  exit 0
+fi
 # At most 4 threads, niced: the clean-room sessions share this machine (see the CPU throttle rule).
 nice -n 10 cmake --build "$build_dir" -j4 --target horde-engine-preview_all preview-plant preview-plant-map preview-plant-morph preview-plant-norack \
   preview-plant-rack-idle preview-plant-silent-refusal preview-plant-droptest preview-testmods preview-plant-module-branch preview-plant-rack-noftz \
@@ -60,16 +134,11 @@ nice -n 10 cmake --build "$build_dir" -j4 --target horde-engine-preview_all prev
   preview-plant-reactivation-resets preview-plant-inactive-load-no-morph preview-plant-reactivation-resets-texts preview-plant-restore-no-rescan \
   preview-plant-edit-beats-restore preview-plant-save-no-drain preview-plant-edits-before-swap preview-plant-restore-no-resync \
   preview-plant-reload-passes-drain \
-  preview-smoke preview-gui-shot preview-bridge-test preview-frames-dump
+  preview-smoke preview-gui-shot preview-bridge-test preview-frames-dump preview-short-probe
 
-# Every configure rewrites the AU bundle's Info.plist from CMake's template, and only a relink copies the wrapper's real
-# one back. So a second run with nothing to relink leaves an AU with no identity, and auval "didn't find the component".
-au_built="$(find "$build_dir" -name 'horde-engine-preview.component' -maxdepth 3 | head -1)"
-cp "$build_dir/horde-engine-preview_auv2-build-helper-output/auv2_Info.plist" "$au_built/Contents/Info.plist"
-/usr/libexec/PlistBuddy -c "Set :AudioComponents:0:name Mindlathe: horde ENGINE PREVIEW" "$au_built/Contents/Info.plist"
-codesign --force -s - "$au_built"
+seal_au
 
-clap="$(find "$build_dir" -name 'horde-engine-preview.clap' -maxdepth 3 | head -1)"
+clap="$(find "$build_dir" -name "$name.clap" -maxdepth 3 | head -1)"
 plant="$(find "$build_dir" -name 'preview-plant.clap' -maxdepth 3 | head -1)"
 plant_map="$(find "$build_dir" -name 'preview-plant-map.clap' -maxdepth 3 | head -1)"
 plant_morph="$(find "$build_dir" -name 'preview-plant-morph.clap' -maxdepth 3 | head -1)"
@@ -138,6 +207,7 @@ HORDE_PREVIEW_ENGINE="$full" HORDE_PREVIEW_GOLDENS="$here/fixtures/migration-gol
   "$plant_edit_beats_restore" "$plant_save_no_drain" "$plant_edits_before_swap" "$plant_restore_no_resync" "$plant_reload_passes_drain"
 # B714: what the idle path costs, and for how long, on this machine under its load now: printed (and kept in $out) after
 # every smoke, reported, never gating (ADR-347), so a change to a slot's tail shows up in the next build's output.
+"$(dirname "$smoke")/preview-short-probe" --guard "$clap"   # the trip guard through the plug-in
 "$smoke" --idle-cost "$clap" | tee "$out/idle-cost.txt"
 "$(dirname "$smoke")/preview-gui-shot" "$clap" "$out/window.png"
 
@@ -158,20 +228,5 @@ else
   echo "frames: the committed fixtures aren't from $full; fresh ones are at $out/gui3-replay.json and gui3-display.json"
 fi
 
-if [ "$install" = "--install" ]; then
-  vst3="$(find "$build_dir" -name 'horde-engine-preview.vst3' -maxdepth 3 | head -1)"
-  au="$(find "$build_dir" -name 'horde-engine-preview.component' -maxdepth 3 | head -1)"
-  plugins="$HOME/Library/Audio/Plug-Ins"
-  mkdir -p "$plugins/VST3" "$plugins/Components" "$plugins/CLAP"
-  for pair in "$vst3:VST3" "$au:Components" "$clap:CLAP"; do
-    src="${pair%%:*}"; dir="$plugins/${pair##*:}"
-    dst="$dir/$(basename "$src")"
-    # ditto over the same name replaces files in place; cp -R into an existing bundle would nest a second copy.
-    ditto "$src" "$dst"
-    codesign --force -s - "$dst"
-    codesign --verify --deep "$dst"
-  done
-  killall -9 AudioComponentRegistrar 2>/dev/null || true
-  auval -v aumu HsEp LfTk | tail -3
-fi
+if [ -n "$install" ]; then install_bundles; fi
 echo "built: $label"

@@ -512,6 +512,11 @@ add_dependencies(preview-smoke bank_embedded)
 target_include_directories(preview-smoke PRIVATE ${CMAKE_BINARY_DIR}/generated ${CMAKE_CURRENT_SOURCE_DIR} ${HORDE_REPO_ROOT}/shared ${PREVIEW_CHOC_DIR})
 target_link_libraries(preview-smoke PRIVATE clap horde_engine2_bank)
 
+# What tools/short_check.py drives (ADR-439): only the plug-in's own interface, so it links nothing of the engine.
+add_executable(preview-short-probe short_probe.cpp)
+target_include_directories(preview-short-probe PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+target_link_libraries(preview-short-probe PRIVATE clap)
+
 # Opens the real window and moves its real controls: nothing else can read a window before the human opens it.
 add_executable(preview-gui-shot gui_shot.mm)
 target_include_directories(preview-gui-shot PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
