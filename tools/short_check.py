@@ -6,6 +6,7 @@ UNWIRED: it needs a built plug-in, which takes an engine commit and minutes to m
   tools/engine-preview/build.sh <engine commit> --play
   python3 tools/short_check.py [<build folder>] [--patch <preset number | saved state file>]... [--jobs 4]
   python3 tools/short_check.py --prove       plants a fault for each audio check; every one must turn it red
+  python3 tools/short_check.py --learn-clicks   after listening: this build's click events become the known ones
   python3 tools/short_check.py --plant click (silence, burst, nan, alloc, state, blocks): one of them, on two presets
 
 With no folder: the newest play build under HORDE_PREVIEW_OUT. With no patch: every preset in the bank. Exit 0 all
@@ -13,7 +14,9 @@ green, 1 a check is red, 2 it couldn't run. Details of every red are printed und
 count, is written to short-check.json in the build folder.
 
   sound       a four-note chord and a single note sound: silence is red
-  clicks      no click in a held single note (tools/click_detector.mjs), beyond those the bank is known to have
+  clicks      a held note and its release have no more click events, and no worse a one, than known_clicks.json has for
+              that preset. A gate, a crush or a detuned stack makes events of its own (tools/click_detector.mjs), so the
+              known ones aren't all clicks, nor all innocent. A patch it doesn't list is allowed none
   numbers     no sample that isn't a number, before the plug-in's own guard zeroes it
   loudness    the chord's peak and loudest 100 ms are under the limits in short_probe.cpp, and the guard never muted it
   allocation  the audio thread never calls the allocator, a preset change under held notes included
@@ -47,8 +50,8 @@ AUDIO = ["sound", "clicks", "numbers", "loudness", "allocation", "reload", "bloc
 PLANTS = {"silence": "sound", "click": "clicks", "burst": "loudness", "nan": "numbers", "alloc": "allocation", "state": "reload", "blocks": "blocks"}
 CLICKS_JS = """
 import { readFileSync } from 'node:fs';
-const { detectClicks, readWav } = await import(process.argv[1]);
-for (const file of process.argv.slice(2)) {
+const { detectClicks, readWav } = await import(process.argv.pop());   // last: first, the detector would take it for a call to its own CLI
+for (const file of process.argv.slice(1)) {
   let out;
   try {
     const { sr, chans } = readWav(readFileSync(file));
@@ -90,7 +93,7 @@ def rows(text):
     return [r for r in (line.split("\t") for line in text.splitlines()) if len(r) == 4]
 
 
-def audio(probe, clap, patches, jobs, plant=None):
+def audio(probe, clap, patches, names, jobs, plant=None):
     """Every audio check on every patch: {check: [(ok, patch, figures)]}, and what stopped a run."""
     found, broken = {c: [] for c in AUDIO}, []
     extra = ["--plant", plant] if plant else []
@@ -103,24 +106,24 @@ def audio(probe, clap, patches, jobs, plant=None):
                 found[check].append((verdict == "ok", patch, figures))
         files = sorted(glob.glob(os.path.join(wavs, "*.wav")))
         shares = [files[k::jobs] for k in range(jobs) if files[k::jobs]]
-        judged = list(pool.map(lambda s: run(["node", "--input-type=module", "-e", CLICKS_JS, ROOT / "tools" / "click_detector.mjs", *s]), shares))
-        known = json.loads(KNOWN_CLICKS.read_text(encoding="utf-8"))["presets"]
+        judged = list(pool.map(lambda s: run(["node", "--input-type=module", "-e", CLICKS_JS, *s, ROOT / "tools" / "click_detector.mjs"]), shares))
+        known = json.loads(KNOWN_CLICKS.read_text(encoding="utf-8"))
         for r in judged:
             if r.returncode:
                 broken.append("the click detector stopped: " + r.stderr.strip()[-300:])
             for line in r.stdout.splitlines():
                 one = json.loads(line)
                 name = os.path.basename(one["file"])[:-4]
+                name = names.get(name, name)
                 if isinstance(one["out"], str):
                     found["clicks"].append((False, name, one["out"]))
                     continue
-                allowed = known.get(name, 0)
-                events = one["out"]
-                text = f"{len(events)} event(s), {allowed} known"
-                if events:
-                    first = min(events, key=lambda e: e["seconds"])
-                    text += f"; first at {first['seconds']:.4f} s, highest score {max(e['score'] for e in events):.0f}"
-                found["clicks"].append((len(events) <= allowed, name, text))
+                count, worst = len(one["out"]), max((round(e["score"], 1) for e in one["out"]), default=0)
+                had, had_worst = known.get(name, (0, 0))
+                text = f"{count} event(s), worst score {worst}; known {had}, {had_worst}"
+                if count:
+                    text += f"; first at {min(e['seconds'] for e in one['out']):.4f} s"
+                found["clicks"].append((count <= had and worst <= 1.25 * had_worst, name, text))
     for check in AUDIO:
         if len(found[check]) < len(patches):
             broken.append(f"{check}: judged {len(found[check])} of {len(patches)} patches")
@@ -164,6 +167,7 @@ def main():
     ap.add_argument("--jobs", type=int, default=4)
     ap.add_argument("--plant", choices=PLANTS)
     ap.add_argument("--prove", action="store_true")
+    ap.add_argument("--learn-clicks", action="store_true")
     a = ap.parse_args()
     started = time.time()
     probe = os.path.join(a.build or "", "preview-short-probe")
@@ -173,7 +177,8 @@ def main():
         return 2
     clap = claps[0]
     listed = run([probe, "--list", clap])
-    bank = [line.split("\t")[0] for line in listed.stdout.splitlines()]
+    names = dict(line.split("\t") for line in listed.stdout.splitlines())
+    bank = list(names)
     if not bank:
         print("short_check: the plug-in wouldn't open: " + listed.stderr.strip())
         return 2
@@ -185,23 +190,36 @@ def main():
 
     if a.prove:
         bad = 0
-        clean, broken = audio(probe, clap, bank[:2], 2)
+        clean, broken = audio(probe, clap, bank[:2], names, 2)
         reds = [c for c in AUDIO if any(not ok for ok, _, _ in clean[c])]
         print(f"{'ok ' if not reds and not broken else 'RED'} unplanted: {'green' if not reds else reds} {broken or ''}")
         bad += bool(reds or broken)
         for plant, check in PLANTS.items():
-            found, _ = audio(probe, clap, bank[:2], 2, plant)
+            found, _ = audio(probe, clap, bank[:2], names, 2, plant)
             caught = all(not ok for ok, _, _ in found[check]) and len(found[check]) == 2
             print(f"{'ok ' if caught else 'RED'} planted {plant:<8} {check} " + (f"is red: {found[check][0][2]}" if caught else "MISSED IT"), flush=True)
             bad += not caught
         return 1 if bad else 0
+
+    if a.learn_clicks:
+        found, broken = audio(probe, clap, bank, names, a.jobs)
+        learned = {}
+        for _, name, text in found["clicks"]:
+            words = text.replace(";", "").split()
+            learned[name] = [int(words[0]), float(words[4])]
+        if broken or len(learned) != len(bank):
+            print("short_check: not learned: " + "; ".join(broken))
+            return 2
+        KNOWN_CLICKS.write_text("{\n" + ",\n".join(f" {json.dumps(n)}: {json.dumps(v)}" for n, v in sorted(learned.items()) if v[0]) + "\n}\n", encoding="utf-8")
+        print(f"short_check: {sum(v[0] > 0 for v in learned.values())} of {len(bank)} presets have click events; read the diff of {KNOWN_CLICKS.name} before committing it")
+        return 0
 
     rep = Report()
     if a.plant:
         patches = bank[:2]
     with ThreadPoolExecutor(3) as pool:
         side = [pool.submit(sources), pool.submit(bundles, a.build), pool.submit(run, [probe, "--guard", clap])]
-        found, broken = audio(probe, clap, patches, a.jobs, a.plant)
+        found, broken = audio(probe, clap, patches, names, a.jobs, a.plant)
         src, (bun, bundle_line), guard = [s.result() for s in side]
     figures = {
         "sound": lambda f: "quietest " + min(f, key=lambda r: float(r[2].split()[1]) if r[2].startswith("peak") else -1e9)[2],
