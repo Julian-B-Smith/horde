@@ -55,6 +55,20 @@ void count_malloc(std::uint32_t type, std::uintptr_t, std::uintptr_t, std::uintp
   if (in_audio && (type & (2 | 4)) && pthread_equal(pthread_self(), audio_thread)) allocations = allocations + 1;   // 2: an allocation, 4: a free; a realloc is both
 }
 
+// One allocation the compiler can't drop: through a volatile pointer, because a malloc and its free may be elided whole.
+void allocate_once() {
+  void* (*volatile allocate)(std::size_t) = std::malloc;
+  void* volatile p = allocate(64);
+  std::free(p);
+}
+bool hook_works() {   // on every run: a hook that sees nothing reads exactly like a plug-in that allocates nothing
+  allocations = 0;
+  in_audio = true;
+  allocate_once();
+  in_audio = false;
+  return allocations == 2;
+}
+
 int failures = 0;
 void say(const char* check, bool ok, const std::string& patch, const std::string& figures) {
   std::printf("%s\t%s\t%s\t%s\n", check, ok ? "ok" : "RED", patch.c_str(), figures.c_str());
@@ -154,7 +168,7 @@ struct Host {
     proc.in_events = &in;
     proc.out_events = &out;
     in_audio = true;
-    if (plant_alloc) std::free(static_cast<void* (*volatile)(std::size_t)>(std::malloc)(64));
+    if (plant_alloc) allocate_once();
     plugin->process(plugin, &proc);
     in_audio = false;
     main_thread();
@@ -505,13 +519,13 @@ void cpu_checks(const Patch& p) {
     for (int k = 0; k < voices; ++k) e.note(true, 0, 36 + 3 * k);
     h.process(e, l, r, 128);
     Events none;
-    for (int i = 0; i < 100; ++i) h.process(none, l, r, 128);
+    for (int i = 0; i < 40; ++i) h.process(none, l, r, 128);   // past the attacks, before the plucks die
     int sounding = -1;   // a patch whose notes have already died costs little and proves little: said beside the count
     const std::string frame = h.bridge->frame(h.plugin), member = "\"voicesSounding\":";
     if (const std::size_t at = frame.find(member); at != std::string::npos) sounding = std::atoi(frame.c_str() + at + member.size());
     rusage_info_v4 a{}, b{};
     timespec t0{}, t1{};
-    const int blocks = 172;   // half a second
+    const int blocks = 86;   // a quarter of a second
     proc_pid_rusage(getpid(), RUSAGE_INFO_V4, reinterpret_cast<rusage_info_t*>(&a));
     clock_gettime(CLOCK_THREAD_CPUTIME_ID, &t0);
     for (int i = 0; i < blocks; ++i) h.process(none, l, r, 128);
@@ -543,6 +557,10 @@ int main(int argc, char** argv) {
   }
   audio_thread = pthread_self();
   malloc_logger = count_malloc;
+  if (!hook_works()) {
+    std::fprintf(stderr, "the allocation hook counted %ld of 2 calls: this check is blind here\n", long(allocations));
+    return 2;
+  }
   if (mode == "--guard") {
     guard_checks(home);
     return failures ? 1 : 0;

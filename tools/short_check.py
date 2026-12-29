@@ -25,7 +25,8 @@ count, is written to short-check.json in the build folder.
   guard       the trip guard mutes a burst, says so, survives nothing it shouldn't, and clears clean
   bundles     the three formats are signed and carry one identity
   sources     no private name, home path or user name in the tracked files
-  cpu         instructions a sample and share of a core at 8 and 16 voices. Reported, never red: the ratchet is elsewhere
+  cpu         instructions a sample and share of a core at 8 and 16 voices. Reported, never red: the ratchet is elsewhere.
+              On a busy or niced run the share reads several times too high; the instructions hardly move
 
 The CPU count runs alone, after everything else has finished; the rest runs side by side. This is the quick check, not
 the full one: that is `build.sh` without --play (smoke.cpp and its must-fail builds) and `./verify full`.
@@ -176,6 +177,7 @@ def main():
         print("short_check: no play build found; make one with tools/engine-preview/build.sh <engine commit> --play")
         return 2
     clap = claps[0]
+    print(f"short_check: {a.build}")
     listed = run([probe, "--list", clap])
     names = dict(line.split("\t") for line in listed.stdout.splitlines())
     bank = list(names)
@@ -249,7 +251,8 @@ def main():
             parts.append(f"{voices} voices: median {statistics.median(ins.values()):.0f} instructions a sample, "
                          f"{statistics.median(v['core_percent'] for v in by.values()):.1f} % of a core; most {ins[worst]:.0f}, {by[worst]['core_percent']:.1f} % ({worst})"
                          + (f", {quiet} patches with fewer sounding" if (quiet := sum(v["sounding"] < int(voices) for v in by.values())) else ""))
-        rep.add("cpu", [] if len(cpu) == 2 and ran.returncode == 0 else [f"the count stopped with {ran.returncode}: {ran.stderr[-300:]}"], "; ".join(parts) + f" (load {load:.0f})")
+        rep.add("cpu", [] if len(cpu) == 2 and ran.returncode == 0 else [f"the count stopped with {ran.returncode}: {ran.stderr[-300:]}"], "; ".join(parts)
+                + f" (load {load:.0f}{': the share is inflated, read the instructions' if load > 4 else ''})")
         json.dump({"clap": os.path.basename(clap), "checks": rep.lines, "cpu": cpu, "load": load, "seconds": round(time.time() - started, 1)},
                   open(os.path.join(a.build, "short-check.json"), "w", encoding="utf-8"), indent=1)
     print(f"short_check: {'GREEN' if not rep.red else 'RED: ' + ', '.join(rep.red)}, {len(patches)} patches, {time.time() - started:.0f} s")
