@@ -2,14 +2,17 @@
 // change must pass before anyone listens to it (ADR-439 ruling 4); smoke.cpp stays the full one. It knows nothing of the
 // engine but the plug-in's own interface, so it runs on any build and on any preset or saved state it is given.
 //
-//   short_probe --list <clap>
+//   short_probe --list <clap>          the bank
+//   short_probe --id <clap>            the CLAP id and the shown name the plug-in gives a host
 //   short_probe --audio <clap> <wav dir> <shard>/<shards> [--plant <fault>] <patch>...
 //   short_probe --guard <clap>          the trip guard, through the plug-in
 //   short_probe --cpu <clap> <patch>... instructions and time at 8 and 16 voices
 // A patch is a preset's index in the bank, or a file holding a saved state. Every line of output is `<check> <ok|RED>
 // <patch> <figures>`; the script turns them into one line a check. Exit 0 green, 1 a check failed, 2 it couldn't run.
 //
-// --plant puts one fault in, so the script can show each check turning red: silence, click, burst, nan, alloc, state, blocks.
+// --plant puts one fault in, so the script can show each check turning red: alloc, state, blocks; in every render, or with
+// :chord or :note after it in that one alone, silence, click, burst, nan, right (that channel dead), quiet (40 dB down) and
+// cut (silent after 34 ms).
 #include <clap/clap.h>
 #include <dlfcn.h>
 #include <libproc.h>
@@ -44,7 +47,9 @@ namespace {
 constexpr double kRate = 44100;
 constexpr std::uint32_t kMaxBlock = 1024, kBlock = 512;
 // The check's own limits. The peak is the trip guard's: a preset that mutes itself on a plain chord is broken.
-constexpr double kSoundFloorDb = -60, kPeakCeilingDb = 6;
+// The floor is for the level over the whole held part, each channel alone: a peak hears one tick as a note. The bank's
+// quietest is a note of clicks, at -41.5; its next quietest -34 (2026-12-29). short_check.py is far closer on presets it knows.
+constexpr double kHeldFloorDb = -45, kPeakCeilingDb = 6;
 constexpr double kLoudCeilingDb = -3;   // the loudest 100 ms, RMS
 
 // Told by thread id, not a thread_local: a thread's first touch of one allocates, inside the hook that is counting.
@@ -254,7 +259,7 @@ bool put(Host& h, const Patch& p) {
 
 struct Audio { std::vector<float> l, r; long allocations = 0; std::uint64_t nonfinite = 0; std::string trip; };
 struct Phrase { std::vector<int> keys; double hold, tail; };
-// The chord is what the levels are judged on; the single note is what clicks are (click_detector.mjs follows one pitch).
+// Every check judges both: a fault can live in a single note alone, or only where voices stack.
 const Phrase kChord{{48, 55, 60, 64}, 0.8, 0.4}, kNote{{45}, 1.0, 0.3};
 
 Audio play(Host& h, const Phrase& p, std::uint32_t block, const std::string& plant = "") {
@@ -278,8 +283,15 @@ Audio play(Host& h, const Phrase& p, std::uint32_t block, const std::string& pla
   a.nonfinite = h.bridge->nonfinite(h.plugin);
   a.trip = h.bridge->trip(h.plugin);
   for (std::size_t i = 0; i < a.l.size(); ++i) a.nonfinite += !std::isfinite(a.l[i]) + !std::isfinite(a.r[i]);
-  if (plant == "silence") std::fill(a.l.begin(), a.l.end(), 0.0f), std::fill(a.r.begin(), a.r.end(), 0.0f);
-  if (plant == "click") {
+  if (plant == "silence" || plant == "cut")
+    for (auto* c : {&a.l, &a.r}) std::fill(c->begin() + (plant == "cut" ? 1500 : 0), c->end(), 0.0f);
+  if (plant == "right") std::fill(a.r.begin(), a.r.end(), 0.0f);
+  if (plant == "quiet")
+    for (auto* c : {&a.l, &a.r})
+      for (float& x : *c) x *= 0.01f;
+  if (plant == "click" && p.keys.size() > 1) {   // half-scale: about the smallest every chord shows (short_check.py's header)
+    for (std::size_t i = a.l.size() / 2; i < a.l.size() / 2 + 3; ++i) a.l[i] += 0.5f;
+  } else if (plant == "click") {
     float peak = 0;
     for (float x : a.l) peak = std::max(peak, std::fabs(x));
     for (std::size_t i = a.l.size() / 2; i < a.l.size(); ++i) a.l[i] += 0.2f * peak;
@@ -293,6 +305,12 @@ long first_difference(const Audio& a, const Audio& b) {
   for (std::size_t i = 0; i < std::min(a.l.size(), b.l.size()); ++i)
     if (a.l[i] != b.l[i] || a.r[i] != b.r[i]) return long(i);
   return -1;
+}
+double held_db(const std::vector<float>& channel, const Phrase& p) {   // RMS from the note-on to the note-off
+  const std::size_t n = std::size_t(p.hold * kRate);
+  double sum = 0;
+  for (std::size_t i = 0; i < n; ++i) sum += double(channel[i]) * channel[i];
+  return db(std::sqrt(sum / double(n)));
 }
 double peak_of(const Audio& a) {
   double p = 0;
@@ -322,26 +340,21 @@ bool write_wav(const std::string& path, const Audio& a) {
 
 // ---- the audio checks, one patch at a time -----------------------------------------------------------------------------
 void audio_checks(const Patch& p, const std::string& wavs, const std::string& plant) {
-  Audio chord;
+  // `plant` is a fault, or a fault and the one render it goes in ("silence:note").
+  const std::string fault = plant.substr(0, plant.find(':')), only = plant.size() > fault.size() ? plant.substr(fault.size() + 1) : "";
+  const auto planted = [&](const char* render) { return only.empty() || only == render ? fault : ""; };
+  Audio chord, note;
   {
     Host h;
     if (!put(h, p)) { say("sound", false, p.name, "the patch didn't load"); return; }
     h.activate();
-    chord = play(h, kChord, kBlock, plant);
+    chord = play(h, kChord, kBlock, planted("chord"));
   }
-  const double peak = peak_of(chord), rms = loudest_rms(chord);
-  say("sound", db(peak) > kSoundFloorDb, p.name, fmt("peak %.1f dBFS", db(peak)));
-  // A burst the guard caught leaves a low peak behind it, so the trip itself is red too.
-  say("loudness", db(peak) <= kPeakCeilingDb && db(rms) <= kLoudCeilingDb && chord.trip.empty(), p.name,
-      fmt("peak %.1f dBFS, loudest 100 ms %.1f", db(peak), db(rms)) + (chord.trip.empty() ? "" : "; muted: " + chord.trip));
-  say("numbers", chord.nonfinite == 0, p.name, fmt("%llu not finite", (unsigned long long)chord.nonfinite));
-
-  Audio note;
   {
     Host h;
     put(h, p);
     h.activate();
-    note = play(h, kNote, kBlock, plant);
+    note = play(h, kNote, kBlock, planted("note"));
     // A preset change while it sounds: the swap, its FX and the old engine's retirement are the audio thread's too.
     long before = allocations;
     allocations = 0;
@@ -356,9 +369,18 @@ void audio_checks(const Patch& p, const std::string& wavs, const std::string& pl
     }
     note.allocations = before + allocations;
   }
+  const double cl = held_db(chord.l, kChord), cr = held_db(chord.r, kChord), nl = held_db(note.l, kNote), nr = held_db(note.r, kNote);
+  say("sound", std::min({cl, cr, nl, nr}) > kHeldFloorDb, p.name, fmt("held level, left and right: chord %.1f %.1f note %.1f %.1f dBFS", cl, cr, nl, nr));
+  // A burst the guard caught leaves a low peak behind it, so the trip itself is red too.
+  const double peak = std::max(peak_of(chord), peak_of(note)), rms = std::max(loudest_rms(chord), loudest_rms(note));
+  say("loudness", db(peak) <= kPeakCeilingDb && db(rms) <= kLoudCeilingDb && chord.trip.empty() && note.trip.empty(), p.name,
+      fmt("peak %.1f dBFS, loudest 100 ms %.1f", db(peak), db(rms)) + (chord.trip.empty() ? "" : "; the chord muted: " + chord.trip) +
+          (note.trip.empty() ? "" : "; the note muted: " + note.trip));
+  say("numbers", chord.nonfinite + note.nonfinite == 0, p.name,
+      fmt("%llu not finite in the chord, %llu in the note", (unsigned long long)chord.nonfinite, (unsigned long long)note.nonfinite));
   say("allocation", chord.allocations + note.allocations == 0, p.name, fmt("%ld calls to the allocator in process()", chord.allocations + note.allocations));
-  const std::string wav = wavs + "/" + (p.preset >= 0 ? std::to_string(p.preset) : p.name) + ".wav";
-  if (!write_wav(wav, note)) say("clicks", false, p.name, "no " + wav);
+  const std::string wav = wavs + "/" + (p.preset >= 0 ? std::to_string(p.preset) : p.name);
+  if (!write_wav(wav + ".chord.wav", chord) || !write_wav(wav + ".note.wav", note)) say("clicks", false, p.name, "no " + wav);
 
   // Edited, saved and opened in a new instance, against the same edits still in the first.
   {
@@ -540,7 +562,7 @@ void cpu_checks(const Patch& p) {
 }  // namespace
 
 int main(int argc, char** argv) {
-  const auto usage = [] { std::fprintf(stderr, "usage: short_probe --list|--audio|--guard|--cpu <clap> ... (see the header)\n"); return 2; };
+  const auto usage = [] { std::fprintf(stderr, "usage: short_probe --list|--id|--audio|--guard|--cpu <clap> ... (see the header)\n"); return 2; };
   if (argc < 3) return usage();
   // The session logs go under $HOME: a test never writes to the human's.
   char home[] = "/tmp/short-probe-XXXXXX";
@@ -551,6 +573,10 @@ int main(int argc, char** argv) {
   const std::string mode = argv[1];
   Host lead;
   if (!lead.bridge || !lead.bridge->plant_output) return 2;
+  if (mode == "--id") {
+    std::printf("%s\t%s\n", lead.plugin->desc->id, lead.plugin->desc->name);
+    return 0;
+  }
   if (mode == "--list") {
     for (int i = 0; i < bank_size(lead); ++i) std::printf("%d\t%s\n", i, patch_of(lead, std::to_string(i)).name.c_str());
     return 0;
