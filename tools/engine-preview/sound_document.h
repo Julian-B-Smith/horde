@@ -37,7 +37,7 @@
 //     glide_row keys, "glide.law" on (glide_voice.h: lo, hi and def in their own units; a stepped def is an index
 //     there and i/(n - 1) here). Texts: osc1.ratios, osc2.ratios. Table slots and the known tables when the wavetable
 //     engine joins.
-//  2. capture_sound(s): replaces what state_save builds. shadow -> `patch` for keys no corner holds; corner_at,
+//  2. capture_sound(s, now): replaces what state_save builds. shadow -> `patch` for keys no corner holds; corner_at,
 //     corner_texts -> `corners`, with the shadow written over the audible corner while the morph is off (it IS that
 //     corner; morph_state skips it for this reason today); morph_v, pos_x/y, modes, waypoints, locks as morph_state
 //     reads them but with NO comparison against a default or preset_values. FX: saved_fx keeps its waiting-load logic,
@@ -50,16 +50,19 @@
 //     load_morph's and the shadow's stores, from absolute values; while the morph is on the shadow of a corner key takes
 //     the audible corner's value. rack::apply for a host load, rack::stage for a preset (Device keys kept, RS-4.5).
 //     build_slot: load_state(kBank[preset].state) only gives a fresh engine; every row is then sent (keep_shadow), and
-//     glide_s, glide_always and the routes come from Plugin, not kBank. A route's depth is already in the target's v.
-//  4. state_save writes write(capture_sound(s)). Its report goes to note_load; a false return is an error the host must
-//     see. state_load: text that starts '{' is read() then apply_sound; a refusal goes the way a refused chunk does.
+//     glide_s, glide_always and the routes come from Plugin, not kBank. A route's depth is in the target's v; kBank's
+//     is in octaves, so capture writes octaves * octave_in_v(target) and build_slot no longer multiplies. The schema
+//     lists no rack keys: a module's key the document lacks takes the module's default there, and the rack says so.
+//  4. state_save keeps its flush while inactive and its one read of the wanted preset (read_wanted), then writes
+//     write(capture_sound(s, now)). Its report goes to note_load; a false return is an error the host must see.
+//     state_load: text that starts '{' is read() then apply_sound; a refusal goes the way a refused chunk does.
 //     kPresetId keeps meaning a menu row: the row whose name is `preset`, else the running one with the saved name shown.
 //  5. OLD PROJECTS, read once: text that starts "horde-engine-preview " goes through bridge_core's read_state (frozen
 //     from then on), then from_preview(saved, base): the base preset's document, the chunk's differences laid over it,
 //     and apply_sound. `base` must be TODAY's bank, frozen: gen_bank writes it once as documents, committed as a
 //     fixture before the bank is re-voiced, else those projects move with the bank. Only the preview's own id meets
-//     such text: horde (HORDE_PRODUCT, ADR-439 ruling 3) starts with documents and refuses it by name. The next save is a document, so a
-//     project is translated at most once per open and never written in the old format again.
+//     such text: horde (HORDE_PRODUCT, ADR-439 ruling 3) starts with documents and refuses it by name. The next save is
+//     a document, so a project is translated at most once and never written in the old format again.
 //  6. inactive_load, load_preset_morph and preset_fx read a bank entry's document through the same read and
 //     apply_sound; gen_bank embeds documents. A factory preset, a user preset and a project are then one path. A
 //     preset pick keeps Device rows and polyphony's cap as cap_polyphony does now.
@@ -122,7 +125,7 @@ struct Schema {
 };
 
 // ---- the sound -----------------------------------------------------------------------------------------------------
-struct Route { std::string source, target; double depth = 0; Unknown unknown; };   // depth: in the target's own scale
+struct Route { std::string source, target; double depth = 0; Unknown unknown; };   // depth: in the target's v
 struct Corner {
   std::map<std::string, double> params;
   std::map<std::string, std::string> texts;

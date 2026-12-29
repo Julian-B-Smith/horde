@@ -22,9 +22,11 @@ namespace fs = std::filesystem;
 namespace {
 
 int g_fails = 0;
+std::map<std::string, int> g_said;   // per tag, so one check's thousand lines can't hide another's one
 void check(bool ok, const char* tag, const std::string& what) {
   if (ok) return;
-  if (++g_fails <= 40) std::printf("FAIL [%s] %s\n", tag, what.c_str());
+  ++g_fails;
+  if (++g_said[tag] <= 10) std::printf("FAIL [%s] %s\n", tag, what.c_str());
 }
 
 struct Rng {   // mulberry32: the same documents every run
