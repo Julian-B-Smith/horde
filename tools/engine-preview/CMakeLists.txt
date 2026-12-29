@@ -543,6 +543,10 @@ add_executable(preview-test-patch-probe EXCLUDE_FROM_ALL test_patch_probe.cpp)
 target_include_directories(preview-test-patch-probe PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(preview-test-patch-probe PRIVATE clap)
 
+# The AU as a host makes it, and the plug-in destroyed under its open window; build.sh --play runs both.
+add_executable(preview-host-probe EXCLUDE_FROM_ALL host_probe.mm)
+target_link_libraries(preview-host-probe PRIVATE clap "-framework AppKit" "-framework AudioToolbox")
+
 # Opens the real window and moves its real controls: nothing else can read a window before the human opens it.
 add_executable(preview-gui-shot gui_shot.mm)
 target_include_directories(preview-gui-shot PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})

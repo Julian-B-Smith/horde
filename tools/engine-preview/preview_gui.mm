@@ -290,6 +290,7 @@ bool gui_create(const clap_plugin_t* p, const char* api, bool is_floating) {
   return true;
 }
 void gui_destroy(const clap_plugin_t* p) {
+  if (!preview::plugin_lives(p)) return;   // the plug-in went first and took its window with it (plugin_destroy)
   void*& slot = preview::gui_slot(p->plugin_data);
   auto* g = static_cast<GuiState*>(slot);
   if (!g) return;

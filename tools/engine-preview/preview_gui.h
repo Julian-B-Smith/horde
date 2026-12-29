@@ -34,6 +34,7 @@ void stats(void* plugin, int preset_index, double* mean_pct, double* worst_pct, 
 void edit(void* plugin, clap_id id, double host_value);
 
 void*& gui_slot(void* plugin);
+bool plugin_lives(const clap_plugin_t* p);   // false once it is destroyed: `p` is compared, never read
 const char* build_label();   // "engine <commit>, build <n>"
 
 // The trip guard (trip_guard.h): "" while sound passes, else what muted the output. Only trip_clear ends it, or, when

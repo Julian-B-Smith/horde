@@ -47,6 +47,8 @@
 #include <deque>
 #include <limits>
 #include <memory>
+#include <mutex>
+#include <numbers>
 #include <string>
 #include <thread>
 #include <vector>
@@ -77,6 +79,7 @@ constexpr int kMaxVoices = 64;
 constexpr int kMaxRouteKeys = 8;
 constexpr int kMaxTargets = 16;
 constexpr int kMaxEvents = 4096;
+constexpr double kSwapFade = 0.005;   // seconds: short enough to feel at once, long enough not to click
 constexpr int kEngineMaxBlock = 4096;   // the most prepare accepts (DT-2)
 // The plug-in's own safety rule, not the engine's: a preset that loads asking for more voices than this gets this many,
 // set through the engine's own Param path before the load completes, so every display reads the truth. Eight voices of
@@ -116,7 +119,7 @@ constexpr int kSetGroupCount = int(sizeof kSetGroups / sizeof kSetGroups[0]);   
 #define HORDE_PREVIEW_BUILD_LABEL "engine unknown, build 0"
 #endif
 // Which engine commit and which build this is, so the human can tell test builds apart in Live (window, log, description).
-constexpr const char* kBuildLabel = HORDE_PREVIEW_BUILD_LABEL;
+constexpr const char kBuildLabel[] = HORDE_PREVIEW_BUILD_LABEL;
 
 // Every manifest row (the shadow, the page and the saved state), and the host rows among them: since B632 every
 // non-reserved row, in manifest order, under the engine's own id, so automation written today still finds its row when
@@ -474,6 +477,11 @@ struct Plugin {
   std::uint64_t logged_process_blocks = 0, logged_process_values = 0;   // main thread: what the last line said
   std::uint64_t logged_flush_calls = 0, logged_flush_values = 0;
   int max_block = kEngineMaxBlock;
+  // The old sound's last kSwapFade seconds, rendered and faded at a swap and added to the blocks after it (keep_tail).
+  // Audio thread; sized at activation. swap_keep is the old sound's weight, sample by sample.
+  std::vector<float> swap_l, swap_r, swap_keep;
+  std::uint32_t swap_at = 0;       // samples of it already heard; its size when there is none
+  bool swap_rack_kept = false;     // no preset's FX came with the swap, so the slots ring on: the new sound fades in over them
   bool active = false;      // main thread
   int built_preset = -1;    // main thread
   bool apply_shadow = false;   // main thread: the next build keeps the shadow's values (a loaded state)
@@ -2067,7 +2075,9 @@ void run_span(Plugin& s, Slot& slot, const horde::Event* events, std::size_t n_e
   }
 }
 
-void render(Plugin& s, const clap_process_t* proc, float* left, float* right, std::uint32_t frames) {
+// `tail`: the outgoing sound's last few ms (keep_tail). It plays on as it was: the edits waiting are the new sound's, and the
+// morph holds still, because what its resolver says is published as the state the new sound has already written.
+void render(Plugin& s, const clap_process_t* proc, float* left, float* right, std::uint32_t frames, bool tail = false) {
   Slot& slot = *s.live;
   horde::Engine& engine = *slot.engine;
   const clap_input_events_t* in = proc->in_events;
@@ -2100,8 +2110,8 @@ void render(Plugin& s, const clap_process_t* proc, float* left, float* right, st
       e.transport.looping = (t.flags & CLAP_TRANSPORT_IS_LOOP_ACTIVE) != 0;
       s.events.push_back(e);
     }
-    if (pos == 0) drain_edits(s, proc->out_events);
-    horde::MorphResolver* resolver = slot.resolver.get();
+    if (pos == 0 && !tail) drain_edits(s, proc->out_events);
+    horde::MorphResolver* resolver = tail ? nullptr : slot.resolver.get();
     if (resolver && s.events.size() && s.events.front().type == horde::EventType::Transport && pos == 0)
       resolver->transport(s.events.front().transport, resolver->clock());   // RC-7 for Stepped's sync (MO-10)
     // While the morph moves, one span per control interval, as for routes: each span then holds one boundary's events.
@@ -2250,11 +2260,51 @@ void clear_trip(Plugin& s) {
   s.trip_on.store(false, std::memory_order_release);
 }
 
+// A swap ends the old engine and clears the FX slots between two samples, which on a sounding note is a click. So the old
+// sound is played kSwapFade further, through its own FX, just before the swap, and faded out over the first blocks after it.
+// The new sound starts on its own first sample all the same: nothing is delayed and no note of the block is lost.
+const clap_process_t kNoInput{};
+void keep_tail(Plugin& s) {
+  const std::uint32_t n = std::uint32_t(s.swap_keep.size());
+  s.swap_at = n;
+  if (!s.live || s.trip.tripped()) return;   // muted: whatever ran away must not be heard on its way out
+  float* l = s.swap_l.data();
+  float* r = s.swap_r.data();
+  const bool silent = s.live->engine->silent() && !s.live->busy;
+  horde2::underFlushToZero([&] {
+    if (silent) std::fill_n(l, n, 0.0f), std::fill_n(r, n, 0.0f);
+    else render(s, &kNoInput, l, r, n, true);
+    s.rack.process(l, r, n, silent);
+  });
+  bool sounds = false;
+  for (std::uint32_t i = 0; i < n; ++i) {
+    sounds = sounds || l[i] != 0 || r[i] != 0;
+    l[i] *= s.swap_keep[i];
+    r[i] *= s.swap_keep[i];
+  }
+  if (sounds) s.swap_at = 0;   // after silence nothing is added, and the new sound is what a fresh instance plays, bit for bit
+}
+// Before the guard, so what it judges is what is heard. True while there was something to add.
+bool add_tail(Plugin& s, float* left, float* right, std::uint32_t frames) {
+  const std::uint32_t n = std::min(frames, std::uint32_t(s.swap_keep.size()) - s.swap_at);
+  for (std::uint32_t i = 0; i < n; ++i, ++s.swap_at) {
+    const float in = s.swap_rack_kept ? 1 - s.swap_keep[s.swap_at] : 1.0f;
+    left[i] = left[i] * in + s.swap_l[s.swap_at];
+    right[i] = right[i] * in + s.swap_r[s.swap_at];
+  }
+  return n > 0;
+}
+
 clap_process_status plugin_process(const clap_plugin_t* p, const clap_process_t* proc) {
   Plugin& s = *self(p);
   bool want_callback = false;
+  double swap_took = 0;
   if (s.incoming.load(std::memory_order_acquire) && !s.retired.load(std::memory_order_acquire)) {
     Slot* fresh = s.incoming.exchange(nullptr, std::memory_order_acq_rel);
+    const auto swap0 = std::chrono::steady_clock::now();
+    keep_tail(s);
+    s.swap_rack_kept = true;
+    swap_took = std::chrono::duration<double>(std::chrono::steady_clock::now() - swap0).count();
     if (s.live) s.retired.store(s.live, std::memory_order_release);
     s.live = fresh;
     s.live_tag.store(fresh->generation << 8 | std::uint64_t(fresh->preset), std::memory_order_release);
@@ -2271,7 +2321,10 @@ clap_process_status plugin_process(const clap_plugin_t* p, const clap_process_t*
 #ifdef HORDE_PREVIEW_PLANT_STALE_FX   // smoke.cpp's must-fail build: a waiting preset's FX win over a state restore
       fresh->fx->epoch = s.rack.restores();
 #endif
-      if (adopt_patch(s, s.rack, *fresh->fx, fresh->late_since, fresh->fx->epoch)) s.rescan_pending.store(true, std::memory_order_relaxed);
+      if (adopt_patch(s, s.rack, *fresh->fx, fresh->late_since, fresh->fx->epoch)) {
+        s.rescan_pending.store(true, std::memory_order_relaxed);
+        s.swap_rack_kept = false;
+      }
     }
     forget_late(s, fresh->late_since);
     fresh->fx_done.store(true, std::memory_order_release);
@@ -2324,6 +2377,7 @@ clap_process_status plugin_process(const clap_plugin_t* p, const clap_process_t*
       rang = s.rack.process(left, right, frames, true);
 #endif
     });
+    rang = add_tail(s, left, right, frames) || rang;
     if (rang) guard_output(s, left, right, frames);
     else s.trip.skip(frames);
     if (s.live->resolver && s.want_morph.load(std::memory_order_relaxed)) publish_heard_sets(s, *s.live);
@@ -2359,6 +2413,7 @@ clap_process_status plugin_process(const clap_plugin_t* p, const clap_process_t*
 #endif
   const auto t1 = std::chrono::steady_clock::now();
 
+  add_tail(s, left, right, frames);
   guard_output(s, left, right, frames);
   tap(s, left, right, frames);
   // After the timed span: the page's notes and its silence flag cost a few loads, and aren't the engine's cost.
@@ -2372,7 +2427,7 @@ clap_process_status plugin_process(const clap_plugin_t* p, const clap_process_t*
   // Only blocks with sound count: an idle device's near-zero blocks would hide what a note costs.
   if (!was_silent || !s.live->engine->silent()) {
     Stats& st = s.stats[preset];
-    const double took = std::chrono::duration<double>(t1 - t0).count();
+    const double took = std::chrono::duration<double>(t1 - t0).count() + swap_took;   // the block's real cost: it had to be in time too
     const double audio = double(frames) / s.sample_rate;
     st.blocks.store(st.blocks.load(std::memory_order_relaxed) + 1, std::memory_order_relaxed);
     st.seconds.store(st.seconds.load(std::memory_order_relaxed) + took, std::memory_order_relaxed);
@@ -2444,6 +2499,12 @@ bool plugin_activate(const clap_plugin_t* p, double sample_rate, std::uint32_t, 
   // the audio thread. A slot that fails is left out of the chain and said in the log and in hello.slots, never silent.
   s.rack.prepare(sample_rate);
   s.trip.prepare(sample_rate);
+  const std::size_t fade = std::size_t(kSwapFade * sample_rate);
+  s.swap_l.assign(fade, 0);
+  s.swap_r.assign(fade, 0);
+  s.swap_keep.resize(fade);
+  for (std::size_t i = 0; i < fade; ++i) s.swap_keep[i] = float(0.5 + 0.5 * std::cos(std::numbers::pi * double(i) / double(fade)));
+  s.swap_at = std::uint32_t(fade);
   if (s.trip.tripped() && s.trip_cleared.load(std::memory_order_acquire) == s.trip_count.load(std::memory_order_relaxed)) {   // cleared while inactive
     s.trip.clear();
     s.trip_on.store(false, std::memory_order_release);
@@ -2588,11 +2649,22 @@ bool plugin_init(const clap_plugin_t* p) {
 // reaches the bridge extension's window edit call on it, as tools/au_restore_bench.cpp reaches it through the AU's own
 // UI connection property. Main thread (create and destroy are). No host calls preview_test_newest_plugin.
 std::atomic<const clap_plugin_t*> g_newest_plugin{nullptr};
+// Every instance there is, so a call from a window that outlived its plug-in can be told by its pointer alone.
+std::mutex g_plugins_mutex;
+std::vector<const clap_plugin_t*> g_plugins;
+void forget_plugin(const clap_plugin_t* p) {
+  const std::lock_guard lock(g_plugins_mutex);
+  std::erase(g_plugins, p);
+}
 
 void plugin_destroy(const clap_plugin_t* p) {
   const clap_plugin_t* mine = p;
   g_newest_plugin.compare_exchange_strong(mine, nullptr);
   Plugin* s = self(p);
+  // A host may let go of the window last (a VST3 view released after its component): its timer would then call into a
+  // freed plug-in. So the window goes first, and its own late close finds no plug-in (plugin_lives).
+  if (s->gui) preview::gui_extension()->destroy(p);
+  forget_plugin(p);
   delete s;
 }
 
@@ -2601,6 +2673,7 @@ void plugin_stop_processing(const clap_plugin_t*) {}
 void plugin_reset(const clap_plugin_t* p) {
   Plugin& s = *self(p);
   s.rack.reset();
+  s.swap_at = std::uint32_t(s.swap_keep.size());
   if (!s.live) return;
   s.live->engine->reset();
   forget_voices(s);
@@ -3793,11 +3866,19 @@ const void* plugin_get_extension(const clap_plugin_t*, const char* id) {
 
 // ---- factory ---------------------------------------------------------------------------------------------------
 const char* const kFeatures[] = {CLAP_PLUGIN_FEATURE_INSTRUMENT, CLAP_PLUGIN_FEATURE_SYNTHESIZER, CLAP_PLUGIN_FEATURE_STEREO, nullptr};
-const std::string kDescription = std::string(preview::identity::kIdentity.description) + kBuildLabel;
-const clap_plugin_descriptor_t kDescriptor = {
+constexpr auto kDescription = [] {
+  std::array<char, std::char_traits<char>::length(preview::identity::kIdentity.description) + sizeof kBuildLabel> text{};
+  char* to = text.data();
+  for (const char* part : {preview::identity::kIdentity.description, kBuildLabel})
+    while (*part) *to++ = *part++;
+  return text;
+}();
+// constinit, both: the AU wrapper reads the descriptor from a static initialiser of its own, which runs before this file's,
+// so one filled in at run time is still empty there, the AU lists no plug-in, and the host dies creating it (2026-12-29).
+constinit const clap_plugin_descriptor_t kDescriptor = {
     // The brand is one word, "Mindlathe", in every host (autonomous doctrine CONVENTIONS, Decision 80); the AU already said so.
     CLAP_VERSION, preview::identity::kIdentity.clapId, preview::identity::kIdentity.displayName, "Mindlathe", "", "", "", "0.0.1",
-    kDescription.c_str(), kFeatures};
+    kDescription.data(), kFeatures};
 
 std::uint32_t factory_count(const clap_plugin_factory_t*) { return 1; }
 const clap_plugin_descriptor_t* factory_descriptor(const clap_plugin_factory_t*, std::uint32_t index) { return index == 0 ? &kDescriptor : nullptr; }
@@ -3818,9 +3899,13 @@ const clap_plugin_t* factory_create(const clap_plugin_factory_t*, const clap_hos
   s->plugin.get_extension = plugin_get_extension;
   s->plugin.on_main_thread = plugin_on_main_thread;
   g_newest_plugin.store(&s->plugin);
+  {
+    const std::lock_guard lock(g_plugins_mutex);
+    g_plugins.push_back(&s->plugin);
+  }
   return &s->plugin;
 }
-const clap_plugin_factory_t kFactory = {factory_count, factory_descriptor, factory_create};
+constinit const clap_plugin_factory_t kFactory = {factory_count, factory_descriptor, factory_create};
 
 }  // namespace
 
@@ -3871,6 +3956,10 @@ int polyphony(void* plugin) {
 void set_polyphony(void* plugin, int voices) {
   const horde::ParamInfo& row = polyphony_row();
   edit(plugin, row.id, (std::clamp(voices, polyphony_lo(), polyphony_hi()) - row.lo) / double(row.steps - 1));   // in v: not a host parameter
+}
+bool plugin_lives(const clap_plugin_t* p) {
+  const std::lock_guard lock(g_plugins_mutex);
+  return std::find(g_plugins.begin(), g_plugins.end(), p) != g_plugins.end();
 }
 void*& gui_slot(void* plugin) { return static_cast<Plugin*>(plugin)->gui; }
 void bridge_receive(void* plugin, const char* json) { ::bridge_receive(*static_cast<Plugin*>(plugin), json ? json : ""); }

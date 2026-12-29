@@ -4,7 +4,7 @@
 // For each patch: an eight-note chord at velocity 100 stays under -6 dBFS; it falls to silence after its release; an
 // oscillator's table position, held by hand at the start, the middle and the end, moves the spectrum; the patch's own movement
 // changes it within one note; and a state saved after the table and its position were moved plays the same samples and
-// reads the same values in a new instance. Writes <name>.wav: the chord, held four seconds, and its tail.
+// reads the same values in a new instance; and changing preset under a held note makes no click. Writes <name>.wav: the chord, held four seconds, and its tail.
 #define main short_probe_main
 #include "short_probe.cpp"
 #undef main
@@ -64,6 +64,16 @@ void set(Host& h, clap_id id, double v) {
   e.param(id, v);
   std::vector<float> l(64), r(64);
   h.process(e, l.data(), r.data(), 64);
+}
+// How much sharper the sharpest bend of the wave is around a change than in the 100 ms before it: near 0 dB for a fade, and
+// up to 70 for a smooth wave cut dead. The second difference, because a step in it is what a click is.
+double sharper(const std::vector<float>& x, std::size_t change) {
+  const auto bend = [&](std::size_t from, std::size_t to) {
+    double most = 0;
+    for (std::size_t i = from; i < to; ++i) most = std::max(most, std::fabs(double(x[i - 1]) - 2.0 * x[i] + x[i + 1]));
+    return most;
+  };
+  return db(bend(change - 2, change + std::size_t(0.02 * kRate)) / bend(change - std::size_t(0.1 * kRate), change - 2));
 }
 double get(Host& h, clap_id id) {
   double v = -1;
@@ -154,6 +164,33 @@ int main(int argc, char** argv) {
       const bool values = get(g, t) == get(h, t) && get(g, pos) == get(h, pos) && g.save() == saved;
       say("state", ok && values && same(x, y) && same(x, z) && peak_of(x) > 0, p.name,
           fmt("table %.0f, position %.4f back, %zu bytes the same; the samples %s, %s the edited instance's", get(g, t), get(g, pos), saved.size(), same(x, y) ? "the same twice" : "DIFFER between two loads", same(x, z) ? "and the same as" : "DIFFER from"));
+    }
+    {
+      // Every other test patch after this one, each at another point of the wave, and its own saved state loaded again, whose
+      // FX ring on through the swap.
+      double worst = -999;
+      std::string bad;
+      for (int to = 0; to < std::atoi(argv[3]); ++to) {
+        Host h;
+        put(h, p);
+        h.activate();
+        const std::uint32_t change = std::uint32_t(0.5 * kRate) + std::uint32_t(97 * to);
+        std::vector<float> l(change + 8192), r(l.size());
+        for (std::uint32_t at = 0; at < l.size();) {
+          // The change is asked for in the block before `change`, whose end builds it, so the swap is the next block's first sample.
+          const std::uint32_t edge = at < change - 64 ? change - 64 : at < change ? change : std::uint32_t(l.size());
+          const std::uint32_t n = std::min(64u, edge - at);
+          Events e;
+          if (at == 0) e.note(true, 0, 45);
+          if (at == change - 64 && to == i) h.load(h.save());
+          else if (at == change - 64) e.param(h.id("Preset"), to);
+          h.process(e, &l[at], &r[at], n);
+          at += n;
+        }
+        const double most = std::max(sharper(l, change), sharper(r, change));
+        if (most > worst) worst = most, bad = std::to_string(to);
+      }
+      say("change", worst < 6, p.name, fmt("to another preset, or a saved state, under a held note: at worst %.1f dB sharper than the note itself (to preset ", worst) + bad + ")");
     }
   }
   return failures ? 1 : 0;

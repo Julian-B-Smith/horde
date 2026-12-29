@@ -2,10 +2,12 @@
 # Builds and smoke-tests horde ENGINE PREVIEW against one committed version of the clean-room engine (B624).
 #   tools/engine-preview/build.sh <engine commit> [--play] [--install]
 # --play (ADR-439): the plug-in alone in CLAP, VST3 and AU, signed, with the programs tools/short_check.py drives, and no
-# must-fail builds: what a change is played on. It runs no check itself; it builds horde (HORDE_PRODUCT) with GUI 3's page.
+# must-fail builds: what a change is played on. It makes and plays the AU and closes the window the hard way
+# (host_probe.mm), and runs no other check; it builds horde (HORDE_PRODUCT) with GUI 3's page.
 # The engine comes from `git archive` of that commit, never the builder's working tree, whose unfinished edits would
 # otherwise end up in what the human plays. The output goes outside the repo.
 #   HORDE_ENGINE2_REPO   the engine's git repo   (default: ~/Documents/Claude/cleanroom-engine)
+#   HORDE_BUILD_JOBS     compile this many files at once (default: 4, the most this shared machine allows)
 #   HORDE_PREVIEW_OUT    where to build          (default: $TMPDIR/horde-engine-preview)
 #   HORDE_LIBS_DIR       libs/ with clap and clap-wrapper (worktrees have none: point this at a full checkout's libs/)
 #   HORDE_SDK_CACHE      an earlier build's _deps/, to reuse the pinned SDKs instead of fetching them
@@ -32,6 +34,7 @@ done
 here="$(cd "$(dirname "$0")" && pwd)"
 repo="${HORDE_ENGINE2_REPO:-$HOME/Documents/Claude/cleanroom-engine}"
 out="${HORDE_PREVIEW_OUT:-${TMPDIR:-/tmp}/horde-engine-preview}"
+jobs="${HORDE_BUILD_JOBS:-4}"
 full="$(git -C "$repo" rev-parse --short "$commit")"
 export_dir="$out/engine-$full"
 product="${HORDE_PRODUCT:-$([ -n "$play" ] && echo ON || echo OFF)}"
@@ -78,7 +81,7 @@ bank="$out/bank-$full-$bank_key.inc"
 if [ -n "$play" ]; then
   if [ ! -f "$bank" ]; then
     cmake "${args[@]}" -DHORDE_PREVIEW_BANK_INC=
-    nice -n 10 cmake --build "$build_dir" -j4 --target bank_embedded
+    nice -n 10 cmake --build "$build_dir" -j"$jobs" --target bank_embedded
     cp "$build_dir/generated/bank_embedded.inc" "$bank.new" && mv "$bank.new" "$bank"
   fi
   args+=("-DHORDE_PREVIEW_BANK_INC=$bank")
@@ -111,19 +114,23 @@ install_bundles() {
 }
 
 if [ -n "$play" ]; then
-  nice -n 10 cmake --build "$build_dir" -j4 --target horde-engine-preview_all preview-smoke preview-short-probe
+  nice -n 10 cmake --build "$build_dir" -j"$jobs" --target horde-engine-preview_all preview-smoke preview-short-probe preview-host-probe
   seal_au
   for ext in clap vst3 component; do
     bundle="$(find "$build_dir" -name "$name.$ext" -maxdepth 3 | head -1)"
     codesign --verify --deep --strict "$bundle"
     echo "$bundle"
   done
+  # A crash in either ends the build here, before anything is installed.
+  probe="$(find "$build_dir" -name preview-host-probe -type f -maxdepth 3 | head -1)"
+  "$probe" au "$(find "$build_dir" -name "$name.component" -maxdepth 3 | head -1)"
+  "$probe" close "$(find "$build_dir" -name "$name.clap" -maxdepth 3 | head -1)"
   if [ -n "$install" ]; then install_bundles; fi
   echo "built: $shown, $label"
   exit 0
 fi
 # At most 4 threads, niced: the clean-room sessions share this machine (see the CPU throttle rule).
-nice -n 10 cmake --build "$build_dir" -j4 --target horde-engine-preview_all preview-plant preview-plant-map preview-plant-morph preview-plant-norack \
+nice -n 10 cmake --build "$build_dir" -j"$jobs" --target horde-engine-preview_all preview-plant preview-plant-map preview-plant-morph preview-plant-norack \
   preview-plant-rack-idle preview-plant-silent-refusal preview-plant-droptest preview-testmods preview-plant-module-branch preview-plant-rack-noftz \
   preview-plant-rack-novalues preview-plant-preset-keeps-fx preview-plant-stale-fx preview-plant-shadow-wins preview-plant-inactive-no-rescan \
   preview-plant-load-drops-device preview-testfx preview-plant-bank-fx-dropped preview-plant-deactivate-drops-fx \
