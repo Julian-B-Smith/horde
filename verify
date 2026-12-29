@@ -261,6 +261,9 @@ fast() {
   # Self-calibrating (eighteen planted faults, each must read red with its own tag).
   # ~0.6 s. Added under ADR-180 §1. Its built-bundle and run-time halves are in `full`.
   python3 tools/test_identity_check.py || ok=1
+  # HORDE, ITS ENGINE PREVIEW AND THE LEGACY PLUG-IN ARE THREE PLUG-INS (ADR-439 ruling 3): no id, file name, AU code or
+  # folder is shared, and the shipped ones are frozen. Self-calibrating. ~0.1 s. Added under ADR-180 §1.
+  python3 tools/product_identity_check.py || ok=1
   # EVERY FILE PINNED IN docs/armor/content-pins.md still IS its pinned blob (B419, L0073, B761).
   # ci.yml skips docs/** (paths-ignore), so a docs-only PR runs
   # only `verify fast` (docs.yml). B407 moved a pinned golden under docs/** and merged unseen.

@@ -38,6 +38,7 @@
 #include "flush_to_zero.h"
 #include "horde_engine.h"
 #include "morph_core.h"
+#include "product_identity.h"
 #include "state_dump.h"
 #include "choc/text/choc_JSON.h"
 
@@ -1006,7 +1007,7 @@ OverrunLines overrun_lines(const char* clap, int preset) {
     q.plugin->stop_processing(q.plugin);
     q.plugin->deactivate(q.plugin);   // writes the session log
     q.plugin->destroy(q.plugin);
-    const std::string list = "ls " + std::string(home) + "/Library/Logs/horde-engine-preview/session-*.tsv 2>/dev/null";
+    const std::string list = "ls " + std::string(home) + "/Library/Logs/" + preview::identity::kIdentity.logFolder + "/session-*.tsv 2>/dev/null";
     std::string path;
     if (FILE* ls = popen(list.c_str(), "r")) {
       char line[1024];
@@ -1618,7 +1619,7 @@ double energy_between(const std::vector<float>& x, double from_s, double to_s) {
 // The session logs under `home`, read whole.
 std::string logs_under(const std::string& home) {
   std::string all;
-  const std::string list = "cat " + home + "/Library/Logs/horde-engine-preview/session-*.tsv 2>/dev/null";
+  const std::string list = "cat " + home + "/Library/Logs/" + preview::identity::kIdentity.logFolder + "/session-*.tsv 2>/dev/null";
   if (FILE* f = popen(list.c_str(), "r")) {
     char buf[4096];
     for (std::size_t got; (got = std::fread(buf, 1, sizeof buf, f)) > 0;) all.append(buf, got);
@@ -6288,7 +6289,7 @@ int main(int argc, char** argv) {
   p.plugin->on_main_thread(p.plugin);
   p.plugin->stop_processing(p.plugin);
   p.plugin->deactivate(p.plugin);
-  const std::string log_dir = std::string(home) + "/Library/Logs/horde-engine-preview";
+  const std::string log_dir = std::string(home) + "/Library/Logs/" + preview::identity::kIdentity.logFolder;
   const std::string list = "ls " + log_dir + "/session-*.tsv > /dev/null 2>&1";
   check(std::system(list.c_str()) == 0, "the session log is written");
   // Must read above zero: the silent blocks above were skipped. The control is the plant, which never goes silent

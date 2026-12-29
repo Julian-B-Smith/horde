@@ -60,6 +60,7 @@
 #include "horde_engine.h"
 #include "morph_core.h"
 #include "preview_gui.h"
+#include "product_identity.h"
 #include "rack/chunk.h"
 #include "rack/descriptor.h"
 #include "rack/rack.h"
@@ -105,6 +106,9 @@ using preview::morph::kSettings;
 constexpr const char* kSetGroups[] = {"osc1/pan", "osc1/env", "osc1/kernel", "osc1/swarm", "osc2/pan", "osc2/env",
                                       "osc2/kernel", "osc2/swarm", "noise/env", "sub/chain", "noise/chain"};
 constexpr int kSetGroupCount = int(sizeof kSetGroups / sizeof kSetGroups[0]);   // one of the lighter patches in the 2026-11-05 worst-block run
+#ifdef HORDE_PREVIEW_LABEL_FILE   // the plug-in itself: a file, so a new build number recompiles this file alone
+#include "build_label.h"
+#endif
 #ifndef HORDE_PREVIEW_BUILD_LABEL
 #define HORDE_PREVIEW_BUILD_LABEL "engine unknown, build 0"
 #endif
@@ -730,11 +734,9 @@ void write_stats(Plugin& s) {
   drain_overruns(s);
   note_host_counts(s);
   if (s.log_path.empty()) {
-    const char* home = std::getenv("HOME");
-    if (!home) return;
-    std::string dir = std::string(home) + "/Library/Logs";
-    mkdir(dir.c_str(), 0755);
-    dir += "/horde-engine-preview";
+    const std::string dir = preview::identity::log_dir();
+    if (dir.empty()) return;
+    mkdir(dir.substr(0, dir.rfind('/')).c_str(), 0755);
     mkdir(dir.c_str(), 0755);
     char stamp[32];
     const std::time_t now = std::time(nullptr);
@@ -3675,10 +3677,11 @@ const void* plugin_get_extension(const clap_plugin_t*, const char* id) {
 
 // ---- factory ---------------------------------------------------------------------------------------------------
 const char* const kFeatures[] = {CLAP_PLUGIN_FEATURE_INSTRUMENT, CLAP_PLUGIN_FEATURE_SYNTHESIZER, CLAP_PLUGIN_FEATURE_STEREO, nullptr};
+const std::string kDescription = std::string(preview::identity::kIdentity.description) + kBuildLabel;
 const clap_plugin_descriptor_t kDescriptor = {
     // The brand is one word, "Mindlathe", in every host (autonomous doctrine CONVENTIONS, Decision 80); the AU already said so.
-    CLAP_VERSION, "com.mindlathe.horde-engine-preview", "horde ENGINE PREVIEW", "Mindlathe", "", "", "", "0.0.1",
-    "A throwaway test build of horde's new engine: sound and CPU only. " HORDE_PREVIEW_BUILD_LABEL, kFeatures};
+    CLAP_VERSION, preview::identity::kIdentity.clapId, preview::identity::kIdentity.displayName, "Mindlathe", "", "", "", "0.0.1",
+    kDescription.c_str(), kFeatures};
 
 std::uint32_t factory_count(const clap_plugin_factory_t*) { return 1; }
 const clap_plugin_descriptor_t* factory_descriptor(const clap_plugin_factory_t*, std::uint32_t index) { return index == 0 ? &kDescriptor : nullptr; }

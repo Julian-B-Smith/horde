@@ -4,6 +4,7 @@
 #   HORDE_ENGINE2_DIR   the exported engine2/ directory (required)
 #   HORDE_LIBS_DIR      libs/ with clap, clap-wrapper and choc (default: this repo's)
 #   HORDE_PREVIEW_WEBVIEW, HORDE_PREVIEW_PAGE   the window (below)
+#   HORDE_PRODUCT       ON: the plug-in is horde, the product (ADR-439), not the preview: the identity block below
 #   each hosted module's tree, read only, and HORDE_FOUNDATIONS_DIR: the variables tools/rack/modules.json names (below)
 #   HORDE_PREVIEW_RTSAN   ON: B718's RealtimeSanitizer build alone (below; tools/rack_check.py part D configures it with
 #                         the sanitizer compiler): no wrapper, no plug-in formats, no SDK download
@@ -27,6 +28,25 @@ if(NOT HORDE_ENGINE2_DIR)
 endif()
 set(HORDE_REPO_ROOT ${CMAKE_CURRENT_SOURCE_DIR}/../..)
 set(HORDE_LIBS_DIR ${HORDE_REPO_ROOT}/libs CACHE PATH "libs/ with clap and clap-wrapper")
+
+# ---- identity block (product_identity.h holds what the code reads; tools/product_identity_check.py holds the two together)
+# The file name is mindlathe-horde because the legacy plug-in's bundles are already called horde.
+option(HORDE_PRODUCT "build horde, the product (ADR-439), instead of the engine preview" OFF)
+if(HORDE_PRODUCT)
+  add_compile_definitions(HORDE_PRODUCT)
+  set(PREVIEW_OUTPUT_NAME "mindlathe-horde")
+  set(PREVIEW_BUNDLE_ID "com.mindlathe.horde")
+  set(PREVIEW_AU_MANUFACTURER "Mndl")   # every new Mindlathe plug-in's (B398)
+  set(PREVIEW_AU_SUBTYPE "Hord")
+  set(PREVIEW_DISPLAY_NAME "horde")
+else()
+  set(PREVIEW_OUTPUT_NAME "horde-engine-preview")
+  set(PREVIEW_BUNDLE_ID "com.mindlathe.horde-engine-preview")
+  set(PREVIEW_AU_MANUFACTURER "LfTk")
+  set(PREVIEW_AU_SUBTYPE "HsEp")   # its own, so Live can't confuse it with any other horde AU
+  set(PREVIEW_DISPLAY_NAME "horde ENGINE PREVIEW")
+endif()
+# ---- end identity block
 
 option(HORDE_PREVIEW_RTSAN "B718: the RealtimeSanitizer build of the shell alone" OFF)
 # The same pinned SDK commits as the main build's CMakeLists.txt, and for the same reason: clap-wrapper's own download
@@ -77,6 +97,17 @@ endif()
 option(HORDE_PREVIEW_WEBVIEW "host GUI 3's page in a web view (OFF: the AppKit window)" ON)
 set(HORDE_PREVIEW_PAGE ${CMAKE_CURRENT_SOURCE_DIR}/standin_page.html CACHE FILEPATH "the page the web view shows")
 
+# The stand-in's heading names the preview; the product's window says its own name.
+if(HORDE_PRODUCT AND HORDE_PREVIEW_PAGE STREQUAL "${CMAKE_CURRENT_SOURCE_DIR}/standin_page.html")
+  file(READ ${HORDE_PREVIEW_PAGE} standin)
+  string(REPLACE "horde ENGINE PREVIEW" "${PREVIEW_DISPLAY_NAME}" standin "${standin}")
+  set(PREVIEW_PAGE ${CMAKE_BINARY_DIR}/generated/standin_page.html)
+  file(CONFIGURE OUTPUT ${PREVIEW_PAGE} CONTENT "${standin}" @ONLY)   # rewritten only when it changed
+  set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${HORDE_PREVIEW_PAGE})
+else()
+  set(PREVIEW_PAGE ${HORDE_PREVIEW_PAGE})
+endif()
+
 # choc as the main build compiles it: the vendored copy with libs/patches applied, never the bare submodule (the root
 # CMakeLists.txt's HS_CHOC_PATCHES, in the same order; tools/choc_patch_check.py guards that list). The patches touch
 # only the Windows backend, so on macOS they change nothing; using the same copy keeps one choc in the repo.
@@ -119,8 +150,8 @@ find_package(Python3 REQUIRED COMPONENTS Interpreter)
 set(PAGE_H ${CMAKE_BINARY_DIR}/generated/preview_page.h)
 add_custom_command(OUTPUT ${PAGE_H}
   COMMAND ${CMAKE_COMMAND} -E make_directory ${CMAKE_BINARY_DIR}/generated
-  COMMAND ${Python3_EXECUTABLE} ${HORDE_REPO_ROOT}/tools/embed_file.py ${HORDE_PREVIEW_PAGE} ${PAGE_H} kPreviewPage
-  DEPENDS ${HORDE_PREVIEW_PAGE} ${HORDE_REPO_ROOT}/tools/embed_file.py
+  COMMAND ${Python3_EXECUTABLE} ${HORDE_REPO_ROOT}/tools/embed_file.py ${PREVIEW_PAGE} ${PAGE_H} kPreviewPage
+  DEPENDS ${PREVIEW_PAGE} ${HORDE_REPO_ROOT}/tools/embed_file.py
   COMMENT "Embedding the page")
 add_custom_target(preview_page DEPENDS ${PAGE_H})
 
@@ -214,7 +245,9 @@ endif()
 add_library(preview-impl STATIC preview_plugin.cpp bridge_core.cpp morph_core.cpp ${PREVIEW_WINDOW})
 # build.sh passes which engine commit and which build this is; the window, the log and the description show it.
 set(HORDE_PREVIEW_BUILD_LABEL "engine unknown, build 0" CACHE STRING "")
-target_compile_definitions(preview-impl PUBLIC "HORDE_PREVIEW_BUILD_LABEL=\"${HORDE_PREVIEW_BUILD_LABEL}\"")
+# In a file, not a flag: build.sh counts every build, and a changed flag would recompile every source.
+file(CONFIGURE OUTPUT ${CMAKE_BINARY_DIR}/generated/build_label.h CONTENT "#define HORDE_PREVIEW_BUILD_LABEL \"${HORDE_PREVIEW_BUILD_LABEL}\"\n")
+target_compile_definitions(preview-impl PRIVATE HORDE_PREVIEW_LABEL_FILE)
 add_dependencies(preview-impl bank_embedded preview_page)
 target_include_directories(preview-impl PUBLIC ${CMAKE_BINARY_DIR}/generated ${CMAKE_CURRENT_SOURCE_DIR} ${HORDE_REPO_ROOT}/shared ${PREVIEW_CHOC_DIR})
 target_link_libraries(preview-impl PUBLIC clap clap-wrapper-extensions horde_engine2 preview_rack_modules ${PREVIEW_WINDOW_LIBS})
@@ -222,16 +255,16 @@ target_link_libraries(preview-impl PUBLIC clap clap-wrapper-extensions horde_eng
 make_clapfirst_plugins(
   TARGET_NAME horde-engine-preview
   IMPL_TARGET preview-impl
-  OUTPUT_NAME "horde-engine-preview"
+  OUTPUT_NAME "${PREVIEW_OUTPUT_NAME}"
   ENTRY_SOURCE "preview_entry.cpp"
-  BUNDLE_IDENTIFIER "com.mindlathe.horde-engine-preview"
+  BUNDLE_IDENTIFIER "${PREVIEW_BUNDLE_ID}"
   BUNDLE_VERSION ${PROJECT_VERSION}
   COPY_AFTER_BUILD FALSE
   PLUGIN_FORMATS CLAP VST3 AUV2
   ASSET_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/assets
   AUV2_MANUFACTURER_NAME "Mindlathe"
-  AUV2_MANUFACTURER_CODE "LfTk"
-  AUV2_SUBTYPE_CODE "HsEp"   # its own, so Live can't confuse it with any other horde AU
+  AUV2_MANUFACTURER_CODE "${PREVIEW_AU_MANUFACTURER}"
+  AUV2_SUBTYPE_CODE "${PREVIEW_AU_SUBTYPE}"
   AUV2_INSTRUMENT_TYPE "aumu")
 
 # macOS: the wrapper leaves a signature that doesn't verify, and Live's scanner skips such a bundle without a log line.

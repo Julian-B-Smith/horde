@@ -18,6 +18,7 @@
 #include <vector>
 
 #include "preview_gui.h"
+#include "product_identity.h"
 
 namespace {
 
@@ -184,7 +185,7 @@ void build(GuiState& g) {
   g.root.layer.backgroundColor = [NSColor colorWithSRGBRed:0.13 green:0.13 blue:0.15 alpha:1].CGColor;
 
   CGFloat y = kHeight - 34;
-  [g.root addSubview:make_label("horde ENGINE PREVIEW", NSMakeRect(kGutter, y, 300, 22), 15, NSColor.labelColor)];
+  [g.root addSubview:make_label(preview::identity::kIdentity.displayName, NSMakeRect(kGutter, y, 300, 22), 15, NSColor.labelColor)];
   [g.root addSubview:make_label(std::string(preview::build_label()) + " · oscillators only", NSMakeRect(kWidth - 336, y + 2, 320, 16), 11, NSColor.tertiaryLabelColor)];
   ((NSTextField*)g.root.subviews.lastObject).alignment = NSTextAlignmentRight;
 
