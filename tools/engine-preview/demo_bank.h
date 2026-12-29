@@ -49,4 +49,15 @@ struct Demo {
 // `error` naming the preset, corner and key, on anything the file states that the engine or D.2 can't take.
 bool read(std::string_view json, const std::vector<horde::BankPreset>& factory, std::vector<Demo>& out, std::string& error);
 
+// The test patches (test_bank.json, ADR-439): what the wavetable builds open on until the factory bank is voiced for it.
+// One sound each, no corners: every row it sets over the engine's defaults, in demo_bank.json's units and names.
+struct TableMove { int env = 2, osc = 1; double amount = 0; };   // ENV 2 or 3 on oscN.tablePos, per note: `amount` of the table at full level
+struct TestPatch {
+  std::string name, state, fx;       // fx: a chunk's `fx` section (tools/rack/chunk.h), empty for a dry patch
+  double glide_s = 0, trim_db = 0;   // trim: taken off the levelled out.level, so an eight-note chord keeps its headroom
+  bool glide_always = false;
+  std::vector<TableMove> moves;
+};
+bool read_tests(std::string_view json, std::vector<TestPatch>& out, std::string& error);
+
 }  // namespace preview::demo

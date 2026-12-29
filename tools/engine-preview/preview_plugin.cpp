@@ -31,6 +31,7 @@
 //   live in atomics the audio thread writes, since an edit of the audible corner while the morph is off arrives there.
 #include <clap/clap.h>
 
+#include <strings.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
@@ -65,6 +66,7 @@
 #include "rack/descriptor.h"
 #include "rack/rack.h"
 #include "rack/slot_table.h"
+#include "tables.h"
 #include "trip_guard.h"
 
 namespace {
@@ -128,6 +130,7 @@ struct Rows {
   std::vector<int> at;                        // a host row's manifest index
   int count = 0;
   std::string hash, text;                     // the manifest hash (section 3) and the text it hashes
+  std::string page_hash;                      // the hash of a page that table_page.cpp completes; empty on an engine without tables
 };
 
 const Rows& rows() {
@@ -145,6 +148,12 @@ const Rows& rows() {
     for (const auto* p : t.all) t.default_v.push_back(probe->param_v(p->id));
     t.text = preview::bridge::manifest_text(t.all);
     t.hash = preview::bridge::sha256_hex(t.text);
+#ifdef HORDE_HAS_TABLES
+    const auto page = preview::tables::page_rows(t.all);
+    std::vector<const horde::ParamInfo*> known;
+    for (const auto& p : page) known.push_back(&p);
+    t.page_hash = preview::bridge::manifest_hash(known);
+#endif
     return t;
   }();
   return table;
@@ -191,6 +200,7 @@ const preview::bridge::TestKeys& testkeys() {
 }
 
 int default_preset() {
+  if (kTestSize > 0) return 0;   // a build that carries the test patches opens on the first
   for (int i = 0; i < kBankSize; ++i)
     if (!std::strcmp(kBank[i].name, kDefaultPreset)) return i;
   return 0;
@@ -1063,6 +1073,18 @@ Slot* build_slot(Plugin& s, int preset, bool keep_shadow) {
     slot->targets[slot->n_targets++] = {route.env, key, route.octaves * octave_in_v(*p)};
   }
 #endif
+  for (int r = 0; r < kBank[preset].n_moves && slot->n_targets < kMaxTargets; ++r) {
+    const TableMove& move = kBank[preset].moves[r];
+    const horde::ParamInfo* p = horde::find_param(move.osc == 1 ? "osc1.tablePos" : "osc2.tablePos");
+    if (!p) continue;
+    int key = 0;
+    while (key < slot->n_keys && slot->key_id[key] != p->id) ++key;
+    if (key == slot->n_keys) {
+      if (slot->n_keys == kMaxRouteKeys) continue;
+      slot->key_id[slot->n_keys++] = p->id;
+    }
+    slot->targets[slot->n_targets++] = {move.env, key, move.amount};   // the row is linear, 0 to 1: its v is its value
+  }
   for (int k = 0; k < 2; ++k) {
     const horde::ParamInfo* p = horde::find_param(k == 0 ? "env2.velocity" : "env3.velocity");
     if (p) slot->env_velocity[k] = horde::value_of(*p, slot->engine->param_v(p->id));
@@ -2688,7 +2710,8 @@ bool params_value_to_text(const clap_plugin_t*, clap_id id, double value, char* 
   const int m = manifest_index(id);
   if (m < 0 || rows().host_of[std::size_t(m)] < 0) return false;
   const horde::ParamInfo& row = *rows().all[std::size_t(m)];
-  if (stepped(row)) std::snprintf(out, size, "%d", int(std::lround(value)));
+  if (preview::tables::is_table_key(row.key)) std::snprintf(out, size, "%s", preview::tables::text(int(std::lround(value))));
+  else if (stepped(row)) std::snprintf(out, size, "%d", int(std::lround(value)));
   else std::snprintf(out, size, "%.3g", std::round(horde::value_of(row, value) * 1e9) / 1e9 + 0.0);   // nine places first: no -2e-15 on a panel
   return true;
 }
@@ -2699,6 +2722,10 @@ bool params_text_to_value(const clap_plugin_t*, clap_id id, const char* text, do
       if (!std::strcmp(kBank[i].name, text)) { *out = i; return true; }
     }
     return false;
+  }
+  if (const int m = manifest_index(id); m >= 0 && preview::tables::is_table_key(rows().all[std::size_t(m)]->key)) {
+    for (int i = 0; i <= preview::tables::count(); ++i)
+      if (!strcasecmp(preview::tables::text(i), text)) { *out = i; return true; }
   }
   return false;   // a continuous row's text is in its units, and no inverse law is exposed; the slider still works
 }
@@ -2985,10 +3012,12 @@ bool state_save(const clap_plugin_t* p, const clap_ostream_t* stream) {
   for (std::size_t i = 0; i < saved.fx.slots.size(); ++i)
     if (saved.fx.slots[i].module == HORDE_PREVIEW_PLANT_MODULE_BRANCH) saved.fx.slots.erase(saved.fx.slots.begin() + std::ptrdiff_t(i--));
 #endif
+  const int preset_saved = saved.preset;
+  saved.preset = chunk_of_preset(saved.preset);
   const std::string text = preview::bridge::write_state(saved);
   // ADR-418 r10: each save, with whether horde was active, in the session log, written now: the Live check reads it
   // after a save even if the host never deactivates horde.
-  const std::string said = std::string("state save: ") + (s.active ? "active" : "inactive") + ", preset " + kBank[saved.preset].name + ", " +
+  const std::string said = std::string("state save: ") + (s.active ? "active" : "inactive") + ", preset " + kBank[preset_saved].name + ", " +
                            std::to_string(text.size()) + " bytes";
   for (std::size_t done = 0; done < text.size();) {
     const std::int64_t wrote = stream->write(stream, text.data() + done, text.size() - done);
@@ -3079,7 +3108,7 @@ bool state_load(const clap_plugin_t* p, const clap_istream_t* stream) {
 #endif
     return false;
   }
-  const int preset = std::clamp(saved.preset, 0, kBankSize - 1);
+  const int preset = std::clamp(preset_of_chunk(saved.preset), 0, kBankSize - 1);
   // ORDER OF ARRIVAL (ADR-417 r3, Plugin::state_restores): counted before anything is written, so every page load that
   // arrived before this restore is dropped at its drain; a drain already past its check finishes first, and this
   // restore writes over it. Every reload drained before now is earlier than this restore, so none is a load after it.
@@ -3457,7 +3486,8 @@ void bridge_receive(Plugin& s, std::string_view json) {
     case Kind::Hello:
       ss.saw_hello = true;
       ss.hello_due = true;
-      ss.mismatch = check_hello(m, t.hash, t.text);
+      // A page short of only what table_page.cpp does for it fits.
+      ss.mismatch = m.has_hash && !t.page_hash.empty() && m.page_hash == t.page_hash ? preview::bridge::Mismatch{} : check_hello(m, t.hash, t.text);
       // A hello during a preset load still waits for that preset's engine; it only moves the seq to answer.
       if (ss.load.pending && ss.load.preset) ss.load.seq = m.seq;
       else ss.load = Load{true, false, m.seq, -1, 0};

@@ -177,10 +177,26 @@ add_custom_command(OUTPUT ${BANK_INC}
   DEPENDS gen_bank ${HORDE_ENGINE2_DIR}/data/bank/presets.json ${CMAKE_CURRENT_SOURCE_DIR}/demo_bank.json
   COMMENT "Levelling the bank")
 endif()
-add_custom_target(bank_embedded DEPENDS ${BANK_INC})
+# The test patches (test_bank.json), which a wavetable build puts in front of the bank and opens on (ADR-439). Generated
+# apart, from the levelled bank, so changing one never levels the bank again; empty where they are off.
+option(HORDE_PREVIEW_TEST_PATCHES "Put test_bank.json's patches in front of the bank" OFF)
+set(TEST_INC ${CMAKE_BINARY_DIR}/generated/test_embedded.inc)
+if(HORDE_PREVIEW_TEST_PATCHES)
+  add_executable(gen_tests gen_tests.cpp demo_bank.cpp morph_core.cpp ${BANK_INC})
+  target_include_directories(gen_tests PRIVATE ${CMAKE_BINARY_DIR}/generated ${CMAKE_CURRENT_SOURCE_DIR} ${PREVIEW_CHOC_DIR})
+  target_link_libraries(gen_tests PRIVATE horde_engine2_bank)
+  add_custom_command(OUTPUT ${TEST_INC}
+    COMMAND nice -n 10 $<TARGET_FILE:gen_tests> ${CMAKE_CURRENT_SOURCE_DIR}/test_bank.json ${TEST_INC}
+    DEPENDS gen_tests ${CMAKE_CURRENT_SOURCE_DIR}/test_bank.json
+    COMMENT "Levelling the test patches")
+else()
+  file(CONFIGURE OUTPUT ${TEST_INC} @ONLY
+       CONTENT "static const EmbeddedPreset kTests[] = {{\"\", \"\", nullptr, 0, 0, false}};\ninline constexpr int kTestSize = 0;\n")
+endif()
+add_custom_target(bank_embedded DEPENDS ${BANK_INC} ${TEST_INC})
 
 if(HORDE_PREVIEW_WEBVIEW)
-  set(PREVIEW_WINDOW preview_webview.mm)
+  set(PREVIEW_WINDOW preview_webview.mm table_page.cpp)
   set(PREVIEW_WINDOW_LIBS "-framework AppKit" "-framework WebKit")
 else()
   set(PREVIEW_WINDOW preview_gui.mm)
@@ -516,11 +532,18 @@ target_link_libraries(preview-smoke PRIVATE clap horde_engine2_bank)
 add_executable(preview-short-probe short_probe.cpp)
 target_include_directories(preview-short-probe PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(preview-short-probe PRIVATE clap)
+# The test patches' own measurements (test_bank.json), run by hand on a wavetable build.
+add_executable(preview-test-patch-probe EXCLUDE_FROM_ALL test_patch_probe.cpp)
+target_include_directories(preview-test-patch-probe PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+target_link_libraries(preview-test-patch-probe PRIVATE clap)
 
 # Opens the real window and moves its real controls: nothing else can read a window before the human opens it.
 add_executable(preview-gui-shot gui_shot.mm)
 target_include_directories(preview-gui-shot PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(preview-gui-shot PRIVATE clap "-framework AppKit" "-framework WebKit")
+add_executable(preview-table-window EXCLUDE_FROM_ALL table_window.mm)   # the page's table controls, run by hand
+target_include_directories(preview-table-window PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+target_link_libraries(preview-table-window PRIVATE clap "-framework AppKit" "-framework WebKit")
 
 # The bridge's pure half, headless (section 7's rows). It links the engine only for its manifest, and the rack's registry
 # for its slot table (the rack's keys on the page, the chunk's fx section and its migration).

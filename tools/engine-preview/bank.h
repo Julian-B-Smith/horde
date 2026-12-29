@@ -15,11 +15,35 @@ struct EmbeddedMorph {
 // morph: a demo's corners and settings (B645), null for a factory preset, which fills all four corners with one sound.
 // fx (B714 S2): the patch's FX as the chunk's `fx` section writes them (tools/rack/chunk.h), which a load of this
 // entry replaces the rack's with (RS-6.15); empty, as every entry is today, is the dry patch (ADR-410 ruling 2).
+// moves: ENV 2 or 3 on oscN.tablePos, per note, `amount` of the table at full level: B.1's routes reach a blade alone, and
+// the engine's own offline render refuses any other, so these ride beside them (played by the same code, play_routes).
+struct TableMove { int env, osc; double amount; };
 struct EmbeddedPreset {
   const char* name; const char* state; const PresetRoute* routes; int n_routes; double glide_s; bool glide_always;
   const EmbeddedMorph* morph = nullptr;
   const char* fx = "";
+  const TableMove* moves = nullptr; int n_moves = 0;
 };
+#ifdef HORDE_BANK_WITHOUT_TESTS   // gen_tests alone, which writes the tests
 #include "bank_embedded.inc"
-// Every preset the plug-in offers: the factory bank's kFactorySize (indices 0 on), then the demos.
-inline constexpr int kBankSize = int(sizeof kBank / sizeof kBank[0]);
+#else
+// The levelled bank, with the test patches (gen_tests, test_bank.json) in front of it in a build that has them.
+#define kBank kLevelledBank
+#define kFactorySize kLevelledFactorySize
+#include "bank_embedded.inc"
+#undef kBank
+#undef kFactorySize
+#include "test_embedded.inc"
+struct Bank {
+  const EmbeddedPreset& operator[](int i) const { return i < kTestSize ? kTests[i] : kLevelledBank[i - kTestSize]; }
+};
+inline constexpr Bank kBank;
+// Every preset the plug-in offers: the test patches, the factory bank up to kFactorySize, then the demos.
+inline constexpr int kFactorySize = kTestSize + kLevelledFactorySize;
+inline constexpr int kBankSize = kTestSize + int(sizeof kLevelledBank / sizeof kLevelledBank[0]);
+// A preset as a saved chunk numbers it. The tests come and go in front of the bank, so they take numbers of their own and
+// a song saved on a factory preset finds it with or without them.
+inline constexpr int kTestChunkBase = 1000;
+inline int chunk_of_preset(int i) { return i < kTestSize ? kTestChunkBase + i : i - kTestSize; }
+inline int preset_of_chunk(int n) { return n < kTestChunkBase ? n + kTestSize : n - kTestChunkBase < kTestSize ? n - kTestChunkBase : 0; }
+#endif

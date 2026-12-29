@@ -64,6 +64,8 @@ if [ -n "${HORDE_SDK_CACHE:-}" ]; then
   args+=("-DFETCHCONTENT_SOURCE_DIR_HORDE_VST3SDK=$HORDE_SDK_CACHE/horde_vst3sdk-src" "-DFETCHCONTENT_SOURCE_DIR_HORDE_AUDIOUNITSDK=$HORDE_SDK_CACHE/horde_audiounitsdk-src")
 fi
 args+=("-DHORDE_PRODUCT=$product")
+# The test patches play tables, so an engine from before the tables is built without them.
+[ -n "$play" ] && [ -d "$export_dir/engine2/core/wavetable" ] && args+=("-DHORDE_PREVIEW_TEST_PATCHES=ON")
 if [ -n "$play" ] && [ -z "${HORDE_PREVIEW_PAGE:-}" ]; then
   python3 "$here/../gui3_inline.py" "$out/gui3.html.new" > /dev/null
   # Moved only when it differs: an untouched page must not re-embed.

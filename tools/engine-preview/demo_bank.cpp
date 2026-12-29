@@ -12,6 +12,7 @@
 #include "choc/text/choc_JSON.h"
 #include "manifest/manifest.h"   // the engine's own option names (param_text) and its law's inverse (v_of_value)
 #include "morph_core.h"
+#include "tables.h"
 
 namespace preview::demo {
 
@@ -47,7 +48,9 @@ bool v_of(const horde::ParamInfo& p, const ValueView& value, double& v, std::str
     double index = -1;
     if (value.isString()) {
       const std::string name(value.getString());
-      const auto names = options_of(p);
+      auto names = options_of(p);
+      if (preview::tables::is_table_key(p.key))   // its options are the engine's tables
+        for (int i = 0; i <= preview::tables::count(); ++i) names.push_back(preview::tables::text(i));
       for (std::size_t i = 0; i < names.size(); ++i)
         if (names[i] == name) index = double(i);
       if (index < 0) { why = "no option \"" + name + "\""; return false; }
@@ -250,6 +253,70 @@ bool read(std::string_view json, const std::vector<horde::BankPreset>& factory, 
       d.corners[c] = e->save_state();
     }
     out.push_back(std::move(d));
+  }
+  return true;
+}
+
+bool read_tests(std::string_view json, std::vector<TestPatch>& out, std::string& error) {
+  out.clear();
+  choc::value::Value doc;
+  try {
+    doc = choc::json::parse(json);
+  } catch (const std::exception& x) {
+    error = std::string("test_bank.json does not parse: ") + x.what();
+    return false;
+  }
+  if (!doc.isObject() || !doc.hasObjectMember("patches") || !doc["patches"].isArray()) { error = "no patches array"; return false; }
+  const ValueView patches = doc["patches"];
+  for (std::uint32_t n = 0; n < patches.size(); ++n) {
+    const ValueView p = patches[n];
+    TestPatch t;
+    if (!p.isObject() || !p.hasObjectMember("name") || !p["name"].isString() || !p.hasObjectMember("rows")) { error = "patch " + std::to_string(n) + ": no name or no rows"; return false; }
+    t.name = std::string(p["name"].getString());
+    if (p.hasObjectMember("glide") && !number_of(p["glide"], t.glide_s)) { error = t.name + ": glide"; return false; }
+    if (p.hasObjectMember("trim") && !number_of(p["trim"], t.trim_db)) { error = t.name + ": trim"; return false; }
+    if (p.hasObjectMember("glideAlways")) t.glide_always = p["glideAlways"].getWithDefault<bool>(false);
+    if (p.hasObjectMember("moves")) {
+      const ValueView moves = p["moves"];
+      for (std::uint32_t i = 0; moves.isArray() && i < moves.size(); ++i) {
+        TableMove m;
+        double env = 0, osc = 0;
+        if (!moves[i].isObject() || !number_of(moves[i]["env"], env) || !number_of(moves[i]["osc"], osc) || !number_of(moves[i]["amount"], m.amount) || (env != 2 && env != 3) ||
+            (osc != 1 && osc != 2) || std::fabs(m.amount) > 1) {
+          error = t.name + ": move " + std::to_string(i) + " is not {env 2 or 3, osc 1 or 2, amount -1 to 1}";
+          return false;
+        }
+        m.env = int(env);
+        m.osc = int(osc);
+        t.moves.push_back(m);
+      }
+    }
+    // Each member is "<slot> <module>": the module names and addresses are the file's, never this code's. Corner A
+    // alone: what the rack reads until S5.
+    if (p.hasObjectMember("fx")) {
+      const ValueView fx = p["fx"];
+      t.fx = "fx 1\n";
+      for (std::uint32_t i = 0; i < fx.size(); ++i) {
+        const auto slot = fx.getObjectMemberAt(i);
+        const std::string name(slot.name), at = name.substr(0, name.find(' '));
+        t.fx += "fx.slot " + name + " - -\nfx.on " + at + " 0 1\n";
+        for (std::uint32_t k = 0; k < slot.value.size(); ++k) {
+          const auto key = slot.value.getObjectMemberAt(k);
+          double x = 0;
+          if (!number_of(key.value, x)) { error = t.name + ": fx " + std::string(key.name) + " is not a number"; return false; }
+          char number[40];
+          std::snprintf(number, sizeof number, "%.17g", x);
+          t.fx += "fx.key " + at + " 0 " + std::string(key.name) + " " + number + "\n";
+        }
+      }
+      t.fx += "fx.end\n";
+    }
+    auto e = horde::make_engine();
+    if (!e || !e->prepare(44100, 64)) { error = "no engine"; return false; }
+    std::string where = t.name;
+    if (!apply(*e, p["rows"], false, where, error)) return false;
+    t.state = e->save_state();
+    out.push_back(std::move(t));
   }
   return true;
 }
