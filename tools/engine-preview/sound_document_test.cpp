@@ -296,6 +296,20 @@ void gentle(const Schema& schema) {
   write(s, schema, text);
   rep = read(text, schema, out);
   check(rep.ok && out.morph["osc1.row60"].points.empty() && rep.adjusted.list.size() == 1, "points", "nine points did not load as none");
+  // Whatever write() gives out, read() takes: a recipe as deep as one may be, a slot with no name, a kept member that
+  // has a written one's name.
+  s = defaults(schema);
+  for (const int depth : {33, 34}) {
+    s.corners[0].tables["osc1"].recipe = std::string(std::size_t(depth), '[') + std::string(std::size_t(depth), ']');
+    check(write(s, schema, text, &rep) && rep.adjusted.list.size() == (depth > 33 ? 1u : 0u) && read(text, schema, out).ok, "readable", "a recipe " + std::to_string(depth) + " deep: " + rep.error);
+  }
+  s = defaults(schema);
+  s.rack.resize(1);
+  check(write(s, schema, text, &rep) && rep.adjusted.list.size() == 1 && read(text, schema, out).ok && out.rack.empty(), "readable", "a slot with no module spoils the save");
+  s = defaults(schema);
+  s.unknown_patch = {{"voice.row0", "1"}};
+  text = "kept";
+  check(!write(s, schema, text, &rep) && text == "kept" && !rep.error.empty(), "readable", "a save no load would take was given out");
   s = defaults(schema);
   s.name.assign(kMaxBytes, 'x');
   text = "kept";

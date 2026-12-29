@@ -19,7 +19,9 @@ int g_plant = kNoPlant;
 
 namespace {
 
-constexpr int kMaxDepth = 32;
+// The second is a whole document's, the first a part another module wrote (a table's recipe), which sits five levels
+// down: with one limit for both, a save could hold a recipe its own load refuses.
+constexpr int kMaxDepth = 32, kMaxDocumentDepth = 48;
 constexpr const char* kCornerName[4] = {"A", "B", "C", "D"};
 
 // The C locale's strtod whatever the host set: one that calls setlocale would otherwise read "0.5" as 0.
@@ -48,7 +50,7 @@ std::string quoted(std::string_view s) {
 // RFC 8259's grammar and nothing else.
 class Reader {
  public:
-  explicit Reader(std::string_view s) : s_(s) {}
+  Reader(std::string_view s, int max_depth) : s_(s), max_depth_(max_depth) {}
   std::string error;
   bool document(Json& out) {
     space();
@@ -59,6 +61,7 @@ class Reader {
 
  private:
   std::string_view s_;
+  int max_depth_;
   std::size_t at_ = 0;
 
   char peek() const { return at_ < s_.size() ? s_[at_] : '\0'; }
@@ -185,7 +188,7 @@ class Reader {
     return false;
   }
   bool value(Json& v, int depth) {
-    if (depth > kMaxDepth) return fail("nested too deep");
+    if (depth > max_depth_) return fail("nested too deep");
     switch (peek()) {
       case '{': return object(v, depth);
       case '[': return array(v, depth);
@@ -543,8 +546,8 @@ Json* Json::find(std::string_view key) {
   return nullptr;
 }
 
-bool parse(std::string_view text, Json& out, std::string& error) {
-  Reader r(text);
+bool parse(std::string_view text, Json& out, std::string& error, bool document) {
+  Reader r(text, document ? kMaxDocumentDepth : kMaxDepth);
   Json v;
   if (!r.document(v)) { error = r.error; return false; }
   out = std::move(v);
@@ -602,7 +605,7 @@ Report read(std::string_view text, const Schema& schema, Sound& out, const std::
     return rep;
   }
   Json doc;
-  if (!parse(text, doc, rep.error)) return rep;
+  if (!parse(text, doc, rep.error, true)) return rep;
   const Json* format = doc.find("format");
   if (doc.kind != Json::Object || !format || format->kind != Json::String || format->text != "horde-sound") {
     rep.error = "this is not a horde sound";
@@ -705,6 +708,7 @@ bool write(const Sound& s, const Schema& schema, std::string& out, Report* repor
   Block rack(top.member("rack"), 1, '[');
   for (const RackSlot& r : s.rack) {
     const std::string where = "rack." + r.module;
+    if (r.module.empty()) { said.add("a rack slot names no module; left out"); continue; }
     Block b(rack.item(), 2, '{');
     b.member("module") += quoted(r.module);
     b.member("version") += quoted(r.version);
@@ -735,11 +739,18 @@ bool write(const Sound& s, const Schema& schema, std::string& out, Report* repor
   top.unknown(s.unknown);
   top.end();
   t += '\n';
-  if (HORDE_SOUND_PLANTED(kTruncate)) t.resize(t.size() * 3 / 4);
   if (t.size() > kMaxBytes) {
     rep.error = "the sound takes " + std::to_string(t.size()) + " bytes, over the " + std::to_string(kMaxBytes) + " a load accepts";
     return false;
   }
+  // The last word on "a save is always one that loads": the reader itself. What it would refuse here (a kept member
+  // that has the name of one being written) is a fault in the caller, heard now and not when the project is opened.
+  Sound back;
+  if (const Report heard = read(t, schema, back); !heard.ok) {
+    rep.error = "the sound would not load again: " + heard.error;
+    return false;
+  }
+  if (HORDE_SOUND_PLANTED(kTruncate)) t.resize(t.size() * 3 / 4);
   out = std::move(t);
   return rep.ok = true;
 }

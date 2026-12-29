@@ -33,16 +33,19 @@
 //  1. sound_schema(): a static const Schema from rows() and the rack table, beside preset_values. One Key per
 //     non-reserved row: name row.key, def t.default_v, per_corner = morph_resolves(row); a Step row's steps, `first` =
 //     row.lo, options from the engine's param_text (demo_bank.cpp's options_of). Then D.2's settings (setting_row, not
-//     per corner), "morph.x", "morph.y", "morph.waypointLaw" {tps, tin}, "morph.waypointClamp", and "glide.*" as the
-//     glide lane names them (today "glide.seconds" and "glide.always"). Texts: osc1.ratios, osc2.ratios. Table slots
-//     and the known tables when the wavetable engine joins.
+//     per corner), "morph.x", "morph.y", "morph.waypointLaw" {tps, tin}, "morph.waypointClamp", and the glide lane's
+//     glide_row keys, "glide.law" on (glide_voice.h: lo, hi and def in their own units; a stepped def is an index
+//     there and i/(n - 1) here). Texts: osc1.ratios, osc2.ratios. Table slots and the known tables when the wavetable
+//     engine joins.
 //  2. capture_sound(s): replaces what state_save builds. shadow -> `patch` for keys no corner holds; corner_at,
 //     corner_texts -> `corners`, with the shadow written over the audible corner while the morph is off (it IS that
 //     corner; morph_state skips it for this reason today); morph_v, pos_x/y, modes, waypoints, locks as morph_state
 //     reads them but with NO comparison against a default or preset_values. FX: saved_fx keeps its waiting-load logic,
 //     and rack::capture needs a sibling that keeps every slot and key (today's skips a value at its default, which is
 //     the same fault one level down). A preset change due and not built (H4) is captured from that preset's document
-//     instead of the shadow. Then `glide`, `routes`: today they live only in kBank, so give Plugin its own copies.
+//     instead of the shadow. Then the glide's settings and `routes`: today they live only in kBank, so give Plugin its
+//     own copies.
+//     Every Unknown comes from the last document applied: keep that Sound, or what a newer build wrote is lost here.
 //  3. apply_sound(s, sound): state_load's body after the order-of-arrival block, which stays as it is (ADR-418 r3).
 //     load_morph's and the shadow's stores, from absolute values; while the morph is on the shadow of a corner key takes
 //     the audible corner's value. rack::apply for a host load, rack::stage for a preset (Device keys kept, RS-4.5).
@@ -54,7 +57,8 @@
 //  5. OLD PROJECTS, read once: text that starts "horde-engine-preview " goes through bridge_core's read_state (frozen
 //     from then on), then from_preview(saved, base): the base preset's document, the chunk's differences laid over it,
 //     and apply_sound. `base` must be TODAY's bank, frozen: gen_bank writes it once as documents, committed as a
-//     fixture before the bank is re-voiced, else those projects move with the bank. The next save is a document, so a
+//     fixture before the bank is re-voiced, else those projects move with the bank. Only the preview's own id meets
+//     such text: horde (HORDE_PRODUCT, ADR-439 ruling 3) starts with documents and refuses it by name. The next save is a document, so a
 //     project is translated at most once per open and never written in the old format again.
 //  6. inactive_load, load_preset_morph and preset_fx read a bank entry's document through the same read and
 //     apply_sound; gen_bank embeds documents. A factory preset, a user preset and a project are then one path. A
@@ -87,7 +91,7 @@ struct Json {
   double number() const;
   Json* find(std::string_view key);
 };
-bool parse(std::string_view text, Json& out, std::string& error);
+bool parse(std::string_view text, Json& out, std::string& error, bool document = false);   // a document may nest deeper than a part of one
 std::string text_of(const Json& v);   // no whitespace
 std::string number_text(double d);    // the fewest digits that read back as d
 
@@ -186,8 +190,9 @@ Report read(std::string_view text, const Schema& schema, Sound& out);
 // The same for a build whose version is migrations.size() + 1; the tests use it to prove the chain before it is needed.
 Report read(std::string_view text, const Schema& schema, Sound& out, const std::vector<Migration>& migrations);
 
-// False only when the text would be over kMaxBytes, which no load would take. A value that is not finite is left out
-// and named in report.adjusted: the rest of the work is saved, and a load gives that key its default.
+// False only when no load would take the text (over kMaxBytes, or read() refuses it: every text is read back before it
+// is given out), `out` untouched and report.error saying why. A value that is not finite is left out and named in
+// report.adjusted: the rest of the work is saved, and a load gives that key its default.
 bool write(const Sound& sound, const Schema& schema, std::string& out, Report* report = nullptr);
 
 #ifdef HORDE_SOUND_PLANTS   // the test build only: one binary holds every must-fail plant
