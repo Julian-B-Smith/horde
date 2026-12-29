@@ -430,6 +430,9 @@ static void on_top() {
   check(worst < 1e-4, "bend and tuning ride on a snapped glide without moving it", "%.6f st", worst);
   t = play(48000, kPlain, {{kLaw, 1}, {kFrom, 2}}, {{0, Bend, -1, 0, 1}, {0, On, 1, 60}, {0.1, On, 2, 72}}, 0.5);
   check(std::fabs(start(t, 2) - 62) < 1e-4 && t.hz.at(2).back() == tet(72) * std::pow(2.0, 2.0 / 12), "a glide under a held bend starts and ends bent");
+  // IF-2: the engine sets a voice up from the event at its note-on, so a glide's first pitch is one, the stream's own value
+  const auto first = std::find_if(t.events.begin(), t.events.end(), [](const PitchEvent& e) { return e.id == 2; });
+  check(first != t.events.end() && first->sample == t.on.at(2) && first->hz == t.hz.at(2)[t.on.at(2)], "a gliding note's first pitch is an event at its note-on, equal to its stream there");
   GlideVoices g;
   g.prepare(48000, 512);
   check(!g.set(kLaw, NAN) && !g.set(kGlideParams, 0) && !g.set(-1, 0) && g.set(kRate, 1e9) && g.get(kRate) == 200, "set refuses what isn't a number or a parameter, and holds the rest to range");
