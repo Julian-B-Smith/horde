@@ -13,7 +13,8 @@ With no folder: the newest play build under HORDE_PREVIEW_OUT. With no patch: ev
 green, 1 a check is red, 2 it couldn't run. Details of every red are printed under its line; the whole run, with the CPU
 count, is written to short-check.json in the build folder.
 
-  Every patch plays a four-note chord and a single held note, each with its release, and every check judges both.
+  Every patch plays a four-note chord and a single held note, each with its release. Every check judges both but
+  reload and blocks, which compare the chord.
   sound       in each channel the level over the held part is no more than 6 dB under what known_levels.json has for that
               preset, and never under the floor in short_probe.cpp. A patch it doesn't list has the floor alone, and the line
               counts those. One panned hard to one side reads red
