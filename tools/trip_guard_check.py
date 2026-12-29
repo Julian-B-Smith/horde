@@ -17,8 +17,10 @@ from concurrent.futures import ThreadPoolExecutor
 HERE = pathlib.Path(__file__).resolve().parent / "engine-preview"
 # (name, text in the header, what replaces it)
 PLANTS = [
-    ("it never trips", "if (++over_ > kFew) trip(", "if (++over_ > 1 << 30) trip("),
+    ("it never trips", "if (++over_ > kFew || a > kDanger) trip(", "if (++over_ > 1 << 30) trip("),
     ("one sample over trips it", "kFew = 4;", "kFew = 0;"),
+    ("a lone huge spike passes", "|| a > kDanger", ""),
+    ("a train of short spikes passes", "over_ -= int(std::min(std::uint64_t(over_), (clock_ - last_over_) / forget_over_));", "if (clock_ - last_over_ > forget_over_) over_ = 0;"),
     ("it lets go by itself", "if (left_ > 0) --left_;", "if (left_ > 0) --left_; else clear();"),
     ("it cuts instead of fading", "left_ = fade_;\n", "left_ = 0;\n"),
     ("it limits what is legal", "if (!tripped_) continue;", "if (!tripped_) { l[i] = std::clamp(l[i], -1.0f, 1.0f); continue; }"),

@@ -58,7 +58,7 @@ int main() {
   // Loud but legal: +3 dBFS held, and a peak exactly at the limit.
   Take legal = tone(1.0, 110, std::pow(10, 3 / 20.0));
   for (int i = 5000; i < 5400; ++i) legal.l[std::size_t(i)] = TripGuard::kLevel;
-  for (int i = 20000; i < 20000 + TripGuard::kFew; ++i) legal.r[std::size_t(i)] = 40;       // a few samples over, no more
+  for (int i = 20000; i < 20000 + TripGuard::kFew; ++i) legal.r[std::size_t(i)] = 7;        // a few samples over, no more
   for (int i = 30000; i < 40000; i += 500) legal.l[std::size_t(i)] = -3;                    // and single ones 10 ms apart
   bool untouched = true, quiet = true;
   for (auto b : kBlocks) {
@@ -68,6 +68,23 @@ int main() {
   }
   check(quiet, "a loud passage at +3 dBFS, a crest at the limit and a few stray samples over it never trip, at every block size");
   check(untouched, "and the output is bit-identical to the input");
+
+  // Short spikes. One sample past +18 dBFS trips, and is itself held to the limit. A train of four over +6 dBFS every
+  // 10.2 ms trips on its second group: a count that started again after each gap would never see it.
+  const auto spikes = [&](float level, int few, int every) {
+    Take t = tone(1.0, 220, 0.5);
+    for (int i = 5000; i < int(t.l.size()); i += every)
+      for (int k = 0; k < few && i + k < int(t.l.size()); ++k) t.l[std::size_t(i + k)] = level;
+    return t;
+  };
+  bool lone_ok = true, train_ok = true;
+  for (auto b : kBlocks) {
+    const Ran a = run(spikes(-1000, 1, 40000), b), c = run(spikes(3, 4, 490), b);
+    lone_ok = lone_ok && a.tripped_at == 5000 && a.trips == 1 && a.peak == 1000 && a.out.l[5000] == -TripGuard::kLevel;
+    train_ok = train_ok && c.tripped_at > 5490 && c.tripped_at < 5494 && c.trips == 1;
+  }
+  check(lone_ok, "one sample at 1000 times full scale trips on that sample, which leaves at the limit, at every block size");
+  check(train_ok, "four samples over the limit every 10.2 ms trip on the second group, at every block size");
 
   // The burst, in one channel only.
   Take burst = tone(1.0, 220, 0.5);

@@ -1,8 +1,9 @@
 #pragma once
 // The trip guard (ADR-439: safe on the ears). A runaway in the engine or in a hosted module can put many times full
 // scale on the output, and full scale is already the loudest a speaker gets. So past +6 dBFS for more than a few
-// samples, or after repeated non-finite ones, the output fades to silence and STAYS silent until someone clears it. It
-// latches and is reported (the caller logs and shows it); nothing below the limit is touched, bit for bit.
+// samples, on one sample past +18 dBFS, or after repeated non-finite ones, the output fades to silence and STAYS silent
+// until someone clears it. It latches and is reported (the caller logs and shows it); nothing below the limit is touched,
+// bit for bit.
 //
 // Audio thread only, no allocation, no clock but the samples it is given, so the block size never changes what it does.
 // Host-free: trip_guard_test.cpp is its test.
@@ -16,8 +17,11 @@ class TripGuard {
  public:
   static constexpr float kLevel = 1.99526231f;   // +6 dBFS
   // "More than a few samples": the fifth over the limit trips. One stray sample is a tick, not a danger. Counted, not
-  // consecutive, because a loud high note is over only at each crest; the count is forgotten after a quiet stretch.
+  // consecutive, because a loud high note is over only at each crest; the count drops by one for each kForgetOver of
+  // quiet. Dropping it to nothing at once would let four samples through every 10 ms for ever.
   static constexpr int kFew = 4;
+  // Past this one sample trips: no patch gets there, and what follows the plug-in (a fader, a reverb) takes it unclipped.
+  static constexpr float kDanger = 7.94328235f;   // +18 dBFS
   static constexpr double kForgetOver = 0.010, kForgetBad = 1.0, kFade = 0.003;   // seconds
   enum class Why : std::uint8_t { Level, NonFinite };
   struct Result {
@@ -27,7 +31,7 @@ class TripGuard {
   };
 
   void prepare(double rate) {   // a trip outlives a new sample rate: only clear() ends one
-    forget_over_ = std::uint64_t(kForgetOver * rate);
+    forget_over_ = std::max<std::uint64_t>(1, std::uint64_t(kForgetOver * rate));
     forget_bad_ = std::uint64_t(kForgetBad * rate);
     fade_ = std::max(1, int(kFade * rate));
     left_ = std::min(left_, fade_);
@@ -54,10 +58,11 @@ class TripGuard {
       if (!tripped_) {
         const float a = std::max(std::fabs(l[i]), std::fabs(r[i]));
         if (a > kLevel) {
-          if (clock_ - last_over_ > forget_over_) over_ = 0, peak_ = 0;
+          over_ -= int(std::min(std::uint64_t(over_), (clock_ - last_over_) / forget_over_));
+          if (over_ == 0) peak_ = 0;
           last_over_ = clock_;
           peak_ = std::max(peak_, a);
-          if (++over_ > kFew) trip(Why::Level, i, out);
+          if (++over_ > kFew || a > kDanger) trip(Why::Level, i, out);
         }
         if (bad && !tripped_) {
           if (clock_ - last_bad_ > forget_bad_) bad_ = 0;
