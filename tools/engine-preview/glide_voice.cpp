@@ -102,7 +102,6 @@ void GlideVoices::prepare(double sample_rate, int max_block) {
 void GlideVoices::reset() {
   for (auto& n : notes_) n.live = n.held = n.travel.moving = false;
   for (auto& n : mono_) n.live = n.held = n.travel.moving = false;
-  std::fill(std::begin(bend_), std::end(bend_), 0.0);
   std::fill(std::begin(pedal_), std::end(pedal_), false);
   n_keys_ = n_before_ = n_group_ = 0;
   any_yet_ = group_glides_ = false;
@@ -245,6 +244,18 @@ void GlideVoices::begin() {
 
 void GlideVoices::finish(std::uint32_t frames) {
   to_sample(frames);
+  open_ = false;
+}
+
+void GlideVoices::skip(std::uint64_t frames) {
+  const std::uint32_t most = std::max(1u, max_block_);   // finish() takes no more at once
+  while (frames > 0) {
+    const std::uint32_t count = std::uint32_t(std::min<std::uint64_t>(frames, most));
+    begin();
+    finish(count);
+    frames -= count;
+  }
+  begin();   // drops what the last stretch left in events() and streams()
   open_ = false;
 }
 
@@ -521,6 +532,7 @@ void GlideVoices::bend(std::uint32_t sample, int channel, double amount) {
 
 void GlideVoices::all_notes_off(std::uint32_t sample) {
   to_sample(sample);
+  std::fill(std::begin(pedal_), std::end(pedal_), false);   // as the engine's (VO-13), or mono never returns to a held key
   for (auto& n : notes_) n.held = false;
   mono_[0].held = false;
   n_keys_ = 0;

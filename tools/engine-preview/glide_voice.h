@@ -16,6 +16,10 @@
 //   (2026-11-01) has every chord note glide from the one before it, GUI-92 (2026-12-16) from the chord before. GUI-92 is
 //   later and leads (chord 0); ADR-348 still answers what GUI-92 leaves open, and chord 1 is ADR-348 and SPEC-ENGINE
 //   10.3 exactly, for the bank presets that were voiced with it.
+//   OPEN, for the human (review, 2026-12-29): under From = held a chord struck with nothing held counts as one with
+//   nothing to glide from, so its later notes glide from each other. The demo asks From at every note instead: the
+//   chord's own first note is a held key by then, so its later notes glide from the chord before. C E G released, then
+//   F A C: starts F F F here, F G G in the demo. To follow the demo: `gate()` for `group_glides_` in start_of's chord 0.
 // - Mono and legato: one travelling pitch, which carries on from where it is, momentum included (GUI-92). The two differ
 //   only in the envelopes, the engine's (VO-6). Between notes with different bends or tunings the heard pitch still
 //   carries on, at the cost of the momentum. Releasing the sounding key travels back to the newest key still held,
@@ -33,16 +37,20 @@
 //    pitch_streams, pitch_forget_note, forget_pitch. `Plugin::pitch` becomes a preview::GlideVoices plus an array of
 //    GlideVoices::kStreams horde::AudioStream; Plugin::shifted (run_span's) grows to kStreams too. Keep insert_pitch: it puts a PitchEvent into s.events at its sample.
 // 3. activate: prepare(sample_rate, max_block), beside the engine's. It allocates.
-// 4. render(): begin() where s.pitch.span_clock is set now; where pitch_streams(s, span) is called now: finish(span),
+// 4. plugin_process's idle branch, beside engine->skip(frames): skip(frames), or the 30 ms groups stand still in silence.
+//    render(): begin() where s.pitch.span_clock is set now; where pitch_streams(s, span) is called now: finish(span),
 //    then insert_pitch for each of events(), then fill the AudioStreams {id, VoicePitchHz, 0, hz} from streams() for
 //    engine.process and run_span.
 // 5. translate(), each with its `sample`: NoteOn -> note_on; NoteOff and choke -> note_off; the Tuning expression ->
 //    tuning; MIDI 0xE0 -> bend with (value - 8192) / (8191 or 8192), -1 to 1, the range being bendRange's; CC 64 ->
 //    pedal(value >= 64); CC 123 -> all_notes_off; CC 120 -> all_sound_off. The engine's own events stay as they are.
 // 6. follow_voices: VoiceTaken -> voice_taken(old_note_id); VoiceFreed -> voice_freed(note_id). Not NoteChanged. The
-//    engine reports these after a process call, so while From is `ringing`, call follow_voices after each span and end
-//    a span at the next note-on: otherwise whether a tail has just died is known only at the host's block edge.
-// 7. forget_pitch's two callers (a slot's swap, plugin_reset) -> reset(). It keeps the settings.
+//    engine reports these after a process call, so call follow_voices after every span, and end every span at the next
+//    note-on past its first sample, whatever From and the law are. Every From reads which voices live (held: a taken
+//    note no longer counts), and a glide starts from the last note's travelling pitch while it lives, from its key once
+//    it is freed: told only at the host's block edge, a start would depend on the block size.
+// 7. forget_pitch's two callers (a slot's swap, plugin_reset) -> reset(). It keeps the settings and, as forget_pitch
+//    does, each channel's bend: the wheel is still where it was, and the host won't send it again.
 // 8. set_param: the new parameters below go to set(), at `sample`, when their event arrives; the audio thread owns them.
 //    set() refuses a non-finite value and clamps the rest. voice.mode's option index goes to set(kMode) wherever the
 //    engine gets it: set_param, a slot's build or swap (build_slot, load_preset), and morph_to_events when the morph
@@ -100,11 +108,12 @@ class GlideVoices {
   static constexpr int kTick = 16;       // samples between evaluations (GlideCore's control rate)
 
   void prepare(double sample_rate, int max_block);   // allocates; everything below does not
-  void reset();                                      // forgets every note and bend, keeps the settings
+  void reset();   // forgets every note and the pedals (a fresh engine's are up), keeps the settings and the bends
 
-  // A span: begin, its events in time order, finish. Between spans only set(), voice_taken, voice_freed and reset().
+  // A span: begin, its events in time order, finish. Between spans only set(), voice_taken, voice_freed, skip and reset().
   void begin();
   void finish(std::uint32_t frames);
+  void skip(std::uint64_t frames);   // a stretch the silent engine skips: only time passes, and there is no output
   bool set(int param, double value, std::uint32_t sample = 0);   // false: not a parameter, or not finite
   double get(int param) const { return param >= 0 && param < kGlideParams ? values_[param] : 0; }
   void note_on(std::uint32_t sample, std::int32_t id, int channel, int key);

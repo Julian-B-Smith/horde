@@ -39,7 +39,7 @@ static void check(bool ok, const char* what, const char* fmt = "", ...) {
 }
 
 // ---- the driver -----------------------------------------------------------------------------------------------------
-enum Kind { On, Off, Bend, Tune, Pedal, Set, Taken, Freed };
+enum Kind { On, Off, Bend, Tune, Pedal, Set, NotesOff, SoundOff, Taken, Freed };
 struct Ev { double t; Kind kind; int id; int key; double v = 0; int ch = 0; };   // Set: key is the parameter
 using Settings = std::vector<std::pair<int, double>>;
 struct Trace {
@@ -54,20 +54,30 @@ static double tet(double semis) { return 440 * std::pow(2.0, (semis - 69) / 12);
 static double semis(double hz) { return 69 + 12 * std::log2(hz / 440); }
 static double cents(double hz, double key) { return 100 * (semis(hz) - key); }
 
-// blocks: the host's block sizes, used in turn. late: the planted fault, every event moved to its block's start.
-static Trace play(double rate, const std::vector<int>& blocks, const Settings& set, const std::vector<Ev>& score, double seconds, bool late = false) {
+// blocks: the host's block sizes, used in turn. How a block is played: Whole, one span; Split, a span ending at each
+// next note-on, as the wiring plan's step 6 has it. Taken and Freed are told after their span, as the engine tells them.
+// Late: the planted fault, every event moved to its block's start.
+enum Drive { Whole, Split, Late };
+static Trace play(double rate, const std::vector<int>& blocks, const Settings& set, const std::vector<Ev>& score, double seconds, Drive drive = Whole) {
+  const bool late = drive == Late;
   Trace tr;
   GlideVoices g;
   g.prepare(rate, 4096);
   for (auto [p, v] : set) g.set(p, v);
   const std::size_t total = std::size_t(std::llround(seconds * rate));
-  std::size_t pos = 0, next = 0, turn = 0;
+  std::size_t pos = 0, next = 0, turn = 0, block_end = 0;
   std::map<int, double> tuning;
   std::map<int, double> heard;
   std::vector<int> held;
   tr.newest.assign(total, -1);
   while (pos < total) {
-    const std::size_t span = std::min<std::size_t>(total - pos, std::size_t(blocks[turn++ % blocks.size()]));
+    if (pos == block_end) block_end = std::min(total, pos + std::size_t(blocks[turn++ % blocks.size()]));
+    std::size_t span = block_end - pos;
+    for (std::size_t i = next; drive == Split && i < score.size(); ++i) {
+      const std::size_t when = std::size_t(std::llround(score[i].t * rate));
+      if (when >= pos + span) break;
+      if (score[i].kind == On && when > pos) span = when - pos;
+    }
     std::vector<std::pair<std::uint32_t, Ev>> due;
     while (next < score.size() && std::size_t(std::llround(score[next].t * rate)) < pos + span) {
       due.push_back({late ? 0u : std::uint32_t(std::size_t(std::llround(score[next].t * rate)) - pos), score[next]});
@@ -82,6 +92,8 @@ static Trace play(double rate, const std::vector<int>& blocks, const Settings& s
       case Tune: g.tuning(at, e.id, e.ch, -1, e.v); break;
       case Pedal: g.pedal(at, e.ch, e.v > 0); break;
       case Set: g.set(e.key, e.v, at); break;
+      case NotesOff: g.all_notes_off(at); break;
+      case SoundOff: g.all_sound_off(at); break;
       default: break;
     }
     g.finish(std::uint32_t(span));
@@ -97,6 +109,7 @@ static Trace play(double rate, const std::vector<int>& blocks, const Settings& s
         const Ev& e = due[d].second;
         if (e.kind == On) { heard[e.id] = tet(e.key); tr.on[e.id] = pos + k; if (tr.hz[e.id].empty()) tr.hz[e.id].assign(total, 0.0); held.push_back(e.id); }
         if (e.kind == Off) held.erase(std::remove(held.begin(), held.end(), e.id), held.end());
+        if (e.kind == NotesOff || e.kind == SoundOff) held.clear();
       }
       for (; o < g.events().size() && g.events()[o].sample <= k; ++o) {
         heard[g.events()[o].id] = g.events()[o].hz;
@@ -119,6 +132,18 @@ static bool same(const Trace& a, const Trace& b) {
   for (std::size_t i = 0; i < a.events.size(); ++i)
     if (a.events[i].sample != b.events[i].sample || a.events[i].id != b.events[i].id || a.events[i].hz != b.events[i].hz) return false;
   return true;
+}
+// The same with each note heard only while its voice sounds: to its Freed, or through the 5 ms fade of its Taken (VO-3).
+// How soon the glide stops moving a note no one hears is told by the block's end, and is no difference.
+static Trace audible(Trace t, const std::vector<Ev>& score, double rate) {
+  for (const Ev& e : score) {
+    if (e.kind != Freed && e.kind != Taken) continue;
+    const std::size_t dead = std::size_t(std::llround((e.t + (e.kind == Taken ? 0.005 : 0)) * rate));
+    auto& v = t.hz.at(e.id);
+    std::fill(v.begin() + std::ptrdiff_t(std::min(dead, v.size())), v.end(), 0.0);
+    std::erase_if(t.events, [&](const PitchEvent& p) { return p.id == e.id && p.sample >= dead; });
+  }
+  return t;
 }
 static double at(const Trace& t, int id, double rate, double sec) {
   const auto& v = t.hz.at(id);
@@ -227,7 +252,81 @@ static void blocks() {
   check(wrong == 0, "every law, voicing and snap: bit-identical at every block size and rate", "%d of %d differ", wrong, cases);
   check(allocations == 0, "nothing allocates while notes play", "%ld allocations", allocations);
   const Settings s = {{kLaw, 1}, {kFrom, 2}};
-  check(!same(play(48000, {1}, s, phrase(), 1.2), play(48000, {512}, s, phrase(), 1.2, true)), "control: events moved to their block's start read as different");
+  check(!same(play(48000, {1}, s, phrase(), 1.2), play(48000, {512}, s, phrase(), 1.2, Late)), "control: events moved to their block's start read as different");
+
+  // Notes that die or are taken just before the next note-on, inside one host block: every From reads that.
+  // In mono nothing is taken: there the engine takes only a voice a panic is fading, whose key is no longer held.
+  const std::vector<Ev> poly = {{0, On, 1, 48}, {0.095, Off, 1, 0}, {0.1, On, 2, 72}, {0.12, Off, 2, 0}, {0.13, Freed, 2, 0}, {0.1375, On, 3, 60},
+                                 {0.2, On, 4, 67}, {0.2, Taken, 3, 0}, {0.21, Off, 4, 0}, {0.2137, On, 5, 55}, {0.3, Off, 3, 0}, {0.3, Off, 5, 0}, {0.31, Freed, 4, 0}, {0.3101, Freed, 5, 0}, {0.32, On, 6, 64}};
+  std::vector<Ev> solo = poly;
+  std::erase_if(solo, [](const Ev& e) { return e.kind == Taken; });
+  int split = 0, whole[3] = {};
+  cases = 0;
+  for (double rate : kRates)
+    for (int mode : {0, 1, 2})
+      for (int law : {1, 2, 3, 4})
+        for (int from : {0, 1, 2})
+          for (int chord : {0, 1}) {
+            const Settings d = {{kMode, double(mode)}, {kLaw, double(law)}, {kLagMs, 50}, {kFrom, double(from)}, {kChord, double(chord)}};
+            const std::vector<Ev>& dying = mode ? solo : poly;
+            auto heard = [&](std::size_t b, Drive drive) { return audible(play(rate, kBlocks[b], d, dying, 0.5, drive), dying, rate); };
+            const Trace base = heard(0, Split);
+            for (std::size_t b = 1; b < kBlocks.size(); ++b, ++cases) {
+              split += !same(base, heard(b, Split));
+              whole[from] += !same(base, heard(b, Whole));
+            }
+          }
+  check(split == 0, "a voice freed or taken just before a note-on: the same at every block size, spans ending at note-ons", "%d of %d differ", split, cases);
+  check(whole[0] > 0 && whole[1] > 0 && whole[2] > 0, "control: told only at the block's end, starts depend on the block under From held, ringing and always", "%d, %d, %d differ", whole[0], whole[1], whole[2]);
+}
+
+// ---- silence, a preset swap and a panic ---------------------------------------------------------------------------------
+static void between() {
+  // a 4 ms note, a second the silent engine skips, then 72: the second counts, so 72 is a new strike, from the 4 ms note
+  auto after = [](int how) {   // 0: rendered, 1: skip(), 2: the planted fault, the glide isn't told
+    GlideVoices g;
+    g.prepare(48000, 512);
+    g.set(kLaw, 2); g.set(kRate, 0.5); g.set(kFrom, 2);
+    g.begin(); g.note_on(0, 1, 0, 48); g.finish(512);
+    for (int i = 0; i < 20; ++i) { g.begin(); g.finish(512); }
+    g.voice_freed(1);
+    g.begin(); g.note_on(0, 2, 0, 60); g.note_off(192, 2, 0, 60); g.finish(512);
+    g.voice_freed(2);
+    if (how == 0) for (int i = 0; i < 94; ++i) { g.begin(); g.finish(512); }
+    if (how == 1) g.skip(94 * 512);
+    g.begin(); g.note_on(0, 3, 0, 72); g.finish(512);
+    return g.events().empty() ? 72.0 : semis(g.events()[0].hz);
+  };
+  check(std::fabs(after(0) - 60) < 0.01 && after(1) == after(0), "a skipped second of silence counts as a rendered one for the 30 ms note groups", "starts at %.3f, %.3f", after(1), after(0));
+  check(std::fabs(after(2) - 48) < 0.01, "control: skipped and not told, the next note joins the old strike", "starts at %.3f", after(2));
+
+  // reset(), a preset swap: the wheel is where it was, on its channel; the pedal is up, as a fresh engine's is
+  GlideVoices g;
+  g.prepare(48000, 512);
+  g.begin(); g.bend(0, 3, 1); g.pedal(0, 3, true); g.note_on(0, 1, 3, 48); g.finish(512);
+  g.reset();
+  g.begin(); g.note_on(0, 2, 3, 60); g.note_on(0, 3, 0, 60); g.finish(512);
+  check(g.events().size() == 1 && g.events()[0].id == 2 && std::fabs(semis(g.events()[0].hz) - 62) < 1e-9, "a held pitch wheel outlives reset(): the next note on its channel is bent, another channel's isn't", "%zu events", g.events().size());
+  g.set(kMode, 1);
+  g.begin(); g.note_on(0, 4, 3, 60); g.note_on(8, 5, 3, 72); g.note_off(16, 5, 3, 72); g.finish(512);
+  check(!g.events().empty() && g.events().back().id == 4 && std::fabs(semis(g.events().back().hz) - 62) < 1e-9, "a pedal down before reset() is up after it: mono returns to the held key");
+
+  // a panic lifts the engine's pedal (VO-13), so the glide's too: a trill comes back to the held key, on its pitch
+  for (int mode : {1, 2})
+    for (Kind panic : {NotesOff, SoundOff}) {
+      const Settings s = {{kMode, double(mode)}, {kLaw, 3}, {kLagMs, 100}};
+      const std::vector<Ev> trill = {{0, Pedal, -1, 0, 1}, {0.05, panic, -1, 0}, {0.1, On, 1, 48}, {0.3, On, 2, 60}, {0.32, On, 3, 72}, {0.6, Off, 3, 0}};
+      const Trace t = play(48000, kPlain, s, trill, 2);
+      std::vector<Ev> kept = trill;
+      kept.erase(kept.begin() + 1);
+      const Trace c = play(48000, kPlain, s, kept, 2);
+      char what[160];
+      std::snprintf(what, sizeof what, "%s: %s lifts the pedal: a trill's held key comes back to its own pitch", mode == 1 ? "mono" : "legato", panic == NotesOff ? "CC 123" : "CC 120");
+      check(t.hz.at(2).back() == tet(60) && semis(c.hz.at(3).back()) > 71.9 && c.hz.at(2).back() != tet(60), what, "%.3f; pedal still down (control): the trill's 72 stays, %.3f", semis(t.hz.at(2).back()), semis(c.hz.at(3).back()));
+      const Trace tail = play(48000, kPlain, s, {{0, Pedal, -1, 0, 1}, {0.05, panic, -1, 0}, {0.1, On, 1, 48}, {0.2, Off, 1, 0}, {0.3, On, 2, 60}}, 0.5);
+      std::snprintf(what, sizeof what, "%s: after %s, From held doesn't glide off a released tail", mode == 1 ? "mono" : "legato", panic == NotesOff ? "CC 123" : "CC 120");
+      check(std::fabs(start(tail, 2) - 60) < 1e-9, what, "starts at %.3f", start(tail, 2));
+    }
 }
 
 // ---- the snap ----------------------------------------------------------------------------------------------------------
@@ -495,6 +594,7 @@ int main() {
   laws();
   spring();
   blocks();
+  between();
   snap();
   starts();
   mono();
