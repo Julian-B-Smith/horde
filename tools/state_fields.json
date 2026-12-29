@@ -162,6 +162,7 @@
   "exclude": {
    "tools/engine-preview/bridge_test.cpp": "a test, render or probe executable, not linked into a plug-in",
    "tools/engine-preview/smoke.cpp": "a test, render or probe executable, not linked into a plug-in",
+   "tools/engine-preview/short_probe.cpp": "a test, render or probe executable, not linked into a plug-in",
    "tools/engine-preview/demo_render.cpp": "a test, render or probe executable, not linked into a plug-in",
    "tools/engine-preview/frames_dump.cpp": "a test, render or probe executable, not linked into a plug-in",
    "tools/engine-preview/gen_bank.cpp": "a test, render or probe executable, not linked into a plug-in",
