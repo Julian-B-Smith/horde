@@ -27,12 +27,12 @@
      "fx": {"2 scape": {"verb.mix": 0.26, "verb.decay": 2.4}}},
 
     {"name": "Test 4 Glass plink",
-     "trim": -11,
-     "rows": {"voice.polyphony": 8, "osc1.table": "FM", "osc1.tablePos": 0.02, "osc1.unison": 2, "osc1.detune": 0.05, "osc1.width": 0.7,
-              "osc2.on": "on", "osc2.table": "Comb", "osc2.tablePos": 0.2, "osc2.octave": 1, "osc2.unison": 1, "osc2.env": "ENV 3", "mix.osc2": -7,
-              "env1.attack": 0.001, "env1.decay": 0.7, "env1.decayCurve": 2, "env1.sustain": 0, "env1.release": 0.45, "env1.releaseCurve": 2,
+     "trim": -5.2,
+     "rows": {"voice.polyphony": 8, "osc1.table": "FM", "osc1.tablePos": 0.02, "osc1.unison": 2, "osc1.detune": 0.05, "osc1.width": 0.7, "osc1.phaseRandom": 100,
+              "osc2.on": "on", "osc2.table": "Comb", "osc2.tablePos": 0.1, "osc2.octave": 1, "osc2.unison": 1, "osc2.env": "ENV 3", "osc2.phaseRandom": 100, "mix.osc2": 0,
+              "env1.attack": 0.002, "env1.decay": 1.1, "env1.decayCurve": 1.6, "env1.sustain": 0, "env1.release": 0.45, "env1.releaseCurve": 2,
               "env2.attack": 0.0005, "env2.decay": 0.16, "env2.decayCurve": 1.8, "env2.sustain": 0, "env2.release": 0.1,
-              "env3.attack": 0.0005, "env3.decay": 0.22, "env3.decayCurve": 1.6, "env3.sustain": 0, "env3.release": 0.12},
+              "env3.attack": 0.0005, "env3.decay": 0.4, "env3.decayCurve": 1.6, "env3.sustain": 0, "env3.release": 0.12},
      "moves": [{"env": 2, "osc": 1, "amount": 0.5}, {"env": 3, "osc": 2, "amount": 0.6}],
      "fx": {"2 scape": {"verb.mix": 0.22, "verb.decay": 2}}},
 
@@ -43,8 +43,7 @@
               "sub.on": "on", "sub.wave": "sine", "sub.octave": -1, "sub.drive": 0.25, "mix.sub": -5,
               "env1.attack": 0.004, "env1.decay": 0.8, "env1.sustain": 0.85, "env1.release": 0.12,
               "env2.attack": 0.14, "env2.decay": 0.45, "env2.sustain": 0.25, "env2.release": 0.15},
-     "moves": [{"env": 2, "osc": 1, "amount": 0.6}, {"env": 2, "osc": 2, "amount": 0.9}],
-     "fx": {"1 fxfilter": {"fxfilter.mode": 0, "fxfilter.cutoff": 5200, "fxfilter.resonance": 0.15}}},
+     "moves": [{"env": 2, "osc": 1, "amount": 0.6}, {"env": 2, "osc": 2, "amount": 0.9}]},
 
     {"name": "Test 6 Struck metal",
      "trim": -6.5,
@@ -55,7 +54,7 @@
      "fx": {"2 scape": {"verb.mix": 0.2, "verb.decay": 2.8}}},
 
     {"name": "Test 7 Drawbar organ",
-     "trim": -2.2,
+     "trim": -2.4,
      "rows": {"voice.polyphony": 8, "osc1.table": "Organ", "osc1.tablePos": 0.15, "osc1.unison": 2, "osc1.detune": 0.04, "osc1.width": 0.5, "osc1.panMotion": 0.3, "osc1.driftDepth": 3, "osc1.driftRate": 0.8,
               "env1.attack": 0.003, "env1.sustain": 1, "env1.release": 0.06,
               "env3.attack": 1.6, "env3.decay": 1, "env3.sustain": 1, "env3.release": 0.3, "env3.velocity": 0,

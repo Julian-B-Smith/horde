@@ -2,7 +2,7 @@
 // hand beside tools/short_check.py after a change to a patch; built on demand (preview-test-patch-probe).
 //   test_patch_probe <clap> <wav dir> <how many>
 // For each patch: an eight-note chord at velocity 100 stays under -6 dBFS; it falls to silence after its release; an
-// oscillator's table position, held by hand at both ends of its range, moves the spectrum; the patch's own movement
+// oscillator's table position, held by hand at the start, the middle and the end, moves the spectrum; the patch's own movement
 // changes it within one note; and a state saved after the table and its position were moved plays the same samples and
 // reads the same values in a new instance. Writes <name>.wav: the chord, held four seconds, and its tail.
 #define main short_probe_main
@@ -107,24 +107,24 @@ int main(int argc, char** argv) {
 
     for (int o = 1; o <= 2; ++o) {
       const std::string osc = "osc" + std::to_string(o);
-      Audio at[2];
+      Audio at[3];   // the middle too: a table may come round to where it began, as Moving comb does
       double table = 0;
-      for (int end_ = 0; end_ < 2; ++end_) {
+      for (int end_ = 0; end_ < 3; ++end_) {
         Host h;
         put(h, p);
         h.activate();
         const clap_id id = h.id((osc + ".tablePos").c_str());
         table = get(h, h.id((osc + ".table").c_str()));
         if (get(h, h.id((osc + ".on").c_str())) < 0.5 || table < 0.5) { table = 0; break; }
-        set(h, id, end_);
+        set(h, id, 0.5 * end_);
         at[end_] = play(h, {{48}, 0.8, 0.1}, kBlock);
       }
       if (table < 0.5) continue;
       char text[64] = "?";
       { Host h; h.params->value_to_text(h.plugin, h.id((osc + ".table").c_str()), table, text, sizeof text); }
       double most = 0;
-      for (std::size_t from : {std::size_t(2000), std::size_t(12000), std::size_t(22000)}) most = std::max(most, apart(bands(at[0], from), bands(at[1], from)));
-      say("position", most > 1.5, p.name, osc + ", " + text + fmt(": its two ends %.1f dB apart", most));
+      for (std::size_t from : {std::size_t(0), std::size_t(2000), std::size_t(12000), std::size_t(22000)}) most = std::max({most, apart(bands(at[0], from), bands(at[1], from)), apart(bands(at[0], from), bands(at[2], from))});
+      say("position", most > 1.5, p.name, osc + ", " + text + fmt(": up to %.1f dB from its start", most));
     }
     {
       Host h;
