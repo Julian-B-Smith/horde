@@ -108,6 +108,14 @@ int main(int argc, char** argv) {
     turn(1);
     std::printf("     the viewer's line: %s\n", run(wk, "const e = document.querySelector('.wt-block[data-wt=osc1] .wt-tag'); return e ? e.textContent + ' (' + document.querySelector('.wt-block[data-wt=osc1]').getBoundingClientRect().width + ' px wide)' : 'not found';").c_str());
     check(run(wk, "return String(document.querySelector('.wt-block[data-wt=osc1]').getBoundingClientRect().width > 100);") == "true", "the viewer is on the Osc 1 page");
+    // The page draws nothing in a window that is not on screen, so its pictures are drawn here by hand: every table, None
+    // included, through the viewer and the corner tiles, so a frame the drawing can't take shows as an error now.
+    const std::string drew = run(wk, "const b = GUI3_WT.bound, w = Object.values(GUI3_WT.views).find(v => v.osc === 0), c = b.weights(0).indexOf(1); let n = 0; try {"
+                                     " for (let id = 0; id <= b.tables().length; ++id) { const last = id === b.tables().length; b.onTable(0, c, String(last ? 3 : id)); const fr = w.frames(), k = fr.length - 1;"
+                                     " for (const x of [0, .37, 1]) { w.view.frame({ frames: fr, sel: x * k, f: x * k, phase: .3, t: n }); w.tiles.frame(x * k, { phase: .3, t: n }); n++; } }"
+                                     " return 'drew ' + n; } catch (e) { return String(e.stack || e); }");
+    check(drew == "drew 33", ("every table draws, None too: " + drew).c_str());
+    turn(0.7);
     __block bool done = false;
     [wk takeSnapshotWithConfiguration:nil completionHandler:^(NSImage* image, NSError*) {
       if (image) {
