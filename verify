@@ -357,6 +357,11 @@ fast() {
   # as HOLE; the clean room's IF-4 writer as REPORT. Must-fail plants for every rule and must-read-zero twins, every
   # run. Python only, a few seconds.
   python3 tools/state_contract_check.py || ok=1
+  # A SAVED SOUND COMES BACK EXACTLY (ADR-418 r5, B719; added under ADR-180 §1). tools/sound_document_check.py builds
+  # tools/engine-preview/sound_document.cpp and preset_library.cpp host-free (no engine, no submodule): 500 full
+  # documents there and back bit for bit, damage refused whole, a save unmoved by a changed bank, 20,000 damaged texts
+  # and the preset folder, under the address sanitizer; then nine must-fail plants, each red under its own tag.
+  tgate sound_document_check python3 tools/sound_document_check.py || ok=1
 
   # THE DESIGN CHAIN OF CUSTODY HOLDS (ADR-336, B595; added under ADR-180 §1). ruling → design master
   # (docs/design-system/master/, held to its VERSION hashes) → vendored bundle (docs/design/arp-face/,
