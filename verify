@@ -1446,6 +1446,11 @@ full() {
   node tools/golden/gen_glide_goldens.mjs --selfcheck || return 1
   node tools/golden/gen_glide_goldens.mjs > /dev/null || return 1
   "$build_dir/glide_check" "$(dirname "$build_dir")/build-golden/glide" || return 1
+  # HORDE'S GLIDE (B504, tools/engine-preview/glide_voice.h): poly, mono and legato over those laws, driven with no host.
+  # Arrival in seconds at three rates, bit-identical at every block size, the spring's overshoot, the snap's rests, where
+  # a chord's glides start, no step at a start, steal, release or restrike, and nothing allocated; a control per group.
+  # Its cost row's time is printed, never judged. Added under ADR-180 §1.
+  "$build_dir/glide_voice_check" || return 1
 
   # Track E2 time-engine oracle: echo+room goldens (JS TimeLab live from
   # reference/swarmtime.html, noise=0) -> time_check (L0-1 parity + L0-19/20/21).
