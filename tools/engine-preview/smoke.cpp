@@ -25,6 +25,7 @@
 #include <ctime>
 #include <fstream>
 #include <iterator>
+#include <optional>
 #include <sstream>
 #include <string>
 #include <thread>
@@ -235,6 +236,23 @@ int lines_apart(const std::string& a, const std::string& b) {
   return int(d.size());
 }
 
+// The trip guard (trip_guard.h) mutes past +6 dBFS and stays muted, so a render that trips it silences the checks after
+// it, some of which compare two silences and pass. Every block played here is watched instead: a trip is red
+// (trip_verdict, at the end) unless it falls inside a HotRender, and one of those clears the mute it earned.
+// Off for a build made before the guard, whose bridge has no such call (--migration's reference).
+bool watch_trips = false, hot_render = false;
+std::vector<std::string> unplanned_trips;
+void watch_trip(const clap_plugin_t* plugin) {
+  if (!watch_trips || hot_render) return;
+  const auto* bridge = static_cast<const preview_bridge_ext*>(plugin->get_extension(plugin, kPreviewBridgeExt));
+  const std::string why = bridge ? bridge->trip(plugin) : "";
+  if (why.empty()) return;
+  if (unplanned_trips.empty() || unplanned_trips.back() != why) {   // muted from here on, so every later block says it again
+    std::printf("     the trip guard muted a render that isn't meant to be hot: %s\n", why.c_str());
+    unplanned_trips.push_back(why);
+  }
+}
+
 void process(const clap_plugin_t* plugin, Events& events, float* l, float* r, std::uint32_t frames, Heard* heard = nullptr) {
   HeldFx compare{nullptr, nullptr, {}, {}};
   for (std::size_t i = 0; i < held_fx.size(); ++i) {
@@ -275,7 +293,26 @@ void process(const clap_plugin_t* plugin, Events& events, float* l, float* r, st
       if (!held_differed++) held_first_difference = "before:\n" + compare.before + "after:\n" + fx_lines(now);
     }
   }
+  watch_trip(plugin);
 }
+
+// A render that may rightly pass the trip guard's limit. On its way out it clears the mute, as the user would, so the
+// next render is judged on its own sound.
+struct HotRender {
+  const clap_plugin_t* plugin;
+  explicit HotRender(const clap_plugin_t* p) : plugin(p) { hot_render = true; }
+  ~HotRender() {
+    const auto* bridge = static_cast<const preview_bridge_ext*>(plugin->get_extension(plugin, kPreviewBridgeExt));
+    if (bridge && *bridge->trip(plugin)) {
+      std::printf("     the trip guard muted a render that is meant to be hot, cleared: %s\n", bridge->trip(plugin));
+      bridge->trip_clear(plugin);
+      Events none;
+      float l[64], r[64];
+      process(plugin, none, l, r, 64);   // the audio thread takes a clear at its next block
+    }
+    hot_render = false;
+  }
+};
 
 constexpr std::int16_t kChord[4] = {60, 64, 67, 71};
 constexpr double kVelocity = 0.85;
@@ -1635,6 +1672,30 @@ std::string scratch_home() {
   return home;
 }
 
+// No render but a HotRender tripped the guard. Its control: a burst planted on an instance of its own is seen.
+void trip_verdict(const char* clap) {
+  std::string named;
+  for (const auto& t : unplanned_trips) named += "; " + t;
+  check(unplanned_trips.empty(), "no render but those meant to be hot tripped the trip guard (" + std::to_string(unplanned_trips.size()) + named + ")");
+  unplanned_trips.clear();
+  Loaded p;
+  const preview_bridge_ext* bridge = p.open(clap) ? bridge_of(p) : nullptr;
+  if (bridge) {
+    Events none;
+    float l[64], r[64];
+    process(p.plugin, none, l, r, 64);
+    const bool quiet = unplanned_trips.empty();
+    bridge->plant_output(p.plugin, 10, 64);
+    std::printf("     planted, for the control:\n");
+    process(p.plugin, none, l, r, 64);
+    check(quiet && unplanned_trips.size() == 1, "control: a planted burst outside them is seen, and nothing before it");
+  } else {
+    check(false, "control: the plug-in didn't open for the planted burst");
+  }
+  close_instance(p);
+  unplanned_trips.clear();
+}
+
 // The generated checks, on one build. `label` names it in the report ("default", "test configuration").
 void rack_checks(const char* clap, const char* norack, const char* rack_idle, const char* plant_map, const char* droptest, const char* label,
                  int engine_rows) {
@@ -1738,7 +1799,12 @@ void rack_checks(const char* clap, const char* norack, const char* rack_idle, co
         for (std::size_t s = 0; s < h.slots.size(); ++s) all.push_back(int(s));
         only_on(p, h, all);
         const int ran_on = find_preset("Trance jitter");
-        const std::vector<float> ran = play(p, ran_on, {128}), plain = play(ref, ran_on, {128});
+        std::vector<float> ran;
+        {
+          HotRender hot(p.plugin);   // every slot at once, at whatever the key audit left
+          ran = play(p, ran_on, {128});
+        }
+        const std::vector<float> plain = play(ref, ran_on, {128});
         bool all_on = !h.slots.empty();
         for (const SlotDesc& s : h.slots) {
           double v = 0;
@@ -1772,6 +1838,8 @@ void rack_checks(const char* clap, const char* norack, const char* rack_idle, co
         std::vector<int> which;
         for (std::size_t s = 0; on && s < h.slots.size(); ++s) which.push_back(int(s));
         only_on(p, h, which);
+        std::optional<HotRender> hot;
+        if (on) hot.emplace(p.plugin);
         const auto t0 = std::chrono::steady_clock::now();
         heard[on] = play(p, preset, {512});
         return std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
@@ -5613,9 +5681,11 @@ int main(int argc, char** argv) {
     if (!mkdtemp(home)) return 2;
     setenv("HOME", home, 1);
     mkdir((std::string(home) + "/Library").c_str(), 0755);
+    watch_trips = true;
     int engine_rows = 0;
     for (std::size_t i = 0; i < horde::manifest_size(); ++i) engine_rows += horde::manifest_param(i).reserved ? 0 : 1;
     rack_checks(argv[2], argc > 3 ? argv[3] : nullptr, argc > 4 ? argv[4] : nullptr, nullptr, nullptr, "default", engine_rows);
+    trip_verdict(argv[2]);
     return verdict("engine-preview rack");
   }
   if (!std::strcmp(argv[1], "--migration")) {   // B714: the old chunks against a build of main, measured (critic finding 1)
@@ -5633,6 +5703,7 @@ int main(int argc, char** argv) {
   setenv("HOME", home, 1);
   std::string logs = std::string(home) + "/Library";
   mkdir(logs.c_str(), 0755);
+  watch_trips = true;
 
   Loaded p;
   check(p.open(argv[1]), "the plug-in loads and activates through its CLAP interface");
@@ -6456,5 +6527,6 @@ int main(int argc, char** argv) {
     check(false, "the planted-branch build was not given, so acceptance (1)'s must-fail control did not run");
   }
 
+  trip_verdict(argv[1]);
   return verdict("engine-preview smoke");
 }
