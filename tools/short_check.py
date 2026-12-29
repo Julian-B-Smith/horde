@@ -229,7 +229,8 @@ def main():
             ins = {p: v["instructions_per_sample"] for p, v in by.items()}
             worst = max(ins, key=ins.get)
             parts.append(f"{voices} voices: median {statistics.median(ins.values()):.0f} instructions a sample, "
-                         f"{statistics.median(v['core_percent'] for v in by.values()):.1f} % of a core; most {ins[worst]:.0f}, {by[worst]['core_percent']:.1f} % ({worst})")
+                         f"{statistics.median(v['core_percent'] for v in by.values()):.1f} % of a core; most {ins[worst]:.0f}, {by[worst]['core_percent']:.1f} % ({worst})"
+                         + (f", {quiet} patches with fewer sounding" if (quiet := sum(v["sounding"] < int(voices) for v in by.values())) else ""))
         rep.add("cpu", [] if len(cpu) == 2 and ran.returncode == 0 else [f"the count stopped with {ran.returncode}: {ran.stderr[-300:]}"], "; ".join(parts) + f" (load {load:.0f})")
         json.dump({"clap": os.path.basename(clap), "checks": rep.lines, "cpu": cpu, "load": load, "seconds": round(time.time() - started, 1)},
                   open(os.path.join(a.build, "short-check.json"), "w", encoding="utf-8"), indent=1)

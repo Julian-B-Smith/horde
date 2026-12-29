@@ -353,7 +353,7 @@ void audio_checks(const Patch& p, const std::string& wavs, const std::string& pl
     a.activate();
     Events edits;
     int n = 0;
-    for (const auto& [key, v] : {std::pair<const char*, double>{"out.level", 0.6}, {"osc1.detune", 0.37}, {"osc2.pan", 0.3}, {"env1.attack", 0.2}})
+    for (const auto& [key, v] : {std::pair<const char*, double>{"out.level", 0.6}, {"osc1.detune", 0.37}, {"osc2.pan", 0.3}, {"env1.attack", 0.2}, {"Filter on", 1}, {"Filter cutoff", 0.4}})
       if (const clap_id id = a.id(key); id != CLAP_INVALID_ID) edits.param(id, v), ++n;
     float l[64], r[64];
     a.process(edits, l, r, 64);
@@ -364,8 +364,8 @@ void audio_checks(const Patch& p, const std::string& wavs, const std::string& pl
     const bool loaded = b.load(plant == "state" ? text.substr(0, text.find('\n') + 1) : text);
     b.activate();
     const Audio opened = play(b, kChord, kBlock);
-    const bool ok = n > 0 && !text.empty() && loaded && same(kept, opened) && b.save() == text;
-    say("reload", ok, p.name, ok ? fmt("%zu bytes, the same samples", text.size()) : n == 0 ? "no row to edit" : fmt("differs from sample %ld", first_difference(kept, opened)));
+    const bool ok = n == 6 && !text.empty() && loaded && same(kept, opened) && b.save() == text;
+    say("reload", ok, p.name, ok ? fmt("%zu bytes, the same samples", text.size()) : n != 6 ? fmt("only %d of its 6 edits have a row", n) : fmt("differs from sample %ld", first_difference(kept, opened)));
   }
 
   // One small odd size on every patch; the ends of the range on every tenth, since single samples cost the most.
@@ -506,12 +506,9 @@ void cpu_checks(const Patch& p) {
     h.process(e, l, r, 128);
     Events none;
     for (int i = 0; i < 100; ++i) h.process(none, l, r, 128);
-    int sounding = -1;
-    const std::string frame = h.bridge->frame(h.plugin);
-    if (const std::size_t at = frame.find("\"voices\":["); at != std::string::npos) {
-      sounding = 0;
-      for (std::size_t i = at; (i = frame.find("\"note\":", i)) != std::string::npos; ++i) ++sounding;
-    }
+    int sounding = -1;   // a patch whose notes have already died costs little and proves little: said beside the count
+    const std::string frame = h.bridge->frame(h.plugin), member = "\"voicesSounding\":";
+    if (const std::size_t at = frame.find(member); at != std::string::npos) sounding = std::atoi(frame.c_str() + at + member.size());
     rusage_info_v4 a{}, b{};
     timespec t0{}, t1{};
     const int blocks = 172;   // half a second
