@@ -3,7 +3,7 @@
 // The root is passed in, so a test never touches the user's own folder. A preset's name IS its file's name: a file
 // renamed in the Finder is renamed, and no second copy of the name inside it can disagree (load sets Sound::name).
 // Nothing is ever replaced unless the caller says so, and a file is whole or absent: it is written beside its place
-// under a hidden name, flushed to the disk, then put in place in one step.
+// under a new hidden file, flushed to the disk, then put in place in one step.
 #include <filesystem>
 #include <string>
 #include <vector>

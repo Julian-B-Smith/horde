@@ -191,7 +191,7 @@ void round_trips(const Schema& schema) {
     const Sound s = random_sound(r, schema);
     std::string text, again;
     Report wrote;
-    check(write(s, schema, text, &wrote) && wrote.adjusted.empty(), "round-trip", "a sound would not write whole");
+    check(write(s, schema, text, &wrote) && wrote.adjusted.empty() && wrote.defaulted.empty(), "round-trip", "a sound would not write whole");
     Sound back;
     const Report rep = read(text, schema, back);
     check(rep.ok, "round-trip", "refused: " + rep.error);
@@ -295,9 +295,26 @@ void gentle(const Schema& schema) {
   // MO-21: too long a list loads as none, said; the rest loads (ADR-418 H5).
   s = defaults(schema);
   s.morph["osc1.row60"].points.assign(9, {0.5, 0.5, 0.5});
-  write(s, schema, text);
+  check(write(s, schema, text, &rep) && rep.adjusted.list == std::vector<std::string>{"morph.osc1.row60.points: 9 points, at most 8; none loaded"}, "honest", "nine points saved as if they would load");
   rep = read(text, schema, out);
   check(rep.ok && out.morph["osc1.row60"].points.empty() && rep.adjusted.list.size() == 1, "points", "nine points did not load as none");
+  // A save that will load as another sound says so as it is written, in the words the load will use.
+  s = defaults(schema);
+  s.patch.erase("voice.row0");
+  s.corners[2].params.erase("osc1.row60");
+  s.patch["voice.row5"] = 1.5;
+  s.corners[1].texts["osc1.ratios"].assign(600, '1');
+  check(write(s, schema, text, &rep) && rep.ok && rep.defaulted.list == std::vector<std::string>{"patch.voice.row0 = 0.25", "params.osc1.row60 = 0.25"}, "honest", "a key the capture forgot was not said");
+  check(rep.adjusted.list == std::vector<std::string>{"patch.voice.row5: 1.5 is out of range; 1 instead", "texts.osc1.ratios: longer than 512 bytes; \"1\" instead"}, "honest", "a value the load will change was not said");
+  s = defaults(schema);
+  s.patch["osc1.row60"] = 0.5;   // a corner's key, in the wrong place
+  s.morph["voice.row0"].mode = "quantum";
+  check(write(s, schema, text, &rep) && rep.adjusted.list.size() == 2, "honest", "a value put where no load looks for it was not said");
+  Schema twins = schema;
+  for (Key& k : twins.keys) if (k.name == "voice.row1") k.options[3] = k.options[2];
+  s = defaults(twins);
+  s.patch["voice.row1"] = 1;
+  check(write(s, twins, text, &rep) && read(text, twins, out).ok && out.patch["voice.row1"] == 1, "options", "the second of two options with one name came back as the first");
   // Whatever write() gives out, read() takes: a recipe as deep as one may be, a slot with no name, a kept member that
   // has a written one's name.
   s = defaults(schema);
@@ -316,6 +333,36 @@ void gentle(const Schema& schema) {
   s.name.assign(kMaxBytes, 'x');
   text = "kept";
   check(!write(s, schema, text, &rep) && text == "kept" && !rep.error.empty(), "oversize", "a save no load would take was written");
+}
+
+// A document through a build that hosts only `filter` and `echo` (both on or off, always captured): what it can't play
+// is in its next save, where it was.
+void carried(const Schema& schema) {
+  const auto slot = [](const std::string& module, const std::string& key, double units) {
+    RackSlot r;
+    r.module = module;
+    for (RackCorner& c : r.corners) c.on = true, c.keys[key] = {units, 0.5};
+    return r;
+  };
+  Sound applied = defaults(schema);
+  applied.rack = {slot("newer", "a", 1), slot("filter", "cut", 100), slot("newer", "a", 2), slot("newest", "b", 3), slot("echo", "time", 4)};
+  applied.rack[1].corners[2].keys["later"] = {7, 0.25};
+  applied.rack[1].corners[2].chunk = "opaque";
+  applied.rack[1].corners[2].unknown = {{"x", "1"}};
+  applied.rack[1].device["quality"] = {2, 1};
+  applied.rack[1].unknown = {{"y", "2"}};
+  Sound now = applied;   // the user moved the filter's cut, then saved
+  now.rack = {slot("filter", "cut", 200), slot("echo", "time", 4)};
+  Sound want = applied;
+  for (RackCorner& c : want.rack[1].corners) c.keys["cut"].units = 200;
+  carry_rack(applied, now);
+  check(diff(want, now).empty(), "carried", "an effect or a key this build lacks did not survive a save: " + diff(want, now));
+  std::string text;
+  Sound back;
+  check(write(now, schema, text) && read(text, schema, back).ok && diff(want, back).empty(), "carried", "the carried rack does not save and load");
+  now.rack = {slot("filter", "cut", 200)};
+  carry_rack(defaults(schema), now);
+  check(now.rack.size() == 1, "carried", "a document with no rack added a slot");
 }
 
 // The migration chain, before there is a version 2: a build whose version is 3 reads a version-1 text through two hooks.
@@ -438,6 +485,17 @@ void library(const Schema& schema, const fs::path& scratch) {
     a.name = name;
     check(lib.save(a, schema, false, rep) == R::BadName && lib.rename("Deep bass", name, why) == R::BadName, "library", std::string("took the name `") + name + "`");
   }
+  // A save that stopped between its link and its remove: the temporary file and the finished preset are one file.
+  Sound mine = random_sound(r, schema), other = random_sound(r, schema);
+  mine.name = "Mine", other.name = "Other";
+  lib.save(mine, schema, false, rep);
+  fs::create_hard_link(root / "Mine.horde", root / (".saving-" + std::to_string(getpid()) + ".tmp"));
+  check(lib.save(other, schema, false, rep) == R::Ok && lib.load("Mine", schema, out, rep) == R::Ok && diff(mine, out).empty(), "leftover", "a save wrote over another preset through a leftover temporary file");
+  check(lib.load("Other", schema, out, rep) == R::Ok && diff(other, out).empty(), "leftover", "the save beside a leftover is not whole: " + rep.error);
+  // A rename that stopped at the same point: one file, two names. Asked for again, it finishes.
+  fs::create_hard_link(root / "Other.horde", root / "Moved.horde");
+  check(lib.rename("Other", "Moved", why) == R::Ok && lib.list() == std::vector<std::string>{"Deep bass", "Mine", "Moved", "Pan flûte 音"}, "leftover", "a renamed preset is still listed under its old name");
+  check(lib.load("Moved", schema, out, rep) == R::Ok && out.author == other.author, "leftover", "finishing a rename lost the preset");
   if (std::FILE* f = std::fopen((root / "Broken.horde").c_str(), "wb")) { std::fputs("{\"format\": \"horde-sound\"", f); std::fclose(f); }
   const Sound before = out;
   check(lib.load("Broken", schema, out, rep) == R::Failed && diff(before, out).empty() && !rep.error.empty(), "library", "a broken file was loaded");
@@ -489,6 +547,7 @@ int main(int argc, char** argv) {
   round_trips(schema);
   damage(schema);
   gentle(schema);
+  carried(schema);
   migrations(schema);
   bank_change(schema);
   fuzz(rounds);

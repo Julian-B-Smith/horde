@@ -4,7 +4,9 @@
 #include <algorithm>
 #include <cstdio>
 #include <system_error>
-#if !defined(_WIN32)
+#if defined(_WIN32)
+#include <process.h>
+#else
 #include <unistd.h>
 #endif
 
@@ -30,14 +32,22 @@ std::error_code put_in_place(const fs::path& from, const fs::path& to, bool repl
   return ec;
 }
 
-bool write_whole(const fs::path& path, const std::string& text) {
-  std::FILE* f = std::fopen(path.string().c_str(), "wb");
+// `mode` is "wbx" but for a must-fail plant: a file that is already there is never opened, so never emptied.
+bool write_whole(const fs::path& path, const std::string& text, const char* mode) {
+  std::FILE* f = std::fopen(path.string().c_str(), mode);
   if (!f) return false;
   bool ok = std::fwrite(text.data(), 1, text.size(), f) == text.size() && std::fflush(f) == 0;
 #if !defined(_WIN32)
   ok = ok && fsync(fileno(f)) == 0;   // on the disk before the name points at it, or a power cut leaves an empty preset
 #endif
   return std::fclose(f) == 0 && ok;
+}
+
+bool has_entry(const fs::path& folder, const fs::path& file) {
+  std::error_code ec;
+  for (fs::directory_iterator it(folder, ec), end; !ec && it != end; it.increment(ec))
+    if (it->path().filename() == file.filename()) return true;
+  return false;
 }
 
 }  // namespace
@@ -67,14 +77,19 @@ PresetLibrary::Result PresetLibrary::save(const Sound& sound, const Schema& sche
   std::error_code ec;
   fs::create_directories(root_, ec);
   if (!replace && fs::exists(path, ec)) { error = "there is already a preset named " + sound.name; return Result::Exists; }
-  if (HORDE_SOUND_PLANTED(kInPlace)) return write_whole(path, text) ? Result::Ok : Result::Failed;
-  // One hidden name per process: list() never shows it, and what a crash leaves is written over by the next save.
+  if (HORDE_SOUND_PLANTED(kInPlace)) return write_whole(path, text, "wb") ? Result::Ok : Result::Failed;
+  // One hidden name per process: list() never shows it.
 #if defined(_WIN32)
-  const fs::path temp = root_ / ".saving.tmp";
+  const int process = _getpid();
 #else
-  const fs::path temp = root_ / (".saving-" + std::to_string(getpid()) + ".tmp");
+  const int process = int(getpid());
 #endif
-  if (!write_whole(temp, text)) {
+  const fs::path temp = root_ / (".saving-" + std::to_string(process) + ".tmp");
+  // A leftover of that name is removed, never written over: where a save stopped between put_in_place's link and its
+  // remove, it and a finished preset are ONE file, and writing into it would change that preset.
+  const bool reuse = HORDE_SOUND_PLANTED(kReuseTemp);
+  if (!reuse) fs::remove(temp, ec);
+  if (!write_whole(temp, text, reuse ? "wb" : "wbx")) {
     fs::remove(temp, ec);
     error = "the preset folder can't be written to";
     return Result::Failed;
@@ -128,6 +143,10 @@ PresetLibrary::Result PresetLibrary::rename(const std::string& from, const std::
   // "pad" to "Pad" is the same file on most Mac disks: that is a rename, not a preset in the way.
   if (from == to) return Result::Ok;
   ec = put_in_place(a, b, fs::equivalent(a, b, ec));
+  // Both names can still be there: the old one's removal failed, or they were already two names of one file (a rename
+  // that was cut short), which the system leaves as it is. Told by the folder's own entries: "pad" and "Pad" both
+  // `exist` where there is one entry, and removing the old name there would remove the preset.
+  if (!ec && has_entry(root_, a) && has_entry(root_, b)) fs::remove(a, ec);
   if (!ec) return Result::Ok;
   error = ec == std::errc::file_exists ? "there is already a preset named " + to : ec.message();
   return ec == std::errc::file_exists ? Result::Exists : Result::Failed;

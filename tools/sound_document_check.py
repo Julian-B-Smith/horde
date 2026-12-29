@@ -12,8 +12,9 @@ host-free so it can be held to that here, in seconds, with no plug-in, no engine
 WHAT RUNS. tools/engine-preview/sound_document_test.cpp, built twice from the two sources the plug-in will link:
   - with the address and undefined-behaviour sanitizers: 500 random full documents there and back bit for bit; every cut
     of a file, wrong types, versions and numbers refused with nothing applied; missing keys, unknown keys, options and
-    tables said; the migration chain; a save against one bank read under another (with the old difference format as the
-    control that must move); 20,000 damaged texts; the preset folder.
+    tables said, by the save as well as the load; an effect this build lacks still in its next save; the migration
+    chain; a save against one bank read under another (with the old difference format as the control that must move);
+    20,000 damaged texts; the preset folder.
   - with the plants compiled in: each must-fail plant below must turn the run red under its own tag, and the same build
     with no plant must be green.
 Apple's own compiler ships an address sanitizer that dies as it starts on macOS 26 (as ADR-199 found of its thread
@@ -36,7 +37,8 @@ PLANTS = [("a key dropped from one corner", "round-trip"), ("two corners swapped
           ("values rounded to six places", "round-trip"), ("the file cut short", "round-trip"),
           ("a refused text half applied", "damage"), ("unknown keys forgotten", "unknown"),
           ("a missing table not said", "tables"), ("a preset replaced without being told", "library"),
-          ("a preset written in place", "library")]
+          ("a preset written in place", "library"), ("a save that loads differently not said", "honest"),
+          ("a leftover temporary file written over", "leftover"), ("an effect this build lacks dropped at a save", "carried")]
 
 
 def main(argv):

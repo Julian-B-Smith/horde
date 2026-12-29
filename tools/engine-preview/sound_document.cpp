@@ -7,6 +7,7 @@
 #include <cstdlib>
 #include <iterator>
 #include <locale.h>
+#include <set>
 #if defined(__APPLE__)
 #include <xlocale.h>
 #endif
@@ -470,7 +471,10 @@ std::string shown(const Key& k, double v) {
   if (k.steps > 1) {
     const double i = std::round(v * double(k.steps - 1));
     if (!(i >= 0 && i < k.steps) || i / double(k.steps - 1) != v) return "{\"v\": " + number_text(v) + "}";
-    if (std::size_t(i) < k.options.size()) return quoted(k.options[std::size_t(i)]);
+    if (std::size_t(i) < k.options.size()) {   // two options of one name: the first is read by it, the other by its v
+      const std::string& name = k.options[std::size_t(i)];
+      return std::find(k.options.begin(), k.options.end(), name) == k.options.begin() + std::ptrdiff_t(i) ? quoted(name) : "{\"v\": " + number_text(v) + "}";
+    }
     return number_text(i + k.first);
   }
   return number_text(v);
@@ -593,6 +597,29 @@ Sound defaults(const Schema& schema) {
     for (const auto& [slot, table] : schema.table_slots) c.tables[slot] = table;
   }
   return s;
+}
+
+void carry_rack(const Sound& applied, Sound& captured) {
+  if (HORDE_SOUND_PLANTED(kDropModule)) return;
+  std::set<std::string> hosted;   // read before anything is carried: a document may hold two slots of a module we lack
+  for (const RackSlot& r : captured.rack) hosted.insert(r.module);
+  std::size_t at = 0;   // where the next carried slot goes: after the one it followed
+  for (const RackSlot& from : applied.rack) {
+    if (!hosted.count(from.module)) {
+      captured.rack.insert(captured.rack.begin() + std::ptrdiff_t(at++), from);
+      continue;
+    }
+    const auto to = std::find_if(captured.rack.begin(), captured.rack.end(), [&](const RackSlot& r) { return r.module == from.module; });
+    at = std::size_t(to - captured.rack.begin()) + 1;
+    for (int c = 0; c < 4; ++c) {
+      RackCorner& corner = to->corners[c];
+      corner.keys.insert(from.corners[c].keys.begin(), from.corners[c].keys.end());   // insert: a key the capture has stays
+      if (corner.chunk.empty()) corner.chunk = from.corners[c].chunk;
+      corner.unknown = from.corners[c].unknown;
+    }
+    to->device.insert(from.device.begin(), from.device.end());
+    to->unknown = from.unknown;
+  }
 }
 
 Report read(std::string_view text, const Schema& schema, Sound& out) { return read(text, schema, out, {}); }
@@ -745,10 +772,21 @@ bool write(const Sound& s, const Schema& schema, std::string& out, Report* repor
   }
   // The last word on "a save is always one that loads": the reader itself. What it would refuse here (a kept member
   // that has the name of one being written) is a fault in the caller, heard now and not when the project is opened.
+  // So is what it would change: a key the caller forgot, a value or a list past what a load takes.
   Sound back;
   if (const Report heard = read(t, schema, back); !heard.ok) {
     rep.error = "the sound would not load again: " + heard.error;
     return false;
+  } else if (!HORDE_SOUND_PLANTED(kQuietSave)) {
+    rep.defaulted = heard.defaulted;
+    for (const std::string& what : heard.adjusted.list) said.add(what);
+    said.more += heard.adjusted.more;
+    const auto lost = [&](const auto& had, const auto& has, const std::string& where) {   // misspelt, or held in the wrong place
+      for (const auto& m : had) if (!has.count(m.first)) said.add(where + m.first + ": not a key this build reads there; a load would not play it");
+    };
+    lost(s.patch, back.patch, "patch.");
+    lost(s.morph, back.morph, "morph.");
+    for (int c = 0; c < 4; ++c) lost(s.corners[c].params, back.corners[c].params, "params."), lost(s.corners[c].texts, back.corners[c].texts, "texts.");
   }
   if (HORDE_SOUND_PLANTED(kTruncate)) t.resize(t.size() * 3 / 4);
   out = std::move(t);
