@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""short_check -- is this build safe and sound enough to listen to? Under 5 minutes, one line a check (ADR-439).
+"""short_check -- is this build safe and sound enough to listen to? About a minute, one line a check (ADR-439).
 
 UNWIRED: it needs a built plug-in, which takes an engine commit and minutes to make, and it is run by hand on every change
 
