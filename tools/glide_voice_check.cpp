@@ -95,7 +95,7 @@ static Trace play(double rate, const std::vector<int>& blocks, const Settings& s
     for (std::uint32_t k = 0; k < span; ++k) {
       for (; d < due.size() && due[d].first <= k; ++d) {
         const Ev& e = due[d].second;
-        if (e.kind == On) { heard[e.id] = tet(e.key); tr.on[e.id] = pos + k; tr.hz[e.id].assign(total, 0.0); held.push_back(e.id); }
+        if (e.kind == On) { heard[e.id] = tet(e.key); tr.on[e.id] = pos + k; if (tr.hz[e.id].empty()) tr.hz[e.id].assign(total, 0.0); held.push_back(e.id); }
         if (e.kind == Off) held.erase(std::remove(held.begin(), held.end(), e.id), held.end());
       }
       for (; o < g.events().size() && g.events()[o].sample <= k; ++o) {
@@ -301,6 +301,10 @@ static void starts() {
         "%.3f %.3f %.3f", start(t, 11), start(t, 12), start(t, 13));
   t = play(48000, kPlain, with({{kChord, 1}}), chords, 1);
   check(!near(start(t, 12), 64) && std::fabs(start(t, 12) - start(t, 11)) < 0.02, "control: chord 1: the second note from the first instead", "%.3f after %.3f", start(t, 12), start(t, 11));
+  t = play(48000, kPlain, with({}), {{0, On, 1, 60}, {0.1, Off, 1, 0}, {0.3, On, 2, 72}, {0.301, On, 3, 76}, {0.5, Off, 2, 0}}, 0.6);
+  check(near(start(t, 2), 72) && near(start(t, 3), 72), "a chord struck with nothing held: its first note on pitch, the next from it, not from the chord long gone", "%.3f %.3f", start(t, 2), start(t, 3));
+  t = play(48000, kPlain, with({{kChord, 1}}), {{0, On, 1, 60}, {0.1, Tune, 1, 0, 0.5}, {0.3, On, 2, 72}}, 0.4);
+  check(near(start(t, 2), 60.5), "chord 1: from the last note as it sounds, its tuning included", "%.3f", start(t, 2));
   const std::vector<Ev> spread = {{0, On, 1, 60}, {0.5, On, 2, 64}, {0.54, On, 3, 67}, {0.6, Off, 1, 0}};
   t = play(48000, kPlain, with({}), spread, 1);
   check(near(start(t, 3), 64), "notes 40 ms apart are a line, not a chord: from the last note", "%.3f", start(t, 3));
@@ -388,6 +392,15 @@ static void jumps() {
   check(worst_mono < 0.02, "mono: nor does the sounding pitch across keys", "%.4f st", worst_mono);
   check(worst_snap < 3.0 / 16 + 1e-3, "snapped: a step is spread over 16 samples", "%.4f st", worst_snap);
   check(worst_start < 1e-4, "a glide's first sample is the pitch it leaves", "%.6f st off", worst_start);
+  // the same keys struck again and again, and two channels bent apart with a tuning on one: still one unbroken pitch
+  double again = 0, apart = 0;
+  for (int law = 1; law <= 4; ++law) {
+    const Settings s = {{kMode, 1}, {kLaw, double(law)}, {kFrom, 2}};
+    again = std::max(again, biggest_step(sounding(play(44100, {64}, s, {{0, On, 1, 48}, {0.1, On, 2, 72}, {0.13, Off, 2, 0}, {0.14, On, 3, 72}, {0.17, On, 4, 72}, {0.2, Off, 3, 0}, {0.21, On, 4, 60}}, 0.5))));
+    apart = std::max(apart, biggest_step(sounding(play(44100, {64}, s, {{0, Bend, -1, 0, 1, 1}, {0, On, 1, 60}, {0.01, Tune, 1, 0, 1e-3}, {0.1, On, 2, 72, 0, 1}, {0.15, On, 3, 67}, {0.3, Off, 3, 0}, {0.35, Off, 2, 0, 0, 1}}, 0.8))));
+  }
+  check(again < 0.02, "mono: a key struck again, and an id reused, step nothing", "%.4f st", again);
+  check(apart < 0.02, "mono: between channels bent two semitones apart the heard pitch carries on", "%.4f st", apart);
   const double off = biggest_step(sounding(play(44100, {64}, {{kMode, 1}}, {{0, On, 1, 48}, {0.2, On, 2, 72}}, 0.3)));
   check(off > 20, "control: with the glide off the same reader sees the jump", "%.1f st", off);
   // a stolen note goes on travelling through the engine's 5 ms fade

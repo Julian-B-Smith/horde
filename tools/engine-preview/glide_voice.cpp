@@ -208,10 +208,13 @@ double GlideVoices::now(const Travel& t) const {
   return t.moving ? t.phase ? t.from + (t.to - t.from) * t.phase / kTick : t.to : t.target;
 }
 
-void GlideVoices::retarget(Travel& t, double target) {
+// shift: what the bend and tuning on top lose when the voice changes note (another channel, another note's expression).
+// The travelling pitch takes it up, so what is heard carries on; the momentum is given up then, GlideCore having no way
+// to move without a reset.
+void GlideVoices::retarget(Travel& t, double target, double shift) {
   if (!travels()) return rest(t, target);
-  if (!t.moving) {
-    const double at = t.target;
+  if (!t.moving || shift != 0) {
+    const double at = now(t) + shift;
     place(t, at, target);
     t.to = at;   // a sounding pitch: it leaves for its first snapped step over a tick, never at once
     t.hz_to = hz_at(at);
@@ -302,8 +305,9 @@ void GlideVoices::emit(std::uint32_t at, std::int32_t id, double hz) {
 }
 
 double GlideVoices::bend_of(const Note& n) const { return bend_[n.channel] * values_[kBendRange]; }
+double GlideVoices::on_top(const Note& n) const { return bend_of(n) + n.tuning; }
 double GlideVoices::rest_hz(const Note& n) const { return twelve_tet(n.key, n.tuning) * std::pow(2.0, bend_of(n) / 12); }
-void GlideVoices::refactor(Note& n) { n.factor = std::pow(2.0, (bend_of(n) + n.tuning) / 12); }
+void GlideVoices::refactor(Note& n) { n.factor = std::pow(2.0, on_top(n) / 12); }
 
 // A note at rest is sent only when its pitch differs from what the engine has. One we never touched has the engine's own
 // 12-TET, its tuning expression included, so a patch with no glide and no bend sends nothing at all.
@@ -371,7 +375,8 @@ bool GlideVoices::start_of(int key, bool leads, double& from) const {
     return best != key;
   }
   if (leads ? !group_glides_ : !gate()) return false;   // ADR-348: the note struck just before, where it sounds now
-  from = last_note_ >= 0 && notes_[std::size_t(last_note_)].live ? now(notes_[std::size_t(last_note_)].travel) : last_key_;
+  const Note* last = last_note_ >= 0 && notes_[std::size_t(last_note_)].live ? &notes_[std::size_t(last_note_)] : nullptr;
+  from = last ? now(last->travel) + last->tuning : last_key_;
   return from != key;
 }
 
@@ -427,7 +432,7 @@ void GlideVoices::mono_on(std::uint32_t sample, std::int32_t id, int channel, in
     }
   Note& n = mono_[0];
   if (!glides) rest(n.travel, key);
-  else if (sounds(n)) retarget(n.travel, key);
+  else if (sounds(n)) retarget(n.travel, key, on_top(n) - bend_[channel] * values_[kBendRange]);
   else if (last_key_ != key) place(n.travel, last_key_, key);
   else rest(n.travel, key);
   if (n_keys_ == kNotes) {   // the oldest held key makes room
@@ -458,7 +463,7 @@ void GlideVoices::mono_sound(std::uint32_t sample, const Key& k) {
 void GlideVoices::mono_back(std::uint32_t sample) {
   Key& k = keys_[n_keys_ - 1];
   k.taken = true;   // whatever the engine last had for it is from when it last sounded
-  retarget(mono_[0].travel, k.key);
+  retarget(mono_[0].travel, k.key, on_top(mono_[0]) - bend_[k.channel] * values_[kBendRange] - k.tuning);
   mono_sound(sample, k);
   last_key_ = k.key;
 }

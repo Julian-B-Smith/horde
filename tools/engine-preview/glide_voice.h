@@ -17,7 +17,8 @@
 //   later and leads (chord 0); ADR-348 still answers what GUI-92 leaves open, and chord 1 is ADR-348 and SPEC-ENGINE
 //   10.3 exactly, for the bank presets that were voiced with it.
 // - Mono and legato: one travelling pitch, which carries on from where it is, momentum included (GUI-92). The two differ
-//   only in the envelopes, the engine's (VO-6). Releasing the sounding key travels back to the newest key still held,
+//   only in the envelopes, the engine's (VO-6). Between notes with different bends or tunings the heard pitch still
+//   carries on, at the cost of the momentum. Releasing the sounding key travels back to the newest key still held,
 //   under any From: that key is down and the voice is sounding (ADR-026).
 // - Snap: off, chromatic or scale, on the EMITTED pitch while the law runs underneath. The note being glided to is
 //   always admitted, in every octave, so a played note outside the scale is never retuned (ADR-111's pitch class).
@@ -30,7 +31,7 @@
 // 2. Delete: PitchNote, BendChange, Pitch, kPitchNotes, kPitchStreams, kBendChanges, kBendSemitones, glide_hz,
 //    bend_factor, twelve_tet, pitch_note, push_pitch, pitch_note_on, pitch_note_off, pitch_bend, pitch_tuning,
 //    pitch_streams, pitch_forget_note, forget_pitch. `Plugin::pitch` becomes a preview::GlideVoices plus an array of
-//    GlideVoices::kStreams horde::AudioStream. Keep insert_pitch: it puts a PitchEvent into s.events at its sample.
+//    GlideVoices::kStreams horde::AudioStream; Plugin::shifted (run_span's) grows to kStreams too. Keep insert_pitch: it puts a PitchEvent into s.events at its sample.
 // 3. activate: prepare(sample_rate, max_block), beside the engine's. It allocates.
 // 4. render(): begin() where s.pitch.span_clock is set now; where pitch_streams(s, span) is called now: finish(span),
 //    then insert_pitch for each of events(), then fill the AudioStreams {id, VoicePitchHz, 0, hz} from streams() for
@@ -42,9 +43,13 @@
 //    engine reports these after a process call, so while From is `ringing`, call follow_voices after each span and end
 //    a span at the next note-on: otherwise whether a tail has just died is known only at the host's block edge.
 // 7. forget_pitch's two callers (a slot's swap, plugin_reset) -> reset(). It keeps the settings.
-// 8. set_param: voice.mode's option index also goes to set(kMode). The new parameters below go to set(), at `sample`,
-//    when their event arrives; the audio thread owns them. A morph that resolves them sends each resolved value the same
-//    way. set() refuses a non-finite value and clamps the rest.
+// 8. set_param: the new parameters below go to set(), at `sample`, when their event arrives; the audio thread owns them.
+//    set() refuses a non-finite value and clamps the rest. voice.mode's option index goes to set(kMode) wherever the
+//    engine gets it: set_param, a slot's build or swap (build_slot, load_preset), and morph_to_events when the morph
+//    resolves it (that one between spans, so it is heard from the next).
+//    The parameters also need rows in params_count, params_get_info, params_get_value, params_value_to_text,
+//    params_text_to_value and params_flush (from glide_row()), atomics for the window to read, and state_save and
+//    state_load: a session saved before them loads as its preset's glide by step 9.
 // 9. A bank preset that stores a glide (glide_s > 0) loads law = lag, lag = glide_s * 1000 / 3 ms (10.3's "95 % in the
 //    glide time" is three time constants), from = always if glide_always else held, chord = 1. That is today's sound;
 //    one that stores none loads law = off. `ringing` is no preset's.
@@ -56,7 +61,7 @@
 // no bank glide: law off, bend range 2. kMode is the engine's own voice.mode, not a new one. Host ids: a block of their
 // own below 0xB00000, clear of the morph's (0xA00001 up) and of host_ids.lock.json. Rows marked `log` want a log taper.
 //
-// NOT HERE: the bend lane's own laws and quantize (B397), movable-do (ADR-112, the bend lane's), snap on modulation
+// NOT HERE: a tuning that arrives after its own note-on in mono (it moves the pitch at once), the bend lane's own laws and quantize (B397), movable-do (ADR-112, the bend lane's), snap on modulation
 // routes (B554), MTS-ESP (B431), tempo-synced step time, the mono sub's own glide (SN-7), MPE zones' master channels.
 #include <cstdint>
 #include <vector>
@@ -149,6 +154,7 @@ class GlideVoices {
   void rest(Travel& t, double at);
   double now(const Travel& t) const;
   double bend_of(const Note& n) const;
+  double on_top(const Note& n) const;   // bend and tuning, semitones
   double rest_hz(const Note& n) const;
   void refactor(Note& n);
   void settle(Note& n, std::uint32_t at);
@@ -164,7 +170,7 @@ class GlideVoices {
   void mono_on(std::uint32_t sample, std::int32_t id, int channel, int key);
   void mono_sound(std::uint32_t sample, const Key& k);
   void mono_back(std::uint32_t sample);
-  void retarget(Travel& t, double target);
+  void retarget(Travel& t, double target, double shift);
   void apply_settings();
   bool is_mono() const { return values_[kMode] > 0; }
   bool travels() const { return values_[kLaw] > 0; }
