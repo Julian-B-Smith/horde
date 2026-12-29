@@ -61,8 +61,9 @@
 // no bank glide: law off, bend range 2. kMode is the engine's own voice.mode, not a new one. Host ids: a block of their
 // own below 0xB00000, clear of the morph's (0xA00001 up) and of host_ids.lock.json. Rows marked `log` want a log taper.
 //
-// NOT HERE: a tuning that arrives after its own note-on in mono (it moves the pitch at once), the bend lane's own laws and quantize (B397), movable-do (ADR-112, the bend lane's), snap on modulation
-// routes (B554), MTS-ESP (B431), tempo-synced step time, the mono sub's own glide (SN-7), MPE zones' master channels.
+// NOT HERE: a tuning that arrives after its own note-on in mono (it moves the pitch at once), the bend lane's own laws
+// and quantize (B397), movable-do (ADR-112, the bend lane's), snap on modulation routes (B554), MTS-ESP (B431),
+// tempo-synced step time, the mono sub's own glide (SN-7), MPE zones' master channels.
 #include <cstdint>
 #include <vector>
 
