@@ -231,6 +231,13 @@ int main(int argc, char** argv) {
     add({"square-level", r, [sq](Mapping& m) { m.set_shape(0, sq), m.set_lfo(0, kRate, 4); }, with({{"mix.osc1", -15}}), one});
     Routes t; wire(t, kLfo1, target("osc1.tablePos"), 0.4, Polarity::Bipolar);
     add({"square-table", t, [sq](Mapping& m) { m.set_shape(0, sq), m.set_lfo(0, kRate, 4); }, plain, one}); }
+  // Rises played as drawn: a plucked envelope's 2 ms attack, and a looping one that isn't quite a square's vertical edge
+  for (bool level : {false, true}) {
+    Shape up; up.n = 3; const double at[3][2] = {{0, -1}, {level ? .0005 : .002 / .3, 1}, {1, -1}};
+    for (int i = 0; i < 3; ++i) { up.p[i].id = std::uint32_t(i); for (int k = 0; k < 4; ++k) up.p[i].t[k] = at[i][0], up.p[i].y[k] = at[i][1]; }
+    Routes r; wire(r, kLfo1, target(level ? "mix.osc1" : "osc1.tablePos"), 0.4);
+    if (level) add({"loop-0.1ms-rise-level", r, [up](Mapping& m) { m.set_shape(0, up), m.set_lfo(0, kRate, 4); }, with({{"mix.osc1", -30}}), one});
+    else add({"pluck-2ms-table", r, [up](Mapping& m) { m.set_shape(0, up), m.set_lfo(0, kVoice, 1), m.set_lfo(0, kEnvMode, 1), m.set_lfo(0, kRate, 1 / 0.3); }, plain, chord}); }
   { Routes a; const std::uint32_t up = wire(a, kMacro1, target("osc1.tablePos"), 0.5), lv = wire(a, kMacro1 + 1, target("mix.osc1"), 0.5, Polarity::Inverse);
     Routes b = a, d; b.remove(lv);
     wire(b, kLfo1, target("osc1.tablePos"), 0.2, Polarity::Bipolar);
