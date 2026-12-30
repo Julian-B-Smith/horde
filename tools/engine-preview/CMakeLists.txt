@@ -414,6 +414,9 @@ endforeach()
 # ADR-418 stage A review round 15 (load_on_its_way's reload half had no test that failed without it):
 #   preview-plant-reload-passes-drain  the drain stops only at a preset change on its way, not at a page reload of the
 #                        preset playing, so edits after the reload land on the engine its build replaces, alone
+# glide_probe.cpp's (2026-12-29), for a note the engine refuses, which the product's engine never does:
+#   preview-plant-capped  the retired Voices limit of 4 put back, alone: no fault, only what makes the engine refuse notes
+#   preview-plant-refused-rings  the same limit, and a refused note never told to the glide, which then hears it ring for good
 foreach(plant preview-plant preview-plant-map preview-plant-morph preview-plant-norack preview-plant-rack-idle
               preview-plant-silent-refusal preview-plant-droptest preview-plant-rack-noftz preview-plant-rack-novalues
               preview-plant-preset-keeps-fx preview-plant-stale-fx preview-plant-shadow-wins preview-plant-inactive-no-rescan
@@ -429,7 +432,7 @@ foreach(plant preview-plant preview-plant-map preview-plant-morph preview-plant-
               preview-plant-reactivation-resets-texts preview-plant-restore-no-rescan preview-plant-edit-beats-restore
               preview-plant-save-no-drain preview-plant-edits-before-swap preview-plant-restore-no-resync
               preview-plant-reload-passes-drain preview-plant-bank-velocity preview-plant-bank-routes
-              preview-plant-bank-glide preview-plant-drop-unknown-fx)
+              preview-plant-bank-glide preview-plant-drop-unknown-fx preview-plant-capped preview-plant-refused-rings)
   add_library(${plant} MODULE preview_plugin.cpp glide_voice.cpp sound_document.cpp sound_rows.cpp bridge_core.cpp morph_core.cpp preview_gui.mm preview_entry.cpp)
   add_dependencies(${plant} bank_embedded)
   target_compile_definitions(${plant} PRIVATE "HORDE_PREVIEW_BUILD_LABEL=\"${HORDE_PREVIEW_BUILD_LABEL}\"")
@@ -504,6 +507,8 @@ target_compile_definitions(preview-plant-bank-velocity PRIVATE HORDE_PREVIEW_PLA
 target_compile_definitions(preview-plant-bank-routes PRIVATE HORDE_PREVIEW_PLANT_BANK_ROUTES)
 target_compile_definitions(preview-plant-bank-glide PRIVATE HORDE_PREVIEW_PLANT_BANK_GLIDE)
 target_compile_definitions(preview-plant-drop-unknown-fx PRIVATE HORDE_PREVIEW_PLANT_DROP_UNKNOWN_FX)
+target_compile_definitions(preview-plant-capped PRIVATE HORDE_PREVIEW_PLANT_VOICE_CAP)
+target_compile_definitions(preview-plant-refused-rings PRIVATE HORDE_PREVIEW_PLANT_VOICE_CAP HORDE_PREVIEW_PLANT_REFUSED_RINGS)
 # B714, acceptance (1): the TEST CONFIGURATION. The same preview_plugin.cpp and bridge_core.cpp, with the registry of
 # every modules.json entry (its test-only ones too: a module added by data alone) and the test module's own ledger block
 # beside the plug-in's. Never installed, never the plug-in. preview-plant-module-branch is the same build with one
@@ -550,7 +555,8 @@ add_executable(preview-test-patch-probe EXCLUDE_FROM_ALL test_patch_probe.cpp)
 target_include_directories(preview-test-patch-probe PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(preview-test-patch-probe PRIVATE clap)
 
-# The glide through the built plug-in (glide_probe.cpp), run by hand after a change to it or to the shell's note path.
+# The glide through the built plug-in (glide_probe.cpp), run by hand with preview-plant-capped and preview-plant-refused-rings
+# after a change to it or to the shell's note path.
 add_executable(preview-glide-probe EXCLUDE_FROM_ALL glide_probe.cpp)
 target_include_directories(preview-glide-probe PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(preview-glide-probe PRIVATE clap)

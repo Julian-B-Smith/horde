@@ -1,7 +1,8 @@
 // The glide through the built plug-in, as a host plays it: what glide_voice_check can't see, because it has no engine to
 // say when a voice dies. Built on demand (preview-glide-probe) and run by hand after a change to the glide or to the
 // shell's note path.
-//   glide_probe <clap>
+//   glide_probe <clap> [<preview-plant-capped> <preview-plant-refused-rings>]
+// Without the two builds the last group, the notes an engine refuses, is not run, and the probe says so.
 // Every phrase is rendered at blocks of 512, 64 and 37 and must be the same samples; the pitches are read from the
 // engine's own voices. Each group ends with a control that must read as different.
 #define main short_probe_main
@@ -117,10 +118,30 @@ Audio blocks(const Setup& how, const char* what, const Score& score, std::uint32
   }
   return first;
 }
+// One key struck more often than there are voices, all its tails still sounding, then a long rest and another key: how
+// many strikes a voice played, and where the other key starts, which with nothing left ringing is its own pitch.
+struct Repeat { int heard = 0, sounding = 0; double next = NAN; };
+Repeat repeat_key(int strikes) {
+  Host h;
+  Repeat out;
+  if (!prepare(h, {0, {{"glide.law", "time"}, {"glide.time", "400"}, {"glide.from", "ringing"}}, {}})) return out;
+  constexpr std::uint32_t kStep = 4736;   // a sixteenth at 140 bpm, in whole blocks
+  const std::uint32_t last = std::uint32_t(kRate) * 20 / 64 * 64;
+  Score score{on(last, 72, 100)};
+  for (int i = 0; i < strikes; ++i) score.push_back(on(std::uint32_t(i) * kStep, 60, i + 1)), score.push_back(off(std::uint32_t(i) * kStep + kStep / 2, 60, i + 1));
+  render(h, score, last + 64, 64, [&](Host& host, std::uint32_t t) {
+    const int i = int(t / kStep);
+    if (i < strikes && t % kStep == 512) out.heard += !std::isnan(pitch(host, i + 1));   // past VO-3's 5 ms wait
+    if (t == last) for (int k = 1; k <= strikes; ++k) out.sounding += !std::isnan(pitch(host, k));
+    if (t == last + 64) out.next = pitch(host, 100);
+  });
+  return out;
+}
+std::string told(const Repeat& r, int strikes) { return fmt("%d of %d strikes sound, %d tails after 20 s, and key 72 then starts at %.2f", r.heard, strikes, r.sounding, r.next); }
 }  // namespace
 
 int main(int argc, char** argv) {
-  if (argc != 2 || !open_factory(argv[1])) { std::fprintf(stderr, "usage: glide_probe <clap>\n"); return 2; }
+  if ((argc != 2 && argc != 4) || !open_factory(argv[1])) { std::fprintf(stderr, "usage: glide_probe <clap> [<capped> <refused rings>]\n"); return 2; }
   audio_thread = pthread_self();
   malloc_logger = count_malloc;
   if (!hook_works()) { std::fprintf(stderr, "the allocation hook sees nothing\n"); return 2; }
@@ -223,6 +244,25 @@ int main(int argc, char** argv) {
     h.params->get_value(h.plugin, h.id("glide.law"), &law);
     say("preset", a.allocations == 0 && a.nonfinite == 0 && a.trip.empty() && after == 60 && law == 0, "a change in the middle of a glide",
         fmt("the next note starts at %.3f, the glide reads %g, %ld allocations", after, law, a.allocations));
+  }
+  // Last, for it opens other builds. A key repeated over a long release: every strike is heard, and a note the engine
+  // refuses, as only the capped build's does, doesn't ring in the glide for good.
+  {
+    constexpr int kStrikes = 12;
+    const Repeat all = repeat_key(kStrikes);
+    Score run;
+    for (int i = 0; i < kStrikes; ++i) run.push_back(on(std::uint32_t(i) * 4725, 60, i + 1)), run.push_back(off(std::uint32_t(i) * 4725 + 2300, 60, i + 1));
+    blocks({0, {{"glide.law", "time"}, {"glide.from", "ringing"}}, {}}, "one key, 12 times", run, 12 * 4725 + rate);
+    say("repeat", all.heard == kStrikes && all.sounding == 0 && std::fabs(all.next - 72) < 0.01, "one key, 12 times", told(all, kStrikes));
+    if (argc == 2) std::printf("NOT RUN: the notes an engine refuses (no capped builds given)\n");
+    if (argc == 4 && open_factory(argv[2])) {
+      const Repeat few = repeat_key(kStrikes);
+      say("refused", few.heard < kStrikes && few.sounding == 0 && std::fabs(few.next - 72) < 0.01, "at a cap of 4", told(few, kStrikes));
+    } else if (argc == 4) say("refused", false, argv[2], "didn't open");
+    if (argc == 4 && open_factory(argv[3])) {
+      const Repeat stuck = repeat_key(kStrikes);
+      say("refused", stuck.heard < kStrikes && stuck.sounding == 0 && stuck.next < 71, "control: never told to the glide", told(stuck, kStrikes));
+    } else if (argc == 4) say("refused", false, argv[3], "didn't open");
   }
   std::printf(failures ? "glide probe: RED, %d failed\n" : "glide probe: GREEN\n", failures);
   return failures ? 1 : 0;

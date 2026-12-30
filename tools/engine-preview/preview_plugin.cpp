@@ -457,6 +457,7 @@ struct HostNote {
   std::int32_t host = -1, id = -1;
   std::int16_t channel = -1, key = -1;
   bool held = false, sounds = false;   // sounds: a voice plays it, as the engine reports it
+  bool asked = false;                  // its note-on went in this span, and the engine has not said which voice plays it
 };
 // An expression sent before its note-on, at the same sample: the note-on takes the id it was sent under (IF-2, either order).
 struct EarlyNote { std::int32_t host = -1, id = -1; double tuning = NAN; };
@@ -634,6 +635,7 @@ struct Plugin {
   int mode_row = -1;                      // voice.mode's manifest row
   std::int32_t next_note_id = 1;
   HostNote notes[kHostNotes];             // audio thread
+  bool notes_asked = false;               // audio thread: one of them is `asked`
   EarlyNote early[8];                     // audio thread: this span's
   int n_early = 0;
   std::atomic<std::uint64_t> nonfinite{0};
@@ -1781,7 +1783,20 @@ std::uint64_t pack_note(const Plugin& s, std::int32_t note_id, bool gate) {
 
 void note_sounds(Plugin& s, std::int32_t id, bool sounds) {
   for (auto& n : s.notes)
-    if (id >= 0 && n.id == id) n.sounds = sounds;
+    if (id >= 0 && n.id == id) n.sounds = sounds, n.asked = false;
+}
+
+// After a span the engine has named the voice of every note it took. A note it named none for was dropped (a full voice
+// cap, no room for its event), and no VoiceFreed will ever end it: left alone, the glide would hear it ring for good and
+// later notes would glide from it.
+void end_refused_notes(Plugin& s) {
+  if (!s.notes_asked) return;
+  s.notes_asked = false;
+  for (auto& n : s.notes) {
+    if (!n.asked) continue;
+    n.asked = n.sounds = false;
+    s.pitch.voice_freed(n.id);
+  }
 }
 
 void follow_voices(Plugin& s, horde::Engine& engine) {
@@ -1851,7 +1866,8 @@ std::int32_t start_note(Plugin& s, std::int32_t host, int channel, int key, doub
   const auto rank = [](const HostNote& n) { return n.id < 0 ? 0 : !n.held && !n.sounds ? 1 : !n.held ? 2 : 3; };
   for (auto& n : s.notes)
     if (rank(n) < rank(*at) || (rank(n) == rank(*at) && n.id < at->id)) at = &n;
-  *at = {host, id, std::int16_t(channel), std::int16_t(key), true, true};
+  *at = {host, id, std::int16_t(channel), std::int16_t(key), true, true, true};
+  s.notes_asked = true;
   return id;
 }
 bool host_match(const HostNote& n, std::int32_t host, int channel, int key) {   // CLAP's: every field given must match
@@ -2250,6 +2266,9 @@ void render(Plugin& s, const clap_process_t* proc, float* left, float* right, st
     }
     s.n_early = 0;   // the engine keeps an expression for a note-on of the same call only
     follow_voices(s, engine);
+#ifndef HORDE_PREVIEW_PLANT_REFUSED_RINGS   // glide_probe.cpp's must-fail build: what the shell did until 2026-12-29
+    end_refused_notes(s);
+#endif
     pos += span;
   }
 }
