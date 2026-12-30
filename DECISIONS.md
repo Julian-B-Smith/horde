@@ -16026,3 +16026,15 @@ ADR-432 (the human's four rulings by poll, 2026-12-16; the lead's PR #1585) hand
 - **Three more test patches** stand in front of the factory bank, so the Preset parameter's number for a factory preset moves by three. Saved projects name their preset and don't move; automation of Preset itself, in a project made with a test build, does.
 
 **FX device (ADR-254):** none. **CPU:** no preset costs more than in build 18 (median 0.6 % fewer instructions a sample); at 8 voices the three-oscillator patch runs 27,100 instructions a sample, 8.8 % of a core.
+
+**Amendment A3 (the lead's build, 2026-12-30): routes, four LFOs and eight macros play, and are saved.** The mapping core (`tools/mapping`, ADR-425 R1) replaces the shell's own envelope routes. Sources: ENV 1 to 4, velocity, key, channel pressure, MPE, the wheel (CC 1), pitch bend, a random value per note, four LFOs and eight macros. Targets: every continuous per-voice engine row, the LFOs' own settings and another route's depth. A route has a depth, polarity and curve per morph corner.
+
+- **Saved** as the sound document's `mod` member (MS-36, `mod_patch.h`): every route, every LFO setting per corner, each drawn shape, the seeds, the macros. A route this build can't use is kept and written back. A damaged `mod` refuses the whole load.
+- **Host parameters:** each LFO's rate, sync, division, triplet, dotted and retrigger, and the eight macros: 32 new ids from 0xA90000, append-only. A rate set by the host or the page sets the corner that sounds, or all four while the morph is on.
+- **Migration.** A save from before has no `mod`: each corner's envelope routes become table routes at the amounts they played, and it sounds as it did. A new save holds no corner routes, so **a build from before today opens it without its routes**.
+- **A route's velocity amount is a route of its own now**, onto that route's depth. Editing `env2.velocity` or `env3.velocity` after a load no longer changes a route, which it never did until the next load.
+- **The factory bank is unchanged:** 111 of 112 presets are the same samples through the plug-in. Test 9 differs by -56 dB: a note that re-strikes a mono voice now reads the envelope where it stands (MS-42), not 0, for its first tick.
+- **Four more test patches** (14 to 17), so the Preset parameter's number for a factory preset moves by four, as in A2.
+- **Not here:** routes onto the effects are kept, saved and shown, and move nothing until the rack takes modulation (one function, `rack_offset`); MS-28's exempt keys; Quantize on pitch routes; per-sample routes (MS-41).
+
+**FX device (ADR-254):** the core is host-free and its table, ids and saved text carry over. **CPU:** instructions a sample through the whole plug-in, five-member patch, with 0, 1, 16 and 64 routed rows: 18,115, 19,818, 27,839 and 40,456 at 8 voices; 29,444, 32,096, 47,751 and 71,601 at 16. With no route it is 2.7 % less than the build before.
