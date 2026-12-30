@@ -432,6 +432,14 @@
   "module:echo:mod.rateHz": 0.6,
   "module:echo:mod.shape": 0,
   "module:echo:mod.spread": 0,
-  "module:echo:mod.seed": 1
+  "module:echo:mod.seed": 1,
+  "module:drive:io.inGain": 0,
+  "module:drive:io.outGain": 0,
+  "module:drive:drive.curve": 0,
+  "module:drive:drive.amount": 8,
+  "module:drive:drive.shape": 0.5,
+  "module:drive:drive.mix": 0.5,
+  "module:drive:drive.autogain": 0,
+  "module:drive:drive.output": 0
  }
 }

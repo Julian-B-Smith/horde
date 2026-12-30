@@ -61,6 +61,21 @@
       "chain": 60
     },
     {
+      "key": "drive",
+      "module": "drive",
+      "name": "Drive",
+      "test_only": false,
+      "tree": {"var": "HORDE_KILN_DIR", "default": "~/Documents/Claude/synthetic-worlds/Kiln", "pin": "tools/rack/pins/kiln.pin", "clean": ["core"], "untracked_ok": false},
+      "manifest": "integrations/kiln/manifest-drive.json",
+      "manifest_in_repo": true,
+      "vendored_foundations": null,
+      "budget": {"file": "tools/admission/state_budgets.json", "key": "kiln-drive"},
+      "overlay": "tools/rack/law/drive.json",
+      "recipe": "tools/rack/modules/kiln.cmake",
+      "factory": "kilnDriveModule",
+      "chain": 10
+    },
+    {
       "key": "passthrough",
       "module": "passthrough",
       "name": "Pass",
