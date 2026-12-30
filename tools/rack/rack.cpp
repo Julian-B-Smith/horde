@@ -24,7 +24,7 @@ constexpr float kClipThreshold = 1.0f;
 #ifdef HORDE_RACK_PLANT_LEVEL_CUT
 // A slot that stops on its OUTPUT level, whatever its module declares. The level is the pre-B714 shell's for its first
 // module, which ADR-413 restores inside that module's adapter, as its declared tail; here, in the rack, it ignores the
-// declaration, and tools/rack/tests' delay probe (quiet out for whole blocks, then its echo) is what it cuts short.
+// declaration, and tools/rack/tests' delay probe (quiet out for whole blocks, then its input again) is what it cuts short.
 constexpr double kOldLevelThreshold = 1e-7;
 #endif
 double gain_of_db(double db) { return std::pow(10.0, db / 20.0); }
@@ -46,6 +46,13 @@ struct Rack::Slot {
   std::atomic<double> host[kMaxKeys];
   std::atomic<bool> on{false};
   double sent[kMaxKeys] = {};
+  bool routable[kMaxKeys] = {};          // a route may move it
+  double add[kMaxKeys] = {}, keep[kMaxKeys];
+  int master_handle = -1;                // the master stage's switch key; -1 for a slot
+  bool master_sent = false;
+  std::uint32_t fade = 0;                // samples of the switch done: 0 off, to fade_n its input opens, to 2 fade_n its output comes in
+  std::vector<double> ring;              // a master stage's input, latency_ long, stereo: what it plays when off
+  std::uint32_t ring_at = 0, off_for = 0;
   bool was_on = false;
   std::atomic<bool> fresh{true};
   bool cut = false, ask = true;         // skipped until its input sounds; ask before the next silent sample
@@ -64,6 +71,7 @@ struct Rack::Slot {
   float acc_in = 0, acc_out = 0;
   double last_out = 0;                   // the last block's output peak (the level-cut plant reads it)
   bool acc_in_clip = false, acc_out_clip = false;
+  Slot() { std::fill_n(keep, kMaxKeys, 1.0); }
 };
 
 Rack::Rack() : slot_(std::make_unique<Slot[]>(kMaxSlots)) {
@@ -77,28 +85,35 @@ Rack::~Rack() = default;
 
 void Rack::attach(const SlotTable& table) {
   table_ = &table;
-  n_ids_ = 0;
+  n_ids_ = n_order_ = 0;
+  master_ = -1;
   for (int s = 0; s < slots(); ++s) {
     const SlotRow& row = table.slots[std::size_t(s)];
     Slot& sl = slot_[std::size_t(s)];
     sl.n_keys = int(row.keys.size());
+    if (row.master) master_ = s;
+    else order_[n_order_++] = s;
     for (int k = 0; k < sl.n_keys; ++k) {
+      sl.routable[k] = row.keys[std::size_t(k)].mod && !row.keys[std::size_t(k)].slot_io && !stepped(row.keys[std::size_t(k)].law);
       sl.law[k] = row.keys[std::size_t(k)].law;
       sl.is_param[k] = !row.keys[std::size_t(k)].slot_io;
       sl.value[k].store(row.keys[std::size_t(k)].def, std::memory_order_relaxed);
       sl.host[k].store(host_of_units(sl.law[k], row.keys[std::size_t(k)].def), std::memory_order_relaxed);
     }
-    sl.on.store(false, std::memory_order_relaxed);
+    sl.on.store(row.on_def, std::memory_order_relaxed);
     ids_[n_ids_++] = {row.on_id, std::int16_t(s), -1};
     for (int k = 0; k < sl.n_keys; ++k) ids_[n_ids_++] = {row.keys[std::size_t(k)].host_id, std::int16_t(s), std::int16_t(k)};
   }
   std::sort(ids_, ids_ + n_ids_, [](const IdEntry& a, const IdEntry& b) { return a.id < b.id; });
+  std::stable_sort(order_, order_ + n_order_, [&](int a, int b) { return table.slots[std::size_t(a)].chain < table.slots[std::size_t(b)].chain; });
 }
 
 bool Rack::prepare(double sample_rate) {
   if (!table_) return false;
   const SlotTable& table = *table_;
   sample_rate_ = sample_rate;
+  latency_ = 0;
+  transport_moved_ = true;
   errors_.clear();
   for (auto& b : buf_)
     if (!b) b = std::make_unique<double[]>(kMaxBlock);
@@ -126,6 +141,11 @@ bool Rack::prepare(double sample_rate) {
       sl.const_value[sl.n_const] = c.def;
       if (sl.const_handle[sl.n_const++] < 0) { fail("its module does not resolve " + c.address); resolved = false; }
     }
+    if (resolved && row.master) {
+      sl.master_handle = sl.mod->resolve(row.master_switch);
+      if (sl.master_handle < 0) { fail("its module does not resolve " + row.master_switch); resolved = false; }
+      else latency_ = props.latency->samples, sl.ring.assign(2 * std::size_t(latency_), 0.0);
+    }
     if (!resolved) continue;
     sl.io[0] = sl.io[1] = sl.io_owned[0] = sl.io_owned[1] = -1;
     for (int side = 0; side < 2; ++side) {
@@ -135,6 +155,8 @@ bool Rack::prepare(double sample_rate) {
     }
     sl.budget = std::min<std::size_t>(row.budget_row, sl.mod->stateBudget());
     sl.usable = true;
+    sl.was_on = false;
+    sl.fade = 0;
     sl.fresh.store(true, std::memory_order_relaxed);
   }
   return errors_.empty();
@@ -172,7 +194,7 @@ bool Rack::on(int slot) const { return slot >= 0 && slot < slots() && slot_[std:
 
 void Rack::set_dry() {
   for (int s = 0; s < slots(); ++s) {
-    set_on(s, false);
+    set_on(s, table_->slots[std::size_t(s)].on_def);
     for (int k = 0; k < slot_[std::size_t(s)].n_keys; ++k) set_units(s, k, table_->slots[std::size_t(s)].keys[std::size_t(k)].def);
   }
 }
@@ -187,6 +209,7 @@ bool Rack::adopt(const Staged& load, void (*between)(void*), void* ctx, void (*a
   }
 #endif
   for (int s = 0; s < slots(); ++s) {
+    if (s == master_) continue;   // the device's, not the patch's
     Slot& sl = slot_[std::size_t(s)];
     for (int k = 0; k < sl.n_keys; ++k) {
       if (load.keep[s][k]) continue;
@@ -258,10 +281,54 @@ void Rack::reset() {
   for (int s = 0; s < slots(); ++s) slot_[std::size_t(s)].fresh.store(true, std::memory_order_relaxed);
 }
 
+bool Rack::set_mod(std::uint32_t id, double add, double keep) {
+  const IdEntry* e = std::lower_bound(ids_, ids_ + n_ids_, id, [](const IdEntry& a, std::uint32_t i) { return a.id < i; });
+  if (e == ids_ + n_ids_ || e->id != id || e->key < 0 || !std::isfinite(add) || !std::isfinite(keep)) return false;
+  Slot& s = slot_[std::size_t(e->slot)];
+  if (!s.routable[e->key]) return false;
+  s.add[e->key] = add;
+  s.keep[e->key] = keep;
+  return true;
+}
+void Rack::clear_mods() {
+  for (int s = 0; s < slots(); ++s) {
+    std::fill_n(slot_[std::size_t(s)].add, kMaxKeys, 0.0);
+    std::fill_n(slot_[std::size_t(s)].keep, kMaxKeys, 1.0);
+  }
+}
+
+void Rack::set_transport(double bpm, int num, int den) {
+  if (!(bpm > 0) || !std::isfinite(bpm) || num < 1 || den < 1 || (bpm == bpm_ && num == num_ && den == den_)) return;
+  bpm_ = bpm;
+  num_ = num;
+  den_ = den;
+  transport_moved_ = true;
+}
+
+namespace {
+std::uint32_t fade_samples(double rate) { return std::uint32_t(std::max(1.0, std::round(kSwitchFadeS * rate))); }
+double smoothstep(double t) { return t * t * (3 - 2 * t); }
+}  // namespace
+
 void Rack::send_values(Slot& s, int slot, bool all) {
-  (void)slot;
+  if (slot == master_) {
+    // The module may start holding the sound down in one sample when it is switched on: a step, so the rack fades from the
+    // delayed input it was playing (run()). It leaves its hold over a fade of its own, which an on waits out.
+    const std::uint32_t fade_n = fade_samples(sample_rate_);
+    const bool on = s.on.load(std::memory_order_acquire);
+    if (all) s.off_for = fade_n;
+    if (all || (on != s.master_sent && (!on || s.off_for >= fade_n))) {
+      s.mod->setParam(s.master_handle, on ? 1 : 0);
+      if (!all) (on ? s.fade : s.off_for) = on ? fade_n : 0;
+      s.master_sent = on;
+    }
+  }
   for (int k = 0; k < s.n_keys; ++k) {
-    const double u = s.value[k].load(std::memory_order_relaxed);
+    double u = s.value[k].load(std::memory_order_relaxed);
+#ifndef HORDE_RACK_PLANT_NO_MOD   // must-fail: a route's values never reach the module
+    // Over the host's form, which is v for every key a route may move; with no route the stored units go out untouched.
+    if (s.add[k] != 0 || s.keep[k] != 1) u = units_of_v(s.law[k], s.keep[k] * s.host[k].load(std::memory_order_relaxed) + s.add[k]);
+#endif
     if (!all && u == s.sent[k]) continue;
     s.sent[k] = u;
 #ifndef HORDE_RACK_PLANT_NO_VALUES   // must-fail: the host's values never reach the module (it plays its own defaults)
@@ -291,6 +358,24 @@ bool Rack::process(float* left, float* right, std::uint32_t frames, bool idle) {
       sl.acc_in = sl.acc_out = 0;
       sl.acc_in_clip = sl.acc_out_clip = false;
     }
+  return run(order_, n_order_, left, right, frames);
+}
+
+void Rack::process_master(float* left, float* right, std::uint32_t frames) {
+  if (master_ >= 0) run(&master_, 1, left, right, frames);
+}
+bool Rack::master_due() const {
+  if (master_ < 0) return false;
+  const Slot& s = slot_[std::size_t(master_)];
+  return s.usable && !s.cut && s.quiet < kRungOut;
+}
+
+bool Rack::run(const int* order, int count, float* left, float* right, std::uint32_t frames) {
+  if (transport_moved_) {
+    for (int s = 0; s < slots(); ++s)
+      if (slot_[std::size_t(s)].usable) slot_[std::size_t(s)].mod->setTransport(bpm_, num_, den_);
+    transport_moved_ = false;
+  }
 #ifdef HORDE_RACK_PLANT_NEVER_CUT   // must-fail: no slot is ever skipped for its tail, so an idle instance runs forever
   const bool never_cut = true;
 #else
@@ -305,12 +390,21 @@ bool Rack::process(float* left, float* right, std::uint32_t frames, bool idle) {
     float* r = right + done;
     double* x[2] = {buf_[0].get(), buf_[1].get()};
     double* y[2] = {buf_[2].get(), buf_[3].get()};
+    double* const dry[2] = {buf_[4].get(), buf_[5].get()};
+    const std::uint32_t fade_n = fade_samples(sample_rate_);
     bool converted = false;   // whether the signal is in x (double), or still in l and r (float)
-    for (int s = 0; s < slots(); ++s) {
+    for (int c = 0; c < count; ++c) {
+      const int s = order[c];
       Slot& sl = slot_[std::size_t(s)];
       if (!sl.usable) continue;
-      if (!sl.on.load(std::memory_order_acquire)) {
+      const bool want = s == master_ || sl.on.load(std::memory_order_acquire);
+      const bool fresh = sl.fresh.exchange(false, std::memory_order_relaxed);
+#ifdef HORDE_RACK_PLANT_HARD_SWITCH   // must-fail (RC-5.2): a slot's switch steps between its input and its output
+      if (!want) sl.fade = 0;
+#endif
+      if (!want && (sl.fade <= fade_n || fresh)) {
         sl.was_on = false;
+        sl.fade = 0;
 #ifdef HORDE_RACK_PLANT_OFF_KEEPS_GAINS   // must-fail (RS-4.8 as it stood): an off slot keeps its I/O gains in the path
         double db = 0;
         for (int side = 0; side < 2; ++side) {
@@ -330,8 +424,12 @@ bool Rack::process(float* left, float* right, std::uint32_t frames, bool idle) {
 #ifdef HORDE_RACK_PLANT_DEAF   // must-fail: the slot passes its input and never runs its module
       continue;
 #endif
-      const bool fresh = sl.fresh.exchange(false, std::memory_order_relaxed);
       if (!sl.was_on || fresh) {
+#ifdef HORDE_RACK_PLANT_HARD_SWITCH
+        sl.fade = 2 * fade_n;
+#else
+        sl.fade = fresh ? 2 * fade_n : 0;
+#endif
         // Every value, then the reset, which snaps each to its target: the module starts cleared and lands at once.
         send_values(sl, s, true);
         sl.mod->reset();
@@ -347,6 +445,11 @@ bool Rack::process(float* left, float* right, std::uint32_t frames, bool idle) {
       } else {
         send_values(sl, s, false);
       }
+      const std::uint32_t fade_from = sl.fade;
+      const bool fading = want ? fade_from < 2 * fade_n : true;
+      sl.fade = want ? std::min(2 * fade_n, fade_from + n) : std::max(fade_n, fade_from - std::min(fade_from, n));   // by the sample, whether or not the module runs
+      if (!want && sl.fade == fade_n) sl.was_on = false, sl.fade = 0;
+      if (s == master_ && !sl.master_sent) sl.off_for = std::min(fade_n, sl.off_for + n);
       const auto zero = [&](std::uint32_t i) { return converted ? x[0][i] == 0 && x[1][i] == 0 : l[i] == 0 && r[i] == 0; };
       // Whether the slot runs sample i. A silent one is skipped once the module's tail is over.
       const auto runs = [&](std::uint32_t i) {
@@ -394,6 +497,31 @@ bool Rack::process(float* left, float* right, std::uint32_t frames, bool idle) {
         }
         if (!ran_here) {
           std::fill_n(y[0], n, 0.0), std::fill_n(y[1], n, 0.0);
+          // What the output fades from, before the slot's gain writes over it: the input, and for a master stage the input
+          // as it plays it when off, late by its latency and at its own two gains.
+          if (s == master_) {
+            if (latency_ && (fading || !sl.master_sent)) {
+              double g = 1;
+              for (int k : sl.io_owned)
+                if (k >= 0) g *= gain_of_db(sl.value[k].load(std::memory_order_relaxed));
+              for (std::uint32_t k = 0; k < n; ++k) {
+                double* const late = &sl.ring[2 * std::size_t(sl.ring_at)];
+                dry[0][k] = g * late[0], dry[1][k] = g * late[1];
+                late[0] = x[0][k], late[1] = x[1][k];
+                if (++sl.ring_at == latency_) sl.ring_at = 0;
+              }
+            } else if (fading) {
+              std::copy_n(x[0], n, dry[0]), std::copy_n(x[1], n, dry[1]);
+            }
+          } else if (fading) {
+            std::copy_n(x[0], n, dry[0]), std::copy_n(x[1], n, dry[1]);
+            // A module switched on in the middle of a sound would hear it start on a step, and a delay or a reflection plays
+            // that step back later, long after any fade of its output: its input opens first.
+            for (std::uint32_t k = 0; want && k < n && fade_from + k + 1 < fade_n; ++k) {
+              const double g = smoothstep(double(fade_from + k + 1) / double(fade_n));
+              x[0][k] *= g, x[1][k] *= g;
+            }
+          }
           // The slot's own I/O gains, where the module declares none (RS-4.7): in before the module, out after it.
           for (int side = 0; side < 2; ++side) {
             if (sl.io[side] < 0) continue;
@@ -438,6 +566,14 @@ bool Rack::process(float* left, float* right, std::uint32_t frames, bool idle) {
         }
       }
       if (!ran_here) continue;
+      if (fading)
+        for (std::uint32_t i = 0; i < n; ++i) {
+          const std::uint32_t at = want ? std::min(2 * fade_n, fade_from + i + 1) : fade_from - std::min(fade_from, i + 1);
+          if (at == 2 * fade_n) break;   // only while rising: from here the output is the module's, untouched
+          const double g = at <= fade_n ? 0 : smoothstep(double(at - fade_n) / double(fade_n));
+          y[0][i] = dry[0][i] + g * (y[0][i] - dry[0][i]);
+          y[1][i] = dry[1][i] + g * (y[1][i] - dry[1][i]);
+        }
       sl.acc_in_clip = sl.acc_in_clip || sl.acc_in > kClipThreshold;
       po = std::max(po, float(block_peak));
       sl.last_out = block_peak;

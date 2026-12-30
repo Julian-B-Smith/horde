@@ -62,10 +62,10 @@ std::string slots_json(const Rack& rack) {
     out += "{\"slot\":" + std::to_string(row.n) + ",\"module\":" + json_quoted(row.module) + ",\"name\":" + json_quoted(row.name) +
            ",\"pin\":" + json_quoted(row.pin) + ",\"version\":" + json_quoted(row.module_version) + ",\"budget\":{\"bytes\":" +
            std::to_string(rack.effective_budget(s)) + ",\"status\":" + json_quoted(row.budget_status) + "},\"owns_io\":" +
-           (row.owns_io ? "true" : "false") + ",\"usable\":" + (rack.usable(s) ? "true" : "false") + ",\"fixed\":[";
+           (row.owns_io ? "true" : "false") + (row.master ? ",\"master\":true" : "") + ",\"usable\":" + (rack.usable(s) ? "true" : "false") + ",\"fixed\":[";
     for (std::size_t f = 0; f < row.fixed.size(); ++f)
       out += std::string(f ? "," : "") + "{\"label\":" + json_quoted(row.fixed[f].label) + ",\"key\":" + json_quoted(key_name(row.n, row.fixed[f].address)) + "}";
-    out += "],\"on\":{\"key\":" + json_quoted(switch_name(row.n)) + ",\"id\":" + std::to_string(row.on_id) + "},\"keys\":[";
+    out += "],\"on\":{\"key\":" + json_quoted(switch_name(row.n)) + ",\"id\":" + std::to_string(row.on_id) + (row.on_def ? ",\"default\":1" : "") + "},\"keys\":[";
     for (std::size_t k = 0; k < row.keys.size(); ++k) {
       const KeyRow& key = row.keys[k];
       out += std::string(k ? "," : "") + "{\"key\":" + json_quoted(key_name(row.n, key.address)) + ",\"id\":" + std::to_string(key.host_id) +

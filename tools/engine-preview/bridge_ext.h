@@ -59,4 +59,7 @@ struct preview_bridge_ext {
   // The sound now, as the document horde saves (sound_document.h), valid until the next call; `note` then says what a load
   // of it would change ("" for nothing). The preview writes its older text to a host, so this is its only way to one.
   const char* (*sound)(const clap_plugin_t* plugin, const char** note);
+  // Any thread, tests only: false leaves the device's master stage out of the path (its delay and its ceiling), so a check
+  // can hold the plug-in's output to the engine's own, sample for sample. True, the default, is what the player hears.
+  void (*master_in)(const clap_plugin_t* plugin, bool in);
 };

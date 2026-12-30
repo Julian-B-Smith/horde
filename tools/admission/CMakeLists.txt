@@ -28,8 +28,9 @@ if(NOT CMAKE_BUILD_TYPE)
   set(CMAKE_BUILD_TYPE Release)
 endif()
 
-if(NOT DEFINED HORDE_SCAPE_DIR AND NOT DEFINED HORDE_KILN_DIR AND NOT DEFINED HORDE_MANGLE_DIR)
-  message(FATAL_ERROR "set HORDE_SCAPE_DIR, HORDE_KILN_DIR and/or HORDE_MANGLE_DIR to a module tree (tools/admission_check.py does)")
+if(NOT DEFINED HORDE_SCAPE_DIR AND NOT DEFINED HORDE_KILN_DIR AND NOT DEFINED HORDE_MANGLE_DIR
+   AND NOT DEFINED HORDE_BULWARK_DIR AND NOT DEFINED HORDE_ECHO_DIR)
+  message(FATAL_ERROR "set HORDE_SCAPE_DIR, HORDE_KILN_DIR, HORDE_MANGLE_DIR, HORDE_BULWARK_DIR and/or HORDE_ECHO_DIR to a module tree (tools/admission_check.py does)")
 endif()
 
 add_executable(admission_harness harness.cpp)
@@ -83,6 +84,32 @@ if(DEFINED HORDE_MANGLE_DIR)
   target_include_directories(admission_harness PRIVATE ${HORDE_FOUNDATIONS_INCLUDE})
   target_compile_definitions(admission_harness PRIVATE ADMISSION_MANGLE=1)
 endif()
+
+if(DEFINED HORDE_BULWARK_DIR AND DEFINED HORDE_ECHO_DIR)
+  # Each vendors its own foundations headers, and Bulwark's registry.h is not the others': one build, one of them.
+  message(FATAL_ERROR "build Bulwark's harness and Echo's apart")
+endif()
+
+if(DEFINED HORDE_BULWARK_DIR)
+  # Header-only: its fp flag is an INTERFACE option, so it reaches this program with the link.
+  add_subdirectory(${HORDE_BULWARK_DIR}/core ${CMAKE_BINARY_DIR}/bulwark EXCLUDE_FROM_ALL)
+  get_target_property(bulwark_opts bulwarkcore INTERFACE_COMPILE_OPTIONS)
+  string(FIND "${bulwark_opts}" "-ffp-contract=off" bulwark_fp)
+  if(bulwark_fp EQUAL -1)
+    message(FATAL_ERROR "bulwarkcore is not built with Bulwark's own -ffp-contract=off: the module admitted would not be the module that ships")
+  endif()
+  target_sources(admission_harness PRIVATE bulwark_adapter.cpp)
+  target_link_libraries(admission_harness PRIVATE bulwarkcore)
+  target_compile_definitions(admission_harness PRIVATE ADMISSION_BULWARK=1)
+endif()
+
+if(DEFINED HORDE_ECHO_DIR)
+  add_subdirectory(${HORDE_ECHO_DIR}/core ${CMAKE_BINARY_DIR}/echo EXCLUDE_FROM_ALL)
+  target_sources(admission_harness PRIVATE echo_adapter.cpp)
+  target_link_libraries(admission_harness PRIVATE echocore)
+  target_compile_definitions(admission_harness PRIVATE ADMISSION_ECHO=1)
+endif()
+target_compile_definitions(admission_harness PRIVATE ADMISSION_MANIFEST_DIR="${CMAKE_CURRENT_SOURCE_DIR}/../rack/manifests")
 
 option(ADMISSION_RTSAN "Build the harness under RealtimeSanitizer (row A10)" OFF)
 if(ADMISSION_RTSAN)

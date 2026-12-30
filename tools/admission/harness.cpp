@@ -21,7 +21,8 @@
 // threshold invented here would be a tolerance nobody ruled (docs/armor/tolerances.json). Where
 // the contract asks for a reading it does not judge (ADR-218's click readings), it is printed.
 //
-//   admission_harness --module scape|kiln-eq|kiln-drive|mangle --tree DIR [--budget BYTES] [--counts patch-text|state]
+//   admission_harness --module scape|kiln-eq|kiln-drive|mangle|bulwark-limiter|bulwark-comp|echo --tree DIR [--budget BYTES]
+//                     [--counts patch-text|state|own]
 //                     [--rows A1,A2,...] [--plant ID] [--no-readings]
 //                     [--manifest-json] [--timing] [--rtsan control|session]
 //                     [--list-plants]
@@ -48,7 +49,7 @@
 #include "plants.h"
 
 // One definition per adapter, each compiled in only when the build links that module's core
-// (CMakeLists.txt defines ADMISSION_SCAPE / ADMISSION_KILN / ADMISSION_MANGLE): a harness built for one tree does
+// (CMakeLists.txt defines ADMISSION_SCAPE / _KILN / _MANGLE / _BULWARK / _ECHO): a harness built for one tree does
 // not need the other's sources. Kiln's two modules share one adapter file and one build.
 namespace admission {
 #ifdef ADMISSION_SCAPE
@@ -60,6 +61,13 @@ ModuleInfo kilnDriveModule(const std::string& tree);
 #endif
 #ifdef ADMISSION_MANGLE
 ModuleInfo mangleModule(const std::string& tree);
+#endif
+#ifdef ADMISSION_BULWARK
+ModuleInfo bulwarkLimiterModule(const std::string& tree);
+ModuleInfo bulwarkCompModule(const std::string& tree);
+#endif
+#ifdef ADMISSION_ECHO
+ModuleInfo echoModule(const std::string& tree);
 #endif
 }
 
@@ -208,13 +216,15 @@ struct Ctx {
   std::function<std::unique_ptr<Module>()> make;
   std::vector<std::pair<std::string, std::string>> presets;
   bool readings = true;
+  std::vector<std::pair<std::string, std::size_t>> own;   // ModuleInfo::own
   // The module's ruled per-corner budget in bytes (--budget), which tools/admission_check.py
   // reads from tools/admission/state_budgets.json (ADR-401, B701). 0 = none given: A19 then
   // fails, never falls back to a figure written here.
   std::size_t budget = 0;
   // What the module's figure counts (--counts, the same table's `counts`; ADR-401 r1, "measured
-  // the module's way"): "patch-text" (Kiln, Scape, Mangle) or "state". Empty or any other kind =
-  // a measure this harness does not have: A19 then fails, never measures the wrong thing.
+  // the module's way"): "patch-text" (Kiln, Scape, Mangle), "state" (Echo) or "own" (Bulwark: the
+  // adapter counts, ModuleInfo::own). Empty or any other kind, or "own" with no count given = a
+  // measure this harness does not have: A19 then fails, never measures the wrong thing.
   std::string counts;
 };
 std::unique_ptr<Module> fresh(const Ctx& c, const Settings& s, double sr, std::uint32_t mb) {
@@ -1158,6 +1168,11 @@ Out rowA12(const Ctx& c) {
     }
   };
   for (const auto& [f, t] : c.presets) roundTrip(f, t);
+  if (!m->declared().macros && o.fails.empty()) {   // nothing for the row to order or bind; its values still had to round trip
+    o.status = "NA";
+    o.summary = "the module offers no macros (RS-5.1 is optional); " + std::to_string(c.presets.size()) + " presets' values round trip";
+    return o;
+  }
   // the synthetic patch: three slots on the first three continuous morph keys whose range holds 0,
   // and that are not in Hz (a Hz key's contribution may be in octaves)
   std::vector<ParamSpec> keys;
@@ -1359,7 +1374,8 @@ Out rowA19(const Ctx& c) {
     return o;
   }
   const bool patchText = c.counts == "patch-text";
-  if (!patchText && c.counts != "state") {
+  const bool ownCount = c.counts == "own" && !c.own.empty();
+  if (!patchText && !ownCount && c.counts != "state") {
     o.fail("no-measure", "the ruled count is '" + (c.counts.empty() ? std::string("(none given)") : c.counts) +
                              "' (--counts, from tools/admission/state_budgets.json); this harness measures only patch-text and "
                              "state, so the adapter must supply the module's own measure before A19 can be judged");
@@ -1370,6 +1386,9 @@ Out rowA19(const Ctx& c) {
   auto m0 = c.make();
   const std::size_t own = m0->stateBudget();
   if (own > figure) o.fail("budget", "the module's own budget " + std::to_string(own) + " bytes exceeds its ruled figure of " + fig + " bytes");
+  if (ownCount)
+    for (const auto& [f, n] : c.own)
+      if (n > figure) o.fail("own[" + f + "]", std::to_string(n) + " bytes by the module's own count, over the ruled " + fig + "-byte figure");
   const std::size_t cap = std::min(own, figure);
   std::size_t biggest = 0, biggestText = 0;
   for (const auto& [f, t] : c.presets) {
@@ -1407,6 +1426,9 @@ Out rowA19(const Ctx& c) {
   const long allocs = g_allocs;
   if (took) o.fail("oversize-accepted", "a " + std::to_string(big.size()) + "-byte state was accepted");
   if (allocs != 0) o.fail("oversize-allocated", std::to_string(allocs) + " allocation(s) while judging an oversized state");
+  std::size_t biggestOwn = 0;
+  for (const auto& [f, n] : c.own) biggestOwn = std::max(biggestOwn, n);
+  if (ownCount) o.note("largest corner by the module's own count: " + std::to_string(biggestOwn) + " bytes");
   o.note("ruled figure " + fig + " bytes per corner, counting " + c.counts + "; module budget " + std::to_string(own) + " bytes; " +
          (patchText ? "largest factory patch text " + std::to_string(biggestText) + " bytes; " : std::string()) +
          "largest factory state " + std::to_string(biggest) + " bytes; worst-case state " + std::to_string(ws.size()) + " bytes");
@@ -1659,6 +1681,13 @@ int main(int argc, char** argv) {
 #ifdef ADMISSION_MANGLE
   else if (module == "mangle") info = mangleModule(tree);
 #endif
+#ifdef ADMISSION_BULWARK
+  else if (module == "bulwark-limiter") info = bulwarkLimiterModule(tree);
+  else if (module == "bulwark-comp") info = bulwarkCompModule(tree);
+#endif
+#ifdef ADMISSION_ECHO
+  else if (module == "echo") info = echoModule(tree);
+#endif
   else known = false;
   if (!known) { std::fprintf(stderr, "admission_harness: module '%s' is not built in this binary\n", module.c_str()); return 2; }
   Ctx c;
@@ -1667,6 +1696,7 @@ int main(int argc, char** argv) {
   c.readings = readings;
   c.budget = budget;
   c.counts = counts;
+  c.own = info.own;
   ruledFigure = budget;   // plants.h: budget-over-figure, patch-text-over and preset-text-over plant one byte past it
   if (!plant.empty()) {
     const PlantDef* d = nullptr;
@@ -1676,6 +1706,7 @@ int main(int argc, char** argv) {
     auto base = info.make;
     auto wrap = d->wrap;
     c.make = [base, wrap] { return wrap(base()); };
+    if (d->own) d->own(c.own);
     if (d->presets) d->presets(c.presets);   // a plant on the shipped preset list (preset-text-over)
   }
   if (manifest) { std::fputs(c.make()->manifestJson().c_str(), stdout); return 0; }

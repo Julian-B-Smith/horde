@@ -652,6 +652,7 @@ struct Plugin {
   std::vector<std::string> trip_log;             // main thread
   // Tests only (preview_bridge_ext::plant_output): the next `frames` output samples are replaced by `level`.
   std::atomic<float> test_plant_level{0};
+  std::atomic<bool> master_in{true};   // tests: false leaves the master stage out (ext_master_in)
   std::atomic<std::uint32_t> test_plant_frames{0};
   std::atomic<std::uint64_t> idle_blocks{0};   // blocks skipped while the engine was silent (OU-4)
 
@@ -2373,6 +2374,8 @@ void guard_output(Plugin& s, float* left, float* right, std::uint32_t frames) {
   if (bad) s.nonfinite.fetch_add(bad, std::memory_order_relaxed);
   s.out_peak_accum = peak;
   s.out_peak.store(peak, std::memory_order_relaxed);
+  // The master stage last of all (B438), so the guard and the meter above judge the sound before it is held down.
+  if (s.master_in.load(std::memory_order_relaxed)) horde2::underFlushToZero([&] { s.rack.process_master(left, right, frames); });
 }
 
 void plugin_reset(const clap_plugin_t* p);
@@ -2487,6 +2490,10 @@ clap_process_status plugin_process(const clap_plugin_t* p, const clap_process_t*
     return CLAP_PROCESS_CONTINUE;
   }
 
+  if (const clap_event_transport_t* t = proc->transport; t && (t->flags & CLAP_TRANSPORT_HAS_TEMPO)) {   // a silent engine's FX still ring in time
+    const bool meter = (t->flags & CLAP_TRANSPORT_HAS_TIME_SIGNATURE) != 0;
+    s.rack.set_transport(t->tempo, meter ? t->tsig_num : 4, meter ? t->tsig_denom : 4);
+  }
   const bool quiet_in = (!proc->in_events || proc->in_events->size(proc->in_events) == 0) &&
                         s.edit_tail.load(std::memory_order_relaxed) == s.edit_head.load(std::memory_order_acquire);
   if (quiet_in && s.live->engine->silent() && !s.live->busy) {
@@ -2503,7 +2510,7 @@ clap_process_status plugin_process(const clap_plugin_t* p, const clap_process_t*
       rang = s.rack.process(left, right, frames, true);
 #endif
     });
-    rang = add_tail(s, left, right, frames) || rang;
+    rang = add_tail(s, left, right, frames) || rang || s.rack.master_due();
     if (rang) guard_output(s, left, right, frames);
     else s.trip.skip(frames);
     if (s.live->resolver && s.want_morph.load(std::memory_order_relaxed)) publish_heard_sets(s, *s.live);
@@ -2537,10 +2544,9 @@ clap_process_status plugin_process(const clap_plugin_t* p, const clap_process_t*
 #ifdef HORDE_PREVIEW_PLANT_RACK_NO_FTZ   // smoke.cpp's must-fail build: the rack runs outside flush-to-zero
   s.rack.process(left, right, frames, false);
 #endif
-  const auto t1 = std::chrono::steady_clock::now();
-
   add_tail(s, left, right, frames);
   guard_output(s, left, right, frames);
+  const auto t1 = std::chrono::steady_clock::now();   // after the master stage: its cost is the block's
   tap(s, left, right, frames);
   if (s.live->resolver && s.want_morph.load(std::memory_order_relaxed)) {
     publish_heard_sets(s, *s.live);
@@ -2621,7 +2627,10 @@ bool plugin_activate(const clap_plugin_t* p, double sample_rate, std::uint32_t, 
   s.max_block = max_frames ? int(std::min<std::uint32_t>(max_frames, kEngineMaxBlock)) : kEngineMaxBlock;
   // The rack's modules at this rate. Allocates (a module may hold tens of MiB whether on or off), so here and never on
   // the audio thread. A slot that fails is left out of the chain and said in the log and in hello.slots, never silent.
+  const std::uint32_t latency = s.rack.latency();
   s.rack.prepare(sample_rate);
+  if (s.rack.latency() != latency)   // CLAP allows this here alone; a host that asked before activation asks again
+    if (const auto* h = static_cast<const clap_host_latency_t*>(s.host->get_extension(s.host, CLAP_EXT_LATENCY)); h && h->changed) h->changed(s.host);
   s.trip.prepare(sample_rate);
   const std::size_t fade = std::size_t(kSwapFade * sample_rate);
   s.swap_l.assign(fade, 0);
@@ -2773,7 +2782,7 @@ bool plugin_init(const clap_plugin_t* p) {
   return true;
 }
 
-// Tests only (ADR-418 stage A review round 13): the instance created last in this process, so a host drive that holds
+// Tests only (ADR-418 stage A review round 13): the instance created last in this process, so a host program that holds
 // only a wrapper's instance (tools/vst3_save_bench.cpp: the VST3 wrapper hands its host no way to its CLAP instance)
 // reaches the bridge extension's window edit call on it, as tools/au_restore_bench.cpp reaches it through the AU's own
 // UI connection property. Main thread (create and destroy are). No host calls preview_test_newest_plugin.
@@ -2842,7 +2851,7 @@ bool params_get_info(const clap_plugin_t*, std::uint32_t index, clap_param_info_
     if (rp.key < 0) {
       info->flags |= CLAP_PARAM_IS_STEPPED;
       info->max_value = 1;
-      info->default_value = 0;
+      info->default_value = row.on_def;
       return true;
     }
     const rack::KeyRow& key = row.keys[std::size_t(rp.key)];
@@ -4274,15 +4283,18 @@ void ext_plant_output(const clap_plugin_t* p, float level, std::uint32_t frames)
   self(p)->test_plant_frames.store(frames, std::memory_order_relaxed);
 }
 int ext_page_load_waits(const clap_plugin_t* p) { return self(p)->restores_waiting_page.load(std::memory_order_seq_cst); }
+void ext_master_in(const clap_plugin_t* p, bool in) { self(p)->master_in.store(in, std::memory_order_relaxed); }
 const preview_bridge_ext kBridgeExt = {ext_receive, ext_frame, ext_engine_v, ext_note_pitch, ext_overrun_at, ext_rack_never_cut, ext_edit, ext_late_lost,
                                        ext_replay_seam, ext_restores_waiting, ext_build_seam, ext_save_seam, ext_page_load_seam, ext_page_load_waits,
-                                       ext_trip, ext_trip_clear, ext_trip_clear_on_preset, ext_nonfinite, ext_plant_output, ext_sound};
+                                       ext_trip, ext_trip_clear, ext_trip_clear_on_preset, ext_nonfinite, ext_plant_output, ext_sound, ext_master_in};
+const clap_plugin_latency_t kLatency = {[](const clap_plugin_t* p) { return self(p)->rack.latency(); }};
 
 const void* plugin_get_extension(const clap_plugin_t*, const char* id) {
   if (!std::strcmp(id, CLAP_EXT_PARAMS)) return &kParams;
   if (!std::strcmp(id, CLAP_EXT_AUDIO_PORTS)) return &kAudioPorts;
   if (!std::strcmp(id, CLAP_EXT_NOTE_PORTS)) return &kNotePorts;
   if (!std::strcmp(id, CLAP_EXT_STATE)) return &kState;
+  if (!std::strcmp(id, CLAP_EXT_LATENCY)) return &kLatency;
   if (!std::strcmp(id, CLAP_EXT_GUI)) return preview::gui_extension();
   if (!std::strcmp(id, kPreviewBridgeExt)) return &kBridgeExt;
   return nullptr;

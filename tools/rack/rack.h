@@ -2,6 +2,7 @@
 // The rack (ROADMAP B714; SPEC-ENGINE RC-5; the rack-slot contract's RS-3 to RS-4): every slot of a SlotTable as a
 // live module on one serial chain, in -> fx/1 -> fx/2 -> ... -> out, in the table's order. One instance per shell
 // instance. S3 replaces the fixed chain with routing_core.h's crosspoint; nothing here assumes a module.
+// The order is the table's `chain`, lowest first, never the slot numbers.
 //
 // What it does, and the rule behind each:
 // - TRUE BYPASS (RC-5.2, ADR-411 r2). A slot whose switch is off is not touched at all: not its module, not its I/O
@@ -9,8 +10,11 @@
 // - I/O GAINS (RS-4.6, RS-4.7). A module that declares io.inGain and io.outGain owns them (they are its parameters);
 //   for any other the slot applies an identical pair, +-24 dB, gliding linearly over kGainGlideBoundS and opening at
 //   the saved gain. Never both.
-// - SWITCH ON. A slot turned on sends every value, then resets its module, so it starts cleared with every value
-//   landed (nothing stale rings out, nothing ramps in). S5 replaces this with MO-29's fade.
+// - SWITCH ON, SWITCH OFF (RC-5.2). A slot turned on sends every value, then resets its module, so it starts cleared with
+//   every value landed; its input opens over kSwitchFadeS (so nothing it echoes later starts on a step), then its output
+//   takes its input's place over as long again, an equal-gain crossfade. Turned off it gives it back the same way, its
+//   module running until the fade is over. A slot that starts at a host's reset or a patch load has no fade: the
+//   caller's own crossfade, or silence, covers that boundary.
 // - A PATCH LOAD (S2; RS-6.6, RS-6.7, RS-6.15). Staged off the audio thread (chunk.h's stage: parsed, validated and
 //   clamped into a fixed-size Staged), then adopted by ONE call at one block boundary (adopt): every switch and key at
 //   once, and every slot on after it starts cleared, as a switch-on does. So a load never leaves the rack half-loaded
@@ -22,6 +26,13 @@
 //   tail is honest loses nothing. The rule is the same on the shell's idle path and its sounding path.
 // - VALUES. Every key is stored in its module's units (law.h). The audio thread sends a key to setParam only when it
 //   changed, once a block; the module's own smoothing is the only smoothing (RS-4.2).
+// - MODULATION (set_mod). A pair (add, keep) per key, laid over the stored value as it is sent: v = keep x v + add. It is
+//   never stored, so a save, the host and the page see the user's own value. process() may be called on spans of any
+//   length: a caller that modulates ends its spans where the values change, and its spans change nothing else.
+// - THE MASTER STAGE (B438; SPEC-ENGINE OU-1). At most one row, after every slot and outside them: process() never runs
+//   it, process_master() does, so the caller can judge the sound before it is held down. It always runs, so its latency
+//   never changes under a host; its switch is its module's own key. It belongs to the device, not to the sound: a patch
+//   load leaves it as it is, and only a state restore sets it.
 // - GUARD (RS-7.9, Blind-Spot Armor: latch and report, never clamp silently). A non-finite sample out of a module is
 //   counted, latched on its slot and replaced by 0 before the next slot hears it; the counts are readable.
 // - FLUSH-TO-ZERO (B660's subnormal rule, now the caller's). process() must run under horde2::underFlushToZero, as the
@@ -47,6 +58,7 @@ namespace rack {
 
 constexpr std::uint32_t kMaxBlock = 4096;          // the engine's (DT-2): process() runs longer blocks in pieces
 constexpr double kGainGlideBoundS = 0.020;         // RS-4.6's slot gain ramp, in seconds (ADR-009)
+constexpr double kSwitchFadeS = 0.020;             // each of RC-5.2's two fades at a slot's switch, in seconds
 
 // A patch load's FX, staged (RS-6.6): every slot's switch, and every key in its module's units with the host value that
 // names them, already clamped, or `keep`: left at whatever it holds when the load is adopted (a Device key, RS-4.5), so
@@ -104,7 +116,7 @@ class Rack {
   double host(int slot, int key) const;   // the key's host value: v, or a stepped key's option index
   void set_on(int slot, bool on);
   bool on(int slot) const;
-  // Every switch off and every key at its default: what a patch with no `fx` loads (MO-31's dry state).
+  // Every switch and every key at its default: what a state with no `fx` holds (MO-31's dry state).
   void set_dry();
   // A staged patch load, adopted at one block boundary: on the audio thread between process calls, or on the main
   // thread while nothing processes (a shell that is not active). Every switch and key as staged (a kept key as it is),
@@ -140,11 +152,25 @@ class Rack {
   bool set_host(std::uint32_t id, double host);
   bool get_host(std::uint32_t id, double& host) const;
 
+  // Audio thread. A key's modulation (rack.h, MODULATION), by its host id, from the next process call on: add 0, keep 1
+  // is none. False: not a key a route may move, or a value that is not finite.
+  bool set_mod(std::uint32_t id, double add, double keep);
+  void clear_mods();
+
+  // Audio thread. The host's tempo and meter, for every module that follows them (ADR-420); 120 and 4/4 until told.
+  void set_transport(double bpm, int num, int den);
+
   // Audio thread. reset(): the host's reset; each slot that is on starts cleared at its next block.
   void reset();
   // In place, on the engine's float output. True when any slot ran its module, so the caller guards and meters the
   // block even on its idle path. `idle`: the shell's idle path called it (zeros in); the rule is the same there.
   bool process(float* left, float* right, std::uint32_t frames, bool idle);
+  // The master stage, on what process() left (no-op without one). Its latency is constant at a rate, whatever its
+  // switch says, and is the device's: 0 without one. master_due(): it still holds sound, so a silent block must run it.
+  void process_master(float* left, float* right, std::uint32_t frames);
+  bool master_due() const;
+  std::uint32_t latency() const { return latency_; }
+  int master() const { return master_; }   // its slot index, or -1
 
   // Meters, read on the main thread; clear_meters() asks the audio thread to start them again.
   SlotMeters meters(int slot) const;
@@ -158,13 +184,19 @@ class Rack {
  private:
   struct Slot;
   void send_values(Slot& s, int slot, bool all);
+  bool run(const int* order, int count, float* left, float* right, std::uint32_t frames);
   const SlotTable* table_ = nullptr;
   std::vector<std::string> errors_;
   std::unique_ptr<Slot[]> slot_;
   struct IdEntry { std::uint32_t id; std::int16_t slot, key; };
   IdEntry ids_[kMaxIds] = {};
   int n_ids_ = 0;
-  std::unique_ptr<double[]> buf_[4];
+  int order_[kMaxSlots] = {}, n_order_ = 0, master_ = -1;   // the chain, the master stage apart
+  std::uint32_t latency_ = 0;
+  double bpm_ = 120;
+  int num_ = 4, den_ = 4;
+  bool transport_moved_ = false;
+  std::unique_ptr<double[]> buf_[6];   // the signal, a module's output, and a fading slot's input
   double sample_rate_ = 44100;
   std::atomic<bool> never_cut_{false};
   std::atomic<bool> meter_reset_{false};

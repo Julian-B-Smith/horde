@@ -158,6 +158,7 @@ int dry_entry(int not_a = -1, int not_b = -1) {
   return 0;
 }
 
+const char* before_master = nullptr;   // --migration's reference, whose bridge ends before master_in
 struct Loaded {
   // B714 S2: a preset change loads the preset's FX, dry for every bank entry (RS-6.15), where it used to keep them. A
   // check written before S2 that sets slots up and then changes preset (fresh() below) turns this on, and every rack
@@ -168,6 +169,9 @@ struct Loaded {
   // S2 round 6: the re-send is held to the rack it replaces, not only to its host values: a save's fx lines after the
   // re-send block (units at %.17g) must equal those before the change (HeldFx, checked in main with its control).
   bool hold_fx = false;
+  // The master stage is left out of a check's path unless it asks (preview_bridge_ext::master_in): these checks hold the
+  // plug-in to the engine's samples and to slots they switch, and the stage delays every sound. master_checks hears it.
+  bool master = false;
   void* library = nullptr;
   const clap_plugin_t* plugin = nullptr;
   const clap_plugin_params_t* params = nullptr;
@@ -191,6 +195,8 @@ struct Loaded {
     if (!factory || factory->get_plugin_count(factory) != 1) return false;
     plugin = factory->create_plugin(factory, &kHost, factory->get_plugin_descriptor(factory, 0)->id);
     if (!plugin || !plugin->init(plugin)) return false;
+    const auto* bridge = static_cast<const preview_bridge_ext*>(plugin->get_extension(plugin, kPreviewBridgeExt));
+    if (bridge && path != before_master) bridge->master_in(plugin, master);
     params = static_cast<const clap_plugin_params_t*>(plugin->get_extension(plugin, CLAP_EXT_PARAMS));
     state = static_cast<const clap_plugin_state_t*>(plugin->get_extension(plugin, CLAP_EXT_STATE));
     if (params && state_dump_dir()) {   // B745: this build's host parameters, so the check can map a chunk's row ids
@@ -1404,7 +1410,7 @@ struct RackHello {
   std::string frame, rule;
   bool read = false;
   std::vector<Descriptor> aliases;
-  std::vector<SlotDesc> slots;
+  std::vector<SlotDesc> slots, master;   // master: the device's fixed last stage, at most one, which no slot check drives
   std::vector<std::string> refused;
 };
 
@@ -1434,6 +1440,7 @@ RackHello rack_hello(Loaded& p, const preview_bridge_ext* bridge, long long& seq
       if (r.hasObjectMember("law")) k.law = std::string(r["law"].getString());
       if (r.hasObjectMember("unit")) k.unit = std::string(r["unit"].getString());
       if (r.hasObjectMember("min")) k.min = r["min"].get<double>(), k.max = r["max"].get<double>(), k.def = r["default"].get<double>();
+      else if (r.hasObjectMember("default")) k.def = r["default"].get<double>();   // a switch that starts on
       if (r.hasObjectMember("stepped")) k.stepped = r["stepped"].getBool();
       if (r.hasObjectMember("labels"))
         for (std::uint32_t i = 0; i < r["labels"].size(); ++i) k.labels.emplace_back(r["labels"][i].getString());
@@ -1455,7 +1462,7 @@ RackHello rack_hello(Loaded& p, const preview_bridge_ext* bridge, long long& seq
       sd.on.labels = {"off", "on"};
       sd.on.name = sd.name + " on";
       for (std::uint32_t k = 0; k < d["keys"].size(); ++k) sd.keys.push_back(key_of(d["keys"][k]));
-      h.slots.push_back(sd);
+      (d.hasObjectMember("master") ? h.master : h.slots).push_back(sd);
     }
     const auto preview = doc["hello"]["preview"];
     h.rule = std::string(preview["value"].getString());
@@ -1486,7 +1493,8 @@ RackHello rack_hello(Loaded& p, const preview_bridge_ext* bridge, long long& seq
 // Every slot's switch and key, as the page's audit drives them: v is the host value's place on its host range.
 std::vector<Descriptor> slot_descriptors(const RackHello& h) {
   std::vector<Descriptor> out;
-  for (const SlotDesc& s : h.slots)
+  for (const auto* list : {&h.slots, &h.master})
+   for (const SlotDesc& s : *list)
     for (int k = -1; k < int(s.keys.size()); ++k) {
       const SlotKey& key = k < 0 ? s.on : s.keys[std::size_t(k)];
       Descriptor d;
@@ -1494,7 +1502,7 @@ std::vector<Descriptor> slot_descriptors(const RackHello& h) {
       d.name = key.name;
       d.id = key.id;
       d.max = host_max(key);
-      d.def = k < 0 ? 0 : host_form(key, key.def);
+      d.def = k < 0 ? key.def : host_form(key, key.def);
       d.stepped = key.stepped;
       d.labels = key.labels;
       out.push_back(d);
@@ -1502,11 +1510,12 @@ std::vector<Descriptor> slot_descriptors(const RackHello& h) {
   return out;
 }
 const SlotKey* slot_key(const RackHello& h, clap_id id) {
-  for (const SlotDesc& s : h.slots) {
-    if (s.on.id == id) return &s.on;
-    for (const SlotKey& k : s.keys)
-      if (k.id == id) return &k;
-  }
+  for (const auto* list : {&h.slots, &h.master})
+    for (const SlotDesc& s : *list) {
+      if (s.on.id == id) return &s.on;
+      for (const SlotKey& k : s.keys)
+        if (k.id == id) return &k;
+    }
   return nullptr;
 }
 // The host value a page's v names: the convention the reply states, written again here from its rule.
@@ -1996,6 +2005,81 @@ void rack_checks(const char* clap, const char* norack, const char* rack_idle, co
     close_instance(plain);
   }
   close_instance(p);
+}
+
+// ---- B438: the device's fixed last stage, as the player hears it (every other check leaves it out: Loaded::master) ------
+// Its description, its latency told to the host, a quiet patch passed sample for sample, a loud one held under its
+// ceiling, off no louder than the input and still in time, and its settings the device's: a preset change leaves them, a
+// project carries them.
+double sample_peak(const std::vector<float>& x) {
+  double most = 0;
+  for (float v : x) most = std::max(most, std::fabs(double(v)));
+  return most;
+}
+void master_checks(const char* clap) {
+  Loaded with, without;
+  with.master = true;
+  if (!open_dry(with, clap) || !open_dry(without, clap)) { check(false, "master stage: two instances open"); return; }
+  const preview_bridge_ext* bridge = bridge_of(with);
+  long long seq = 0;
+  const RackHello h = rack_hello(with, bridge, seq);
+  const auto* latency = static_cast<const clap_plugin_latency_t*>(with.plugin->get_extension(with.plugin, CLAP_EXT_LATENCY));
+  const std::uint32_t late = latency ? latency->get(with.plugin) : 0;
+  check(h.master.size() == 1 && h.master[0].on.def == 1 && late > 0 && late < 44100 / 100,
+        "master stage: hello.slots gives one, on by default, and the host is told its latency, under 10 ms (" + std::to_string(late) + " samples at 44100 Hz)");
+  if (h.master.size() != 1 || !late) return;
+  // How far the stage's output is from its input, `late` samples earlier.
+  const auto apart = [&](const std::vector<float>& out, const std::vector<float>& in) {
+    double most = 0;
+    for (std::size_t i = 2 * std::size_t(late); i < out.size(); ++i) most = std::max(most, std::fabs(double(out[i]) - double(in[i - 2 * late])));
+    return most;
+  };
+  int quiet = 0, moved = 0, loudest = -1;
+  double most = 0, worst = 0;
+  std::vector<float> loud_in;
+  hot_render = true;   // the bank's loudest may be loud: a mute shows as a chord that is cut, below
+  const double ceiling = std::pow(10.0, -1.0 / 20);   // the stage's default
+  for (int i = 0; i < kBankSize; ++i) {
+    if (wet(i)) continue;
+    const std::vector<float> in = play(without, i, {128});
+    const double peak_in = sample_peak(in);
+    if (peak_in > most) most = peak_in, loudest = i, loud_in = in;
+    if (peak_in == 0 || peak_in > 0.5 * ceiling) continue;   // well under, so no peak between samples reaches it either
+    if (quiet == 12) continue;
+    ++quiet;
+    const double d = apart(play(with, i, {128}), in);
+    moved += d > 0;
+    worst = std::max(worst, d);
+  }
+  check(quiet > 0 && worst <= 1e-7, "master stage: a patch well under the ceiling passes unchanged but for the latency (" + std::to_string(quiet) + " presets, " +
+                                        std::to_string(moved) + " differ at all, by at most " + num17(worst) + ")");
+  std::printf("     master stage: the bank's loudest chord peaks at %.2f dBFS (%s)\n", 20 * std::log10(most), loudest < 0 ? "none" : kBank[loudest].name);
+  const std::vector<float> held = play(with, loudest, {128});
+  std::printf("     master stage: that chord leaves it at %.2f dBFS\n", 20 * std::log10(sample_peak(held)));
+  check(most > ceiling && sample_peak(held) <= ceiling * 1.0001 && sample_peak(held) > 0.5 * ceiling,
+        "master stage: the bank's loudest chord, over the ceiling without it, is held at it");
+  set_hosts(with, {{h.master[0].on.id, 0}});
+  blocks_of(with.plugin, 4, 512);   // past its fade out
+  const std::vector<float> off = play(with, loudest, {128});   // through a preset change, which must leave the switch
+  double now = NAN;
+  with.params->get_value(with.plugin, h.master[0].on.id, &now);
+  check(now == 0 && apart(off, loud_in) <= 1e-7 && latency->get(with.plugin) == late,
+        "master stage: switched off, and through a preset change since, the sound is its input again at the same latency (" + num17(apart(off, loud_in)) + ")");
+  hot_render = false;
+  // Every key a step from its default, kept by a preset change and carried by a save.
+  std::vector<std::pair<clap_id, double>> set;
+  for (const SlotKey& k : h.master[0].keys) set.emplace_back(k.id, k.stepped ? (host_form(k, k.def) == 1 ? 0 : 1) : (host_form(k, k.def) == 0.375 ? 0.625 : 0.375));
+  set.emplace_back(h.master[0].on.id, 0);
+  set_hosts(with, set);
+  fresh(with, dry_entry(loudest));
+  const int after_preset = values_apart(with, set);
+  std::string saved;
+  Loaded again;
+  const bool carried = save_to(with, saved) && again.open(clap) && values_apart(again, set) > 0 && load_from(again, saved) && values_apart(again, set) == 0;
+  check(after_preset == 0 && carried, "master stage: a preset change leaves its settings alone, and a project carries them (it was at its defaults before the load)");
+  close_instance(again);
+  close_instance(with);
+  close_instance(without);
 }
 
 // ---- B714 S2: a patch load replaces the FX (RS-6.15; ADR-410 ruling 2; ADR-411's Q18 (a), X115 (a)) -----------------
@@ -5190,6 +5274,7 @@ std::string migration_chunk(const Migration& m) {
 // modules and the rack keeps double, so the difference is MEASURED and printed, never judged against a tolerance (1 (c)).
 // Without one, the committed goldens (fixtures/migration-goldens.json) are held where they were made on this engine.
 void migration_checks(const char* clap, const char* reference, const std::string& engine) {
+  before_master = reference;
   for (const Migration& m : kMigrations) {
     const std::string chunk = migration_chunk(m);
     Loaded p;
@@ -5731,6 +5816,16 @@ int main(int argc, char** argv) {
     rack_checks(argv[2], argc > 3 ? argv[3] : nullptr, argc > 4 ? argv[4] : nullptr, nullptr, nullptr, "default", engine_rows);
     trip_verdict(argv[2]);
     return verdict("engine-preview rack");
+  }
+  if (!std::strcmp(argv[1], "--master")) {   // B438: the master stage's checks alone, on one build
+    if (argc < 3) return 2;
+    char home[] = "/tmp/engine-preview-master-XXXXXX";
+    if (!mkdtemp(home)) return 2;
+    setenv("HOME", home, 1);
+    mkdir((std::string(home) + "/Library").c_str(), 0755);
+    watch_trips = true;
+    master_checks(argv[2]);
+    return verdict("engine-preview master stage");
   }
   if (!std::strcmp(argv[1], "--migration")) {   // B714: the old chunks against a build of main, measured (critic finding 1)
     if (argc < 4) return 2;
@@ -6593,6 +6688,7 @@ int main(int argc, char** argv) {
     check(false, "the planted-branch build was not given, so acceptance (1)'s must-fail control did not run");
   }
 
+  master_checks(argv[1]);
   trip_verdict(argv[1]);
   return verdict("engine-preview smoke");
 }

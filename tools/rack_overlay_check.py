@@ -38,7 +38,7 @@ LAWS = {"lin", "log", "step", "io", "io-cut"}
 
 
 def manifest_of(m):
-    if m.get("tree") is None:
+    if m.get("tree") is None or m.get("manifest_in_repo"):
         p = ROOT / m["manifest"]
         return (p.read_text(encoding="utf-8"), None) if p.is_file() else (None, "its in-repo manifest is missing")
     t = m["tree"]

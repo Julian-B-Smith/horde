@@ -67,7 +67,7 @@ import rtsan_check  # the compiler rule, one copy (imported after the path it li
 BUILD = ROOT / "build-rack"
 PLANTS = ["off-keeps-gains", "deaf", "no-values", "idle-cut", "level-cut", "never-cut", "drop-slot-state", "ignore-legacy", "guard-no-latch",
           "infinite-as-finite", "apply-via-dry", "no-const-cap", "adopt-no-restart", "load-drops-device", "adopt-stale",
-          "restore-no-wait", "after-outside"]
+          "restore-no-wait", "after-outside", "hard-switch", "no-mod"]
 GOLDENS = ROOT / "tools/engine-preview/fixtures/migration-goldens.json"
 LEDGERS = [ROOT / "tools/engine-preview/host_ids.lock.json"] + sorted((ROOT / "tools/rack/test").glob("host_ids*.json"))
 

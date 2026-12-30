@@ -47,6 +47,7 @@ constexpr double kIdleTailBoundS = 40;
 constexpr double kIdleResidueBound = 1e-7;
 // The delay probe's delay, and so its declared tail: past three blocks, so its output is silent for whole blocks after
 // its input stops and then sounds (its echo), the case a level-based cut gets wrong.
+constexpr std::size_t kSweepCombos = 64, kSweepDraws = 40;   // the corner sweep: every combination up to this many, else this many drawn
 constexpr std::uint32_t kDelaySamples = 3 * kBlock + 100;
 
 std::uint32_t mulberry32(std::uint32_t& a) {
@@ -96,11 +97,13 @@ bool nonzero_after(const std::vector<float>& x, std::size_t from) {
   return false;
 }
 
-// A table of the registry's modules, leaving `without` out (-1: none).
+// A table of the registry's slot modules, leaving slot `without` out (-1: none). A master stage is no slot: it always
+// runs, so it has checks of its own (master_rules) and every slot check is made without it.
 rack::SlotTable table_without(int without) {
   std::vector<rack::ModuleSource> m;
-  for (int i = 0; i < int(rack::registered_modules().size()); ++i)
-    if (i != without) m.push_back(rack::registered_modules()[std::size_t(i)]);
+  for (const auto& source : rack::registered_modules())
+    if (source.master_switch.empty()) m.push_back(source);
+  if (without >= 0) m.erase(m.begin() + without);
   return rack::build_slot_table(m, rack::registered_ledgers());
 }
 
@@ -385,12 +388,341 @@ void guard_and_tail_rules() {
   }
 }
 
+// ---- the default wiring's order, and the host's tempo --------------------------------------------------------------
+struct Scale final : admission::Module {   // y = gain x + offset, so two of them in either order differ; it notes the tempo
+  double gain, offset;
+  static inline double bpm = 0;
+  static inline int num = 0, den = 0, told = 0;
+  Scale(double g, double o) : gain(g), offset(o) {}
+  Probe rest{Probe::kRecorder};
+  std::vector<admission::ParamSpec> manifest() const override { return {}; }
+  std::string manifestJson() const override { return ""; }
+  admission::Declared declared() const override { return {}; }
+  bool prepare(double sr, std::uint32_t n) override { return rest.prepare(sr, n); }
+  void reset() override {}
+  foundations::OperatorProperties properties() const override { return rest.properties(); }
+  int resolve(std::string_view a) const override { return rest.resolve(a); }
+  bool setParam(int, double) override { return true; }
+  double getParam(int) const override { return 0; }
+  void setTransport(double b, int n, int d) override { bpm = b, num = n, den = d, ++told; }
+  void process(const admission::Sample* il, const admission::Sample* ir, admission::Sample* ol, admission::Sample* orr, std::uint32_t n) override {
+    for (std::uint32_t i = 0; i < n; ++i) ol[i] = gain * il[i] + offset, orr[i] = gain * ir[i] + offset;
+  }
+  std::size_t stateBudget() const override { return 64; }
+  std::size_t saveState(char*, std::size_t) const override { return 0; }
+  bool stageState(std::string_view) override { return true; }
+  bool adoptStaged() override { return true; }
+  bool parsePatch(std::string_view, admission::Patch&, std::string*) const override { return true; }
+  std::string writePatch(const admission::Patch&) const override { return ""; }
+  bool stagePatch(const admission::Patch&) override { return true; }
+  double macroValue(const admission::Bind&, double v) const override { return v; }
+  admission::Meters meters() const override { return {}; }
+  void clearMeters() override {}
+  std::uint64_t nonFiniteCount() const override { return 0; }
+  bool nonFiniteLatched() const override { return false; }
+  void clearNonFiniteLatch() override {}
+  bool plantNonFiniteState() override { return false; }
+  admission::Settings dryProbe() const override { return {}; }
+  bool dryExact() const override { return true; }
+  admission::Settings stressProbe() const override { return {}; }
+};
+void chain_and_transport_rules() {
+  std::vector<Probe*> made;
+  const rack::SlotTable base = probe_table({Probe::kRecorder, Probe::kRecorder}, made);
+  const auto play = [&](int first_chain, int second_chain) {
+    rack::SlotTable t = base;
+    t.slots[0].make = [] { return std::unique_ptr<admission::Module>(new Scale(2, 0)); };
+    t.slots[1].make = [] { return std::unique_ptr<admission::Module>(new Scale(1, 0.25)); };
+    t.slots[0].chain = first_chain;
+    t.slots[1].chain = second_chain;
+    rack::Rack r;
+    r.attach(t);
+    r.prepare(kRate);
+    r.set_on(0, true), r.set_on(1, true);
+    Scale::told = 0;
+    r.set_transport(93.5, 7, 8);
+    float l[4] = {0.5f, 0.5f, 0.5f, 0.5f}, rr[4] = {0.5f, 0.5f, 0.5f, 0.5f};
+    r.process(l, rr, 4, false);
+    r.set_transport(93.5, 7, 8);
+    r.set_transport(-1, 7, 8);
+    r.process(rr, l, 4, false);
+    return double(l[0]) == double(l[3]) ? float(rr[0]) : -1.0f;
+  };
+  // l after one pass, rr after two: read the first pass alone through a second rack for each order.
+  const auto once = [&](int a, int b) {
+    rack::SlotTable t = base;
+    t.slots[0].make = [] { return std::unique_ptr<admission::Module>(new Scale(2, 0)); };
+    t.slots[1].make = [] { return std::unique_ptr<admission::Module>(new Scale(1, 0.25)); };
+    t.slots[0].chain = a, t.slots[1].chain = b;
+    rack::Rack r;
+    r.attach(t);
+    r.prepare(kRate);
+    r.set_on(0, true), r.set_on(1, true);
+    float l[4] = {0.5f, 0.5f, 0.5f, 0.5f}, rr[4] = {0.5f, 0.5f, 0.5f, 0.5f};
+    r.process(l, rr, 4, false);
+    return l[0];
+  };
+  check(once(0, 0) == 1.25f && once(1, 2) == 1.25f && once(2, 1) == 1.5f, "chain: slots run by the table's `chain`, lowest first, ties in slot order");
+  play(0, 0);
+  check(Scale::bpm == 93.5 && Scale::num == 7 && Scale::den == 8 && Scale::told == 2,
+        "tempo: every module is told the host's tempo and meter once, before it plays, and again only when they change; a tempo of -1 is no tempo (told " + std::to_string(Scale::told) + " for 2 slots)");
+}
+
+// Every row the rack reads from data is the compiled module's own: a manifest kept in this repo, or one a pin moved under.
+void manifest_rules(const rack::SlotTable& table) {
+  for (const auto& row : table.slots) {
+    std::string bad;
+    const auto specs = row.make()->manifest();
+    std::size_t matched = 0;
+    for (const auto& spec : specs) {
+      const rack::KeyRow* key = nullptr;
+      for (const auto& k : row.keys) if (!k.slot_io && k.address == spec.address) key = &k;
+      for (const auto& k : row.constants) if (k.address == spec.address) key = &k;
+      if (!key) {
+        if (spec.address != row.master_switch) bad = spec.address + " is not in the table";
+        else ++matched;
+        continue;
+      }
+      ++matched;
+      const bool constant = spec.steps == 1;
+      const rack::Cls cls = spec.cls == admission::Cls::Morph ? rack::Cls::Morph : spec.cls == admission::Cls::Flip ? rack::Cls::Flip : rack::Cls::Device;
+      if (key->law.lo != spec.min || key->law.hi != spec.max || key->def != spec.def || key->cls != cls || (!constant && rack::stepped(key->law) != (spec.steps > 1)) ||
+          (spec.steps > 1 && key->law.n != spec.steps))
+        bad = spec.address + "'s range, default, class or steps differ";
+    }
+    std::size_t rows = row.constants.size() + (row.master ? 1 : 0);
+    for (const auto& k : row.keys) rows += !k.slot_io;
+    if (rows != specs.size() || matched != specs.size()) bad += " (" + std::to_string(rows) + " rows for " + std::to_string(specs.size()) + " keys)";
+    check(bad.empty(), "fx/" + std::to_string(row.n) + " " + row.key + ": the table's rows are the compiled module's own keys, ranges, defaults, classes and steps" + (bad.empty() ? "" : ": " + bad));
+  }
+}
+
+// ---- RC-5.2: a slot's switch never clicks ---------------------------------------------------------------------------
+// The largest second difference (a step's mark) of a smooth sound around each switch, against the same sound with the
+// slot settled off and settled on; and the output is the same whatever blocks the host cuts it in.
+std::size_t roughest_at = 0;   // the frame of the last call's answer
+double roughest(const std::vector<float>& x, std::size_t from, std::size_t to) {
+  double worst = 0;
+  for (std::size_t i = std::max<std::size_t>(from, 2); i < std::min(to, x.size() / 2); ++i)
+    for (std::size_t c = 0; c < 2; ++c)
+      if (const double d = std::fabs(double(x[2 * i + c]) - 2 * double(x[2 * i - 2 + c]) + double(x[2 * i - 4 + c])); d > worst) worst = d, roughest_at = i;
+  return worst;
+}
+std::vector<float> tones(std::uint32_t frames) {
+  std::vector<float> x(2 * std::size_t(frames));
+  for (std::uint32_t i = 0; i < frames; ++i)
+    x[2 * i] = float(0.25 * std::sin(2 * kPi * 110 * i / kRate) + 0.1), x[2 * i + 1] = float(0.25 * std::cos(2 * kPi * 147 * i / kRate) - 0.1);
+  return x;
+}
+void switch_rules(const rack::SlotTable& table) {
+  constexpr std::uint32_t kStep = 4096, kSteps = 24;
+  const std::vector<float> in = tones(kStep * kSteps);
+  // On at step 4, off at 12, on again at 13 and off 512 samples later (inside its own fade), on at 16.
+  const auto wanted = [](std::uint32_t frame) {
+    const std::uint32_t step = frame / kStep;
+    return (step >= 4 && step < 12) || (step == 13 && frame % kStep < 512) || step >= 16;
+  };
+  const auto run = [&](int s, std::uint32_t block, int hold) {   // hold: -1 switch as above, 0 off, 1 on
+    auto r = make_rack(table);
+    set_probe(*r, s, table.slots[std::size_t(s)].make()->stressProbe());
+    std::vector<float> y(in.size()), l(block), rr(block);
+    for (std::uint32_t pos = 0; pos < in.size() / 2; pos += block) {
+      const std::uint32_t n = std::min<std::uint32_t>(block, std::uint32_t(in.size() / 2) - pos);
+      r->set_on(s, hold < 0 ? wanted(pos) : hold == 1);
+      for (std::uint32_t i = 0; i < n; ++i) l[i] = in[2 * (pos + i)], rr[i] = in[2 * (pos + i) + 1];
+      r->process(l.data(), rr.data(), n, false);
+      for (std::uint32_t i = 0; i < n; ++i) y[2 * (pos + i)] = l[i], y[2 * (pos + i) + 1] = rr[i];
+    }
+    return y;
+  };
+  for (int s = 0; s < int(table.slots.size()); ++s) {
+    const rack::SlotRow& row = table.slots[std::size_t(s)];
+    const std::string name = "fx/" + std::to_string(row.n) + " " + row.key;
+    const std::vector<float> y = run(s, 512, -1), on = run(s, 512, 1);
+    const double settled = std::max(roughest(on, kStep, kStep * kSteps), roughest(in, 0, kStep * kSteps));
+    double at_switch = 0;
+    for (std::uint32_t frame = 1; frame < kStep * kSteps; ++frame)
+      if (wanted(frame) != wanted(frame - 1)) at_switch = std::max(at_switch, roughest(y, frame - 2, frame + kStep));
+    // A fade turned round in the middle bends the output by twice its slope, 1.5 / (0.02 rate) of what it fades between.
+    double between = 0;
+    for (std::size_t i = 0; i < on.size(); ++i) between = std::max(between, std::fabs(double(on[i]) - double(in[i])));
+    check(at_switch <= 1.25 * settled + 1e-4 + between * 3 / (0.02 * kRate), name + ": switched on and off mid-sound, on again inside its own fade: no step (roughest " + std::to_string(at_switch) + ", settled " + std::to_string(settled) + ")");
+    bool same = true;
+    for (std::uint32_t b : {64u, 128u}) same = same && run(s, b, -1) == y;
+    check(same, name + ": its switch's fade is bit-identical whether the host's blocks are 64, 128 or 512 frames");
+    bool dry = true;
+    for (std::size_t i = 2 * kStep * 15; i < 2 * kStep * 16; ++i) dry = dry && y[i] == in[i];
+    check(dry, name + ": once its fade out is over it is out of the path, bit for bit");
+  }
+}
+
+// ---- the modulation input: (add, keep) laid over the stored value, never stored ---------------------------------------
+void modulation_rules(const rack::SlotTable& table) {
+  const std::vector<float> in = burst(std::uint32_t(kRate / 2), 0, 31);
+  for (int s = 0; s < int(table.slots.size()); ++s) {
+    const rack::SlotRow& row = table.slots[std::size_t(s)];
+    const std::string name = "fx/" + std::to_string(row.n) + " " + row.key;
+    int moved = 0, keys = 0;
+    std::string bad;
+    const auto stress = row.make()->stressProbe();
+    for (std::size_t k = 0; k < row.keys.size(); ++k) {
+      const rack::KeyRow& key = row.keys[k];
+      auto r = make_rack(table);
+      const bool may = key.mod && !key.slot_io && !rack::stepped(key.law);
+      if (r->set_mod(key.host_id, 0.2, 0.5) != may) bad = key.address + (may ? " refuses a route" : " takes a route it may not");
+      if (!may) continue;
+      ++keys;
+      // Routed: what a rack whose own value is keep x v + add plays, and nothing stored moves.
+      const auto fresh = [&] {
+        auto x = make_rack(table);
+        x->set_on(s, true);
+        set_probe(*x, s, stress);
+        return x;
+      };
+      auto routed = fresh(), direct = fresh(), plain = fresh();
+      std::string before, after;
+      rack::write_fx(rack::capture(*routed), before);
+      const double v = routed->host(s, int(k)), add = v < 0.5 ? 0.4 : -0.1;
+      routed->set_mod(key.host_id, add, 0.75);
+      direct->set_units(s, int(k), rack::units_of_v(key.law, 0.75 * v + add));
+      const std::vector<float> y = render(*routed, in);
+      if (y != render(*direct, in)) bad = key.address + ": a route is not the value it asks for";
+      rack::write_fx(rack::capture(*routed), after);
+      if (after != before || routed->host(s, int(k)) != v) bad = key.address + ": a route changed the stored value";
+      moved += y != render(*plain, in);
+      routed->clear_mods();   // and gone, the stored value plays again: after a host reset, bit for bit
+      routed->reset(), plain->reset();
+      if (render(*routed, in) != render(*plain, in)) bad = key.address + ": a cleared route still sounds";
+    }
+    check(bad.empty(), name + ": a route on any of its " + std::to_string(keys) + " routable keys plays keep x v + add, stores nothing, and is gone when cleared" + (bad.empty() ? "" : ": " + bad));
+    check(keys == 0 || moved > 0, name + ": at least one route is heard at its stress settings (" + std::to_string(moved) + " of " + std::to_string(keys) + ")");
+  }
+}
+
+// ---- the master stage ------------------------------------------------------------------------------------------------
+void master_rules(const rack::SlotTable& whole) {
+  rack::SlotTable table = whole;
+  table.slots.erase(std::remove_if(table.slots.begin(), table.slots.end(), [](const rack::SlotRow& r) { return !r.master; }), table.slots.end());
+  if (table.slots.empty()) {
+    std::printf("     no master stage in this table\n");
+    return;
+  }
+  const rack::SlotRow& row = table.slots[0];
+  const auto play = [&](rack::Rack& r, const std::vector<float>& x, std::uint32_t block = 512, std::uint32_t off_at = 0, std::uint32_t on_at = 0) {
+    std::vector<float> y(x.size()), l(block), rr(block);
+    for (std::uint32_t pos = 0; pos < x.size() / 2; pos += block) {
+      const std::uint32_t n = std::min<std::uint32_t>(block, std::uint32_t(x.size() / 2) - pos);
+      if (off_at && pos == off_at) r.set_on(0, false);
+      if (on_at && pos == on_at) r.set_on(0, true);
+      for (std::uint32_t i = 0; i < n; ++i) l[i] = x[2 * (pos + i)], rr[i] = x[2 * (pos + i) + 1];
+      r.process(l.data(), rr.data(), n, false);
+      r.process_master(l.data(), rr.data(), n);
+      for (std::uint32_t i = 0; i < n; ++i) y[2 * (pos + i)] = l[i], y[2 * (pos + i) + 1] = rr[i];
+    }
+    return y;
+  };
+  const auto delayed = [](const std::vector<float>& x, std::uint32_t d) {
+    std::vector<float> y(x.size(), 0.0f);
+    std::copy(x.begin(), x.end() - 2 * std::ptrdiff_t(d), y.begin() + 2 * std::ptrdiff_t(d));
+    return y;
+  };
+  const auto scaled = [](std::vector<float> x, float g) {
+    for (float& v : x) v *= g;
+    return x;
+  };
+  const auto peak = [](const std::vector<float>& x) {
+    float p = 0;
+    for (float v : x) p = std::max(p, std::fabs(v));
+    return double(p);
+  };
+  auto r = make_rack(table);
+  const std::uint32_t d = r->latency();
+  check(r->errors().empty() && r->master() == 0 && r->on(0) && row.on_def, "master: " + row.key + " prepares, and is on until the player turns it off");
+  const std::vector<float> quiet = burst(std::uint32_t(kRate / 2), 2048, 3);   // peaks near -6 dBFS
+  std::printf("     master: %s, latency %u samples at %.0f Hz, input peak %.2f dBFS\n", row.key.c_str(), d, kRate, 20 * std::log10(peak(quiet)));
+  check(play(*r, quiet) == delayed(quiet, d), "master: a sound under its ceiling comes out bit for bit, delayed by exactly the reported latency");
+  const std::vector<float> loud = scaled(quiet, 8.0f);
+  {
+    auto a = make_rack(table);
+    const std::vector<float> y = play(*a, loud);
+    const int ceiling_key = [&] { for (std::size_t k = 0; k < row.keys.size(); ++k) if (row.keys[k].unit == "dBFS") return int(k); return -1; }();
+    const double ceiling = ceiling_key < 0 ? 1.0 : std::pow(10.0, row.keys[std::size_t(ceiling_key)].def / 20);
+    check(peak(loud) > 2 && peak(y) <= ceiling * (1 + 1e-6), "master: a sound " + std::to_string(20 * std::log10(peak(loud) / ceiling)) + " dB over its ceiling comes out at " +
+                                                                  std::to_string(20 * std::log10(peak(y))) + " dBFS, never over it");
+    bool same = true;
+    for (std::uint32_t b : {1u, 64u, 100u, 4096u}) same = same && play(*make_rack(table), loud, b) == y;
+    check(same, "master: bit-identical whether the host's blocks are 1, 64, 100, 512 or 4096 frames");
+    std::vector<float> l(512, 0.9f), rr(512, 0.9f);
+    a->set_on(0, false);
+    const bool ran = a->process(l.data(), rr.data(), 512, false);
+    check(!ran && l == std::vector<float>(512, 0.9f), "master: process() never runs it: the caller hears the sound before it is held down");
+  }
+  {
+    auto a = make_rack(table);
+    a->set_on(0, false);
+    const std::uint32_t before = a->latency();
+    check(play(*a, loud) == delayed(loud, d) && before == d && a->latency() == d, "master: turned off it passes everything, delayed the same, so the latency never changes under the host");
+  }
+  {  // off and on again mid-sound, on a smooth loud sound: no step
+    const std::vector<float> x = scaled(tones(48 * 512), 6.0f);
+    auto a = make_rack(table), held = make_rack(table);
+    const std::vector<float> y = play(*a, x, 512, 16 * 512, 32 * 512), h = play(*held, x);
+    const double settled = std::max(roughest(h, 8 * 512, 48 * 512), roughest(x, 0, 48 * 512));
+    const double worst = std::max(roughest(y, 16 * 512 - 2, 20 * 512), roughest(y, 32 * 512 - 2, 36 * 512));
+    std::printf("       master: off %.6f at +%d", roughest(y, 16 * 512 - 2, 20 * 512), int(roughest_at) - 16 * 512);
+    std::printf(", on %.6f at +%d\n", roughest(y, 32 * 512 - 2, 36 * 512), int(roughest_at) - 32 * 512);
+    check(worst <= 1.25 * settled + 1e-4 + 3 / (0.02 * kRate) && y != h, "master: switched off and on mid-sound: no step (roughest " + std::to_string(worst) + ", settled " + std::to_string(settled) + ")");
+  }
+  {  // the device's, not the patch's; a state restore's, though, and a state from before it existed leaves it on
+    auto a = make_rack(table), b = make_rack(table);
+    a->set_on(0, false);
+    for (std::size_t k = 0; k < row.keys.size(); ++k) a->set_units(0, int(k), other_units(row.keys[k]));
+    std::string text;
+    rack::write_fx(rack::capture(*a), text);
+    std::vector<std::string> report;
+    const rack::FxState saved = rack::capture(*a);
+    b->adopt(rack::stage(*b, saved, report));
+    bool untouched = b->on(0);
+    for (std::size_t k = 0; k < row.keys.size(); ++k) untouched = untouched && b->units(0, int(k)) == row.keys[k].def;
+    check(untouched, "master: a patch load leaves it as it stands");
+    rack::apply(*b, saved, report);
+    bool restored = !b->on(0) && !text.empty();
+    for (std::size_t k = 0; k < row.keys.size(); ++k) restored = restored && b->units(0, int(k)) == a->units(0, int(k));
+    check(restored, "master: a project's state brings back its switch and every value");
+    rack::apply(*b, rack::FxState{}, report);
+    check(b->on(0), "master: a project saved before it existed opens with it on");
+    check(rack::capture(*make_rack(table)).empty(), "master: at its defaults it writes nothing, so a project untouched by FX saves as it did");
+  }
+  {  // it rings out its delay line on the idle path, then stops
+    auto a = make_rack(table);
+    std::vector<float> l(64, 0.25f), rr(64, 0.25f);
+    a->process_master(l.data(), rr.data(), 64);
+    int blocks = 0;
+    double heard = 0;
+    while (a->master_due() && blocks < 1000) {
+      std::fill(l.begin(), l.end(), 0.0f), std::fill(rr.begin(), rr.end(), 0.0f);
+      a->process_master(l.data(), rr.data(), 64);
+      for (float v : l) heard += v;
+      ++blocks;
+    }
+    check(std::fabs(heard - 0.25 * std::min(d, 64u)) < 1e-6 && blocks < 1000, "master: with its input over it is due until its delay has played out (" + std::to_string(blocks) + " blocks of 64), then idle");
+  }
+}
+
 }  // namespace
 
 int main() {
   table_rules();
   guard_and_tail_rules();
-  const rack::SlotTable& table = rack::registered_table();
+  chain_and_transport_rules();
+  const rack::SlotTable& whole_table = rack::registered_table();
+  for (const std::string& r : whole_table.refused) std::printf("     table refused: %s\n", r.c_str());
+  check(whole_table.refused.empty(), "the registry's whole table builds, its master stage included");
+  manifest_rules(whole_table);
+  master_rules(whole_table);
+  const rack::SlotTable table = table_without(-1);
+  switch_rules(table);
+  modulation_rules(table);
   for (const std::string& r : table.refused) std::printf("     table refused: %s\n", r.c_str());
   check(table.refused.empty() && !table.slots.empty(), "the registry's table builds every module it names (" + std::to_string(table.slots.size()) + " slots)");
   auto full = make_rack(table);
@@ -591,7 +923,9 @@ int main() {
       for (std::size_t i = 2 * 4 * 2048; i < corner_in.size(); i += 97) corner_in[i] = 1e-40f;   // subnormal input, here and there
     }
     std::size_t runs = 0;
+    std::vector<std::pair<std::size_t, std::size_t>> alone;   // (stepped key, option), each alone
     for (int s = 0; s < full->slots(); ++s) {
+      const std::size_t runs_before = runs;
       const rack::SlotRow& row = table.slots[std::size_t(s)];
       const admission::Settings dry = row.make()->dryProbe();
       std::vector<int> stepped_keys, continuous;
@@ -604,17 +938,41 @@ int main() {
       for (int c = 0; c < int(continuous.size()); ++c)
         for (int place = 0; place < 3; ++place) points.push_back({c, place});
       std::vector<std::string> bad;
-      for (std::size_t c = 0; c < combos; ++c)
+      // A module with many stepped keys (an equaliser's bands) has more combinations than can be run: past kSweepCombos,
+      // every option of every stepped key alone against the others' defaults, then seeded draws of all of them at once.
+      const bool every_combo = combos <= kSweepCombos;
+      const auto option_of = [&](std::size_t c, std::size_t which, std::size_t& rest, std::uint32_t& draw) -> std::size_t {
+        const rack::KeyRow& key = row.keys[std::size_t(stepped_keys[which])];
+        const std::size_t n = std::size_t(key.law.n), def = std::size_t(rack::host_of_units(key.law, key.def));
+        if (every_combo) {
+          const std::size_t o = rest % n;
+          rest /= n;
+          return o;
+        }
+        if (c >= alone.size()) return std::size_t(mulberry32(draw)) % n;
+        return alone[c].first == which ? alone[c].second : def;
+      };
+      alone.assign(1, {std::size_t(-1), 0});   // first of all, every stepped key at its default
+      for (std::size_t w = 0; w < stepped_keys.size(); ++w) {
+        const std::size_t n = std::size_t(row.keys[std::size_t(stepped_keys[w])].law.n);
+        for (std::size_t o = 0; o < std::min<std::size_t>(n, 24); ++o) alone.push_back({w, n <= 24 ? o : o * (n - 1) / 23});   // a seed's range is sampled
+      }
+      const std::size_t total = every_combo ? combos : alone.size() + kSweepDraws;
+      for (std::size_t c = 0; c < total; ++c)
         for (const Point& pt : points) {
+          // Past the limit each continuous key is swept only at the stepped keys' defaults; the other combinations run at
+          // all of them low and all of them high.
+          if (!every_combo && c > 0 && pt.key >= 0) continue;
           auto r = make_rack(table);
           r->set_on(s, true);
           std::size_t rest = c;
+          std::uint32_t draw = 9000 + std::uint32_t(c);
           std::string label;
-          for (int k : stepped_keys) {
-            const rack::KeyLaw& law = row.keys[std::size_t(k)].law;
-            r->set_units(s, k, rack::units_of_host(law, double(rest % std::size_t(law.n))));
-            label += row.keys[std::size_t(k)].address + "=" + std::to_string(rest % std::size_t(law.n)) + " ";
-            rest /= std::size_t(law.n);
+          for (std::size_t w = 0; w < stepped_keys.size(); ++w) {
+            const int k = stepped_keys[w];
+            const std::size_t option = option_of(c, w, rest, draw);
+            r->set_units(s, k, rack::units_of_host(row.keys[std::size_t(k)].law, double(option)));
+            label += row.keys[std::size_t(k)].address + "=" + std::to_string(option) + " ";
           }
           const auto place_of = [](const rack::KeyLaw& law, int place) { return place == 0 ? law.lo : place == 2 ? law.hi : rack::units_of_v(law, 0.5); };
           if (pt.key < 0)
@@ -642,7 +1000,7 @@ int main() {
           if (!finite || (!exempt && y == corner_in)) bad.push_back(label + (finite ? " (the input, untouched)" : " (not finite)"));
           ++runs;
         }
-      check(bad.empty(), "fx/" + std::to_string(row.n) + " " + row.key + " corner sweep, " + std::to_string(combos * points.size()) +
+      check(bad.empty(), "fx/" + std::to_string(row.n) + " " + row.key + " corner sweep, " + std::to_string(runs - runs_before) +
                              " runs: every one finite, and none the input untouched" + (bad.empty() ? "" : " (" + std::to_string(bad.size()) + " not; first: " + bad[0] + ")"));
     }
     std::printf("     corner sweep: %zu runs\n", runs);

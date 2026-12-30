@@ -1,5 +1,5 @@
 {
-  "_about": "The modules the generic slot library can host (ROADMAP B714, ADR-410 r4, ADR-412). One entry per module, in slot order: the first is fx/1, the next fx/2 (SPEC-ENGINE MO-28 numbers slots from 1). Everything the rack knows about a module comes from here and the files it names: the sibling tree and its pin, the manifest inside it, the state-budget row, horde's interim law/mod overlay (tools/rack/law/), the build recipe that compiles its adapter (tools/rack/modules/), and the adapter's factory function. No module is named in code: tools/module_neutral_check.py reads this file and is red when one of these names, a manifest address or a legacy identifier appears as a token in the library, preview_plugin.cpp or bridge_core.*. A consumer picks which entries it links (tools/rack/CMakeLists.txt, horde_rack_registry): the default plug-in takes every entry whose test_only is false. The pins live beside this file (tools/rack/pins/), the library's own, and a consumer may name its own pin directory (HORDE_RACK_PIN_DIR: <key>.pin and foundations.pin there win). Paths are repo-relative; a tree's default is ~-relative and expanded at configure time, never a machine path. tree.untracked_ok keeps Weir's check what it was before B714 (git diff of the clean paths, untracked files allowed: Weir is header-only and an untracked header is never included by a tracked one); every other tree is checked with untracked files too.",
+  "_about": "The modules the generic slot library can host (ROADMAP B714, ADR-410 r4, ADR-412). One entry per module, in slot order: the first is fx/1, the next fx/2 (SPEC-ENGINE MO-28 numbers slots from 1). Everything the rack knows about a module comes from here and the files it names: the sibling tree and its pin, the manifest inside it, the state-budget row, horde's interim law/mod overlay (tools/rack/law/), the build recipe that compiles its adapter (tools/rack/modules/), and the adapter's factory function. No module is named in code: tools/module_neutral_check.py reads this file and is red when one of these names, a manifest address or a legacy identifier appears as a token in the library, preview_plugin.cpp or bridge_core.*. A consumer picks which entries it links (tools/rack/CMakeLists.txt, horde_rack_registry): the default plug-in takes every entry whose test_only is false. The pins live beside this file (tools/rack/pins/), the library's own, and a consumer may name its own pin directory (HORDE_RACK_PIN_DIR: <key>.pin and foundations.pin there win). Paths are repo-relative; a tree's default is ~-relative and expanded at configure time, never a machine path. tree.untracked_ok keeps Weir's check what it was before B714 (git diff of the clean paths, untracked files allowed: Weir is header-only and an untracked header is never included by a tracked one); every other tree is checked with untracked files too. Slot numbers are the entries' order and never change (a new module is appended); `chain` is where the slot runs, lowest first, ties in entry order (default 0). `master` (at most one entry) makes the module the device's fixed last stage instead of a slot: it runs after every slot, always, and `switch` names the module's own on/off key (ROADMAP B438). `manifest_in_repo` reads the manifest from this repo (tools/rack/manifests/, integrations/) for a module whose tree ships none in the shape the rack reads; the tree is still pinned.",
   "modules": [
     {
       "key": "weir",
@@ -12,7 +12,8 @@
       "budget": {"file": "tools/admission/state_budgets.json", "key": "weir"},
       "overlay": "tools/rack/law/weir.json",
       "recipe": "tools/rack/modules/weir.cmake",
-      "factory": "weirModule"
+      "factory": "weirModule",
+      "chain": 30
     },
     {
       "key": "scape",
@@ -25,7 +26,24 @@
       "budget": {"file": "tools/admission/state_budgets.json", "key": "scape"},
       "overlay": "tools/rack/law/scape.json",
       "recipe": "tools/rack/modules/scape.cmake",
-      "factory": "scapeModule"
+      "factory": "scapeModule",
+      "chain": 70
+    },
+    {
+      "key": "limiter",
+      "module": "limiter",
+      "name": "Limiter",
+      "test_only": false,
+      "tree": {"var": "HORDE_BULWARK_DIR", "default": "~/Documents/Claude/synthetic-worlds/Bulwark", "pin": "tools/rack/pins/bulwark.pin", "clean": ["core"], "untracked_ok": false},
+      "manifest": "tools/rack/manifests/limiter.json",
+      "manifest_in_repo": true,
+      "vendored_foundations": "core/third_party/foundations/include/foundations/fx_operator.h",
+      "budget": {"file": "tools/admission/state_budgets.json", "key": "bulwark"},
+      "overlay": "tools/rack/law/limiter.json",
+      "recipe": "tools/rack/modules/bulwark.cmake",
+      "factory": "bulwarkLimiterModule",
+      "chain": 100,
+      "master": {"switch": "lim.on"}
     },
     {
       "key": "passthrough",
