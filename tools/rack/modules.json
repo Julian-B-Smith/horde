@@ -91,6 +91,21 @@
       "chain": 40
     },
     {
+      "key": "mangle",
+      "module": "mangle",
+      "name": "Mangle",
+      "test_only": false,
+      "tree": {"var": "HORDE_MANGLE_DIR", "default": "~/Documents/Claude/synthetic-worlds/Mangle", "pin": "tools/rack/pins/mangle.pin", "clean": ["core"], "untracked_ok": false},
+      "manifest": "tools/rack/manifests/mangle.json",
+      "manifest_in_repo": true,
+      "vendored_foundations": null,
+      "budget": {"file": "tools/admission/state_budgets.json", "key": "mangle"},
+      "overlay": "tools/rack/law/mangle.json",
+      "recipe": "tools/rack/modules/mangle.cmake",
+      "factory": "mangleModule",
+      "chain": 20
+    },
+    {
       "key": "passthrough",
       "module": "passthrough",
       "name": "Pass",

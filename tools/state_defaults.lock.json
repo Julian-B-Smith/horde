@@ -478,6 +478,13 @@
   "module:eq:eq.b6.q": 0.7071067811865476,
   "module:eq:eq.b6.slope": 0,
   "module:eq:io.inGain": 0,
-  "module:eq:io.outGain": 0
+  "module:eq:io.outGain": 0,
+  "module:mangle:io.inGain": 0,
+  "module:mangle:io.outGain": 0,
+  "module:mangle:mangle.mode": 0,
+  "module:mangle:mangle.poverty": 0.5,
+  "module:mangle:mangle.character": 0.3,
+  "module:mangle:mangle.residue": 0,
+  "module:mangle:mangle.mix": 1
  }
 }
