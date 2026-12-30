@@ -887,6 +887,13 @@ if(NOT MSVC)
   target_compile_options(glide_voice_check PRIVATE -O2)
 endif()
 
+# horde's mapping core (ADR-425 R1): routes, LFOs and what they send, against arithmetic of its own. Host-free.
+add_executable(mapping_check tools/mapping_check.cpp tools/mapping/mapping.cpp)
+target_include_directories(mapping_check PRIVATE tools)
+if(NOT MSVC)
+  target_compile_options(mapping_check PRIVATE -O2)
+endif()
+
 add_executable(cpu_bench tools/cpu_bench.cpp)
 target_include_directories(cpu_bench PRIVATE src)
 if(NOT MSVC)
