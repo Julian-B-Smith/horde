@@ -9,12 +9,14 @@
  *
  * mapping_check <group> runs one group. mapping_check --bench prints the instruction cost and judges nothing.
  */
+#ifdef __APPLE__
 #include <libproc.h>
 #include <sys/resource.h>
 #include <unistd.h>
+#endif
 
 #include <algorithm>
-#include <chrono>
+#include <array>
 #include <cmath>
 #include <cstdarg>
 #include <cstdio>
@@ -29,12 +31,15 @@
 #include "mapping/mapping.h"
 
 static long g_allocations = 0;
+#ifndef MAPPING_CHECK_NO_COUNT   // AddressSanitizer brings its own
 void* operator new(std::size_t n) { ++g_allocations; if (void* p = std::malloc(n ? n : 1)) return p; std::abort(); }
 void operator delete(void* p) noexcept { std::free(p); }
 void operator delete(void* p, std::size_t) noexcept { std::free(p); }
+#endif
 
 using namespace mapping;
 
+constexpr double kPi = 3.14159265358979323846;
 static int g_fails = 0;
 static const char* g_group = "";
 static void check(bool ok, const char* what, const char* fmt = "", ...) {
@@ -451,7 +456,7 @@ static void lfos() {
       const std::size_t k = std::size_t(p);
       const double a = d[k], b = d[k + 1], z = k ? d[k - 1] : before, c = d[k + 2];
       if (smooth == 0) return a * (1 - f) + b * f;
-      if (smooth == 1) return a + (b - a) * (0.5 - 0.5 * std::cos(M_PI * f));
+      if (smooth == 1) return a + (b - a) * (0.5 - 0.5 * std::cos(kPi * f));
       const double m0 = (b - z) / 2, m1 = (c - a) / 2, f2 = f * f, f3 = f2 * f;   // the Hermite form of Catmull-Rom
       return std::clamp((2 * f3 - 3 * f2 + 1) * a + (f3 - 2 * f2 + f) * m0 + (3 * f2 - 2 * f3) * b + (f3 - f2) * m1, -1.0, 1.0);
     });
@@ -472,7 +477,7 @@ static void lfos() {
       if (n) {
         const double goal = hold(d, 6.9 * n / 48000.0);
         y += std::clamp(goal - y, -12 / 48000.0, 12 / 48000.0);
-        const double om = 2 * M_PI * 5;
+        const double om = 2 * kPi * 5;
         v += (om * om * (goal - z) - 2 * 0.2 * om * v) / 48000, z += v / 48000;
         if (z > 1 || z < -1) z = z > 1 ? 1 : -1, v = 0;
         top = std::max(top, std::abs(z - goal));
@@ -818,6 +823,66 @@ static void edits() {
   check(step < 0.045 && last == 0 && told.size() > 1 && told[0].add == 1, "an effect's route removed", "largest step %.4f, ends at %.6f", step, last);
 }
 
+// Random tables, settings, shapes, morphs, edits, notes and songs: what comes out is finite, no larger than its routes
+// allow, and the same at two block sizes
+static void storm() {
+  g_group = "storm";
+  int bad = 0, differ = 0;
+  long offsets = 0, allocations = 0;
+  for (std::uint32_t seed = 1; seed <= 60; ++seed) {
+    ref::Stream u("storm", {seed});
+    auto pick = [&](int n) { return int(u.next() * n); };
+    auto table_of = [&] {
+      Routes r;
+      for (int i = 0, n = pick(20); i < n; ++i) {
+        const int kind = pick(8);
+        const Target t = kind < 4 ? engine_target(std::uint32_t(100 + pick(6)), pick(2) ? "osc1.x" : "osc2.y") : kind == 4 ? fx_target(900 + std::uint32_t(pick(3)), "fx.z", pick(3)) : kind == 5 && r.size() ? depth_target(r[pick(r.size())].uid) : lfo_target(pick(4), pick(kLfoParams));
+        std::uint32_t uid = 0;
+        if (r.add(pick(kSources), t, unsigned(pick(16)), &uid) != Refusal::None) continue;
+        for (int c = 0; c < 4; ++c) r.set(uid, c, {pick(4) > 0, Polarity(pick(4)), Curve(pick(3)), u.next(), u.next(), u.next()});
+      }
+      return r;
+    };
+    auto patch = [&] {
+      std::vector<std::array<double, 4>> rows;
+      for (int i = 0; i < 40; ++i) { const int p = pick(kLfoParams); rows.push_back({double(pick(4)), double(p), from_v(row(p), u.next()), double(pick(5) - 1)}); }
+      Shape sh;
+      sh.n = pick(33);
+      for (int i = 0; i < sh.n; ++i) { sh.p[i].id = std::uint32_t(i); for (int c = 0; c < 4; ++c) sh.p[i].t[c] = i ? u.next() : 0, sh.p[i].y[c] = 2 * u.next() - 1, sh.p[i].u[c] = 5 * u.next() - 2.5; }
+      Morph m;
+      m.on = pick(4) > 0, m.audible = pick(4), m.law = MorphLaw(pick(3)), m.temperature = 2 * u.next(), m.cohesion = u.next(), m.seed = std::uint32_t(pick(9999)), m.glide = pick(3) ? 0.05 * u.next() : 0;
+      corner_weights(u.next(), u.next(), m.w);
+      const int lfo = pick(4), group = pick(8);
+      const unsigned on = unsigned(pick(16));
+      return [=](Mapping& x) { for (auto& r : rows) x.set_lfo(int(r[0]), int(r[1]), r[2], int(r[3])); x.set_shape(lfo, sh); x.set_morph(m); x.set_on_corners(group, on); };
+    };
+    const Routes table = table_of();
+    const auto first = patch();
+    std::vector<Ev> score;
+    for (int i = 0; i < 30; ++i) {
+      const double t = u.next();
+      score.push_back({t, On, i, pick(128), u.next(), pick(16)}), score.push_back({t + 0.3 * u.next(), Off, i, 0, u.next()});
+      score.push_back({t + 0.1 * u.next(), What(Wheel + pick(6)), i, 0, u.next() * (pick(2) ? 1 : -1)});
+      score.push_back({u.next(), pick(2) ? Tempo : Jump, 0, 0, 20 + 300 * u.next()});
+      if (i % 6 == 0) { const auto p = patch(); score.push_back({u.next(), Do, 0, 0, 0, 0, p}); }
+      if (i % 6 == 3) { const Routes r = table_of(); score.push_back({u.next(), Do, 0, 0, 0, 0, [r](Mapping& m) { m.set_routes(r); }}); }
+    }
+    Setup s;
+    s.seconds = 1.2, s.keep_log = true, s.mono = seed % 4 == 0, s.release = 0.05;
+    const Trace a = run(s, table, score, first);
+    s.blocks = {37, 1, 1024, 300};
+    const Trace b = run(s, table, score, first);
+    differ += a.log != b.log;
+    offsets += a.offsets, allocations += a.allocations;
+    // 20 routes at depth 1 at most, twice over while one table gives way to another; a Control's residual the same
+    for (const auto& [id, targets] : a.note)
+      for (const auto& [target, points] : targets)
+        for (const Point& p : points) bad += !(std::abs(p.add) <= 60) || !(p.keep >= -2 && p.keep <= 3);
+  }
+  check(bad == 0 && allocations == 0, "60 random patches with random edits: finite, bounded, nothing allocated", "%ld offsets, %d bad", offsets, bad);
+  check(differ == 0, "and the same at two block patterns", "%d differ", differ);
+}
+
 static void limits() {
   g_group = "limits";
   Routes r;
@@ -853,9 +918,13 @@ static void limits() {
 
 // ---- cost ---------------------------------------------------------------------------------------------------------------------------
 static std::uint64_t instructions() {
+#ifdef __APPLE__
   rusage_info_v4 u{};
   proc_pid_rusage(getpid(), RUSAGE_INFO_V4, reinterpret_cast<rusage_info_t*>(&u));
   return u.ri_instructions;
+#else
+  return 0;   // counted on this project's Macs only
+#endif
 }
 static void bench() {
   std::printf("instructions per sample at 48 kHz (a tick is %d samples); per voice in brackets\n", 32);
@@ -889,7 +958,7 @@ static void bench() {
 int main(int argc, char** argv) {
   if (argc > 1 && !std::strcmp(argv[1], "--bench")) return bench(), 0;
   const std::pair<const char*, void (*)()> groups[] = {{"table", table}, {"sources", sources}, {"laws", laws}, {"lfo", lfos}, {"tempo", song}, {"start", starts}, {"blocks", blocks},
-                                                        {"morph", morphs}, {"settings", settings}, {"shared", shared}, {"quiet", quiet}, {"edits", edits}, {"limits", limits}};
+                                                        {"morph", morphs}, {"settings", settings}, {"shared", shared}, {"quiet", quiet}, {"edits", edits}, {"storm", storm}, {"limits", limits}};
   for (auto [name, run_group] : groups)
     if (argc < 2 || !std::strcmp(argv[1], name)) run_group();
   std::printf("%s: %d failed\n", g_fails ? "mapping_check RED" : "mapping_check green", g_fails);

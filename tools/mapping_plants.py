@@ -107,6 +107,8 @@ PLANTS = [
     ("edits", "a macro jumps", "in_[2 + i].to(", "in_[2 + i].set("),
     ("edits", "an edit lands whole at the end", "raw + left * res;", "raw + res;"),
     ("edits", "a removed target keeps its last value", "if (left == 0) return res = 0, raw;", "if (left == 0) return heard;"),
+    ("storm", "every report of the song moves it", "> 1e-6;", "> 0;"),
+    ("storm", "a segment of no length divides", "if (i + 1 == n || x <= l.t[i]) return l.y[i];", "if (i + 1 == n) return l.y[i];\n  if (x == l.t[i]) return 0 / (l.t[i] - x);"),
     ("limits", "room for 4,000 offsets", "out_.reserve(kSlots * (kBodies + 2));", "out_.reserve(4000);"),
     ("limits", "a tick allocates", "  // 2. The sources.\n", "  out_.reserve(out_.capacity() + 1);\n"),
     ("limits", "a cut target is left where it was", "cut_[n_cut_++] = slot_[fading].t;", ""),

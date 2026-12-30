@@ -1455,8 +1455,8 @@ full() {
 
   # HORDE'S MAPPING CORE (ADR-425 R1, tools/mapping/mapping.h), driven with no host: every source, LFO shape and travel
   # against its closed form, a note's values at its first sample, the song through a tempo change and a jump, bit-identical
-  # at nine block patterns, no step from an edit, nothing allocated. Then 94 broken copies, each of which must read red
-  # for the check named, and every check red for one. ~5 s, then ~30 s. Added under ADR-180 §1.
+  # at nine block patterns, no step from an edit, nothing allocated. Then the core broken line by line, each copy of which must read red
+  # in the group named, and every check red for one. ~4 s, then ~40 s. Added under ADR-180 §1.
   "$build_dir/mapping_check" || return 1
   python3 tools/mapping_plants.py || return 1
 
