@@ -111,6 +111,10 @@ enum Source : std::uint8_t {
   kEnv1, kEnv2, kEnv3, kEnv4, kVelocity, kKey, kPressure, kMpePressure, kMpeSlide, kMpeBend, kMpeLift, kRandom,
   kLfo1, kLfo2, kLfo3, kLfo4, kWheel, kBend, kMacro1, kMacro8 = kMacro1 + kMacros - 1, kSources
 };
+// Not a source of its own: what velocity is to an envelope's route whose depth it moves. That is the envelope's velocity
+// row (VO-8) as a route, so it keeps the strike's velocity through a legato change, as the envelope does; `vel` anywhere
+// else follows the newest held note.
+constexpr int kStruck = kSources, kRead = kSources + 1;
 struct SourceRow {
   const char* id;
   const char* label;
@@ -344,7 +348,7 @@ class Mapping {
     std::int32_t id = -1;
     int note = -1;
     std::uint64_t counter = 0, n = 0, start = 0;
-    double s[kSources] = {};
+    double s[kRead] = {};
     Smooth in[kSmoothed];
     Run run[kLfos];
     Rest glide[kLfos];             // over its own LFOs' jumps, or from its own to the shared one
@@ -432,7 +436,7 @@ class Mapping {
   std::uint64_t song_at_ = 0;
   Transport transport_;
 
-  double s_[kSources] = {};      // the shared sources, and the newest held note's for the others
+  double s_[kRead] = {};      // the shared sources, and the newest held note's for the others
   double last_[kWheel] = {};     // the newest note's own, without lead_
   Rest lead_[kWheel];            // from one newest note to the next; a shared LFO's own jumps
   std::uint64_t leader_ = 0;     // whose values those are

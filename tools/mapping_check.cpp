@@ -174,7 +174,8 @@ static Trace play(Mapping& m, const Setup& s, std::vector<Ev> score) {
             if (!v) v = &voices[0];
             const bool goes_on = s.mono && sounding;
             out = &m.note_on(at, e.id, e.ch, e.key, e.v, goes_on ? Start::Continue : Start::Fresh);
-            v->id = e.id, v->ch = e.ch, v->key = e.key, v->vel = e.v, v->held = true;
+            v->id = e.id, v->ch = e.ch, v->key = e.key, v->held = true;
+            if (!goes_on) v->vel = e.v;   // a voice that carries on keeps its strike's, as the engine's does (VO-6)
             if (!goes_on) { v->sounding = true, v->counter = ++counter; std::fill(v->env, v->env + 4, 0.0); }
             break;
           }
@@ -722,6 +723,11 @@ static void starts() {
   check(std::abs(last - 0.1) < 1e-6 && step < 0.05, "a legato note glides to its velocity, it never steps", "largest step %.3f of 0.4", step);
   const double phase = worst(g, 2, kLfo1, [&](std::uint64_t n) { return (ref::sine5(5 * (double(n) / 48000 + 0.23) + 1 / 6.) + 1) / 2; });
   check(phase < 1e-9, "and its voice's LFO runs on", "%.2e", phase);
+  Routes env;
+  wire(env, kVelocity, depth_target(wire(env, kEnv2, kPos, 0.1)), 0.4);
+  const Trace e = run(mono, env, {{0.1, On, 1, 60, 1.0}, {0.33, On, 2, 60, 0.2}});
+  const double held = e.note.count(2) ? e.note.at(2).at(11).back().add : e.note.at(1).at(11).back().add;   // nothing moved: the voice was told nothing more
+  check(std::abs(held - 0.5) < 1e-9, "but an envelope's route keeps the strike's, as the envelope does", "%.4f of 0.5", held);
 }
 
 static std::vector<Ev> busy(double rate) {

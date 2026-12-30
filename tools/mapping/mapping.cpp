@@ -874,7 +874,7 @@ void Mapping::eval(const Slot& s, const double* v, double& add, double& keep) co
       double depth = in.depth;
       for (int j = 0; j < routes_.size(); ++j) {
         const Instance& w = routes_[j].corner[c];
-        if (parent_[j] == i && w.on) depth += w.depth * shaped(w.polarity, w.curve, v[routes_[j].source]);
+        if (parent_[j] == i && w.on) depth += w.depth * shaped(w.polarity, w.curve, v[routes_[j].source == kVelocity && r.source <= kEnv4 ? int(kStruck) : int(routes_[j].source)]);
       }
       sum += k * std::clamp(depth, 0.0, 1.0) * shaped(in.polarity, in.curve, v[r.source]);   // MS-17: it stops at 0
     }
@@ -946,6 +946,7 @@ void Mapping::start_body(Body& b, int note, std::uint64_t at, Start how) {
   for (int k = 0; k < kSlots; ++k) b.add[k] = 0, b.keep[k] = 1, b.rest_add[k] = b.rest_keep[k] = {};
   for (Rest& r : b.glide) r = {};
   std::copy(s_, s_ + kSources, b.s);
+  b.s[kStruck] = notes_[std::size_t(note)].velocity;
   std::copy(env, env + 4, b.s + kEnv1);
   read_inputs(b, true);
   b.s[kRandom] = draw(fnv_word(random_seed_, fnv_word(std::uint32_t(b.n), fnv("mod/random/note"))), 0);
@@ -1000,8 +1001,8 @@ const Offsets& Mapping::note_on(std::uint64_t at, std::int32_t id, int channel, 
   if (n_slots_ == 0) return out_;
   advance_shared(at);
   if (how == Start::Continue) {   // the voice sounds on: its next tick reads the new note, which strikes only a shared envelope (LF-13)
-    double v[kSources];
-    std::copy(s_, s_ + kSources, v);
+    double v[kRead];
+    std::copy(s_, s_ + kRead, v);
     note_inputs(n, v + kVelocity);
     for (int l = 0; l < kLfos; ++l)
       if (lfo_[l].used && !lfo_[l].per_note && lfo_[l].env) strike_shared(l, start_phase(lfo_[l], v), at, false);
@@ -1111,6 +1112,7 @@ Mapping::Body* Mapping::bind(const VoiceIn& v, std::uint64_t at) {
   }
   b->seen = true;
   std::copy(v.env, v.env + 4, b->s + kEnv1);
+  b->s[kStruck] = v.velocity;   // the voice's own, which is its strike's
   if (b->held && !v.held)
     for (int n = 0; n < kLfos; ++n)
       if (lfo_[n].used && lfo_[n].per_note && lfo_[n].env && !b->run[n].released) {
@@ -1174,6 +1176,7 @@ const Offsets& Mapping::tick(std::uint64_t at, const VoiceIn* voices, int count)
     }
     s_[i] = last_[i] + lead_[i].e2;
   }
+  if (newest) s_[kStruck] = newest->s[kStruck];
   sounding_ = count;
 
   // 3. What was edited since the last tick, and the settings for the next one.

@@ -97,6 +97,7 @@ PLANTS = [
     ("start", "MPE after the note-on is late for the start phase", "start_lfos(b, at, b.n == starts_, true);", "void();"),
     ("start", "a shared wave is struck at its own phase", "strike_shared(n, start_phase(l, b.s), at, again || pass > 0);", "strike_shared(n, l.rest.at[kMPhase], at, again || pass > 0);"),
     ("start", "legato steps", "else if (to[i] != b.in[i].target) b.in[i].to(to[i]);", "else b.in[i].set(to[i]);"),
+    ("start", "an envelope's route follows a legato note's velocity", "b->s[kStruck] = v.velocity;", "b->s[kStruck] = b->s[kVelocity];"),
     ("start", "legato restarts the voice's LFO", "if (b->id != v.note_id) b->id = v.note_id, b->note = known();", "if (b->id != v.note_id) { b->id = v.note_id, b->note = known(); for (Run& q : b->run) strike(lfo_[0], q, 0, at, false); }"),
     ("blocks", "every report of the song moves it", "> 1e-6;", "> 0;"),
     ("morph", "the morph's draws are another stream's", "gumbel(fnv_word(m.seed, fnv(key, fnv(\"morph/key/\"))), g);", "gumbel(fnv_word(m.seed, fnv(key, fnv(\"morph/\"))), g);"),
