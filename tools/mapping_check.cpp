@@ -77,14 +77,19 @@ double sine5(double p) {   // the lab's five points
     default: return -1 + bend(b, -.5);
   }
 }
-struct Glide {   // a source's jumps, more than 0.12 between ticks, each let go as (1 + x) e^-x over 6 ms
-  double last = NAN, res = 0, x = 0;
-  double operator()(double s) {
-    x += 32 / 288.;
-    double left = res * (1 + x) * std::exp(-x);
-    if (std::abs(s - last) > 0.12) res = left = last + left - s, x = 0;
-    last = s;
-    return s + left;
+// A source's jumps, each let go from the first tick after it as (1 + x) e^-x over 6 ms, added up. The jumps are named by
+// the test, never guessed from how far the source moved.
+struct Jumps {
+  struct One { double from, late, by; };
+  std::vector<One> at;
+  void add(double sample, double before, double after, double late) { at.push_back({std::ceil(sample / 32 - 1e-9) * 32, late, (before - after) / 2}); }   // in y; kept in the source's 0 to 1
+  void own(double sample, double before, double after) { add(sample, before, after, 0); }       // the wave's: found by the tick
+  void event(double sample, double before, double after) { add(sample, before, after, 32); }   // a note's or the host's: a tick old at its first
+  double left(double n) const {
+    double sum = 0;
+    for (const One& j : at)
+      if (n >= j.from) { const double x = (n - j.from + j.late) / 288; sum += j.by * (1 + x) * std::exp(-x); }
+    return sum;
   }
 };
 double curve(Curve c, double s) { return c == Curve::Linear ? s : c == Curve::Exponential ? s * s : 1 - (1 - s) * (1 - s); }
@@ -281,6 +286,29 @@ static double worst(const Trace& t, int id, int source, const std::function<doub
   return n ? w : 1e9;
 }
 
+static std::uint64_t instructions() {
+#ifdef __APPLE__
+  rusage_info_v4 u{};
+  proc_pid_rusage(getpid(), RUSAGE_INFO_V4, reinterpret_cast<rusage_info_t*>(&u));
+  return u.ri_instructions;
+#else
+  return 0;   // counted on this project's Macs only
+#endif
+}
+
+// Four per-note random LFOs, each on one target of 16 voices: what a sample of them costs. smooth 3: sample and hold
+static double random_cost(int travel, int smooth) {
+  Routes r;
+  for (int n = 0; n < 4; ++n) wire(r, kLfo1 + n, engine_target(std::uint32_t(20 + n), "osc1.x"), 0.3, Polarity::Bipolar);
+  Mapping* m = fresh(48000, r, [&](Mapping& x) { for (int n = 0; n < 4; ++n) x.set_lfo(n, kVoice, 1), x.set_lfo(n, kShape, smooth == 3 ? 1 : 2), x.set_lfo(n, kSmooth, smooth % 3), x.set_lfo(n, kTravel, travel); });
+  std::vector<VoiceIn> v;
+  for (int i = 0; i < 16; ++i) m->note_on(0, i, 0, 60, 1), v.push_back({i, i, 0, 60, 1, std::uint64_t(i + 1), true, {}});
+  const std::uint64_t before = instructions();
+  for (std::uint64_t k = 0; k < 1500; ++k) m->tick(k * 32, v.data(), 16);
+  delete m;
+  return double(instructions() - before) / 48000;
+}
+
 // ---- the groups --------------------------------------------------------------------------------------------------------------
 static void table() {
   g_group = "table";
@@ -407,9 +435,9 @@ static void lfos() {
   wire(r, kLfo1, kPos, 1, Polarity::Bipolar);
   auto set = [](std::initializer_list<std::pair<int, double>> v) { std::vector<std::pair<int, double>> c(v); return [c](Mapping& m) { for (auto [p, x] : c) m.set_lfo(0, p, x); }; };
   const std::vector<Ev> note{{0.1, On, 1, 60, 1}, {0.4371, On, 2, 64, 1}};
-  auto form = [&](const char* what, double tolerance, const Trace& t, int id, const std::function<double(double)>& y, double from = 0) {   // y of seconds
-    ref::Glide g;
-    const double w = worst(t, id, kLfo1, [&](std::uint64_t n) { return g((y(double(n) / s.rate) + 1) / 2); }, std::uint64_t(from * s.rate));
+  auto form = [&](const char* what, double tolerance, const Trace& t, int id, const std::function<double(double)>& y, const ref::Jumps& jumps = {}) {   // y of seconds
+    const double on = id < 0 ? 0 : double(t.on.at(id));
+    const double w = worst(t, id, kLfo1, [&](std::uint64_t n) { return (y(double(n) / s.rate) + 1) / 2 + jumps.left(on + double(n)); });
     check(w <= tolerance, what, "%.2e", w);
   };
   form("a shared 3 Hz sine from the load", 1e-9, run(s, r, note, set({{kRate, 3}})), -1, [](double t) { return ref::sine5(3 * t); });
@@ -420,12 +448,11 @@ static void lfos() {
   form("per note, retriggered: from the note's own start", 1e-9, run(s, r, note, set({{kRate, 3}, {kVoice, 1}, {kRetrig, 1}, {kPhase, 36}})), 2, [](double t) { return ref::sine5(3 * t + 0.1); });
   Trace t = run(s, r, note, set({{kRate, 2.3}, {kRetrig, 1}}));
   double w = 0;
-  ref::Glide over;   // the first note finds silence, where nothing hears the jump
+  ref::Jumps over;   // the first note finds silence, where nothing hears the jump
+  over.event(20981, ref::sine5(2.3 * (20981 - 4800) / 48000), 0);
   for (const auto& [at, all] : t.shared) {
     const double n = double(at) / 48000, from = n >= 0.4371 ? double(std::llround(0.4371 * 48000)) / 48000 : n >= 0.1 ? 0.1 : 0;
-    if (at == 4800) over = {};
-    if (at == 20992) over(0.5);   // the second note's own sample is before this tick: the glide starts there, at phase 0
-    w = std::max(w, std::abs(all[kLfo1] - over((ref::sine5(2.3 * (n - from)) + 1) / 2)));
+    w = std::max(w, std::abs(all[kLfo1] - (ref::sine5(2.3 * (n - from)) + 1) / 2 - over.left(double(at))));
   }
   check(w < 1e-7, "shared and retriggered: every note starts it over", "%.2e", w);
   auto drawn = [&](std::initializer_list<std::array<double, 3>> pts) {
@@ -435,20 +462,50 @@ static void lfos() {
   };
   form("triangle", 1e-9, run(s, r, note, drawn({{0, 0, 0}, {.25, 1, 0}, {.5, 0, 0}, {.75, -1, 0}, {1, 0, 0}})), -1,
        [](double x) { const double p = 2 * x - std::floor(2 * x); return p < .25 ? 4 * p : p < .75 ? 2 - 4 * p : 4 * p - 4; });
-  form("ramp up", 1e-7, run(s, r, note, drawn({{0, -1, 0}, {1, 1, 0}})), -1, [](double x) { return 2 * (2 * x - std::floor(2 * x)) - 1; });
-  form("a square: two points at one time", 1e-7, run(s, r, note, drawn({{0, 1, 0}, {.5, 1, 0}, {.5, -1, 0}, {1, -1, 0}})), -1, [](double x) { return 2 * x - std::floor(2 * x) < .5 ? 1.0 : -1.0; });
+  auto repeat = [](double hz, double from, int n, double before, double after) {   // the same jump once a cycle
+    ref::Jumps j;
+    for (int k = 0; k < n; ++k) j.own((from + k) / hz * 48000, before, after);
+    return j;
+  };
+  form("ramp up", 1e-7, run(s, r, note, drawn({{0, -1, 0}, {1, 1, 0}})), -1, [](double x) { return 2 * (2 * x - std::floor(2 * x)) - 1; }, repeat(2, 1, 4, 1, -1));
+  ref::Jumps square = repeat(2, 1, 4, -1, 1);
+  for (auto j : repeat(2, 0.5, 4, 1, -1).at) square.at.push_back(j);
+  form("a square: two points at one time", 1e-7, run(s, r, note, drawn({{0, 1, 0}, {.5, 1, 0}, {.5, -1, 0}, {1, -1, 0}})), -1, [](double x) { return 2 * x - std::floor(2 * x) < .5 ? 1.0 : -1.0; }, square);
   form("the last point's level holds to the cycle's end", 1e-7, run(s, r, note, drawn({{0, 0, 1.25}, {.5, 1, 0}})), -1,
-       [](double x) { const double p = 2 * x - std::floor(2 * x); return p < .5 ? ref::bend(2 * p, 1.25) : 1.0; });
+       [](double x) { const double p = 2 * x - std::floor(2 * x); return p < .5 ? ref::bend(2 * p, 1.25) : 1.0; }, repeat(2, 1, 4, 1, 0));
+  ref::Jumps nearly = repeat(2, 1, 4, 1, -1);
+  for (auto j : repeat(2, 0.5001, 4, -1, 1).at) nearly.at.push_back(j);
+  form("a rise over within a tick glides as a step does", 1e-7, run(s, r, note, drawn({{0, -1, 0}, {.5, -1, 0}, {.5001, 1, 0}, {1, 1, 0}})), -1, [](double x) { const double p = 2 * x - std::floor(2 * x); return p <= .5 ? -1.0 : 1.0; }, nearly);
+  std::vector<std::array<double, 3>> many;   // 32 points crowded into the first third: each quicker than a tick, none of them a step
+  for (int i = 0; i < 31; ++i) many.push_back({i / 93., std::sin(2 * kPi * i / 93.), 0});
+  many.push_back({1, 0, 0});
+  Shape crowd;
+  for (const auto& q : many) { for (int k = 0; k < 4; ++k) crowd.p[crowd.n].t[k] = q[0], crowd.p[crowd.n].y[k] = q[1]; crowd.p[crowd.n].id = std::uint32_t(crowd.n); ++crowd.n; }
+  form("a curve drawn in many short segments is no row of steps", 1e-9, run(s, r, note, [&](Mapping& m) { m.set_shape(0, crowd), m.set_lfo(0, kRate, 40); }), -1, [&](double x) {
+    const double p = 40 * x + 1e-13 - std::floor(40 * x + 1e-13);
+    std::size_t i = 0;
+    while (i + 2 < many.size() && many[i + 1][0] <= p) ++i;
+    return many[i][1] + (many[i + 1][1] - many[i][1]) * (p - many[i][0]) / (many[i + 1][0] - many[i][0]);
+  });
+  // A rise is not a jump however fast it is drawn: 8 % of a cycle, in 4 ms and in 2.7 ms
+  for (double hz : {20.0, 30.0})
+    form(hz == 20 ? "a rise drawn over 4 ms is played as drawn" : "and one over 2.7 ms", 1e-9, run(s, r, note, [&](Mapping& m) { drawn({{0, -1, 0}, {.08, 1, 0}, {1, -1, 0}})(m); m.set_lfo(0, kRate, hz); }), -1,
+         [hz](double x) { const double p = hz * x + 1e-13 - std::floor(hz * x + 1e-13); return p < .08 ? 2 * p / .08 - 1 : 1 - 2 * (p - .08) / .92; });
 
   // 6.9 Hz: no cycle starts exactly on a sample, where the last bit would decide the tick
   // Sample and hold, the random kind and the travels, against draws taken in order
   std::vector<double> d = ref::Stream("mod/lfo1/global", {5}).levels(100), d2 = ref::Stream("mod/lfo1/note", {2, 5}).levels(100);
   const double before = [] { ref::Stream z("mod/lfo1/global", {5}); z.a -= 0x6D2B79F5u; return 2 * z.next() - 1; }();
   auto hold = [](const std::vector<double>& v, double p) { return v[std::size_t(p + 1e-12)]; };
+  auto draws = [](const std::vector<double>& v, double on) {   // S&H's jumps, from one draw to the next
+    ref::Jumps j;
+    for (int k = 1; k < 14; ++k) j.own(on + k / 6.9 * 48000, v[std::size_t(k - 1)], v[std::size_t(k)]);
+    return j;
+  };
   auto seeded = [&](std::initializer_list<std::pair<int, double>> v) { auto f = set(v); return [f](Mapping& m) { m.set_seed(0, 5); f(m); }; };
-  form("S&H: a level a cycle, the seed's draws in order", 1e-7, run(s, r, note, seeded({{kRate, 6.9}, {kShape, 1}, {kTravel, 0}})), -1, [&](double x) { return hold(d, 6.9 * x); });
-  form("S&H per note: the second note has its own", 1e-7, run(s, r, note, seeded({{kRate, 6.9}, {kShape, 1}, {kTravel, 0}, {kVoice, 1}, {kRetrig, 1}})), 2, [&](double x) { return hold(d2, 6.9 * x); });
-  form("per note, Rewind: every note plays the first draws", 1e-7, run(s, r, note, seeded({{kRate, 6.9}, {kShape, 1}, {kTravel, 0}, {kVoice, 1}, {kRetrig, 1}, {kStrike, 2}})), 2, [&](double x) { return hold(d, 6.9 * x); });
+  form("S&H: a level a cycle, the seed's draws in order", 1e-7, run(s, r, note, seeded({{kRate, 6.9}, {kShape, 1}, {kTravel, 0}})), -1, [&](double x) { return hold(d, 6.9 * x); }, draws(d, 0));
+  form("S&H per note: the second note has its own", 1e-7, run(s, r, note, seeded({{kRate, 6.9}, {kShape, 1}, {kTravel, 0}, {kVoice, 1}, {kRetrig, 1}})), 2, [&](double x) { return hold(d2, 6.9 * x); }, draws(d2, 20981));
+  form("per note, Rewind: every note plays the first draws", 1e-7, run(s, r, note, seeded({{kRate, 6.9}, {kShape, 1}, {kTravel, 0}, {kVoice, 1}, {kRetrig, 1}, {kStrike, 2}})), 2, [&](double x) { return hold(d, 6.9 * x); }, draws(d, 20981));
   for (int smooth = 0; smooth < 3; ++smooth) {
     const char* names[] = {"random, linear", "random, cosine", "random, cubic"};
     form(names[smooth], 1e-9, run(s, r, note, seeded({{kRate, 6.9}, {kShape, 2}, {kTravel, 0}, {kSmooth, double(smooth)}})), -1, [&](double x) {
@@ -487,6 +544,32 @@ static void lfos() {
     check(wa < 1e-9, "travel, Rate: a straight line at its rate", "%.2e", wa);
     check(wb < 1e-9 && top > 0.5, "travel, Spring: the damped spring, step for step", "%.2e", wb);
   }
+  {   // The same over a wave that moves inside its cycle, at each smoothing and both travels
+    double w2 = 0;
+    for (int smooth = 0; smooth < 3; ++smooth)
+      for (int travel : {2, 3}) {
+        const Trace a = run(s, r, note, seeded({{kRate, 6.9}, {kShape, 2}, {kSmooth, double(smooth)}, {kTravel, double(travel)}, {kTravelRate, 4}, {kSpringHz, 5}, {kSpringZeta, 0.2}}));
+        auto wave = [&](int n) {
+          const double p = 6.9 * n / 48000.0 + 1e-13, f = p - std::floor(p);
+          const std::size_t k = std::size_t(p);
+          const double y0 = d[k], y1 = d[k + 1], z = k ? d[k - 1] : before, c = d[k + 2];
+          if (smooth == 0) return y0 + (y1 - y0) * f;
+          if (smooth == 1) return y0 + (y1 - y0) * (0.5 - 0.5 * std::cos(kPi * f));
+          const double m0 = (y1 - z) / 2, m1 = (c - y0) / 2, f2 = f * f, f3 = f2 * f;
+          return std::clamp((2 * f3 - 3 * f2 + 1) * y0 + (f3 - 2 * f2 + f) * m0 + (3 * f2 - 2 * f3) * y1 + (f3 - f2) * m1, -1.0, 1.0);
+        };
+        double y = wave(0), v = 0;
+        for (int n = 0; n < 96000; ++n) {
+          if (n) {
+            const double goal = wave(n), om = 2 * kPi * 5;
+            if (travel == 2) y += std::clamp(goal - y, -8 / 48000.0, 8 / 48000.0);
+            else { v += (om * om * (goal - y) - 2 * 0.2 * om * v) / 48000, y += v / 48000; if (y > 1 || y < -1) y = y > 1 ? 1 : -1, v = 0; }
+          }
+          if (n % 32 == 0) w2 = std::max(w2, std::abs(a.shared[std::size_t(n / 32)].second[kLfo1] - (y + 1) / 2));
+        }
+      }
+    check(w2 < 1e-9, "Rate and Spring after each smoothing, sample by sample", "%.2e", w2);
+  }
   // LF-13: one cycle, then its last level; at the note-off it falls to 0 as osc 1's envelope releases
   auto env = [&](Mapping& m) { drawn({{0, -1, 0}, {.5, 1, 0}, {1, 0.2, 0}})(m); m.set_lfo(0, kVoice, 1); m.set_lfo(0, kEnvMode, 1); m.set_release(0.2, 0); };
   Setup e = s;
@@ -496,6 +579,37 @@ static void lfos() {
   check(w < 1e-9, "envelope mode: one cycle, then it stays", "%.2e", w);
   w = worst(t, 1, kLfo1, [&](std::uint64_t n) { return 0.6 * std::max(0.0, 1 - double(n - 48000) / 9600); }, 48032);
   check(w < 4e-3, "and its release, seen from the tick after the note-off", "%.2e, a tick is %.2e", w, 0.6 * 32 / 9600);
+  t = run(e, r, {{0.10005, On, 1, 60, 1}, {0.1003, Off, 1}}, [&](Mapping& m) { env(m), m.set_lfo(0, kVoice, 0); });
+  check(t.shared[300].second[kLfo1] > 0 && t.shared.back().second[kLfo1] == 0, "a shared envelope lets go of a note shorter than a tick", "%.4f, then %.4f", t.shared[300].second[kLfo1], t.shared.back().second[kLfo1]);
+  // A plucked envelope keeps its attack: 2, 3 and 5 ms up, then down to 300 ms
+  w = 0;
+  for (double ms : {2.0, 3.0, 5.0}) {
+    t = run(s, r, {{0.1, On, 1, 60, 1}}, [&](Mapping& m) { drawn({{0, -1, 0}, {ms / 300, 1, 0}, {1, -1, 0}})(m); m.set_lfo(0, kRate, 1 / 0.3), m.set_lfo(0, kVoice, 1), m.set_lfo(0, kEnvMode, 1); });
+    w = std::max(w, worst(t, 1, kLfo1, [&](std::uint64_t n) { const double x = double(n) / 48; return x < ms ? x / ms : std::max(0.0, 1 - (x - ms) / (300 - ms)); }));
+  }
+  check(w < 1e-9, "envelope mode: a 2 ms attack is a 2 ms attack", "%.2e", w);
+  {   // A route that comes back after a long gap: its per-note LFO starts over, and what it missed is not played through
+    Mapping* m = fresh(48000, r, [&](Mapping& x) { x.set_seed(0, 5), x.set_lfo(0, kVoice, 1), x.set_lfo(0, kShape, 1), x.set_lfo(0, kTravel, 3), x.set_lfo(0, kRate, 6.9); });
+    Routes away;
+    wire(away, kVelocity, kPos, 0.5);
+    std::vector<VoiceIn> v;
+    for (int i = 0; i < 8; ++i) m->note_on(0, i, 0, 60, 1), v.push_back({i, i, 0, 60, 1, std::uint64_t(i + 1), true, {}});
+    std::uint64_t at = 0;
+    for (int k = 0; k < 100; ++k, at += 32) m->tick(at, v.data(), 8);
+    m->set_routes(away);
+    for (int k = 0; k < 60000; ++k, at += 32) m->tick(at, v.data(), 8);
+    m->set_routes(r);
+    double off = 0, one = 0;
+    std::uint64_t most = 0;
+    for (int k = 0; k < 8; ++k, at += 32) {
+      const std::uint64_t was = instructions();
+      m->tick(at, v.data(), 8);
+      most = std::max(most, instructions() - was);
+      for (int i = 0; i < 8; ++i) m->voice_value(i, kLfo1, one), off = std::max(off, std::abs(one - (ref::Stream("mod/lfo1/note", {std::uint32_t(i + 1), 5}).levels(1)[0] + 1) / 2));
+    }
+    check(off < 1e-12 && most < 400000, "a route back after 40 s: its LFO starts over, in a tick's work", "%.2e, %llu instructions at most", off, (unsigned long long)most);
+    delete m;
+  }
   Routes two = r;
   wire(two, kLfo2, kLevel, 0.5, Polarity::Bipolar);
   Trace pair = run(s, two, note, [&](Mapping& m) { seeded({{kRate, 6.9}, {kShape, 1}, {kTravel, 0}})(m); m.set_lfo(1, kShape, 1); m.set_lfo(1, kRate, 7); m.set_lfo(1, kTravel, 0); m.set_seed(1, 5); });
@@ -518,24 +632,28 @@ static void song() {
   auto quarters = [](double t) { return t < 1 ? 2 * t : t < 2 ? 2 + 1.5 * (t - 1) : 32 + 1.5 * (t - 2); };   // it runs on at tempo while stopped
   auto back = [&](double t) { return t < 3.5 ? quarters(t) : 33.5 + 1.5 * (t - 3.5); };
   const Trace t = run(s, r, score, patch(9, false, false, 0));
-  ref::Glide g0;
-  double w = worst(t, -1, kLfo1, [&](std::uint64_t n) { return g0((ref::sine5(back(double(n) / 48000)) + 1) / 2); });
+  auto leaps = [&](double length) {   // the locate at 2 s, and at 3.5 s the host's own place after half a second stopped
+    ref::Jumps j;
+    j.event(96000, ref::sine5(3.5 / length + 1e-13), ref::sine5(32 / length + 1e-13)), j.event(168000, ref::sine5(34.25 / length + 1e-13), ref::sine5(33.5 / length + 1e-13));
+    return j;
+  };
+  const ref::Jumps g0 = leaps(1);
+  double w = worst(t, -1, kLfo1, [&](std::uint64_t n) { return (ref::sine5(back(double(n) / 48000)) + 1) / 2 + g0.left(double(n)); });
   check(w < 1e-7, "a quarter-note sine sits on the song through a tempo change, a jump, a stop and a start", "%.2e", w);
   struct Len { int i; double quarters; const char* name; };
   for (Len l : {Len{0, 1 / 8., "1/32"}, {4, 1 / 3., "1/8T"}, {8, 0.75, "1/8D"}, {15, 3.5, "1 bar of 7/8"}, {13, 7 / 3., "1 bar T of 7/8"}, {21, 14, "4 bars of 7/8"}}) {
     Setup m = s;
     m.num = 7, m.den = 8;
     const Trace q = run(m, r, score, patch(l.i, false, false, 0));
-    ref::Glide g;
-    w = worst(q, -1, kLfo1, [&](std::uint64_t n) { return g((ref::sine5(back(double(n) / 48000) / l.quarters + 1e-13) + 1) / 2); });
+    const ref::Jumps g = leaps(l.quarters);
+    w = worst(q, -1, kLfo1, [&](std::uint64_t n) { return (ref::sine5(back(double(n) / 48000) / l.quarters + 1e-13) + 1) / 2 + g.left(double(n)); });
     check(w < 1e-7, l.name, "%.2e", w);
   }
   const Trace n = run(s, r, score, patch(9, true, true, 0));
   w = worst(n, 1, kLfo1, [&](std::uint64_t k) { const double x = double(k) / 48000 + 0.05; return (ref::sine5(x < 1 ? 2 * (x - 0.05) : 1.9 + 1.5 * (x - 1)) + 1) / 2; });
   check(w < 1e-9, "synced and retriggered: a cycle from the note at the tempo, which a jump leaves alone", "%.2e", w);
   const Trace f = run(s, r, score, patch(9, true, false, 0));
-  ref::Glide g1;
-  w = worst(f, 1, kLfo1, [&](std::uint64_t k) { return g1((ref::sine5(back(double(k) / 48000 + 0.05)) + 1) / 2); });
+  w = worst(f, 1, kLfo1, [&](std::uint64_t k) { return (ref::sine5(back(double(k) / 48000 + 0.05)) + 1) / 2 + g0.left(double(k) + 2400); });
   check(w < 1e-7, "per note and synced: on the song", "%.2e", w);
   // The same bar meets the same draw, whatever was played before it
   Setup longer = s;
@@ -580,6 +698,22 @@ static void starts() {
     w = std::max(w, std::abs(t.at(i + 1, 13, n) - (0.3 * ref::sine5(4 * at[i]) + 0.3 * 0.25 * (i + 1))));
   }
   check(w < 1e-9, "a note between ticks has its velocity, its LFOs and its MPE at its own first sample", "%.2e", w);
+  // What a note brings sets where its own wave starts: velocity, random, a macro, MPE after the note-on, another LFO
+  w = 0;
+  for (bool voice : {true, false})
+    for (int source : {int(kVelocity), int(kRandom), int(kMacro1), int(kMpePressure), int(kLfo2)}) {
+      Routes p;
+      wire(p, kLfo1, kPos, 1, Polarity::Bipolar), wire(p, source, lfo_target(0, kPhase), 0.5);
+      Setup k = s;
+      k.keep_sources = true;
+      const Trace q = run(k, p, {{9629 / 48000., On, 1, 60, 0.7}, {9629 / 48000., Pres, 1, 0, 0.7}}, [&](Mapping& m) {
+        m.set_macro(0, 0.7), m.set_lfo(0, kRate, 3), m.set_lfo(0, kRetrig, 1), m.set_lfo(0, kVoice, voice);
+        m.set_lfo(1, kVoice, 1), m.set_lfo(1, kRetrig, 1), m.set_lfo(1, kPhase, 126);
+      });
+      const double v = source == kRandom ? ref::Stream("mod/random/note", {1, 1}).next() : source == kLfo2 ? (ref::sine5(0.35) + 1) / 2 : 0.7;
+      w = std::max({w, std::abs(q.at(1, 11, 9629) - ref::sine5(0.5 * v)), worst(q, 1, kLfo1, [&](std::uint64_t n) { return (ref::sine5(3 * double(n) / 48000 + 0.5 * v) + 1) / 2; })});
+    }
+  check(w < 1e-9, "a route onto a start phase is read from the note it starts", "%.2e", w);
   Setup mono = s;
   mono.mono = true, mono.keep_sources = true;
   const Trace g = run(mono, r, {{0.1, On, 1, 60, 1.0}, {0.33, On, 2, 60, 0.2}}, patch);
@@ -679,6 +813,21 @@ static void morphs() {
   const int pick = quantum_pick("osc1.tablePos", q);
   check(std::abs(run(s, r, note, law(MorphLaw::Quantum, 0.35, 0.6)).at(1, 11, 9600) - (pick == 3 ? 0 : depth[pick])) < 1e-12, "Quantum: the target's own pick, whole", "corner %c", 'A' + pick);
   check(std::abs(run(s, r, note, law(MorphLaw::Blend, 0.5, 0.0, 2)).at(1, 11, 9600) - 0.5) < 1e-12, "a corner where the source is off does not count (MO-26)");
+  // Each source its own switch: with only corner B's on, its targets hear B's depth and every other source's hear both
+  const std::pair<const char*, int> owned[] = {{"osc1.x", kOsc1}, {"mix.osc1", kOsc1}, {"osc2.x", kOsc2}, {"mix.osc2", kOsc2}, {"osc3.tablePos", kOsc3}, {"mix.osc3", kOsc3}, {"sub.x", kSub}, {"mix.sub", kSub}, {"noise.x", kNoise}, {"mix.noise", kNoise}, {"env1.x", kNoGroup}};
+  Routes many;
+  for (std::uint32_t i = 0; i < std::size(owned); ++i) {
+    const std::uint32_t one = wire(many, kMacro1, engine_target(200 + i, owned[i].first), 0.1);
+    many.set(one, 1, {true, Polarity::Unipolar, Curve::Linear, 0.5, 0, 1});
+  }
+  wire(many, kMacro1, fx_target(300, "slot1.x", 0), 0.1), many.set(many[many.size() - 1].uid, 1, {true, Polarity::Unipolar, Curve::Linear, 0.5, 0, 1});
+  int own = 0;
+  for (int group = 0; group <= kSlot1; ++group) {
+    const Trace o = run(s, many, note, [&](Mapping& m) { law(MorphLaw::Blend, 0.5, 0)(m); m.set_on_corners(group, 2); });
+    for (std::uint32_t i = 0; i < std::size(owned); ++i) own += std::abs(o.at(1, 200 + i, 9600) - (owned[i].second == group ? 0.5 : 0.3)) < 1e-12;
+    own += std::abs(o.at(-1, 300, 9600) - (group == kSlot1 ? 0.5 : 0.3)) < 1e-12;
+  }
+  check(own == (kSlot1 + 1) * int(std::size(owned) + 1), "five sources and the first FX slot, each on its own switch", "%d of %d", own, (kSlot1 + 1) * int(std::size(owned) + 1));
   const Trace g = run(s, r, {{0.05, On, 1, 60, 1}, {0.2, Do, 0, 0, 0, 0, law(MorphLaw::Blend, 1, 0)}}, law(MorphLaw::Blend, 0, 0));
   w = 0;
   for (const Point& p : g.note.at(1).at(11))
@@ -812,6 +961,91 @@ static void edits() {
     // The glide's steepest tick is 1/e of ci / tau: 0.041 of the way
     check(step < 2 * 0.045 && std::abs(end - c.to) < 1e-6, c.what, "largest step %.4f, ends at %.6f", step, end);
   }
+  // Edits at every tick, as a host's automation and a dragged depth make them: nothing they don't touch may notice
+  {
+    Routes two;
+    wire(two, kEnv2, kPos, 0.5), wire(two, kLfo1, kPos, 0.2, Polarity::Bipolar);
+    const std::uint32_t other = wire(two, kLfo2, kLevel, 0.3, Polarity::Bipolar);
+    Setup s;
+    s.seconds = 0.6, s.keep_sources = true;
+    std::vector<Ev> score{{0.1, On, 1, 60, 1}};
+    for (int k = 0; k < 600; ++k)
+      score.push_back({(4800 + 32 * k) / 48000., Do, 0, 0, 0, 0, [=](Mapping& m) {
+                         Routes now = two;
+                         now.set(other, -1, {true, Polarity::Bipolar, Curve::Linear, 0.3 + 0.001 * (k % 300), 0, 1});
+                         m.set_routes(now);
+                         m.set_lfo(0, kRate, 2 + 0.01 * k), m.set_lfo(0, kSpringHz, 1 + 0.01 * k), m.set_lfo(1, kRate, 1 + 0.02 * k), m.set_lfo(2, kRate, 1 + 0.02 * k);
+                       }});
+    const Trace t = run(s, two, score, [](Mapping& m) { m.set_lfo(0, kRate, 2); });
+    double w = 0, p = 2 * 0.1;
+    for (int k = 0; k < 600; ++k, p += (2 + 0.01 * (k - 1)) * 32 / 48000) w = std::max(w, std::abs(t.at(1, 11, std::uint64_t(4800 + 32 * k)) - 0.5 * std::min(1.0, 32 * k / 4800.) - 0.2 * ref::sine5(p)));
+    check(w < 1e-9, "settings and another route changed at every tick: an envelope and an LFO move on untouched", "%.2e", w);
+    Routes drag;
+    const std::uint32_t held = wire(drag, kEnv2, kPos, 0);
+    score.resize(1);
+    for (int k = 0; k < 450; ++k)
+      score.push_back({(4800 + 32 * k) / 48000., Do, 0, 0, 0, 0, [=](Mapping& m) { Routes now = drag; now.set(held, -1, {true, Polarity::Unipolar, Curve::Linear, k / 450., 0, 1}); m.set_routes(now); }});
+    const Trace u = run(s, drag, score);
+    w = 0;
+    for (int k = 0; k < 450; ++k) w = std::max(w, std::abs(u.at(1, 11, std::uint64_t(4800 + 32 * k)) - k / 450. * std::min(1.0, 32 * k / 4800.)));
+    check(w < 0.0125 / 0.3, "a depth dragged for 0.3 s is followed 12 ms behind", "%.4f at most", w);
+  }
+  // Every setting of an LFO flipped while it plays: a step of its own size glides, whatever caused it
+  {
+    using Set = std::vector<std::pair<int, double>>;
+    struct Flip { const char* what; Set from, to; };
+    const Flip flips[] = {{"sync", {}, {{kSync, 1}}}, {"a division", {{kSync, 1}}, {{kDivision, 13}}}, {"a phase on the song", {{kSync, 1}}, {{kPhase, 180}}}, {"envelope mode", {}, {{kEnvMode, 1}}},
+                          {"S&H", {}, {{kShape, 1}, {kTravel, 0}}}, {"back from S&H", {{kShape, 1}, {kTravel, 0}}, {{kShape, 0}}}, {"a smoothing", {{kShape, 2}, {kTravel, 0}}, {{kSmooth, 2}}},
+                          {"travel off", {{kShape, 1}, {kTravel, 2}, {kTravelRate, 0.5}}, {{kTravel, 0}}}, {"travel time", {{kShape, 1}, {kTravelTime, 0.02}}, {{kTravelTime, 4}}}};
+    double worst_step = 0;
+    const char* where = "";
+    for (const Flip& f : flips)
+      for (bool voice : {false, true})
+        for (double at : {0.2503, 0.41, 0.507}) {   // 0.507: 7 ms into a cycle's travel
+          Routes r;
+          wire(r, kLfo1, kPos, 1), wire(r, kLfo1, kFx, 1);
+          auto set = [](const Set& v) { return [=](Mapping& m) { for (auto [p, x] : v) m.set_lfo(0, p, x); }; };
+          Setup s;
+          s.seconds = 0.9;
+          const Trace t = run(s, r, {{0, On, 1, 60, 1}, {at, Do, 0, 0, 0, 0, set(f.to)}}, [&](Mapping& m) { m.set_lfo(0, kRate, 2), m.set_lfo(0, kVoice, voice), m.set_seed(0, 5); set(f.from)(m); });
+          for (int id : {1, -1}) {
+            double last = NAN;
+            const std::vector<Point>& all = t.note.at(id).at(id < 0 ? 900 : 11);
+            for (const Point& p : all) {
+              if (p.at > std::uint64_t(at * 48000) && p.at < std::uint64_t(at * 48000) + 33 && std::abs(p.add - last) > worst_step) worst_step = std::abs(p.add - last), where = f.what;
+              last = p.add;
+            }
+          }
+        }
+    check(worst_step < 0.05 && worst_step > 0, "any setting flipped while it plays glides", "largest step %.4f, at %s", worst_step, where);
+    // From one wave per note to one for all, and back, on a voice and on an effect
+    Routes r;
+    wire(r, kLfo1, kPos, 1), wire(r, kLfo1, kFx, 1);
+    double step = 0;
+    for (bool voice : {false, true}) {
+      Setup s;
+      s.seconds = 0.6;
+      const Trace t = run(s, r, {{0.1, On, 1, 60, 1}, {0.2, On, 2, 60, 1}, {0.35, Do, 0, 0, 0, 0, [voice](Mapping& m) { m.set_lfo(0, kVoice, !voice); }}},
+                          [voice](Mapping& m) { m.set_lfo(0, kRate, 1.7), m.set_lfo(0, kRetrig, 1), m.set_lfo(0, kPhase, 90), m.set_lfo(0, kVoice, voice); });
+      for (int id : {1, 2, -1}) {
+        double last = NAN;
+        for (const Point& p : t.note.at(id).at(id < 0 ? 900 : 11)) { if (p.at > 16000) step = std::max(step, std::abs(p.add - last)); last = p.add; }
+      }
+    }
+    check(step < 0.05, "an LFO turned per note, or back to global, glides on every voice and effect", "largest step %.4f", step);
+    // The morph slides a drawn step across the place the wave is at
+    Shape edge;
+    edge.n = 4;
+    const double when[4] = {0, 0.3, 0.3, 1}, high[4] = {1, 1, -1, -1};
+    for (int i = 0; i < 4; ++i) { edge.p[i].id = std::uint32_t(i); for (int c = 0; c < 4; ++c) edge.p[i].t[c] = when[i] == 0.3 && c == 1 ? 0.7 : when[i], edge.p[i].y[c] = high[i]; }
+    auto pad = [](double x) { return [x](Mapping& m) { Morph q; q.on = true, q.law = MorphLaw::Blend; corner_weights(x, 0, q.w); m.set_morph(q); }; };
+    Setup s;
+    s.seconds = 0.6;
+    const Trace t = run(s, r, {{0.1, On, 1, 60, 1}, {0.3, Do, 0, 0, 0, 0, pad(1)}}, [&](Mapping& m) { m.set_shape(0, edge), m.set_lfo(0, kRate, 0.02), m.set_lfo(0, kPhase, 180), pad(0)(m); });
+    double last = 0, most = 0;
+    for (const Point& p : t.note.at(1).at(11)) { if (p.at > 9600) most = std::max(most, std::abs(p.add - last)); last = p.add; }
+    check(most < 0.05 && std::abs(last - 1) < 1e-6, "a drawn step the morph slides past the wave's place glides", "largest step %.4f, ends at %.6f", most, last);
+  }
   Routes fx;
   wire(fx, kMacro1, kFx, 1);
   Setup s;
@@ -898,14 +1132,20 @@ static void limits() {
   Trace t = run(s, r, score, [](Mapping& m) { m.set_lfo(0, kVoice, 1), m.set_lfo(1, kVoice, 1); });
   check(t.counts.dropped_offsets == 0 && t.counts.cut_targets == 0 && t.offsets > 100000, "64 voices, 64 routes, and a whole new table: nothing lost", "%ld offsets", t.offsets);
   check(t.allocations == 0, "nothing allocated by any event, edit or tick", "%ld", t.allocations);
-  // A third table inside the fade: what must go goes home, and is counted
-  Routes third;
-  for (int i = 0; i < 64; ++i) wire(third, (i + 9) % kSources, engine_target(std::uint32_t(500 + i), "sub.x"), 0.5);
-  score.push_back({0.11, Do, 0, 0, 0, 0, [third](Mapping& m) { m.set_routes(third); }});
-  t = run(s, r, score);
+  // A third table inside the fade, every target still moving: what must go goes home, and is counted
+  Routes three[3];
+  for (int k = 0; k < 3; ++k)
+    for (int i = 0; i < 64; ++i) wire(three[k], kMacro1 + i % 8, engine_target(std::uint32_t(100 + 200 * k + i), "sub.x"), 0.5);
+  score[64].act = [r = three[1]](Mapping& m) { m.set_routes(r); };
+  score.push_back({0.11, Do, 0, 0, 0, 0, [r = three[2]](Mapping& m) { m.set_routes(r); }});
+  t = run(s, three[0], score, [](Mapping& m) { for (int i = 0; i < 8; ++i) m.set_macro(i, 1); });
   bool home = true;
   for (int i = 0; i < 128; ++i) home &= t.at(0, std::uint32_t(i < 64 ? 100 + i : 236 + i), 11400) == 0;
   check(t.counts.cut_targets == 64 && home && t.allocations == 0, "three tables in 10 ms: 64 targets are cut short, counted, and none is left behind", "%llu cut, home %d", (unsigned long long)t.counts.cut_targets, int(home));
+#ifdef __APPLE__   // where instructions are counted
+  const double plain = random_cost(0, 2), spring = random_cost(3, 2), rate = random_cost(2, 2);
+  check(spring <= 3.5 * plain && rate <= 3.5 * plain, "Rate and Spring travel cost no more than 3.5 times none", "%.0f, %.0f and %.0f instructions a sample, 64 waves", rate, spring, plain);
+#endif
   Mapping* m = fresh(48000, Routes{});
   check(!m->set_lfo(0, kRate, NAN) && !m->set_lfo(4, kRate, 1) && !m->set_lfo(0, kLfoParams, 1) && m->counts().refused == 3, "a bad setting is refused and counted");
   m->set_lfo(0, kRate, 1000);
@@ -917,17 +1157,12 @@ static void limits() {
 }
 
 // ---- cost ---------------------------------------------------------------------------------------------------------------------------
-static std::uint64_t instructions() {
-#ifdef __APPLE__
-  rusage_info_v4 u{};
-  proc_pid_rusage(getpid(), RUSAGE_INFO_V4, reinterpret_cast<rusage_info_t*>(&u));
-  return u.ri_instructions;
-#else
-  return 0;   // counted on this project's Macs only
-#endif
-}
 static void bench() {
   std::printf("instructions per sample at 48 kHz (a tick is %d samples); per voice in brackets\n", 32);
+  for (int travel = 0; travel < 4; ++travel) {
+    const char* names[] = {"None", "Time", "Rate", "Spring"};
+    for (int smooth = 0; smooth < 4; ++smooth) std::printf("  4 per-note %-13s LFOs, 4 routes, 16 voices, travel %-6s %7.1f\n", smooth == 3 ? "S&H" : smooth == 2 ? "Random cubic" : smooth ? "Random cosine" : "Random linear", names[travel], random_cost(travel, smooth));
+  }
   for (const char* kind : {"mixed", "shared", "swept"})
     for (int routes : {0, 16, 64})
       for (int n : {8, 16}) {

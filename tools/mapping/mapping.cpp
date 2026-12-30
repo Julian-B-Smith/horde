@@ -10,8 +10,6 @@
 namespace mapping {
 namespace {
 
-// An LFO moving further than this in one tick has jumped: a 40 Hz sine's steepest tick is 0.09
-constexpr double kSteepest = 0.12;
 constexpr double kTau = 6.283185307179586476925286766559;
 static_assert(std::is_trivially_copyable_v<Routes>);   // set_routes copies it on the audio thread
 
@@ -44,10 +42,14 @@ double bent(double tau, double u) {
   const double c = 4 * u;
   return std::abs(c) < 1e-9 ? tau : std::expm1(-c * tau) / std::expm1(-c);
 }
-double travelled(double y0, double r, double seconds, double time) {   // LF-11's Time, the lab's SLEW
+double travelled(double y0, double r, double tau) {   // LF-11's Time, the lab's SLEW
   constexpr double bend = 1.1512925464970229;   // ln(100) / 4: 99 % of the way before the last step
-  return seconds >= time ? r : y0 + (r - y0) * bent(seconds / time, bend);
+  return tau >= 1 ? r : y0 + (r - y0) * bent(tau, bend);
 }
+
+// Whether a shape's segment may be a step: its points at one time (equal only to the last bit under a morph's weights), or
+// far enough apart that it isn't one of many short ones drawing a curve (a 40 Hz sine moves 0.17 of its 2 in a tick)
+bool could_step(double time, double rise) { return std::abs(rise) > (time < 1e-9 ? 0 : 0.24); }
 
 double curved(Curve c, double s) { return c == Curve::Linear ? s : c == Curve::Exponential ? s * s : 1 - (1 - s) * (1 - s); }
 double shaped(Polarity p, Curve c, double s) {   // MS-14, MS-15 at depth 1
@@ -163,13 +165,13 @@ Target make_target(Kind kind, std::uint32_t id, const char* key, int group) {
 }
 }  // namespace
 Target engine_target(std::uint32_t id, const char* key) {
-  static constexpr const char* of[4][2] = {{"osc1.", "mix.osc1"}, {"osc2.", "mix.osc2"}, {"sub.", "mix.sub"}, {"noise.", "mix.noise"}};
-  int group = -1;
-  for (int i = 0; key && i < 4; ++i)
+  static constexpr const char* of[kSlot1][2] = {{"osc1.", "mix.osc1"}, {"osc2.", "mix.osc2"}, {"osc3.", "mix.osc3"}, {"sub.", "mix.sub"}, {"noise.", "mix.noise"}};
+  int group = kNoGroup;
+  for (int i = 0; key && i < kSlot1; ++i)
     if (!std::strncmp(key, of[i][0], std::strlen(of[i][0])) || !std::strcmp(key, of[i][1])) group = i;
   return make_target(Kind::Engine, id, key, group);
 }
-Target fx_target(std::uint32_t host_id, const char* key, int slot) { return make_target(Kind::Fx, host_id, key, 4 + slot); }
+Target fx_target(std::uint32_t host_id, const char* key, int slot) { return make_target(Kind::Fx, host_id, key, kSlot1 + slot); }
 Target lfo_target(int lfo, int param) {
   const int i = std::clamp(lfo, 0, kLfos - 1) * kLfoParams + std::clamp(param, 0, kLfoParams - 1);
   return make_target(Kind::Lfo, std::uint32_t(i), row(i).key, -1);
@@ -296,11 +298,11 @@ int quantum_pick(const char* key, const Morph& m, unsigned corners) {
   return best(lam, g, shared, m.cohesion, corners, -1, 0);
 }
 
-void Mapping::Smooth::step(double p, double h) {
-  if (e1 == 0 && e2 == 0) return;
+void Mapping::Rest::step(double p, double h) {
+  if (none()) return;
   e2 = p * (e2 + h * e1);
   e1 *= p;
-  if (std::abs(e1) < 1e-6 && std::abs(e2) < 1e-6) e1 = e2 = 0;
+  if (std::abs(e1) < 1e-8 && std::abs(e2) < 1e-8) e1 = e2 = 0;
 }
 
 void Mapping::retarget(Mix& m, bool structural, bool snap) {
@@ -370,9 +372,12 @@ void Mapping::step_morph(bool snap) {
 }
 
 // ---- the LFOs ----------------------------------------------------------------------------------------------------------------
-void Mapping::resolve_shape(Lfo& l) {
+bool Mapping::resolve_shape(Lfo& l) {
   std::uint32_t id[kPoints];
-  for (int i = 0; i < l.shape.n; ++i) {
+  double was[3][kPoints];
+  const int n = l.shape.n, had = l.n;
+  std::copy(l.t, l.t + had, was[0]), std::copy(l.y, l.y + had, was[1]), std::copy(l.c, l.c + had, was[2]);
+  for (int i = 0; i < n; ++i) {
     const Shape::Point& p = l.shape.p[i];
     double t = 0, y = 0, u = 0;
     for (int c = 0; c < kCorners; ++c) t += l.point[i].k[c] * p.t[c], y += l.point[i].k[c] * p.y[c], u += l.point[i].k[c] * p.u[c];
@@ -380,17 +385,31 @@ void Mapping::resolve_shape(Lfo& l) {
     for (; j > 0 && (l.t[j - 1] > t || (l.t[j - 1] == t && id[j - 1] > p.id)); --j) l.t[j] = l.t[j - 1], l.y[j] = l.y[j - 1], l.c[j] = l.c[j - 1], id[j] = id[j - 1];
     l.t[j] = t, l.y[j] = y, l.c[j] = 4 * u, id[j] = p.id;
   }
-  for (int i = 0; i < l.shape.n; ++i) l.den[i] = std::abs(l.c[i]) < 1e-9 ? 0 : 1 / std::expm1(-l.c[i]);
+  l.n = n;
+  if (n == had && std::equal(l.t, l.t + n, was[0]) && std::equal(l.y, l.y + n, was[1]) && std::equal(l.c, l.c + n, was[2])) return false;
+  l.quickest = 2;
+  for (int i = 0; i < n; ++i) {
+    l.den[i] = std::abs(l.c[i]) < 1e-9 ? 0 : 1 / std::expm1(-l.c[i]);
+    if (i && could_step(l.t[i] - l.t[i - 1], l.y[i] - l.y[i - 1])) l.quickest = std::min(l.quickest, l.t[i] - l.t[i - 1]);
+  }
+  l.turn = n ? l.y[0] - l.y[n - 1] : 0;
+  return true;
 }
 
 double Mapping::shape_at(const Lfo& l, double x) const {
-  const int n = l.shape.n;
-  if (n == 0) return 0;
+  if (l.n == 0) return 0;
   int i = 0;
-  while (i + 1 < n && l.t[i + 1] <= x) ++i;
-  if (i + 1 == n || x <= l.t[i]) return l.y[i];
+  while (i + 1 < l.n && l.t[i + 1] <= x) ++i;
+  if (i + 1 == l.n || x <= l.t[i]) return l.y[i];
   const double tau = (x - l.t[i]) / (l.t[i + 1] - l.t[i]);
   return l.y[i] + (l.y[i + 1] - l.y[i]) * (l.den[i] == 0 ? tau : std::expm1(-l.c[i] * tau) * l.den[i]);
+}
+// How far the shape's steps have taken it by x: the rises that take no longer than `least`
+double Mapping::stepped(const Lfo& l, double x, double least) const {
+  double sum = 0;
+  for (int i = 1; i < l.n && (l.t[i] <= x || l.t[i - 1] < x); ++i)
+    if (l.t[i] - l.t[i - 1] <= least && could_step(l.t[i] - l.t[i - 1], l.y[i] - l.y[i - 1])) sum += (l.t[i] <= x ? l.y[i] : shape_at(l, x)) - l.y[i - 1];
+  return sum;
 }
 
 void Mapping::resolve_lfos(std::uint64_t at) {
@@ -402,11 +421,11 @@ void Mapping::resolve_lfos(std::uint64_t at) {
     const bool voices = option(kVoice), sync = option(kSync), env = option(kEnvMode), struck = option(kRetrig) || env;
     const int kind = option(kShape), smooth = option(kSmooth), travel = option(kTravel);
     const double length = division_quarters(option(kDivision), transport_);
-    if (!l.fresh && (voices != l.per_note || sync != l.sync || env != l.env || struck != l.struck || kind != l.kind || smooth != l.smooth || travel != l.travel || length != l.length))
-      edit_ = true;   // a flip: the targets go on from where they are heard (LF-8's crossing, for every row)
-    const bool turned = voices != l.per_note;
+    const bool changed = voices != l.per_note, turned = changed && !l.fresh, restaged = kind != l.kind || travel != l.travel;
+    bool flipped = restaged || sync != l.sync || env != l.env || struck != l.struck || smooth != l.smooth || length != l.length;
     l.per_note = voices, l.sync = sync, l.env = env, l.struck = struck, l.kind = kind, l.smooth = smooth, l.travel = travel, l.length = length;
     l.strike = option(kStrike);
+    const double phase = l.rest.at[kMPhase];
     for (int i = 0; i < kMoved; ++i) {
       const int p = kMovedParam[i];
       l.base[i] = 0;
@@ -414,12 +433,38 @@ void Mapping::resolve_lfos(std::uint64_t at) {
       l.rest.at[i] = from_v(kLfoRow[p], l.base[i]);
     }
     l.rest.at[kMPhase] /= 360;
-    resolve_shape(l);
-    if (turned)
-      for (Body& b : bodies_) b.run[n].started = false;
-    if (l.fresh || turned) begin_shared(n, at);
-    l.fresh = false;
-    if (turned) collect_terms();   // its routes change between one value and one per voice
+    flipped |= on_song(l) && l.rest.at[kMPhase] != phase;
+    flipped |= resolve_shape(l) && l.kind == 0;   // a step the morph slides across the playing point is a jump too
+
+    double& heard = s_[kLfo1 + n];
+    Rest& lead = lead_[kLfo1 + n];
+    if (l.fresh || turned) {   // every wave starts over, the held notes' too: a run left from before would play its gap at once
+      begin_shared(n, at);
+      lead = {};
+      if (!l.per_note) {
+        if (turned) lead.jump(heard - level(run_[n]));
+        heard = level(run_[n]) + lead.e2;
+      }
+      for (Body& b : bodies_) {
+        if (!b.live) continue;
+        double& own = b.s[kLfo1 + n];
+        const double was = own;
+        b.glide[n] = {};
+        if (l.per_note) begin_note(n, b, at);
+        own = l.per_note ? level(b.run[n]) : heard;
+        if (turned) b.glide[n].jump(was - own), own = was, apart_ |= !l.per_note;
+        if (l.per_note && b.n == leader_) heard = own;
+      }
+      last_[kLfo1 + n] = heard;
+      if (l.fresh) begun_ |= 1u << n;
+      l.fresh = false;
+      if (changed) collect_terms();   // its routes change between one value and one per voice
+    } else if (flipped) {
+      auto restage = [&](Run& r) { if (restaged) r.y0 = r.y, r.tau = r.speed = 0; };   // a travel sets out from here
+      restage(run_[n]);
+      for (Body& b : bodies_) restage(b.run[n]);
+      relevel(n, at);
+    }
   }
 }
 
@@ -444,19 +489,26 @@ void Mapping::place(const Lfo& l, const Run& r, double p, std::int64_t& k, doubl
   k = std::int64_t(f), x = p - f;
   if (l.env && k > r.last) k = r.last, x = 1;   // LF-13: one cycle, then its last value
 }
-double Mapping::raw(const Lfo& l, const Run& r, std::int64_t k, double x) const {
-  if (l.kind == 0) return shape_at(l, x);
+double Mapping::Cycle::at(double x) const {
+  if (cosine) return a + b * (1 - std::cos(kTau / 2 * x)) / 2;
+  const double y = a + x * (b + x * (c + x * d));
+  return cubic ? std::clamp(y, -1.0, 1.0) : y;
+}
+Mapping::Cycle Mapping::cycle(const Lfo& l, const Run& r, std::int64_t k) const {
   // A shared synced LFO's draws are the song's: the same bar meets the same draw (LF-12)
   const std::uint32_t d = (on_song(l) && !l.per_note ? 0 : r.base) + std::uint32_t(k);
   auto y = [&](std::uint32_t i) { return 2 * draw(r.hash, d + i) - 1; };
-  const double y0 = y(0);
-  if (l.kind == 1) return y0;
+  Cycle w;
+  w.a = y(0);
+  if (l.kind == 1) return w;
   const double y1 = y(1);
-  if (l.smooth == 0) return y0 + (y1 - y0) * x;
-  if (l.smooth == 1) return y0 + (y1 - y0) * (1 - std::cos(kTau / 2 * x)) / 2;
-  const double ym = y(std::uint32_t(-1)), y2 = y(2);
-  return std::clamp(y0 + 0.5 * x * (y1 - ym + x * (2 * ym - 5 * y0 + 4 * y1 - y2 + x * (3 * (y0 - y1) + y2 - ym))), -1.0, 1.0);
+  w.b = y1 - w.a, w.cosine = l.smooth == 1;
+  if (l.smooth < 2) return w;
+  const double ym = y(std::uint32_t(-1)), y2 = y(2);   // Catmull-Rom
+  w.b = 0.5 * (y1 - ym), w.c = 0.5 * (2 * ym - 5 * w.a + 4 * y1 - y2), w.d = 0.5 * (3 * (w.a - y1) + y2 - ym), w.cubic = true;
+  return w;
 }
+double Mapping::raw(const Lfo& l, const Run& r, std::int64_t k, double x) const { return l.kind == 0 ? shape_at(l, x) : cycle(l, r, k).at(x); }
 
 // A change of rate, tempo or mode carries on from the phase it finds, never jumps it. The song's position does not need it.
 void Mapping::anchor(const Lfo& l, Run& r, const Live& v) const {
@@ -465,10 +517,18 @@ void Mapping::anchor(const Lfo& l, Run& r, const Live& v) const {
   r.inc = inc, r.on_song = on_song(l);
 }
 
+// Where a strike or a load starts the wave: what moves the phase is read now, not an interval late, or it would never be
+double Mapping::start_phase(const Lfo& l, const double* sources) const {
+  const int k = l.slot[kMPhase];
+  if (k < 0) return l.rest.at[kMPhase];
+  double add, keep;
+  eval(slot_[k], sources, add, keep);
+  return from_v(kLfoRow[kPhase], std::clamp(keep * l.base[kMPhase] + add, 0.0, 1.0)) / 360;
+}
+
 void Mapping::begin(const Lfo& l, Run& r, const Live& v, std::uint64_t at, double p, std::uint32_t hash) const {
   r = Run{};
-  r.started = true;
-  r.hash = hash, r.at = r.n0 = r.cycle_at = at, r.p = r.p0 = p;
+  r.hash = hash, r.at = r.n0 = at, r.p = r.p0 = p;
   r.last = std::int64_t(std::floor(p));
   r.base = std::uint32_t(-r.last);   // the first cycle reads draw 0
   anchor(l, r, v);
@@ -477,12 +537,14 @@ void Mapping::begin(const Lfo& l, Run& r, const Live& v, std::uint64_t at, doubl
   r.y = r.y0 = raw(l, r, r.k, x);   // no travel into the first value: there is nothing to come from
 }
 void Mapping::begin_shared(int n, std::uint64_t at) {
-  const Live v = live(lfo_[n], nullptr);
+  Live v = live(lfo_[n], nullptr);
+  v.at[kMPhase] = start_phase(lfo_[n], s_);
   begin(lfo_[n], run_[n], v, at, on_song(lfo_[n]) ? phase(lfo_[n], run_[n], v, at) : v.at[kMPhase], fnv_word(lfo_[n].seed, lfo_purpose(n, "/global")));
 }
 void Mapping::begin_note(int n, Body& b, std::uint64_t at) const {
   const Lfo& l = lfo_[n];
-  const Live v = live(l, &b);
+  Live v = live(l, &b);
+  v.at[kMPhase] = start_phase(l, b.s);
   std::uint32_t h = lfo_purpose(n, l.strike == 2 ? "/global" : "/note");
   if (l.strike != 2) h = fnv_word(std::uint32_t(b.n), h);   // Rewind: every note plays the one riff
   // Unstruck, it starts where an unstruck wave is now, so notes run free and agree in phase (LF-3)
@@ -490,76 +552,150 @@ void Mapping::begin_note(int n, Body& b, std::uint64_t at) const {
   begin(l, b.run[n], v, at, p, fnv_word(l.seed, h));
 }
 
-void Mapping::advance(const Lfo& l, Run& r, const Live& v, std::uint64_t to) const {
+// The first sample in [from, to] whose cycle is past k, when `to`'s is
+std::uint64_t Mapping::first_past(const Lfo& l, const Run& r, const Live& v, std::int64_t k, std::uint64_t from, std::uint64_t to) const {
+  auto past = [&](std::uint64_t n) { return std::floor(phase(l, r, v, n)) > double(k); };
+  std::uint64_t m = from + std::uint64_t(std::clamp(std::ceil((double(k + 1) - phase(l, r, v, from)) / r.inc), 0.0, double(to - from)));
+  while (m < to && !past(m)) ++m;
+  while (m > from && past(m - 1)) --m;
+  return m;
+}
+
+double Mapping::advance(const Lfo& l, Run& r, const Live& v, std::uint64_t to) const {
   anchor(l, r, v);
   const double p = phase(l, r, v, to);
   std::int64_t k;
-  double x;
+  double x, jumped = 0;
   place(l, r, p, k, x);
-  if (l.kind == 0 || l.travel == 0) {
-    r.y = raw(l, r, k, x);
+  if (l.kind == 0) {
+    // Two points at one time are a step (LF-6), and so is a rise over within a tick
+    const double least = std::max(1e-9, l.env ? 0 : r.inc * ci_);
+    if (l.turn != 0 || l.quickest <= least) {   // what the wave stepped by between there and here; the rest of its move was drawn
+      std::int64_t k0;
+      double x0;
+      place(l, r, r.p, k0, x0);
+      jumped = stepped(l, x, least) - stepped(l, x0, least);
+      if (k != k0) jumped += double(k - k0) * (l.turn + stepped(l, 1, least));
+    }
+    r.y = shape_at(l, x);
+  } else if (l.travel == 0) {
+    const double y = raw(l, r, k, x);
+    if (l.kind == 1) jumped = y - r.y;
+    r.y = y;
   } else if (l.travel == 1) {
-    // Each cycle's travel starts at the sample the cycle does, wherever in the tick that falls (LF-11)
+    // Each cycle's travel starts at the sample the cycle does, wherever in the tick that falls (LF-11). Its progress is
+    // added up, so a travel time moved on the way changes its pace and not its place.
+    const double pace = 1 / (rate_ * v.at[kMTime]);
     std::uint64_t cur = r.at;
     for (int guard = 0; k != r.k && guard < 64; ++guard) {
-      std::uint64_t m = cur;
-      if (k > r.k && r.inc > 0) {
-        m = cur + std::uint64_t(std::clamp(std::ceil((double(r.k + 1) - phase(l, r, v, cur)) / r.inc), 0.0, double(to - cur)));
-        while (m < to && std::floor(phase(l, r, v, m)) <= double(r.k)) ++m;
-        while (m > cur && std::floor(phase(l, r, v, m - 1)) > double(r.k)) --m;
-      }
-      r.y0 = travelled(r.y0, raw(l, r, r.k, 1), double(m - r.cycle_at) / rate_, v.at[kMTime]);
-      r.cycle_at = cur = m;
+      const std::uint64_t m = k > r.k ? first_past(l, r, v, r.k, cur, to) : cur;
+      r.y0 = travelled(r.y0, raw(l, r, r.k, 1), r.tau + double(m - cur) * pace);
+      r.tau = 0, cur = m;
       double unused;
       place(l, r, phase(l, r, v, m), r.k, unused);
     }
-    r.y = travelled(r.y0, raw(l, r, k, x), double(to - r.cycle_at) / rate_, v.at[kMTime]);
+    r.tau += double(to - cur) * pace;
+    r.y = travelled(r.y0, raw(l, r, k, x), r.tau);
   } else {
-    const double dt = 1 / rate_, most = 2 * v.at[kMRate] * dt, w = kTau * v.at[kMOmega];
-    for (std::uint64_t n = r.at + 1; n <= to; ++n) {
-      std::int64_t kn;
-      double xn;
-      place(l, r, phase(l, r, v, n), kn, xn);
-      const double goal = raw(l, r, kn, xn);
-      if (l.travel == 2) {
-        r.y += std::clamp(goal - r.y, -most, most);
-      } else {
-        r.speed += (w * w * (goal - r.y) - 2 * v.at[kMZeta] * w * r.speed) * dt;
-        r.y += r.speed * dt;
-        if (std::abs(r.y) > 1) r.y = std::clamp(r.y, -1.0, 1.0), r.speed = 0;
-      }
-    }
+    follow(l, r, v, to);
   }
+  if (r.released) r.tail += double(to - r.at) / (rate_ * release_);
   r.p = p, r.k = k, r.at = to;
+  return jumped;
 }
 
-void Mapping::strike(const Lfo& l, Run& r, const Live& v, std::uint64_t at) const {   // LF-3, LF-12
+// LF-11's Rate and Spring, sample by sample, but a cycle's draws and its curve are worked out once for its samples here
+void Mapping::follow(const Lfo& l, Run& r, const Live& v, std::uint64_t to) const {
+  const double dt = 1 / rate_, most = 2 * v.at[kMRate] * dt, w = kTau * v.at[kMOmega], pull = w * w * dt, drag = 2 * v.at[kMZeta] * w * dt;
+  double y = r.y, speed = r.speed;
+  auto step = [&](double goal) {
+    if (l.travel == 2) {
+      y += std::clamp(goal - y, -most, most);
+      return;
+    }
+    speed += pull * (goal - y) - drag * speed;
+    y += speed * dt;
+    if (std::abs(y) > 1) y = std::clamp(y, -1.0, 1.0), speed = 0;
+  };
+  for (std::uint64_t n = r.at + 1; n <= to;) {
+    std::int64_t k;
+    double x;
+    const double p = phase(l, r, v, n);
+    place(l, r, p, k, x);
+    const bool over = std::floor(p) > double(k);   // envelope mode, past its one cycle
+    const std::uint64_t end = over || std::floor(phase(l, r, v, to)) <= double(k) ? to : first_past(l, r, v, k, n, to) - 1;
+    const Cycle c = cycle(l, r, k);
+    const int count = int(end - n) + 1;
+    if (over || l.kind == 1) {
+      const double goal = c.at(x);
+      if (l.travel == 2) y += std::clamp(goal - y, -most * count, most * count);
+      else for (int i = 0; i < count; ++i) step(goal);
+    } else if (c.cosine) {   // turned by one sample's angle at a time
+      const double cs = std::cos(kTau / 2 * r.inc), sn = std::sin(kTau / 2 * r.inc);
+      double re = std::cos(kTau / 2 * x), im = std::sin(kTau / 2 * x);
+      for (int i = 0; i < count; ++i) {
+        step(c.a + c.b * (1 - re) / 2);
+        const double t = re * cs - im * sn;
+        im = im * cs + re * sn, re = t;
+      }
+    } else {
+      for (int i = 0; i < count; ++i) step(c.at(x + r.inc * i));
+    }
+    n = end + 1;
+  }
+  r.y = y, r.speed = speed;
+}
+
+// `again`: the same strike, with its phase found anew
+void Mapping::strike(const Lfo& l, Run& r, double phase, std::uint64_t at, bool again) const {   // LF-3, LF-12
   const std::uint32_t heard = r.base + std::uint32_t(r.k);
-  r.p = r.p0 = v.at[kMPhase], r.n0 = r.at = r.cycle_at = at;
+  r.p = r.p0 = phase, r.n0 = r.at = at;
   r.last = std::int64_t(std::floor(r.p));
-  r.base = (l.strike == 0 ? heard + 1 : l.strike == 1 ? heard : 0) - std::uint32_t(r.last);
-  r.y0 = r.y, r.released = false;
+  r.base = (l.strike == 2 ? 0 : l.strike == 0 && !again ? heard + 1 : heard) - std::uint32_t(r.last);
+  r.y0 = r.y, r.tau = 0, r.released = false;
   double x;
   place(l, r, r.p, r.k, x);
   if (l.kind == 0 || l.travel == 0) r.y = raw(l, r, r.k, x);
 }
+void Mapping::strike_shared(int n, double phase, std::uint64_t at, bool again) {
+  const double before = level(run_[n]);
+  strike(lfo_[n], run_[n], phase, at, again);
+  Rest& lead = lead_[kLfo1 + n];
+  lead.jump(before - level(run_[n]));
+  if (sounding_ == 0) lead = {};   // nothing hears it jump
+}
 
 double Mapping::level(const Run& r) const {
   if (!r.released) return (r.y + 1) / 2;
-  const double t = double(r.at - r.released_at) / (rate_ * release_);
-  return t >= 1 ? 0 : r.from * (1 - bent(t, release_curve_));
+  return r.tail >= 1 ? 0 : r.from * (1 - bent(r.tail, release_curve_));
+}
+
+// The output found anew at the same sample, under settings or a song that just changed: all of the difference is a jump
+void Mapping::relevel(const Lfo& l, Run& r, Rest& rest, const Live& v, std::uint64_t at) const {
+  const double before = level(r);
+  r.released &= l.env;
+  advance(l, r, v, at);
+  rest.jump(before - level(r));
+}
+void Mapping::relevel(int n, std::uint64_t at) {
+  const Lfo& l = lfo_[n];
+  if (!l.per_note) return relevel(l, run_[n], lead_[kLfo1 + n], live(l, nullptr), at);
+  for (Body& b : bodies_)
+    if (b.live) relevel(l, b.run[n], b.glide[n], live(l, &b), at);
 }
 
 void Mapping::advance_shared(std::uint64_t to) {
   for (int n = 0; n < kLfos; ++n) {
     Lfo& l = lfo_[n];
-    if (!l.used || to < run_[n].at) continue;   // at the same sample too: the song may just have moved
+    Run& r = run_[n];
+    if (!l.used || to <= r.at) continue;
     const Live v = live(l, nullptr);
     if (!l.per_note) {
-      advance(l, run_[n], v, to);
+      const double jumped = advance(l, r, v, to);
+      if (!r.released) lead_[kLfo1 + n].jump(-jumped / 2);
     } else if (!on_song(l)) {   // only its place, which a free per-note wave starts from
-      anchor(l, run_[n], v);
-      run_[n].p = phase(l, run_[n], v, to), run_[n].at = to;
+      anchor(l, r, v);
+      r.p = phase(l, r, v, to), r.at = to;
     }
   }
 }
@@ -567,8 +703,11 @@ void Mapping::advance_all(std::uint64_t to) {
   advance_shared(to);
   for (int n = 0; n < kLfos; ++n)
     if (lfo_[n].used && lfo_[n].per_note)
-      for (Body& b : bodies_)
-        if (b.live && b.run[n].started && to >= b.run[n].at) advance(lfo_[n], b.run[n], live(lfo_[n], &b), to);
+      for (Body& b : bodies_) {
+        if (!b.live || to <= b.run[n].at) continue;
+        const double jumped = advance(lfo_[n], b.run[n], live(lfo_[n], &b), to);
+        if (!b.run[n].released) b.glide[n].jump(-jumped / 2);
+      }
 }
 
 // ---- the table, compiled ------------------------------------------------------------------------------------------------------
@@ -595,7 +734,8 @@ int Mapping::slot_for(const Target& t) {
   s.mix.group = t.group;
   s.mix.purpose = fnv(t.key, fnv("morph/key/"));
   retarget(s.mix, false, true);
-  for (Body& b : bodies_) b.add[free] = b.res_add[free] = b.res_keep[free] = 0, b.keep[free] = 1;
+  for (Body& b : bodies_) b.add[free] = 0, b.keep[free] = 1, b.rest_add[free] = b.rest_keep[free] = {};
+  for (int i = 0; i <= kBodies; ++i) raw_[std::size_t(i * kSlots + free)] = {};
   ++n_slots_;
   return free;
 }
@@ -609,8 +749,24 @@ void Mapping::clear_slot(int k) {
   --n_slots_;
 }
 
+// Before the table changes under them: what every target is given at this tick by the old one, to measure the edit from
+void Mapping::keep_raw() {
+  for (int k = 0; k < kSlots; ++k) {
+    const Slot& s = slot_[k];
+    if (!s.live) continue;
+    Raw& all = raw_[std::size_t(kBodies * kSlots + k)];
+    eval(s, s_, all.add, all.keep);
+    if (s.t.kind == Kind::Fx) continue;
+    for (int i = 0; i < kBodies; ++i) {
+      Raw& raw = raw_[std::size_t(i * kSlots + k)];
+      if (bodies_[std::size_t(i)].live) eval(s, bodies_[std::size_t(i)].s, raw.add, raw.keep);
+    }
+  }
+}
+
 void Mapping::rebuild() {
   dirty_ = false;
+  routes_ = asked_;
   bool acts[kRoutes] = {};
   for (int i = 0; i < routes_.size(); ++i) {
     parent_[i] = -1, wired_[i] = false, slot_of_[i] = -1;
@@ -758,17 +914,21 @@ int Mapping::make_body() {
   return pick;
 }
 
+void Mapping::note_inputs(const Note& n, double to[kSmoothed]) const {   // kVelocity to kMpeLift
+  const double is[kSmoothed] = {n.velocity, (std::clamp((n.key - 60) / 48.0, -1.0, 1.0) + 1) / 2, channel_pressure_[n.channel & 15], n.pressure,
+                                n.slide, std::clamp(0.5 + n.tuning / (2 * mpe_range_), 0.0, 1.0), n.lift};
+  std::copy(is, is + kSmoothed, to);
+}
 void Mapping::read_inputs(Body& b, bool jump) {
   if (b.note >= 0) {
-    const Note& n = notes_[std::size_t(b.note)];
-    const double to[kSmoothed] = {n.velocity, (std::clamp((n.key - 60) / 48.0, -1.0, 1.0) + 1) / 2, channel_pressure_[n.channel & 15], n.pressure,
-                                  n.slide, std::clamp(0.5 + n.tuning / (2 * mpe_range_), 0.0, 1.0), n.lift};
+    double to[kSmoothed];
+    note_inputs(notes_[std::size_t(b.note)], to);
     for (int i = 0; i < kSmoothed; ++i)
       if (jump) b.in[i].set(to[i]);
       else if (to[i] != b.in[i].target) b.in[i].to(to[i]);
   }
   for (int i = 0; i < kSmoothed; ++i) {
-    if (!jump) b.in[i].step(pole_, span_);
+    if (!jump) b.in[i].rest.step(pole_, span_);
     b.s[kVelocity + i] = b.in[i].value();
   }
 }
@@ -783,18 +943,29 @@ void Mapping::start_body(Body& b, int note, std::uint64_t at, Start how) {
   }
   b.live = true, b.held = true, b.fresh = b.seen = false, b.voice = -1;
   b.id = notes_[std::size_t(note)].id, b.note = note, b.counter = 0, b.n = starts_, b.start = at;
-  for (int k = 0; k < kSlots; ++k) b.add[k] = b.res_add[k] = b.res_keep[k] = 0, b.keep[k] = 1;
+  for (int k = 0; k < kSlots; ++k) b.add[k] = 0, b.keep[k] = 1, b.rest_add[k] = b.rest_keep[k] = {};
+  for (Rest& r : b.glide) r = {};
   std::copy(s_, s_ + kSources, b.s);
   std::copy(env, env + 4, b.s + kEnv1);
   read_inputs(b, true);
   b.s[kRandom] = draw(fnv_word(random_seed_, fnv_word(std::uint32_t(b.n), fnv("mod/random/note"))), 0);
+}
+void Mapping::start_lfos(Body& b, std::uint64_t at, bool strikes, bool again) {
+  bool moved = false;
   for (int n = 0; n < kLfos; ++n) {
-    b.run[n].started = false;
     if (!lfo_[n].used) continue;
-    if (lfo_[n].per_note) begin_note(n, b, at);
-    Run& r = lfo_[n].per_note ? b.run[n] : run_[n];
-    b.s[kLfo1 + n] = r.edge.read(level(r), kSteepest);
+    moved |= lfo_[n].slot[kMPhase] >= 0;
+    b.s[kLfo1 + n] = lfo_[n].per_note ? 0.5 : level(run_[n]) + lead_[kLfo1 + n].e2;
   }
+  // One LFO may set where another starts: once round per LFO, so each has read the ones before it whatever their numbers
+  for (int pass = 0; pass < (moved ? kLfos : 1); ++pass)
+    for (int n = 0; n < kLfos; ++n) {
+      const Lfo& l = lfo_[n];
+      if (!l.used) continue;
+      if (l.per_note) begin_note(n, b, at), b.glide[n] = {};
+      else if (strikes && l.struck) strike_shared(n, start_phase(l, b.s), at, again || pass > 0);
+      b.s[kLfo1 + n] = l.per_note ? level(b.run[n]) : level(run_[n]) + lead_[kLfo1 + n].e2;
+    }
 }
 void Mapping::start_values(Body& b) {
   for (int k = 0; n_slots_ && k < kSlots; ++k) {
@@ -828,14 +999,18 @@ const Offsets& Mapping::note_on(std::uint64_t at, std::int32_t id, int channel, 
   if (how != Start::Continue) ++starts_;
   if (n_slots_ == 0) return out_;
   advance_shared(at);
-  for (int l = 0; l < kLfos; ++l)
-    if (lfo_[l].used && !lfo_[l].per_note && lfo_[l].struck && (how != Start::Continue || lfo_[l].env)) {
-      strike(lfo_[l], run_[l], live(lfo_[l], nullptr), at);
-      if (sounding_ == 0) run_[l].edge.jump(level(run_[l]));   // nothing hears it jump
-    }
-  if (how == Start::Continue) return out_;   // the voice sounds on: its next tick reads the new note
+  if (how == Start::Continue) {   // the voice sounds on: its next tick reads the new note, which strikes only a shared envelope (LF-13)
+    double v[kSources];
+    std::copy(s_, s_ + kSources, v);
+    note_inputs(n, v + kVelocity);
+    for (int l = 0; l < kLfos; ++l)
+      if (lfo_[l].used && !lfo_[l].per_note && lfo_[l].env) strike_shared(l, start_phase(lfo_[l], v), at, false);
+    return out_;
+  }
   Body& b = bodies_[std::size_t(make_body())];
   start_body(b, i, at, how);
+  start_lfos(b, at, true, false);
+  held_ = std::max(held_, 1);   // a note gone before the next tick still lets a shared envelope go
   start_values(b);
   return out_;
 }
@@ -866,6 +1041,7 @@ const Offsets& Mapping::expression(std::uint64_t at, std::int32_t id, int channe
     for (Body& b : bodies_)
       if (b.live && b.voice < 0 && b.note == i && b.start == at) {   // at its note's own start: where the note starts (IF-1)
         read_inputs(b, true);
+        if (std::any_of(lfo_, lfo_ + kLfos, [](const Lfo& l) { return l.used && l.slot[kMPhase] >= 0; })) start_lfos(b, at, b.n == starts_, true);
         start_values(b);
       }
   }
@@ -899,6 +1075,8 @@ void Mapping::transport(std::uint64_t at, const Transport& t) {
   transport_ = t;
   quarters_ = t.tempo / (60 * rate_);
   resolve_ |= meter;
+  for (int n = 0; moved && n < kLfos; ++n)
+    if (lfo_[n].used && on_song(lfo_[n])) relevel(n, at);   // a locate
 }
 
 Mapping::Body* Mapping::bind(const VoiceIn& v, std::uint64_t at) {
@@ -926,6 +1104,7 @@ Mapping::Body* Mapping::bind(const VoiceIn& v, std::uint64_t at) {
       b = &bodies_[std::size_t(i)];
       ++starts_;
       start_body(*b, note, at, Start::Fresh);
+      start_lfos(*b, at, false, false);
     }
     mine = int(b - bodies_.data());
     b->voice = v.voice, b->counter = v.counter, b->fresh = true;
@@ -934,9 +1113,9 @@ Mapping::Body* Mapping::bind(const VoiceIn& v, std::uint64_t at) {
   std::copy(v.env, v.env + 4, b->s + kEnv1);
   if (b->held && !v.held)
     for (int n = 0; n < kLfos; ++n)
-      if (lfo_[n].used && lfo_[n].per_note && lfo_[n].env && b->run[n].started && !b->run[n].released) {
-        b->run[n].from = level(b->run[n]);
-        b->run[n].released = true, b->run[n].released_at = at;
+      if (lfo_[n].used && lfo_[n].per_note && lfo_[n].env && !b->run[n].released) {
+        b->run[n].from = level(b->run[n]), b->run[n].tail = 0;
+        b->run[n].released = true;
       }
   b->held = v.held;
   return b;
@@ -946,28 +1125,26 @@ Mapping::Body* Mapping::bind(const VoiceIn& v, std::uint64_t at) {
 const Offsets& Mapping::tick(std::uint64_t at, const VoiceIn* voices, int count) {
   out_.clear();
   if (!active()) return out_;
-  // 1. Every LFO moves to here under the settings held since the last tick; then the settings for the next one (MS-2).
+  // 1. Every LFO moves to here under the settings held since the last tick (MS-2). Its jumps on the way are let go from here.
+  for (Rest& r : lead_) r.step(pole_, span_);
+  for (Body& b : bodies_)
+    for (Rest& r : b.glide)
+      if (b.live) r.step(pole_, span_);
   advance_all(at);
-  if (dirty_) rebuild();
-  step_morph(false);
-  if (resolve_) resolve_lfos(at);
-  if (edit_) advance_all(at);   // no time passes: the outputs under the new settings, for step 3 to measure the edit from
-  for (int i = 0; i < n_cut_; ++i) out_.push_back({cut_[i].kind, -1, cut_[i].id, 0, 1});
-  n_cut_ = 0;
 
   // 2. The sources.
   int held = 0;
   for (int i = 0; i < count; ++i) held += voices[i].held;
-  for (int i = 0; i < 2 + kMacros; ++i) in_[i].step(pole_, span_), s_[kWheel + i] = in_[i].value();
+  for (int i = 0; i < 2 + kMacros; ++i) in_[i].rest.step(pole_, span_), s_[kWheel + i] = in_[i].value();
   for (int n = 0; n < kLfos; ++n) {
     if (!lfo_[n].used || lfo_[n].per_note) continue;
-    if (lfo_[n].env && held_ > 0 && held == 0 && !run_[n].released) run_[n].from = level(run_[n]), run_[n].released = true, run_[n].released_at = at;
-    run_[n].edge.step(span_);
-    s_[kLfo1 + n] = run_[n].edge.read(level(run_[n]), kSteepest);
+    if (lfo_[n].env && held_ > 0 && held == 0 && !run_[n].released) run_[n].from = level(run_[n]), run_[n].released = true, run_[n].tail = 0;
+    s_[kLfo1 + n] = level(run_[n]) + lead_[kLfo1 + n].e2;
   }
   held_ = held;
   for (Body& b : bodies_) b.seen = b.fresh = false;
   const Body* newest = nullptr;
+  apart_ = false;
   for (int i = 0; i < count; ++i) {
     Body* b = bind(voices[i], at);
     if (!b) continue;
@@ -975,9 +1152,8 @@ const Offsets& Mapping::tick(std::uint64_t at, const VoiceIn* voices, int count)
     std::copy(s_ + kWheel, s_ + kSources, b->s + kWheel);
     for (int n = 0; n < kLfos; ++n) {
       if (!lfo_[n].used) continue;
-      if (lfo_[n].per_note && !b->run[n].started) begin_note(n, *b, at);
-      b->run[n].edge.step(span_);
-      b->s[kLfo1 + n] = lfo_[n].per_note ? b->run[n].edge.read(level(b->run[n]), kSteepest) : s_[kLfo1 + n];
+      b->s[kLfo1 + n] = (lfo_[n].per_note ? level(b->run[n]) : s_[kLfo1 + n]) + b->glide[n].e2;
+      apart_ |= !lfo_[n].per_note && !b->glide[n].none();
     }
     if (b->held && (!newest || b->n > newest->n)) newest = b;
   }
@@ -987,43 +1163,34 @@ const Offsets& Mapping::tick(std::uint64_t at, const VoiceIn* voices, int count)
       b.live = false;
     }
   // MS-46; with no note held, the last one's values stay. From one note's to another's is a jump, unless all was silent.
-  for (Edge& e : lead_) e.step(span_);
-  if (newest) {
-    const bool passed = newest->n != leader_ && sounding_ > 0;
-    leader_ = newest->n;
-    for (int i = 0; i < kSources; ++i) {
-      if (!per_note(i)) continue;
-      Edge& e = i < kLfo1 ? lead_[i] : run_[i - kLfo1].edge;   // a per-note LFO leaves the shared run's idle
-      if (i >= kLfo1) e.step(span_);
-      if (sounding_ == 0) e.jump(newest->s[i]);
-      s_[i] = e.read(newest->s[i], passed ? 0 : 2);
+  const bool passed = newest && newest->n != leader_;
+  if (newest) leader_ = newest->n;
+  for (int i = 0; i < kWheel; ++i) {
+    if (!per_note(i)) continue;
+    if (newest) {
+      if (sounding_ == 0) lead_[i] = {};
+      else if (passed) lead_[i].jump(last_[i] - newest->s[i]);
+      last_[i] = newest->s[i];
     }
+    s_[i] = last_[i] + lead_[i].e2;
   }
   sounding_ = count;
 
-  // 3. The targets. An edit leaves each where it is heard and lets the difference die away (PA-1's law).
-  const bool capture = edit_;
-  if (edit_) edit_ = false, settle_ = 0;
-  else if (settle_ <= kSettled) settle_ += span_;
-  const bool settling = settle_ <= kSettled;
-  const double left = settling ? (1 + settle_) * std::exp(-settle_) : 0;
-  auto settle = [&](double raw, double heard, double& res, double rest) {
-    if (capture) return res = heard - raw, heard;
-    if (left == 0) return res = 0, raw;
-    (void)rest;
-    return raw + left * res;
-  };
+  // 3. What was edited since the last tick, and the settings for the next one.
+  step_morph(false);
+  const bool edited = dirty_;
+  if (edited) keep_raw(), rebuild();
+  if (resolve_) resolve_lfos(at);
+  for (int i = 0; i < n_cut_; ++i) out_.push_back({cut_[i].kind, -1, cut_[i].id, 0, 1});
+  n_cut_ = 0;
+
+  // 4. The targets. What an edit moved one by dies away from here while the target itself moves on (PA-1's law).
   for (int k = 0; k < kSlots; ++k) {
     Slot& s = slot_[k];
     if (!s.live) continue;
+    const bool was_settling = s.settling, unheard = s.t.kind == Kind::Lfo && (begun_ >> (s.t.id / kLfoParams) & 1);
     double add, keep;
-    if (!s.per_voice) {
-      eval(s, s_, add, keep);
-      add = settle(add, s.add, s.res_add, 0), keep = settle(keep, s.keep, s.res_keep, 1);
-      if (add != s.add || keep != s.keep) s.add = add, s.keep = keep, emit(s, -1, add, keep);
-      continue;
-    }
-    if (!s.per_note && !settling) {   // every voice hears the same: one event for all of them
+    if (s.per_voice && !s.per_note && !was_settling && !edited && !apart_) {   // every voice hears the same: one event for all of them
       eval(s, s_, add, keep);
       const bool changed = !s.told ? add != 0 || keep != 1 : add != s.add || keep != s.keep;
       bool differs = false;
@@ -1039,18 +1206,33 @@ const Offsets& Mapping::tick(std::uint64_t at, const VoiceIn* voices, int count)
       s.add = add, s.keep = keep, s.told = true;
       continue;
     }
-    s.told = false;
-    for (Body& b : bodies_) {
-      if (!b.live || b.voice < 0) continue;
-      eval(s, b.s, add, keep);
-      add = settle(add, b.add[k], b.res_add[k], 0), keep = settle(keep, b.keep[k], b.res_keep[k], 1);
-      // A fresh voice is told again: one that waited for a taken voice lost what its note-on sent (PA-2)
-      if (add != b.add[k] || keep != b.keep[k] || (b.fresh && (add != 0 || keep != 1))) b.add[k] = add, b.keep[k] = keep, emit(s, b.id, add, keep);
+    s.settling = false;
+    const bool rests = was_settling || edited;
+    auto hear = [&](int body, Rest& rest_add, Rest& rest_keep) {
+      const Raw& was = raw_[std::size_t(body * kSlots + k)];
+      if (was_settling) rest_add.step(pole_, span_), rest_keep.step(pole_, span_);
+      if (edited && !unheard && was.add != add) rest_add.jump(was.add - add);
+      if (edited && !unheard && was.keep != keep) rest_keep.jump(was.keep - keep);
+      s.settling |= !rest_add.none() || !rest_keep.none();
+      add += rest_add.e2, keep += rest_keep.e2;
+    };
+    if (!s.per_voice) {
+      eval(s, s_, add, keep);
+      if (rests) hear(kBodies, s.rest_add, s.rest_keep);
+      if (add != s.add || keep != s.keep) s.add = add, s.keep = keep, emit(s, -1, add, keep);
+    } else {
+      s.told = false;
+      for (Body& b : bodies_) {
+        if (!b.live || b.voice < 0) continue;
+        eval(s, b.s, add, keep);
+        if (rests) hear(int(&b - bodies_.data()), b.rest_add[k], b.rest_keep[k]);
+        // A fresh voice is told again: one that waited for a taken voice lost what its note-on sent (PA-2)
+        if (add != b.add[k] || keep != b.keep[k] || (b.fresh && (add != 0 || keep != 1))) b.add[k] = add, b.keep[k] = keep, emit(s, b.id, add, keep);
+      }
     }
+    if (s.dying && !s.settling) clear_slot(k);
   }
-  if (!settling && !gliding_)
-    for (int k = 0; k < kSlots; ++k)
-      if (slot_[k].live && slot_[k].dying) clear_slot(k);
+  begun_ = 0;
   return out_;
 }
 
@@ -1085,6 +1267,7 @@ void Mapping::prepare(double sample_rate) {
   quarters_ = transport_.tempo / (60 * rate_);
   notes_.assign(kNotes, {});
   bodies_.assign(kBodies, {});
+  raw_.assign((kBodies + 1) * kSlots, {});
   out_.reserve(kSlots * (kBodies + 2));
   reset();
 }
@@ -1106,27 +1289,25 @@ void Mapping::reset(std::uint64_t at) {
   for (auto& c : channel_) c[0] = c[1] = c[2] = 0;
   for (double& p : channel_pressure_) p = 0;
   starts_ = leader_ = 0, held_ = sounding_ = 0;
-  for (Edge& e : lead_) e = Edge{};
+  for (Rest& r : lead_) r = {};
   for (int i = 0; i < kSources; ++i) s_[i] = i == kKey || source_row(i).bipolar ? 0.5 : 0;   // MS-42's rest values
   for (int i = 0; i < 2 + kMacros; ++i) s_[kWheel + i] = in_[i].value();
+  std::copy(s_, s_ + kWheel, last_);
   rebuild();
   step_morph(true);
   resolve_lfos(at);
-  gliding_ = edit_ = false;
-  settle_ = kSettled + 1;
-  for (int n = 0; n < kLfos; ++n)
-    if (lfo_[n].used && !lfo_[n].per_note) s_[kLfo1 + n] = level(run_[n]);
-  for (Slot& s : slot_)   // a shared target starts at its value; the first tick says so
-    if (s.live) s.told = false;
+  gliding_ = false, begun_ = 0;
+  for (Slot& s : slot_)   // an LFO starts under its moved settings; every other target is told its value at the first tick
+    if (s.live && s.t.kind == Kind::Lfo && !s.per_voice) eval(s, s_, s.add, s.keep);
 }
 
-void Mapping::set_routes(const Routes& r) { routes_ = r, dirty_ = edit_ = true; }
+void Mapping::set_routes(const Routes& r) { asked_ = r, dirty_ = true; }
 bool Mapping::set_lfo(int lfo, int param, double value, int corner) {
   if (lfo < 0 || lfo >= kLfos || param < 0 || param >= kLfoParams || corner >= kCorners || !std::isfinite(value)) return ++counts_.refused, false;
   const Row& r = kLfoRow[param];
   const double v = to_v(r, r.stepped ? std::round(value) : value);
   for (int c = 0; c < kCorners; ++c)
-    if ((corner < 0 || c == corner) && lfo_[lfo].v[param][c] != v) lfo_[lfo].v[param][c] = v, edit_ = resolve_ = true;
+    if ((corner < 0 || c == corner) && lfo_[lfo].v[param][c] != v) lfo_[lfo].v[param][c] = v, resolve_ |= lfo_[lfo].used;
   return true;
 }
 double Mapping::lfo_value(int lfo, int param, int corner) const { return from_v(kLfoRow[param], lfo_[lfo].v[param][corner]); }
@@ -1145,7 +1326,7 @@ bool Mapping::set_shape(int lfo, const Shape& s) {
     for (int c = 0; c < kCorners; ++c)
       p.t[c] = std::clamp(p.t[c], 0.0, 1.0), p.y[c] = std::clamp(p.y[c], -1.0, 1.0), p.u[c] = std::clamp(p.u[c], -2.5, 2.5);
   }
-  edit_ = resolve_ = true;
+  resolve_ |= l.used;
   return true;
 }
 void Mapping::set_seed(int lfo, std::uint32_t seed) {

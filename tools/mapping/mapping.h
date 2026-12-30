@@ -14,6 +14,8 @@
 // - Never the morph position (ADR-425 R2): add() refuses it.
 // - A modulator's own settings are targets, read one control interval late, so a loop can't run away (MS-34, MS-35). A
 //   route may also move another route's depth, one level deep (MS-17).
+// - A route onto a start phase is read from the note's own starting sources when the note strikes the wave. A free wave
+//   (neither synced nor retriggered) reads its start phase at a load only, so there such a route does nothing (LF-5).
 // - A per-note source on a target the whole instrument shares reads the newest held note (MS-46).
 //
 // WHEN VALUES MOVE, and what smooths them (the "no clicks" answer).
@@ -21,13 +23,19 @@
 //   ramps each offset in a straight line across one tick (PA-3), so an LFO at its fastest 40 Hz is a 37-point polyline.
 // - A stepped input (velocity in legato, key, the wheels, pressure, MPE, macros) glides to its value by PA-1's law, two
 //   6 ms poles in series: a 7-bit wheel would otherwise step 1,500 times a second at most and zip.
-// - Any EDIT (a route made, removed or changed, an LFO setting or shape changed or flipped by the morph) keeps every
-//   target where it is heard and lets the difference die away by the same law.
+// - An EDIT to the table adds what it moved a target by, at that tick, to a remainder that dies away by the same law. The
+//   target goes on moving under it, so edits at every tick (a depth being dragged) lag by about 12 ms and freeze nothing.
+//   An LFO setting that flips, and a shape redrawn or morphed, do the same to that LFO's own output. The continuous
+//   settings (rate, travel, spring) need nothing: the wave carries on from where it is, so a host may automate them.
 // - A new note starts AT its values: note_on() returns its offsets for its own first sample.
-// - An LFO that jumps (a drawn vertical edge, sample and hold with no travel, a retrigger, a locate) glides over the jump by
-//   the same law, and so does a shared target passing from one newest note to the next. In one tick (0.67 ms) those edges
-//   click on a level or a table position (render.cpp measures it). The cost: a square's edges take about 15 ms, so above
-//   roughly 20 Hz it rounds off. SPEC-ENGINE E rules nothing here; this is the brief's "no clicks".
+// - An LFO that jumps (two points drawn at one time, a last level that isn't the first, sample and hold with no travel, a
+//   retrigger, a locate) glides over the jump by the same law, and so does a shared target passing from one newest note
+//   to the next. In one tick (0.67 ms) those edges click on a level or a table position (render.cpp measures it). The
+//   cost: a square's edges take about 15 ms, so above roughly 20 Hz it rounds off. SPEC-ENGINE E rules nothing here;
+//   this is the brief's "no clicks".
+// - A rise is played as drawn, or a plucked envelope would lose its attack. Only one over within a tick, which can't be
+//   heard as drawn, counts as a step and glides; in envelope mode not even that. A rise of a tick or two can click on a
+//   level, so a page that wants a square should put its two points at one time.
 // - Left as it is: the default sine is the lab's five points, which have corners at its peaks. At 40 Hz on a level swung
 //   over 26 dB the click detector hears those corners, ticks or no ticks; at 3 to 6 Hz it hears nothing.
 // Block size never matters: nothing here knows it. Randomness is mulberry32, keyed by purpose and seed (MS-5).
@@ -57,7 +65,7 @@
 //    in. The routes, shapes and other rows change by page messages: the main thread edits a Routes, the audio thread
 //    takes a copy with set_routes (13 KB, no allocation).
 // 8. set_morph when the position or a D.2 setting moves, with the weights from corner_weights(x, y) until ENGINE NEEDS 4.
-//    set_on_corners for the four sources' switches and each FX slot's when a corner's switch changes.
+//    set_on_corners for the five sources' switches (Group) and each FX slot's when a corner's switch changes.
 // 9. set_release: ENV 1's release and curve (or whichever envelope osc 1 follows), for an LFO in envelope mode.
 //
 // ENGINE NEEDS (engine 43e82e3; the numbers above). render.cpp measured 1, 5 and 6.
@@ -142,10 +150,11 @@ Shape sine_shape();   // the lab's five points
 enum class Polarity : std::uint8_t { Unipolar, Bipolar, Inverse, Control };
 enum class Curve : std::uint8_t { Linear, Exponential, Logarithmic };
 enum class Kind : std::uint8_t { Engine, Fx, Lfo, Depth };
+enum Group : std::int8_t { kNoGroup = -1, kOsc1, kOsc2, kOsc3, kSub, kNoise, kSlot1 };   // what an on switch belongs to; FX slots from kSlot1
 struct Target {
   Kind kind = Kind::Engine;
   std::uint32_t id = 0;   // Engine: the manifest id. Fx: the rack's host id. Lfo: a row() index. Depth: a route's uid
-  std::int8_t group = -1; // what it belongs to, for set_on_corners: 0 to 3 osc 1, osc 2, sub, noise; 4 and up an FX slot
+  std::int8_t group = kNoGroup;   // for set_on_corners
   char key[48] = {};      // its stable key: names it in a save and keys its quantum pick
 };
 Target engine_target(std::uint32_t id, const char* key);   // the shell offers continuous per-voice rows only (MS-12)
@@ -270,24 +279,18 @@ class Mapping {
   static constexpr int kNotes = 128;
   static constexpr int kMoved = 6;       // an LFO's continuous rows
   static constexpr int kSmoothed = 7;    // kVelocity to kMpeLift
-  struct Smooth {   // PA-1: the errors to the target of two poles in series
-    double target = 0, e1 = 0, e2 = 0;
-    double value() const { return target + e2; }
-    void set(double v) { target = v; e1 = e2 = 0; }
-    void to(double v) { e1 += target - v; e2 += target - v; target = v; }
+  struct Rest {   // what is left of a jump: PA-1's two poles in series, and jumps add up
+    double e1 = 0, e2 = 0;
+    void jump(double by) { e1 += by, e2 += by; }
     void step(double p, double h);
+    bool none() const { return e1 == 0 && e2 == 0; }
   };
-  struct Edge {   // a jump let go: what is left of it dies away by PA-1's shape
-    double res = 0, x = 0, last = 0;
-    bool seen = false;
-    double heard(double s) const { return res == 0 ? s : s + res * (1 + x) * std::exp(-x); }
-    void jump(double s) { res = 0, last = s, seen = true; }
-    double read(double s, double steepest) {   // a move larger than `steepest` since the last look is a jump
-      if (seen && std::abs(s - last) > steepest) res = heard(last) - s, x = 0;
-      last = s, seen = true;
-      return heard(s);
-    }
-    void step(double h) { if (res != 0 && (x += h) > 20) res = 0; }
+  struct Smooth {
+    double target = 0;
+    Rest rest;
+    double value() const { return target + rest.e2; }
+    void set(double v) { target = v, rest = {}; }
+    void to(double v) { rest.jump(target - v), target = v; }
   };
   struct Mix {   // one key's corner weights: its targets t, and k gliding to them (MS-25)
     std::uint32_t purpose = 0;   // the draw's hash before the seed
@@ -309,7 +312,9 @@ class Mapping {
     double length = 1;            // a cycle, in quarter notes
     double base[kMoved] = {};     // v
     Live rest;                    // the same with no route on them
-    double t[kPoints] = {}, y[kPoints] = {}, c[kPoints] = {}, den[kPoints] = {};   // the shape as heard, in time order
+    int n = 0;                    // the shape as heard, in time order
+    double t[kPoints] = {}, y[kPoints] = {}, c[kPoints] = {}, den[kPoints] = {};
+    double turn = 0, quickest = 2;   // the step from its last level back to its first; its shortest rise that could be a step
     int slot[kMoved] = {};        // the target slot moving each row, or -1
   };
   struct Run {   // one playing LFO
@@ -317,12 +322,14 @@ class Mapping {
     std::uint64_t at = 0, n0 = 0;    // now; the anchor
     std::int64_t k = 0, last = 0;    // the cycle; envelope mode's only one
     std::uint32_t base = 0, hash = 0;   // draw(k) = base + k of this stream
-    double y = 0, y0 = 0, speed = 0;    // the output; where this cycle's travel began; the spring's speed
-    std::uint64_t cycle_at = 0;
-    bool started = false, released = false, on_song = false;
-    double from = 0;                 // envelope mode: the value at the note-off
-    Edge edge;
-    std::uint64_t released_at = 0;
+    double y = 0, y0 = 0, tau = 0, speed = 0;   // the output; where this cycle's travel began and how far along it is; the spring's speed
+    bool released = false, on_song = false;
+    double from = 0, tail = 0;       // envelope mode: the value at the note-off, and how far along the release is
+  };
+  struct Cycle {   // one cycle of a random wave: a + x (b + x (c + x d)), or a cosine from a to a + b
+    double a = 0, b = 0, c = 0, d = 0;
+    bool cosine = false, cubic = false;
+    double at(double x) const;
   };
   struct Note {
     bool live = false, held = false, begun = false;
@@ -340,7 +347,9 @@ class Mapping {
     double s[kSources] = {};
     Smooth in[kSmoothed];
     Run run[kLfos];
-    double add[kSlots], keep[kSlots], res_add[kSlots], res_keep[kSlots];
+    Rest glide[kLfos];             // over its own LFOs' jumps, or from its own to the shared one
+    double add[kSlots], keep[kSlots];
+    Rest rest_add[kSlots], rest_keep[kSlots];
   };
   struct Slot {
     bool live = false, dying = false;
@@ -350,9 +359,12 @@ class Mapping {
     int first = 0, count = 0;           // its terms
     int first_route = 0, routes = 0;    // its routes, in order_
     bool wired = false;                 // one of them has depth wires
-    double add = 0, keep = 1, res_add = 0, res_keep = 0;   // a shared value, or the one last sent to every voice
+    double add = 0, keep = 1;           // a shared value, or the one last sent to every voice
+    Rest rest_add, rest_keep;
+    bool settling = false;              // an edit is still dying away, here or in some voice
     bool told = false;
   };
+  struct Raw { double add = 0, keep = 1; };
   struct Term { std::uint8_t source; Polarity polarity; Curve curve; double a, b, w; };   // Control: w (a + b c(s))
 
   void rebuild();
@@ -363,20 +375,28 @@ class Mapping {
   void retarget_lfo(Lfo& l, bool snap);
   void step_morph(bool snap);
   void resolve_lfos(std::uint64_t at);
-  void resolve_shape(Lfo& l);
+  bool resolve_shape(Lfo& l);   // true: it changed
   Live live(const Lfo& l, const Body* b) const;
   bool on_song(const Lfo& l) const { return l.sync && !l.struck; }
   double song(std::uint64_t at) const { return song_ + double(at - song_at_) * quarters_; }
   double phase(const Lfo& l, const Run& r, const Live& v, std::uint64_t at) const;
+  Cycle cycle(const Lfo& l, const Run& r, std::int64_t k) const;
   double raw(const Lfo& l, const Run& r, std::int64_t k, double x) const;
   double shape_at(const Lfo& l, double x) const;
+  double stepped(const Lfo& l, double x, double least) const;
   void place(const Lfo& l, const Run& r, double p, std::int64_t& k, double& x) const;
+  std::uint64_t first_past(const Lfo& l, const Run& r, const Live& v, std::int64_t k, std::uint64_t from, std::uint64_t to) const;
   void anchor(const Lfo& l, Run& r, const Live& v) const;
+  double start_phase(const Lfo& l, const double* sources) const;
   void begin(const Lfo& l, Run& r, const Live& v, std::uint64_t at, double p, std::uint32_t hash) const;
   void begin_shared(int n, std::uint64_t at);
   void begin_note(int n, Body& b, std::uint64_t at) const;
-  void advance(const Lfo& l, Run& r, const Live& v, std::uint64_t to) const;
-  void strike(const Lfo& l, Run& r, const Live& v, std::uint64_t at) const;
+  double advance(const Lfo& l, Run& r, const Live& v, std::uint64_t to) const;   // by how much the output jumped on the way
+  void follow(const Lfo& l, Run& r, const Live& v, std::uint64_t to) const;
+  void strike(const Lfo& l, Run& r, double phase, std::uint64_t at, bool again) const;
+  void strike_shared(int n, double phase, std::uint64_t at, bool again);
+  void relevel(const Lfo& l, Run& r, Rest& rest, const Live& v, std::uint64_t at) const;
+  void relevel(int n, std::uint64_t at);
   double level(const Run& r) const;
   void advance_shared(std::uint64_t to);
   void advance_all(std::uint64_t to);
@@ -384,6 +404,8 @@ class Mapping {
   void eval(const Slot& s, const double* v, double& add, double& keep) const;
   void emit(const Slot& s, std::int32_t id, double add, double keep);
   void start_body(Body& b, int note, std::uint64_t at, Start start);
+  void start_lfos(Body& b, std::uint64_t at, bool strikes, bool again);
+  void note_inputs(const Note& n, double to[kSmoothed]) const;
   void read_inputs(Body& b, bool jump);
   void start_values(Body& b);
   int note_of(std::int32_t id) const;
@@ -391,11 +413,12 @@ class Mapping {
   int make_body();
   Body* bind(const VoiceIn& v, std::uint64_t at);
   void clear_slot(int k);
+  void keep_raw();
 
   double rate_ = 48000;
   int ci_ = 32;
   double pole_ = 0, span_ = 0;   // PA-1's coefficients over one tick
-  Routes routes_;
+  Routes routes_, asked_;        // the table being played, and the next tick's
   Lfo lfo_[kLfos];
   Run run_[kLfos];
   std::uint32_t random_seed_ = 1;
@@ -410,7 +433,8 @@ class Mapping {
   Transport transport_;
 
   double s_[kSources] = {};      // the shared sources, and the newest held note's for the others
-  Edge lead_[kLfo1];             // from one newest note to the next
+  double last_[kWheel] = {};     // the newest note's own, without lead_
+  Rest lead_[kWheel];            // from one newest note to the next; a shared LFO's own jumps
   std::uint64_t leader_ = 0;     // whose values those are
   Slot slot_[kSlots];
   int n_slots_ = 0;              // live or dying
@@ -418,14 +442,15 @@ class Mapping {
   std::int16_t slot_of_[kRoutes], order_[kRoutes], parent_[kRoutes];   // a route's slot, or -1; the routes by slot; a wire's route
   int n_ordered_ = 0;
   bool wired_[kRoutes] = {};     // a wire moves it
-  bool gliding_ = false, morphed_ = false, dirty_ = true, resolve_ = true, edit_ = false;
-  double settle_ = 1e9;          // PA-1's law since the last edit, in poles; past kSettled it is over
-  static constexpr double kSettled = 20;
+  bool gliding_ = false, morphed_ = false, dirty_ = true, resolve_ = true;
+  unsigned begun_ = 0;           // the LFOs that began at this tick
+  bool apart_ = false;           // some voice still glides from an LFO of its own to the shared one
   Target cut_[kSlots];
   int n_cut_ = 0;
 
   std::vector<Note> notes_;
   std::vector<Body> bodies_;
+  std::vector<Raw> raw_;         // at an edit: what every body, then the instrument, was given just before it
   int of_voice_[kVoices];
   std::uint64_t starts_ = 0;
   int held_ = 0, sounding_ = 0;  // voices at the last tick
