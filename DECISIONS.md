@@ -16038,3 +16038,14 @@ ADR-432 (the human's four rulings by poll, 2026-12-16; the lead's PR #1585) hand
 - **Not here:** routes onto the effects are kept, saved and shown, and move nothing until the rack takes modulation (one function, `rack_offset`); MS-28's exempt keys; Quantize on pitch routes; per-sample routes (MS-41).
 
 **FX device (ADR-254):** the core is host-free and its table, ids and saved text carry over. **CPU:** instructions a sample through the whole plug-in, five-member patch, with 0, 1, 16 and 64 routed rows: 18,115, 19,818, 27,839 and 40,456 at 8 voices; 29,444, 32,096, 47,751 and 71,601 at 16. With no route it is 2.7 % less than the build before.
+
+**Amendment A4 (the lead's build, 2026-12-30): what a second reading of the plug-in found, on engine 9fd74a5.**
+
+- **A patch starts where its pad stands.** With the morph on, a build, a restart or a host's reset now puts every row, table blend and source level at the pad's place before the first note. Before, the first 20 to 50 ms slid there from the first corner. The engine takes a source's morph level at once when it is marked `landing`, as it already took a row or a table blend; that is an addition to IF-12, which `specs/SPEC-ENGINE.md` doesn't yet say.
+- **A pad moved while nothing sounds** gives the same next note at every block size, for the engine's rows and for the LFOs.
+- **A crash, found while checking these:** a host's reset during the glide of a morph just switched off, then the morph on again, wrote past the end of the host's audio buffer.
+- **A note under 5 ms over eight ringing tails** no longer sticks (engine 254c071).
+- **Kept as intended: chords on presets that glide from note to note differ from the installed build by a phase.** The shell's own glide (ADR-348, wired 2026-12-29) steps every 16 samples. On the one measured in full its pitch is within 0.07 cents of the old one and ends on the same note. Of the installed build's 107 presets, 90 play a four-note chord differently, at a median of -52 dB and a worst of -17 dB; the installed build against itself, one oscillator tuned 0.0001 cents away, differs by as much as -21 dB. `glide_voice_check` holds the pitch.
+- **Migration: none.** Nothing stored changes. A sound saved with the morph on and the pad off the first corner loses the slide at its first note.
+
+**FX device (ADR-254):** the start and the clock rules hold for any host of the resolver, so its shell needs them too. **CPU:** none while notes sound (within 0.1 % at 8 voices, in 40 cases); a silent instance with the morph on and a route takes 200 more instructions a sample. **State:** as above.
