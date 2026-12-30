@@ -16054,7 +16054,8 @@ ADR-432 (the human's four rulings by poll, 2026-12-16; the lead's PR #1585) hand
 
 - **A route's target may be an effect's continuous key**, at a depth of its own in each corner. The rack runs up to each control tick at which such a value changes and takes it there, so the sound is the same at every block size and while an effect rings on in silence. The moved value is laid over the stored one and never saved. A loaded sound starts with none of the last one's.
 - **Not targets:** a switch, a stepped key, a slot's own gains, and every key of the output stage, which is the device's and not the patch's.
-- **A patch with no such route** takes the path it took: one run of the rack a block.
+- **A host's automation of an effect lands on its own sample**, switches and the output stage's keys too. Until later the same day it landed at the start of the host's block, so an export, or another buffer size, played another sound. A set automated before this is heard up to a block later than it was, where it was drawn. The cutoff moved every 32 samples costs 6 % more instructions than when it stands still (12,550 against 11,740 a sample; 11,844 before); one that stands still costs what it did.
+- **A patch whose effects stand still** takes the path it took: one run of the rack a block.
 - **A VST3 host that asks for the latency while the plug-in is inactive** is told to restart only when the latency it was told is wrong. The wrapper asked at every activation (`libs/patches/clap-wrapper-vst3-latency-inactive.patch`).
 - **An older save with one effect on** plays a note bit for bit as the build of 2026-12-28 did. Its chords differ, by A4's glide and not by the effect: they differ as much with every effect off. The direct comparison (`preview-smoke --migration`) is held on one note since.
 - **Test patches:** the effects' six are Tests 18 to 23; Tests 24 and 25 are routes onto effects.

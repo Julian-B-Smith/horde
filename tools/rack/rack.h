@@ -25,7 +25,7 @@
 //   TailDecl::may_change), counted from the sound and not from the caller's blocks, so their size changes nothing. After it, the slot is skipped and passes its input, which is zeros, so its output is exact zero; a module whose
 //   tail is honest loses nothing. The rule is the same on the shell's idle path and its sounding path.
 // - VALUES. Every key is stored in its module's units (law.h). The audio thread sends a key to setParam only when it
-//   changed, once a block; the module's own smoothing is the only smoothing (RS-4.2).
+//   changed, once a process call; the module's own smoothing is the only smoothing (RS-4.2).
 // - MODULATION (set_mod). A pair (add, keep) per key, laid over the stored value as it is sent: v = keep x v + add. It is
 //   never stored, so a save, the host and the page see the user's own value. process() may be called on spans of any
 //   length: a caller that modulates ends its spans where the values change, and its spans change nothing else.

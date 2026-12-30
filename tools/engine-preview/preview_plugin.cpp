@@ -747,6 +747,10 @@ struct Plugin {
     bool idle = false, rang = false;
     std::uint32_t done = 0, at = 0;
   } rack_run;
+  // The host's sets of the master stage's keys on this block, until guard_output runs that stage up to each.
+  struct MasterSet { std::uint32_t at; clap_id id; double value; };
+  std::array<MasterSet, 256> master_sets;
+  int n_master_sets = 0;
   // The last document a restore applied, while its preset is still the one held (`applied_count`, against preset_word's):
   // the parts of it this build could not take go back into the next save, or saving here would erase them.
   preview::sound::Sound applied;
@@ -1387,9 +1391,10 @@ void start_mod(const Plugin& s, Slot& slot, bool wait = true) {
 }
 
 // ---- the rack on a block ----
-// It runs once, over the whole block, after the engine: unless a route moves an effect. A route's value changes at a control
-// tick, so the rack first runs up to that tick on the values it had (rack_offset), and the rest follows. So a routed effect
-// sounds the same at every block size, and a patch with no such route pays nothing.
+// It runs once, over the whole block, after the engine: unless a route or the host moves an effect. A value changes at its
+// own sample (a route's at a control tick), so the rack first runs up to there on the values it had (rack_offset,
+// host_moves_rack), and the rest follows. So an effect that moves sounds the same at every block size, and a patch whose
+// effects stand still pays nothing.
 void rack_begin(Plugin& s, float* left, float* right, bool idle, const float* fade = nullptr) { s.rack_run = {left, right, fade, idle}; }
 void rack_to(Plugin& s, std::uint32_t until) {
   Plugin::RackRun& r = s.rack_run;
@@ -2285,6 +2290,29 @@ void note_off(Plugin& s, horde::Event e, std::int32_t host, std::uint32_t sample
   for (auto& n : s.notes) if (host_match(n, host, e.channel, e.key)) n.held = false;
 }
 
+// A host's move of an effect, at its own sample: the span begins there (render), so what the engine has made reaches up to it.
+bool moves_rack(const clap_event_header_t* h) {
+  if (h->space_id != CLAP_CORE_EVENT_SPACE_ID || h->type != CLAP_EVENT_PARAM_VALUE) return false;
+  const RackParam* rp = rack_param(reinterpret_cast<const clap_event_param_value_t*>(h)->param_id);
+  return rp && !rack_table().slots[std::size_t(rp->slot)].master;
+}
+// True: kept for guard_output, since the master stage runs after the guard that judges the block before it.
+bool host_moves_rack(Plugin& s, clap_id id, double value, std::uint32_t sample) {
+  const RackParam* rp = s.rack_run.left ? rack_param(id) : nullptr;
+  if (!rp) return false;
+  if (!rack_table().slots[std::size_t(rp->slot)].master) {
+    double was = 0;
+    if (std::isfinite(value) && s.rack.get_host(id, was) && was != value) rack_to(s, s.rack_run.at);
+    return false;
+  }
+  if (s.n_master_sets == int(s.master_sets.size())) {   // more than any host sends: the last value still wins, only early
+    for (const Plugin::MasterSet& m : s.master_sets) set_param(s, m.id, m.value);
+    s.n_master_sets = 0;
+  }
+  s.master_sets[std::size_t(s.n_master_sets++)] = {s.rack_run.at + sample, id, value};
+  return true;
+}
+
 // One CLAP event to engine events, at `sample` in the span being built.
 void translate(Plugin& s, const clap_event_header_t* h, std::uint32_t sample) {
   const std::size_t before = s.events.size();
@@ -2333,6 +2361,9 @@ void translate(Plugin& s, const clap_event_header_t* h, std::uint32_t sample) {
       }
     } else if (h->type == CLAP_EVENT_PARAM_VALUE) {
       const auto* p = reinterpret_cast<const clap_event_param_value_t*>(h);
+#ifndef HORDE_PREVIEW_PLANT_FX_HOST_EARLY   // mod_probe.cpp's must-fail build, here and in render: what the shell did until 2026-12-30
+      if (host_moves_rack(s, p->param_id, p->value, sample)) return;
+#endif
       set_param(s, p->param_id, p->value, sample);
     } else if (h->type == CLAP_EVENT_MIDI) {
       const auto* m = reinterpret_cast<const clap_event_midi_t*>(h);
@@ -2620,10 +2651,14 @@ void render(Plugin& s, const clap_process_t* proc, float* left, float* right, st
     if (resolver && (slot.settings.on || slot.busy)) span = std::min(span, std::uint32_t(slot.ci - clock % slot.ci));
 #endif
     // Up to the next note-on past the first sample: where a glide starts reads which voices live, and the engine says so
-    // only after a span, so a span that ran on past one would make the start depend on the host's block.
+    // only after a span, so a span that ran on past one would make the start depend on the host's block. And up to the next
+    // move of an effect, which the rack must not hear before its sample.
     for (std::uint32_t k = next; k < n_in; ++k) {
       const clap_event_header_t* h = in->get(in, k);
       if (h->time >= pos + span) break;
+#ifndef HORDE_PREVIEW_PLANT_FX_HOST_EARLY
+      if (h->time > pos && moves_rack(h)) { span = h->time - pos; break; }
+#endif
       if (h->time > pos && starts_note(h)) { span = h->time - pos; break; }
     }
     // The span's first sample: its events, then the routes (PA-3's order, as the render harness plays them).
@@ -2808,7 +2843,20 @@ void guard_output(Plugin& s, float* left, float* right, std::uint32_t frames) {
   s.out_peak.store(peak, std::memory_order_relaxed);
   // The master stage last of all (B438), so the meter above shows the sound before it is held down. The guard that judges
   // the level comes after it: before it, an effect's gain turned up muted the synth while what was heard sat at the ceiling.
-  if (s.master_in.load(std::memory_order_relaxed)) horde2::underFlushToZero([&] { s.rack.process_master(left, right, frames); });
+  horde2::underFlushToZero([&] {
+    std::uint32_t done = 0;
+    const auto master_to = [&](std::uint32_t until) {
+      if (s.master_in.load(std::memory_order_relaxed) && until > done) s.rack.process_master(left + done, right + done, until - done);
+      done = until;
+    };
+    for (int i = 0; i < s.n_master_sets; ++i) {   // the host's moves of its keys, each at its sample
+      const Plugin::MasterSet& m = s.master_sets[std::size_t(i)];
+      master_to(m.at);
+      set_param(s, m.id, m.value);
+    }
+    s.n_master_sets = 0;
+    master_to(frames);
+  });
   const preview::TripGuard::Result after = s.trip.process(left, right, frames);
   if (const std::uint64_t bad = before.bad + after.bad) s.nonfinite.fetch_add(bad, std::memory_order_relaxed);
   if (!was_muted && muted(s)) {   // once for both: a runaway trips the second too when that stage is off

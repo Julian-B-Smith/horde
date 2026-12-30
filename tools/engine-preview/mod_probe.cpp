@@ -1,6 +1,6 @@
 // The modulation through the built plug-in (mod_patch.h, tools/mapping, ADR-439 A3): what mapping_check can't see, because
 // it has no engine, host or save. Built on demand (preview-mod-probe), and run by hand after a change to the wiring.
-//   mod_probe <clap> [<bank-routes.clap> <mod-block.clap> <fx-block.clap> <fx-stays.clap>]     the checks; the must-fail builds each miss their own row
+//   mod_probe <clap> [<bank-routes.clap> <mod-block.clap> <fx-block.clap> <fx-stays.clap> <fx-host-early.clap>]     the checks; the must-fail builds each miss their own row
 //   mod_probe --cpu <clap>...    instructions a sample, whole plug-in, 8 and 16 notes held, 0, 1, 16 and 64 routes
 #define main short_probe_main
 #include "short_probe.cpp"
@@ -248,6 +248,65 @@ bool effect_let_go(std::string& what) {
   what = fmt("first difference %ld, %.0f dB", first_difference(a, b), apart_db(a, b));
   return same(a, b) && peak_of(a) > 0.001;
 }
+// The host moves every key and switch of one effect in turn (`module`, a parameter's first word), at odd samples: over a note,
+// then over what rings on. With a route onto the filter's cutoff, or none, so no control tick runs the rack in step.
+bool host_moves(const std::string& module, bool routed, std::string& what) {
+  Host h;
+  three_effects(h);
+  if (module != "Filter" && module != "Echo" && module != "Drive" && module != "Limiter") {
+    Events on;
+    on.param(h.id((module + " on").c_str()), 1);
+    std::vector<float> l(kBlock), r(kBlock);
+    h.process(on, l.data(), r.data(), kBlock);
+  }
+  if (routed) route(h, "lfo1", "fx/1/fxfilter.cutoff", "\"depth\":0.2");
+  const std::string text = document(h);
+  struct Key { clap_id id; double lo, hi; bool stepped; };
+  std::vector<Key> keys;
+  clap_param_info_t info{};
+  for (std::uint32_t i = 0; i < h.params->count(h.plugin); ++i)
+    if (h.params->get_info(h.plugin, i, &info) && std::string(info.name).rfind(module + " ", 0) == 0) keys.push_back({info.id, info.min_value, info.max_value, (info.flags & CLAP_PARAM_IS_STEPPED) != 0});
+  if (keys.empty()) return what = "no key of " + module, false;
+  constexpr std::uint32_t kFrames = 60000, kOff = 40000;
+  const auto render = [&](std::uint32_t size, bool moved) {
+    Host g;
+    Audio a;
+    if (!g.load(text)) return a;
+    g.activate();
+    a.l.resize(kFrames), a.r.resize(kFrames);
+    allocations = 0;
+    static const std::uint32_t mixed[] = {1, 17, 64, 333, 1024, 29, 512};
+    std::uint32_t turn = 0;
+    for (std::uint32_t at = 0; at < kFrames;) {
+      const std::uint32_t n = std::min(size ? size : mixed[turn++ % 7], kFrames - at);
+      Events e;
+      e.params.reserve(64);
+      if (at == 0) e.note(true, 0, 45);
+      if (kOff >= at && kOff < at + n) e.note(false, kOff - at, 45);
+      for (std::uint32_t k = 0, when = 1501; moved && when < kFrames - 2000; ++k, when += 397 + 211 * (k % 3)) {
+        if (when < at || when >= at + n) continue;
+        const Key& key = keys[k % keys.size()];
+        const double v = key.lo + (key.hi - key.lo) * double((k * 7 + k / keys.size()) % 11) / 10;
+        e.param(key.id, key.stepped ? std::round(v) : v);
+        e.params.back().header.time = when - at;
+      }
+      g.process(e, &a.l[at], &a.r[at], n);
+      at += n;
+    }
+    a.allocations = allocations;
+    a.nonfinite = g.bridge->nonfinite(g.plugin);
+    a.trip = g.bridge->trip(g.plugin);
+    return a;
+  };
+  const Audio x = render(512, true);
+  bool ok = peak_of(x) > 0.001 && x.allocations == 0 && x.nonfinite == 0 && x.trip.empty() && !same(x, render(512, false));
+  for (std::uint32_t size : {1u, 64u, 256u, 1024u, 0u}) {
+    const Audio y = render(size, true);
+    if (!same(x, y)) ok = false, what += fmt("blocks of %u: from sample %ld, %.0f dB; ", size, first_difference(x, y), apart_db(x, y));
+  }
+  what += fmt("%zu keys, peak %.3f, %ld allocations%s%s", keys.size(), peak_of(x), x.allocations, x.trip.empty() ? "" : ", muted: ", x.trip.c_str());
+  return ok;
+}
 void effects(char** plants) {
   Host h;
   three_effects(h);
@@ -291,7 +350,19 @@ void effects(char** plants) {
   say("effects", ok, "routed effects at every block size, and while they ring on", what);
   ok = effect_let_go(what);
   say("effects", ok, "a sound without the route, loaded over one with it", what);
+  for (const char* module : {"Filter", "Scape", "Limiter", "Echo", "Drive", "EQ", "Mangle", "Compressor"})
+    for (bool routed : {false, true}) {
+      what.clear();
+      ok = host_moves(module, routed, what);
+      say("automation", ok, std::string("the host moves ") + module + (routed ? ", beside a route" : "") + ": the same at every block size", what);
+    }
   if (!plants) return;
+  open_factory(plants[2]);
+  for (const char* module : {"Filter", "Limiter"}) {
+    what.clear();
+    ok = host_moves(module, false, what);
+    say("automation", !ok, std::string("control: the host's moves of ") + module + " land at the block's start", what);
+  }
   what.clear();
   open_factory(plants[0]);
   ok = effect_blocks(what);
@@ -355,7 +426,7 @@ int main(int argc, char** argv) {
     for (int i = 2; i < argc; ++i) std::printf("%s\n", argv[i]), cpu(argv[i]);
     return 0;
   }
-  if ((argc != 2 && argc != 6) || !open_factory(argv[1])) { std::fprintf(stderr, "usage: mod_probe <clap> [<bank-routes.clap> <mod-block.clap> <fx-block.clap> <fx-stays.clap>]\n"); return 2; }
+  if ((argc != 2 && argc != 7) || !open_factory(argv[1])) { std::fprintf(stderr, "usage: mod_probe <clap> [<bank-routes.clap> <mod-block.clap> <fx-block.clap> <fx-stays.clap> <fx-host-early.clap>]\n"); return 2; }
   audio_thread = pthread_self();
   malloc_logger = count_malloc;
   if (!hook_works()) return 2;
@@ -473,8 +544,8 @@ int main(int argc, char** argv) {
     d.find("mod")->find("routes")->items.push_back(parsed("{\"source\":3}"));
     say("refused", !h.load(preview::sound::text_of(d)) && document(h) == held, "a route that is no route", "the sound is untouched");
   }
-  effects(argc == 6 ? argv + 4 : nullptr);
-  if (argc == 6) {
+  effects(argc == 7 ? argv + 4 : nullptr);
+  if (argc == 7) {
     open_factory(argv[1]);
     std::string what, text;
     // The same save in this build and in that one. comes_back can't tell: there every instance loses its table alike.
