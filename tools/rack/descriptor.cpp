@@ -80,6 +80,7 @@ std::string slots_json(const Rack& rack) {
       if (stepped(key.law)) {
         out += ",\"labels\":";
         strings(out, key.labels);
+        if (key.labels.empty()) out += ",\"steps\":" + std::to_string(key.law.n);   // whole numbers with no names, as a seed's
       }
       out += ",\"unit\":" + json_quoted(key.unit) + "}";
     }

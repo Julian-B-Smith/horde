@@ -26,6 +26,7 @@
 #include <fstream>
 #include <iterator>
 #include <optional>
+#include <random>
 #include <sstream>
 #include <string>
 #include <thread>
@@ -1397,6 +1398,8 @@ struct SlotKey {
   double min = 0, max = 1, def = 0;
   bool stepped = false;
   std::vector<std::string> labels;
+  int steps = 0;   // the option count of a stepped key whose options have no names
+  double last() const { return double(labels.empty() ? steps : int(labels.size())) - 1; }
 };
 struct SlotDesc {
   int n = 0;
@@ -1422,9 +1425,9 @@ double v_by_law(const std::string& law, double lo, double hi, double u) {
 }
 double host_form(const SlotKey& k, double u) {
   const double v = v_by_law(k.stepped ? "lin" : k.law, k.min, k.max, u);
-  return k.stepped ? std::round(v * double(k.labels.size() - 1)) : v;
+  return k.stepped ? std::round(v * k.last()) : v;
 }
-double host_max(const SlotKey& k) { return k.stepped ? double(k.labels.size() - 1) : 1.0; }
+double host_max(const SlotKey& k) { return k.stepped ? k.last() : 1.0; }
 
 RackHello rack_hello(Loaded& p, const preview_bridge_ext* bridge, long long& seq) {
   RackHello h;
@@ -1442,6 +1445,7 @@ RackHello rack_hello(Loaded& p, const preview_bridge_ext* bridge, long long& seq
       if (r.hasObjectMember("min")) k.min = r["min"].get<double>(), k.max = r["max"].get<double>(), k.def = r["default"].get<double>();
       else if (r.hasObjectMember("default")) k.def = r["default"].get<double>();   // a switch that starts on
       if (r.hasObjectMember("stepped")) k.stepped = r["stepped"].getBool();
+      if (r.hasObjectMember("steps")) k.steps = int(r["steps"].get<double>());
       if (r.hasObjectMember("labels"))
         for (std::uint32_t i = 0; i < r["labels"].size(); ++i) k.labels.emplace_back(r["labels"][i].getString());
       return k;
@@ -5071,7 +5075,8 @@ void module_behaviour_checks(const char* clap, const char* norack, const char* r
 
 // ---- Every slot at its corner through the plug-in, and the rack under flush-to-zero (B660's plug-in-level check) ----
 // The adapter's stress probe isn't the host's to read, so the corner here is hello.slots': each slot alone, every
-// value of its stepped keys crossed, every continuous key at the top of its range but the slot's I/O pair (left at
+// value of its stepped keys crossed (over kEveryCombo of them, as an equaliser's bands: each value alone, at most
+// kAlone of one key's, then kDraws seeded draws of all the keys at once: rack_test's sweep, with fewer draws), every continuous key at the top of its range but the slot's I/O pair (left at
 // 0 dB: the corner is the module's, not a +24 dB gain stage), through the brightest smoke chord and its tail. Each run
 // is finite and sounds (peak > 0), and no slot ran a block outside flush-to-zero (its meters' `unflushed`, rack.h),
 // held against the build that calls the rack outside the scope (preview_plugin.cpp's no-ftz plant), which must count.
@@ -5085,7 +5090,7 @@ std::uint64_t unflushed_in(const std::string& frame) {
   return n;
 }
 void corner_checks(const char* clap, const char* noftz) {
-  struct Run { bool finite = true, sounds = true, held = true; std::size_t subnormal = 0; std::uint64_t unflushed = 0; int runs = 0; std::string bad; };
+  struct Run { bool finite = true, sounds = true, held = true; std::size_t subnormal = 0; std::uint64_t unflushed = 0; int runs = 0, late = 0; std::string bad; };
   const auto sweep = [](const char* path) {
     Run out;
     Loaded probe;
@@ -5099,10 +5104,36 @@ void corner_checks(const char* clap, const char* noftz) {
     for (const SlotDesc& s : h.slots) every.push_back(s.on.id);
     for (const SlotDesc& s : h.slots) {
       std::vector<const SlotKey*> steps;
-      std::size_t combos = 1;
+      constexpr std::size_t kEveryCombo = 64, kAlone = 24, kDraws = 16;
+      const auto options = [](const SlotKey& k) { return std::size_t(k.last()) + 1; };
+      double product = 1;   // of up to 65536 options a key, so not a size_t
       for (const SlotKey& k : s.keys)
-        if (k.stepped) steps.push_back(&k), combos *= k.labels.size();
-      for (std::size_t c = 0; c < combos; ++c) {
+        if (k.stepped) steps.push_back(&k), product *= double(options(k));
+      std::vector<std::vector<std::size_t>> corners;   // each run's option of each stepped key
+      if (product <= double(kEveryCombo)) {
+        for (std::size_t c = 0; c < std::size_t(product); ++c) {
+          std::size_t rest = c;
+          corners.emplace_back();
+          for (const SlotKey* k : steps) corners.back().push_back(rest % options(*k)), rest /= options(*k);
+        }
+      } else {
+        std::vector<std::size_t> usual;
+        for (const SlotKey* k : steps) usual.push_back(std::size_t(host_form(*k, k->def)));
+        corners.push_back(usual);
+        for (std::size_t i = 0; i < steps.size(); ++i) {
+          const std::size_t n = options(*steps[i]), shown = std::min(n, kAlone);
+          for (std::size_t o = 0; o < shown; ++o) {
+            corners.push_back(usual);
+            corners.back()[i] = shown < 2 ? 0 : o * (n - 1) / (shown - 1);
+          }
+        }
+        std::mt19937 draw(714);   // the standard fixes its sequence, so every run draws the same
+        for (std::size_t d = 0; d < kDraws; ++d) {
+          corners.emplace_back();
+          for (const SlotKey* k : steps) corners.back().push_back(draw() % options(*k));
+        }
+      }
+      for (const std::vector<std::size_t>& chosen : corners) {
         Loaded p;   // one instance per run: a corner's tail never rings into the next
         // play_tail changes preset first, which since S2 loads the rack dry: hold the corner across it (Loaded::hold_fx),
         // as on main before S2, so the run plays the corner, not the defaults (S2 round 3; its control is `held` below).
@@ -5110,19 +5141,37 @@ void corner_checks(const char* clap, const char* noftz) {
         if (!open_dry(p, path)) { out.finite = false; continue; }
         std::vector<std::pair<clap_id, double>> corner;
         std::string label = "fx/" + std::to_string(s.n) + " " + s.module;
-        std::size_t rest = c;
         for (const SlotKey& k : s.keys) {
           if (k.stepped) continue;
           const bool io = k.key.find("/io.") != std::string::npos;
           corner.emplace_back(k.id, io ? host_form(k, k.def) : 1.0);
         }
-        for (const SlotKey* k : steps) {
-          corner.emplace_back(k->id, double(rest % k->labels.size()));
-          label += " " + k->key.substr(k->key.rfind('/') + 1) + "=" + k->labels[rest % k->labels.size()];
-          rest /= k->labels.size();
+        for (std::size_t i = 0; i < steps.size(); ++i) {
+          const SlotKey& k = *steps[i];
+          corner.emplace_back(k.id, double(chosen[i]));
+          label += " " + k.key.substr(k.key.rfind('/') + 1) + "=" + (k.labels.empty() ? std::to_string(chosen[i]) : k.labels[chosen[i]]);
         }
         set_hosts(p, corner);
-        const std::vector<float> y = play_tail(p, preset, {s.on.id}, every);
+        // A gain or a feedback at its top is meant to be hot: such a run may reach the trip guard, which then clears.
+        hot_render = std::any_of(s.keys.begin(), s.keys.end(), [](const SlotKey& k) {
+          return !k.stepped && k.key.find("/io.") == std::string::npos && ((k.unit == "dB" && k.max > 0) || (k.unit == "%" && k.max > 100));
+        });
+        std::vector<float> y = play_tail(p, preset, {s.on.id}, every);
+        if (!(peak(y) > 0)) {   // all wet, and the longest delay is longer than the render: this combination at the keys' defaults
+          Loaded q;
+          q.hold_fx = true;
+          if (open_dry(q, path)) {
+            std::vector<std::pair<clap_id, double>> usual = corner;
+            for (auto& [id, v] : usual)
+              for (const SlotKey& k : s.keys)
+                if (k.id == id && !k.stepped) v = host_form(k, k.def);
+            set_hosts(q, usual);
+            y = play_tail(q, preset, {s.on.id}, every);
+            ++out.late;
+          }
+          close_instance(q);
+        }
+        hot_render = false;
         for (const auto& [id, v] : corner) {
           double got = NAN;
           out.held = out.held && p.params->get_value(p.plugin, id, &got) && got == v;
@@ -5144,7 +5193,7 @@ void corner_checks(const char* clap, const char* noftz) {
     return out;
   };
   const Run clean = sweep(clap);
-  std::printf("     corner sweep through the plug-in: %d runs, %zu subnormal output samples, %llu slot blocks outside flush-to-zero\n", clean.runs, clean.subnormal,
+  std::printf("     corner sweep through the plug-in: %d runs (%d silent at the top, played at the defaults too), %zu subnormal output samples, %llu slot blocks outside flush-to-zero\n", clean.runs, clean.late, clean.subnormal,
               (unsigned long long)clean.unflushed);
   check(clean.runs > 0 && clean.finite && clean.sounds, "every slot at its corner, every value of its stepped keys (" + std::to_string(clean.runs) +
                                                             " runs): finite and sounding" + (clean.bad.empty() ? "" : " (first not: " + clean.bad + ")"));
@@ -5758,6 +5807,7 @@ int main(int argc, char** argv) {
                 "                    <plant-restore-no-rescan>]]]]]]]]]]]\n"
                 "       smoke --migration <clap> <reference clap of main, before B714>\n"
                 "       smoke --rack <clap> [<plant-norack> [<plant-rack-idle>]]     the rack's generated checks alone\n"
+                "       smoke --slots <clap> <plant-norack> <plant-rack-idle> <plant-rack-novalues> <plant-rack-noftz>\n"
                 "       smoke --hello <clap> <out.json>                              the frame answering a hello, written whole\n");
     return 2;
   }
@@ -5816,6 +5866,18 @@ int main(int argc, char** argv) {
     rack_checks(argv[2], argc > 3 ? argv[3] : nullptr, argc > 4 ? argv[4] : nullptr, nullptr, nullptr, "default", engine_rows);
     trip_verdict(argv[2]);
     return verdict("engine-preview rack");
+  }
+  if (!std::strcmp(argv[1], "--slots")) {   // what each hosted module does, and every slot at its corner, alone (a quicker loop)
+    if (argc < 7) return 2;
+    char home[] = "/tmp/engine-preview-slots-XXXXXX";
+    if (!mkdtemp(home)) return 2;
+    setenv("HOME", home, 1);
+    mkdir((std::string(home) + "/Library").c_str(), 0755);
+    watch_trips = true;
+    module_behaviour_checks(argv[2], argv[3], argv[4], argv[5]);
+    corner_checks(argv[2], argv[6]);
+    trip_verdict(argv[2]);
+    return verdict("engine-preview slots");
   }
   if (!std::strcmp(argv[1], "--master")) {   // B438: the master stage's checks alone, on one build
     if (argc < 3) return 2;
