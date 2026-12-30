@@ -26,6 +26,10 @@
   .row.page .k { color: #8fb5ff; }
   canvas { background: #15161a; border-radius: 4px; }
   #status { padding: 4px 16px; color: #888; font-variant-numeric: tabular-nums; }
+  #mod { padding: 6px 16px; }
+  #mod .line { display: flex; gap: 6px; align-items: center; min-height: 26px; }
+  #mod .line .k { width: 200px; }
+  #modLive { color: #888; font-variant-numeric: tabular-nums; }
   #refused { padding: 0 16px; color: #d9a35b; }
 </style>
 </head>
@@ -40,6 +44,14 @@
   <div id="rows"></div>
   <div><canvas id="phase" width="440" height="440"></canvas><div id="meters"></div></div>
 </main>
+<div id="mod">
+  <div class="line"><span>LFO</span><select id="lfo"></select><span id="lfoRows"></span></div>
+  <div class="line" id="macros"></div>
+  <div class="line"><span>Route</span><select id="source"></select><input id="target" value="osc1.tablePos" size="22"><span>corner</span><select id="routeCorner"></select>
+    <input id="depth" type="range" min="-1" max="1" step="0.01" value="0.25"><span id="depthText">0.25</span><button id="addRoute">Set</button></div>
+  <div id="routes"></div>
+  <div id="modLive"></div>
+</div>
 <div id="status">no frame yet</div>
 <div id="refused"></div>
 <script>
@@ -88,6 +100,55 @@
   $('prev').addEventListener('click', function () { send({ type: 'preset', index: Math.max(0, Number($('preset').value) - 1) }); });
   $('next').addEventListener('click', function () { send({ type: 'preset', index: Math.min($('preset').options.length - 1, Number($('preset').value) + 1) }); });
 
+  // The modulation (ADR-439 A3). An LFO's rows and the macros go out in `set` like any row, a stepped one as its option's
+  // index over the last one's; `route` adds, changes or removes one source on one target. "env2>osc1.tablePos" as a target is that route's depth.
+  var SOURCES = ['env1', 'env2', 'env3', 'env4', 'vel', 'key', 'pressure', 'wheel', 'bend', 'random', 'lfo1', 'lfo2', 'lfo3', 'lfo4', 'macro1', 'macro2', 'macro3', 'macro4', 'macro5', 'macro6', 'macro7', 'macro8'];
+  var LFO_ROWS = [['rate'], ['sync', 'free', 'sync'], ['division', '1/32', '1/16T', '1/32D', '1/16', '1/8T', '1/16D', '1/8', '1/4T', '1/8D', '1/4', '1/2T', '1/4D', '1/2', '1 bar T', '1/2D', '1 bar', '2 bars T', '1 bar D', '2 bars', '4 bars T', '2 bars D', '4 bars'],
+    ['retrig', 'runs on', 'restarts'], ['voice', 'global', 'per note'], ['kind', 'drawn', 'S&H', 'random']];
+  var mod = null, lfoInputs = {}, macroInputs = [];
+  function options(sel, names) { names.forEach(function (n, i) { var o = document.createElement('option'); o.value = i; o.textContent = n; sel.appendChild(o); }); }
+  function set(key, v) { var values = {}; values[key] = v; send({ type: 'set', values: values }); }
+  options($('lfo'), ['1', '2', '3', '4']); options($('source'), SOURCES); options($('routeCorner'), ['all', 'A', 'B', 'C', 'D']);
+  LFO_ROWS.forEach(function (r) {
+    var el = document.createElement(r.length > 1 ? 'select' : 'input');
+    if (r.length > 1) options(el, r.slice(1)); else { el.type = 'range'; el.min = 0; el.max = 1; el.step = 0.001; }
+    el.title = r[0];
+    el.addEventListener('input', function () { set('lfo' + (Number($('lfo').value) + 1) + '.' + r[0], Number(el.value) / Math.max(1, r.length - 2)); });
+    $('lfoRows').appendChild(el); lfoInputs[r[0]] = el;
+  });
+  for (var m = 0; m < 8; m++) (function (m) {
+    var el = document.createElement('input'); el.type = 'range'; el.min = 0; el.max = 1; el.step = 0.001; el.value = 0; el.title = 'Macro ' + (m + 1); el.style.width = '88px';
+    el.addEventListener('input', function () { set('macro' + (m + 1), Number(el.value)); });
+    $('macros').appendChild(el); macroInputs.push(el);
+  })(m);
+  function route(op, source, target, more) { var msg = { type: 'route', op: op, source: source, target: target }; for (var k in more || {}) msg[k] = more[k]; send(msg); }
+  $('depth').addEventListener('input', function () { $('depthText').textContent = Number($('depth').value).toFixed(2); });
+  $('addRoute').addEventListener('click', function () {
+    var d = Number($('depth').value), source = SOURCES[Number($('source').value)], more = { depth: Math.abs(d), polarity: d < 0 ? 'inverse' : /^(lfo|bend|random)/.test(source) ? 'bipolar' : 'unipolar' };
+    if (Number($('routeCorner').value)) more.corner = Number($('routeCorner').value) - 1;
+    route('set', source, $('target').value.trim(), more);
+  });
+  function showMod() {
+    if (!mod) return;
+    var row = mod.lfo[Number($('lfo').value)];
+    LFO_ROWS.forEach(function (r) {
+      var v = row[r[0]] ? row[r[0]][0] : 0, el = lfoInputs[r[0]];
+      if (document.activeElement === el && el.type === 'range') return;
+      if (r.length === 1) el.value = Math.log(v / 0.02) / Math.log(2000);   // 0.02 to 40 Hz, by ratio
+      else el.selectedIndex = Math.max(0, r[0] === 'division' ? r.slice(1).indexOf(v) : ['Off', 'Global', 'Drawn'].indexOf(v) >= 0 ? 0 : v === 'Random' ? 2 : 1);
+    });
+    mod.macros.forEach(function (v, i) { if (document.activeElement !== macroInputs[i]) macroInputs[i].value = v; });
+    $('routes').textContent = '';
+    mod.routes.forEach(function (r) {
+      var line = document.createElement('div'); line.className = 'line';
+      var k = document.createElement('span'); k.className = 'k'; k.textContent = r.source + ' > ' + r.target;
+      var d = document.createElement('span'); d.textContent = Object.keys(r.corners).map(function (c) { return c + ' ' + r.corners[c].depth.toFixed(2) + ' ' + r.corners[c].polarity; }).join('  ');
+      var x = document.createElement('button'); x.textContent = 'Remove'; x.addEventListener('click', function () { route('remove', r.source, r.target); });
+      line.appendChild(x); line.appendChild(k); line.appendChild(d); $('routes').appendChild(line);
+    });
+  }
+  $('lfo').addEventListener('change', showMod);
+
   function apply(s) {
     frames++; last = s;
     if (s.hello) $('build').textContent = s.hello.build + ' · manifest ' + s.hello.manifest_hash.slice(0, 12);
@@ -113,6 +174,9 @@
         sl.input.value = s.params[k]; sl.text.textContent = Number(s.params[k]).toFixed(3);
       }
     }
+    if (s.mod) { mod = s.mod; showMod(); }
+    if (s.modLive) $('modLive').textContent = SOURCES.map(function (n) { return n + ' ' + (s.modLive[n] || 0).toFixed(2); }).join('  ');
+    if (s.modRefused) $('refused').textContent = 'Route refused: ' + s.modRefused.why;
     if (s.refused) $('refused').textContent = 'Not sent to the engine: ' + s.refused.unknown.concat(s.refused.reserved).join(', ') + (s.refused.types.length ? ' · types ' + s.refused.types.join(', ') : '');
     draw(s.observe);
     $('status').textContent = 'frame ' + frames + ' · ack ' + s.ack + ' · ' + (s.observe && s.observe.sounding ? s.observe.voices.length + ' voices sounding' : 'nothing sounding');
