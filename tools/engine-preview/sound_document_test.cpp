@@ -1,0 +1,558 @@
+// The saved sound's test (sound_document.h, preset_library.h), host-free. tools/sound_document_check.py builds and runs
+// it: once under the address and undefined-behaviour sanitizers, and once per must-fail plant.
+//   sound_document_test <scratch folder> [plant number]
+// Prints FAIL lines and exits 1; the comparison below is written from the struct, not from the writer, so a value the
+// writer and the reader both forget is still seen.
+#include <unistd.h>
+
+#include <cmath>
+#include <chrono>
+#include <cstdint>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <filesystem>
+#include <limits>
+
+#include "preset_library.h"
+
+using namespace preview::sound;
+namespace fs = std::filesystem;
+
+namespace {
+
+int g_fails = 0;
+std::map<std::string, int> g_said;   // per tag, so one check's thousand lines can't hide another's one
+void check(bool ok, const char* tag, const std::string& what) {
+  if (ok) return;
+  ++g_fails;
+  if (++g_said[tag] <= 10) std::printf("FAIL [%s] %s\n", tag, what.c_str());
+}
+
+struct Rng {   // mulberry32: the same documents every run
+  std::uint32_t a;
+  std::uint32_t next() {
+    std::uint32_t t = a += 0x6D2B79F5u;
+    t = (t ^ (t >> 15)) * (t | 1);
+    t ^= t + (t ^ (t >> 7)) * (t | 61);
+    return t ^ (t >> 14);
+  }
+  int below(int n) { return int(next() % std::uint32_t(n)); }
+  double unit() { return (double(next()) * 4294967296.0 + double(next())) / 18446744073709551616.0; }   // every bit used
+  std::string word() {
+    static const char* const bits[] = {"glass", " ", "\"", "\\", "\n", "\t", "\x01", "é", "音", "🎛", "/", "{", "a", "Z9", "\xF0\x9F\x8E\xB9"};
+    std::string s;
+    for (int n = below(6); n >= 0; --n) s += bits[below(15)];
+    return s;
+  }
+};
+
+// The size of the real thing: about 60 keys no corner holds and 200 a corner does.
+Schema schema_of(int shared, int cornered) {
+  Schema s;
+  for (int i = 0; i < shared + cornered; ++i) {
+    Key k;
+    k.per_corner = i >= shared;
+    k.name = (k.per_corner ? "osc" + std::to_string(1 + i % 3) + ".row" : "voice.row") + std::to_string(i);
+    if (i % 5 == 1) { k.steps = 4; k.options = {"off", "saw", "FM free", "quote\"d"}; k.def = 1.0 / 3; }
+    else if (i % 5 == 2) { k.steps = 16; k.first = 1; k.def = 7.0 / 15; }
+    else if (i % 5 == 3 && !k.per_corner) { k.lo = 0; k.hi = 5; k.def = 0.05; }   // seconds
+    else k.def = 0.25;
+    s.keys.push_back(k);
+  }
+  s.texts = {{"osc1.ratios", "1"}, {"osc2.ratios", "1"}};
+  s.table_slots = {{"osc1", {"Basic", "t0", "", {}}}, {"osc2", {"Basic", "t0", "", {}}}, {"osc3", {"Basic", "t0", "", {}}}};
+  s.tables = {{"Basic", "t0", "", {}}, {"Glass Choir", "t1", "", {}}, {"Reed", "t2", "", {}}};
+  return s;
+}
+
+double value_for(Rng& r, const Key& k) {
+  if (k.steps > 1 && r.below(8)) return double(r.below(k.steps)) / double(k.steps - 1);
+  if (!r.below(20)) return r.below(2) ? k.lo : k.hi;
+  if (!r.below(40)) return 5e-324;
+  return k.lo + (k.hi - k.lo) * r.unit();
+}
+double loose(Rng& r) { return (r.unit() - 0.5) * std::pow(10.0, r.below(40) - 20); }
+Unknown unknown_for(Rng& r) {
+  if (r.below(3)) return {};
+  return {{"later." + std::to_string(r.below(1000)), "{\"deep\":[1,2.50,\"x\\n\",null,true]}"}, {"z later", "-0.10e+3"}};
+}
+std::map<std::string, RackValue> rack_values(Rng& r, int n) {
+  std::map<std::string, RackValue> out;
+  for (int i = 0; i < n; ++i) out["filter.key" + std::to_string(i)] = {loose(r), r.below(5) ? r.unit() : NAN};
+  return out;
+}
+
+Sound random_sound(Rng& r, const Schema& schema, bool full = false) {
+  Sound s = defaults(schema);
+  s.name = r.word(); s.author = r.word(); s.preset = r.word();
+  s.unknown = unknown_for(r); s.unknown_patch = unknown_for(r); s.unknown_morph = unknown_for(r);
+  for (const Key& k : schema.keys)
+    if (!k.per_corner) s.patch[k.name] = value_for(r, k);
+    else for (Corner& c : s.corners) c.params[k.name] = value_for(r, k);
+  for (Corner& c : s.corners) {
+    c.unknown = unknown_for(r); c.unknown_params = unknown_for(r); c.unknown_texts = unknown_for(r);
+    for (auto& [name, text] : c.texts) text = r.word();
+    for (auto& [slot, table] : c.tables) {
+      const int t = r.below(4);
+      table = t < 3 ? schema.tables[std::size_t(t)] : Table{"mine " + r.word(), "h" + std::to_string(r.next()), "{\"kind\":\"gen\",\"seed\":7}", unknown_for(r)};
+    }
+    for (int n = full ? 16 : r.below(6); n > 0; --n) c.routes.push_back({"env" + std::to_string(r.below(4)), "osc1.row60", loose(r), unknown_for(r)});
+  }
+  int points = 0;
+  for (const Key& k : schema.keys) {
+    if (!k.per_corner || (r.below(6) && !(full && points < 64))) continue;
+    KeyMorph m;
+    m.mode = r.below(3) == 0 ? "follow" : r.below(2) ? "quantum" : "exempt";
+    m.count = 2 * r.below(3);
+    for (int n = full ? 8 : r.below(9); n > 0 && points < 64; --n, ++points) m.points.push_back({r.unit(), r.unit(), r.unit()});
+    m.locked = r.below(2);
+    if (m.locked) for (double& d : m.lock) d = loose(r);
+    m.unknown = unknown_for(r);
+    s.morph[k.name] = m;
+  }
+  for (int n = full ? 8 : r.below(4); n > 0; --n) {
+    RackSlot slot;
+    slot.module = "module" + std::to_string(n); slot.version = "ab12"; slot.origin = r.word(); slot.slot = n;
+    for (RackCorner& c : slot.corners) c = {r.below(2) == 1, rack_values(r, full ? 40 : r.below(12)), r.below(2) ? r.word() : "", unknown_for(r)};
+    slot.device = rack_values(r, r.below(4));
+    slot.unknown = unknown_for(r);
+    s.rack.push_back(slot);
+  }
+  for (int n = full ? 8 : r.below(5); n > 0; --n) s.macros.push_back({"macro" + std::to_string(n), r.word(), r.unit(), unknown_for(r)});
+  return s;
+}
+
+// The first place two sounds differ, "" for none. Bits, not ==: -0 is not 0 here, and NaN is itself.
+bool bits(double a, double b) { return std::memcmp(&a, &b, sizeof a) == 0 || (std::isnan(a) && std::isnan(b)); }
+std::string diff(const Sound& a, const Sound& b) {
+  const auto values = [](const auto& x, const auto& y, const std::string& at) -> std::string {
+    if (x.size() != y.size()) return at + ": " + std::to_string(x.size()) + " values, then " + std::to_string(y.size());
+    for (const auto& [k, v] : x) { const auto it = y.find(k); if (it == y.end() || !bits(v, it->second)) return at + "." + k; }
+    return "";
+  };
+  const auto rack = [](const auto& x, const auto& y, const std::string& at) -> std::string {
+    if (x.size() != y.size()) return at + ": how many";
+    for (const auto& [k, v] : x) { const auto it = y.find(k); if (it == y.end() || !bits(v.units, it->second.units) || !bits(v.v, it->second.v)) return at + "." + k; }
+    return "";
+  };
+  if (a.name != b.name || a.author != b.author || a.preset != b.preset) return "a name";
+  if (a.unknown != b.unknown || a.unknown_patch != b.unknown_patch || a.unknown_morph != b.unknown_morph) return "an unknown member";
+  if (auto d = values(a.patch, b.patch, "patch"); !d.empty()) return d;
+  for (int i = 0; i < 4; ++i) {
+    const Corner &x = a.corners[i], &y = b.corners[i];
+    const std::string at = "corner " + std::to_string(i);
+    if (auto d = values(x.params, y.params, at); !d.empty()) return d;
+    if (x.texts != y.texts) return at + " texts";
+    if (x.unknown != y.unknown || x.unknown_params != y.unknown_params || x.unknown_texts != y.unknown_texts) return at + " unknown members";
+    if (x.tables.size() != y.tables.size() || x.routes.size() != y.routes.size()) return at + " tables or routes";
+    for (const auto& [slot, t] : x.tables) {
+      const auto it = y.tables.find(slot);
+      if (it == y.tables.end() || t.name != it->second.name || t.id != it->second.id || t.recipe != it->second.recipe || t.unknown != it->second.unknown) return at + " table " + slot;
+    }
+    for (std::size_t k = 0; k < x.routes.size(); ++k) {
+      const Route &p = x.routes[k], &q = y.routes[k];
+      if (p.source != q.source || p.target != q.target || !bits(p.depth, q.depth) || p.unknown != q.unknown) return at + " route " + std::to_string(k);
+    }
+  }
+  if (a.morph.size() != b.morph.size() || a.rack.size() != b.rack.size() || a.macros.size() != b.macros.size()) return "how many morph keys, slots or macros";
+  for (const auto& [k, x] : a.morph) {
+    const auto it = b.morph.find(k);
+    if (it == b.morph.end()) return "morph." + k;
+    const KeyMorph& y = it->second;
+    if (x.mode != y.mode || x.count != y.count || x.locked != y.locked || x.points.size() != y.points.size() || x.unknown != y.unknown) return "morph." + k;
+    for (std::size_t i = 0; i < x.points.size(); ++i)
+      if (!bits(x.points[i].x, y.points[i].x) || !bits(x.points[i].y, y.points[i].y) || !bits(x.points[i].v, y.points[i].v)) return "morph." + k + " point";
+    for (int i = 0; i < 3; ++i) if (!bits(x.lock[i], y.lock[i])) return "morph." + k + " lock";
+  }
+  for (std::size_t n = 0; n < a.rack.size(); ++n) {
+    const RackSlot &x = a.rack[n], &y = b.rack[n];
+    if (x.module != y.module || x.version != y.version || x.origin != y.origin || x.slot != y.slot || x.unknown != y.unknown) return "rack slot";
+    if (auto d = rack(x.device, y.device, "rack device"); !d.empty()) return d;
+    for (int c = 0; c < 4; ++c) {
+      if (x.corners[c].on != y.corners[c].on || x.corners[c].chunk != y.corners[c].chunk || x.corners[c].unknown != y.corners[c].unknown) return "rack corner";
+      if (auto d = rack(x.corners[c].keys, y.corners[c].keys, "rack keys"); !d.empty()) return d;
+    }
+  }
+  for (std::size_t n = 0; n < a.macros.size(); ++n)
+    if (a.macros[n].key != b.macros[n].key || a.macros[n].label != b.macros[n].label || !bits(a.macros[n].value, b.macros[n].value) || a.macros[n].unknown != b.macros[n].unknown) return "macro";
+  return "";
+}
+
+std::string replaced(std::string s, const std::string& from, const std::string& to) {
+  const std::size_t at = s.find(from);
+  if (at == std::string::npos) { check(false, "test", "the document holds no `" + from + "` to change"); return s; }
+  return s.replace(at, from.size(), to);
+}
+
+void round_trips(const Schema& schema) {
+  Rng r{0x5EED};
+  for (int i = 0; i < 500; ++i) {
+    const Sound s = random_sound(r, schema);
+    std::string text, again;
+    Report wrote;
+    check(write(s, schema, text, &wrote) && wrote.adjusted.empty() && wrote.defaulted.empty(), "round-trip", "a sound would not write whole");
+    Sound back;
+    const Report rep = read(text, schema, back);
+    check(rep.ok, "round-trip", "refused: " + rep.error);
+    if (!rep.ok) continue;
+    const std::string d = diff(s, back);
+    check(d.empty(), "round-trip", "document " + std::to_string(i) + " came back different at " + d);
+    check(rep.defaulted.empty() && rep.adjusted.empty(), "round-trip", "a whole document needed a default or a correction");
+    write(back, schema, again);
+    check(text == again, "round-trip", "saving, loading and saving again changed the text");
+  }
+}
+
+void damage(const Schema& schema) {
+  Rng r{77};
+  Sound s = random_sound(r, schema);
+  s.morph["osc1.row60"] = {"quantum", 2, {{0.5, 0.5, 0.25}}, true, {1, 2, 3}, {}};
+  s.rack.clear();
+  std::string text;
+  write(s, schema, text);
+  const Sound before = random_sound(r, schema);
+  const auto refused = [&](const std::string& bad, const std::string& what) {
+    Sound out = before;
+    const Report rep = read(bad, schema, out);
+    check(!rep.ok && !rep.error.empty(), "damage", what + " was accepted");
+    check(diff(before, out).empty(), "damage", what + " was half applied: " + diff(before, out));
+  };
+  for (std::size_t n = 0; n < text.size() - 1; n += 1 + text.size() / 300) refused(text.substr(0, n), "a file cut at byte " + std::to_string(n));
+  refused(text.substr(0, text.size() - 2), "a file without its last brace");
+  refused(text + "x", "text after the end");
+  refused(replaced(text, "\"version\": 1", "\"version\": 2"), "a newer version");
+  refused(replaced(text, "\"version\": 1", "\"version\": 0"), "version 0");
+  refused(replaced(text, "\"version\": 1", "\"version\": \"1\""), "a version that is a text");
+  refused(replaced(text, "\"version\": 1,", ""), "no version");
+  refused(replaced(text, "horde-sound", "other-synth"), "another format");
+  refused(replaced(text, "\"voice.row0\": ", "\"voice.row0\": true, \"x\": "), "true for a number");
+  refused(replaced(text, "\"voice.row0\": ", "\"voice.row0\": NaN, \"x\": "), "NaN");
+  refused(replaced(text, "\"voice.row0\": ", "\"voice.row0\": 1e999, \"x\": "), "a number past double");
+  refused(replaced(text, "\"voice.row0\": ", "\"voice.row0\": 0.5, \"voice.row0\": "), "a key given twice");
+  refused(replaced(text, "\"macros\": [", "\"macros\": 3, \"x\": ["), "a number for a list, last in the file");
+  refused(replaced(text, "\"lock\": [1, 2, 3]", "\"lock\": [1, 2]"), "a lock of two");
+  refused("{\"format\": \"horde-sound\", \"version\": 1, \"corners\": [{}, {}, {}]}", "three corners");
+  refused(text + std::string(kMaxBytes, ' '), "an oversized file");
+  refused(std::string(100000, '['), "deep nesting");
+  refused("", "an empty file");
+  refused("horde-engine-preview 2\npreset 3\n", "the old format");
+}
+
+void gentle(const Schema& schema) {
+  Rng r{5};
+  std::string text, again;
+  Sound out;
+  // Everything missing but the four corners: every key at its named default, each said once and not four times.
+  Report rep = read("{\"format\":\"horde-sound\",\"version\":1,\"corners\":[{},{},{},{}]}", schema, out);
+  check(rep.ok && diff(out, defaults(schema)).empty(), "defaults", "an empty sound is not the defaults");
+  check(rep.defaulted.list.size() == schema.keys.size() + schema.texts.size() + schema.table_slots.size(), "defaults", "said " + std::to_string(rep.defaulted.list.size()) + " times");
+  check(rep.defaulted.list.at(1) == "patch.voice.row1 = \"saw\"", "defaults", "says: " + rep.defaulted.list.at(1));
+
+  // A key and an option from a newer build of the same version.
+  Sound s = defaults(schema);
+  write(s, schema, text);
+  std::string newer = text;
+  for (std::size_t at = 0; (at = newer.find("\"params\": {", at)) != std::string::npos; at += 40) newer.insert(at + 11, "\"osc9.new\": [1.50, {\"a\": 2}],");
+  newer = replaced(replaced(newer, "\"voice.row1\": \"saw\"", "\"voice.row1\": \"granular\""), "\"voice.row0\": 0.25", "\"voice.row0\": 1.5");
+  rep = read(newer, schema, out);
+  check(rep.ok && rep.unknown.list == std::vector<std::string>{"params.osc9.new"}, "unknown", "an unknown key in four corners is not said once");
+  check(rep.adjusted.list.size() == 2 && out.patch["voice.row1"] == 1.0 / 3 && out.patch["voice.row0"] == 1, "unknown", "an unknown option or a value out of range is not said and corrected");
+  write(out, schema, again);
+  std::size_t kept = 0;
+  for (std::size_t at = 0; (at = again.find("\"osc9.new\": [1.50,{\"a\":2}]", at)) != std::string::npos; ++at) ++kept;
+  check(kept == 4, "unknown", "an unknown key was kept in " + std::to_string(kept) + " corners of 4");
+
+  // Tables: by id though renamed, a changed one of the same name, one nobody has.
+  s.corners[1].tables["osc1"] = {"Glass Choir (old name)", "t1", "", {}};
+  s.corners[1].tables["osc2"] = {"Reed", "other", "", {}};
+  s.corners[2].tables["osc3"] = {"My Bells", "h9", "{\"kind\":\"gen\"}", {}};
+  write(s, schema, text);
+  rep = read(text, schema, out);
+  check(rep.tables.list.size() == 2 && rep.tables.list[0].find("corner B osc2: table \"Reed\"") == 0 &&
+        rep.tables.list[1].find("corner C osc3: table \"My Bells\" (h9) is not in this build") == 0, "tables", "a missing table is not named");
+  check(diff(s, out).empty(), "tables", "a missing table's reference was not kept");
+
+  // A stepped value keeps its meaning when the list of options grows; its v would not.
+  Schema grown = schema;
+  for (Key& k : grown.keys) {
+    if (k.steps == 4) { k.options.push_back("wavetable"); k.steps = 5; k.def = 0.25; }
+    if (k.steps == 16) k.steps = 32, k.def = 7.0 / 31;
+  }
+  rep = read(text, grown, out);
+  check(rep.ok && out.patch["voice.row1"] == 0.25 && out.patch["voice.row2"] == 7.0 / 31 && rep.adjusted.empty(), "options", "a grown option list moved a saved value");
+
+  // A value that is not a number is left out and named; the rest is saved, and it loads.
+  s = random_sound(r, schema);
+  s.patch["voice.row0"] = NAN;
+  s.corners[3].params["osc1.row60"] = std::numeric_limits<double>::infinity();
+  s.morph["osc1.row60"] = {"quantum", 0, {{NAN, 0, 0}}, true, {0, NAN, 0}, {}};
+  s.corners[0].tables["osc1"].recipe = "{broken";
+  check(write(s, schema, text, &rep) && rep.adjusted.list.size() == 5, "not-a-number", "said " + std::to_string(rep.adjusted.list.size()) + " times, not 5");
+  rep = read(text, schema, out);
+  check(rep.ok && out.patch["voice.row0"] == 0.25 && out.morph["osc1.row60"].mode == "quantum", "not-a-number", "the rest of the sound was lost: " + rep.error);
+
+  // MO-21: too long a list loads as none, said; the rest loads (ADR-418 H5).
+  s = defaults(schema);
+  s.morph["osc1.row60"].points.assign(9, {0.5, 0.5, 0.5});
+  check(write(s, schema, text, &rep) && rep.adjusted.list == std::vector<std::string>{"morph.osc1.row60.points: 9 points, at most 8; none loaded"}, "honest", "nine points saved as if they would load");
+  rep = read(text, schema, out);
+  check(rep.ok && out.morph["osc1.row60"].points.empty() && rep.adjusted.list.size() == 1, "points", "nine points did not load as none");
+  // A save that will load as another sound says so as it is written, in the words the load will use.
+  s = defaults(schema);
+  s.patch.erase("voice.row0");
+  s.corners[2].params.erase("osc1.row60");
+  s.patch["voice.row5"] = 1.5;
+  s.corners[1].texts["osc1.ratios"].assign(600, '1');
+  check(write(s, schema, text, &rep) && rep.ok && rep.defaulted.list == std::vector<std::string>{"patch.voice.row0 = 0.25", "params.osc1.row60 = 0.25"}, "honest", "a key the capture forgot was not said");
+  check(rep.adjusted.list == std::vector<std::string>{"patch.voice.row5: 1.5 is out of range; 1 instead", "texts.osc1.ratios: longer than 512 bytes; \"1\" instead"}, "honest", "a value the load will change was not said");
+  s = defaults(schema);
+  s.patch["osc1.row60"] = 0.5;   // a corner's key, in the wrong place
+  s.morph["voice.row0"].mode = "quantum";
+  check(write(s, schema, text, &rep) && rep.adjusted.list.size() == 2, "honest", "a value put where no load looks for it was not said");
+  Schema twins = schema;
+  for (Key& k : twins.keys) if (k.name == "voice.row1") k.options[3] = k.options[2];
+  s = defaults(twins);
+  s.patch["voice.row1"] = 1;
+  check(write(s, twins, text, &rep) && read(text, twins, out).ok && out.patch["voice.row1"] == 1, "options", "the second of two options with one name came back as the first");
+  // Whatever write() gives out, read() takes: a recipe as deep as one may be, a slot with no name, a kept member that
+  // has a written one's name.
+  s = defaults(schema);
+  for (const int depth : {33, 34}) {
+    s.corners[0].tables["osc1"].recipe = std::string(std::size_t(depth), '[') + std::string(std::size_t(depth), ']');
+    check(write(s, schema, text, &rep) && rep.adjusted.list.size() == (depth > 33 ? 1u : 0u) && read(text, schema, out).ok, "readable", "a recipe " + std::to_string(depth) + " deep: " + rep.error);
+  }
+  s = defaults(schema);
+  s.rack.resize(1);
+  check(write(s, schema, text, &rep) && rep.adjusted.list.size() == 1 && read(text, schema, out).ok && out.rack.empty(), "readable", "a slot with no module spoils the save");
+  s = defaults(schema);
+  s.unknown_patch = {{"voice.row0", "1"}};
+  text = "kept";
+  check(!write(s, schema, text, &rep) && text == "kept" && !rep.error.empty(), "readable", "a save no load would take was given out");
+  s = defaults(schema);
+  s.name.assign(kMaxBytes, 'x');
+  text = "kept";
+  check(!write(s, schema, text, &rep) && text == "kept" && !rep.error.empty(), "oversize", "a save no load would take was written");
+}
+
+// A document through a build that hosts only `filter` and `echo` (both on or off, always captured): what it can't play
+// is in its next save, where it was.
+void carried(const Schema& schema) {
+  const auto slot = [](const std::string& module, const std::string& key, double units) {
+    RackSlot r;
+    r.module = module;
+    for (RackCorner& c : r.corners) c.on = true, c.keys[key] = {units, 0.5};
+    return r;
+  };
+  Sound applied = defaults(schema);
+  applied.rack = {slot("newer", "a", 1), slot("filter", "cut", 100), slot("newer", "a", 2), slot("newest", "b", 3), slot("echo", "time", 4)};
+  applied.rack[1].corners[2].keys["later"] = {7, 0.25};
+  applied.rack[1].corners[2].chunk = "opaque";
+  applied.rack[1].corners[2].unknown = {{"x", "1"}};
+  applied.rack[1].device["quality"] = {2, 1};
+  applied.rack[1].unknown = {{"y", "2"}};
+  Sound now = applied;   // the user moved the filter's cut, then saved
+  now.rack = {slot("filter", "cut", 200), slot("echo", "time", 4)};
+  Sound want = applied;
+  for (RackCorner& c : want.rack[1].corners) c.keys["cut"].units = 200;
+  carry_rack(applied, now);
+  check(diff(want, now).empty(), "carried", "an effect or a key this build lacks did not survive a save: " + diff(want, now));
+  std::string text;
+  Sound back;
+  check(write(now, schema, text) && read(text, schema, back).ok && diff(want, back).empty(), "carried", "the carried rack does not save and load");
+  now.rack = {slot("filter", "cut", 200)};
+  carry_rack(defaults(schema), now);
+  check(now.rack.size() == 1, "carried", "a document with no rack added a slot");
+}
+
+// The migration chain, before there is a version 2: a build whose version is 3 reads a version-1 text through two hooks.
+void migrations(const Schema& schema) {
+  Sound s = defaults(schema), out;
+  s.patch["voice.row0"] = 0.125;
+  std::string text;
+  write(s, schema, text);
+  Schema later = schema;
+  later.keys[0].name = "voice.renamed";
+  const std::vector<Migration> chain = {
+      [](Json& d, std::string&) { for (auto& m : d.find("patch")->members) if (m.first == "voice.row0") m.first = "voice.second"; return true; },
+      [](Json& d, std::string& why) {
+        for (auto& m : d.find("patch")->members) if (m.first == "voice.second") { m.first = "voice.renamed"; return true; }
+        why = "no voice.second";
+        return false;
+      }};
+  Report rep = read(text, later, out, chain);
+  check(rep.ok && rep.version == 1 && out.patch["voice.renamed"] == 0.125 && rep.defaulted.empty() && rep.unknown.empty(), "migration", "version 1 did not reach version 3");
+  const Sound before = out;
+  rep = read(replaced(text, "\"version\": 1", "\"version\": 2"), later, out, chain);   // its second hook finds nothing to rename
+  check(!rep.ok && rep.error == "no voice.second" && diff(before, out).empty(), "migration", "a failed migration was applied");
+}
+
+// The fault this format removes. A bank as {preset -> values}; the old save is the differences from its preset.
+void bank_change(const Schema& schema) {
+  Rng r{11};
+  std::vector<Sound> bank, revoiced;
+  for (int i = 0; i < 4; ++i) bank.push_back(random_sound(r, schema));
+  revoiced = {random_sound(r, schema), bank[2], bank[0], bank[1]};   // one new, the rest moved along
+  Sound mine = bank[1];
+  mine.patch["voice.row0"] = 0.75;
+  mine.preset = "Preset 1";
+  std::map<std::string, double> old_save;
+  for (const auto& [k, v] : mine.patch) if (!bits(v, bank[1].patch[k])) old_save[k] = v;
+  const auto old_load = [&](const std::vector<Sound>& b) { Sound s = mine; s.patch = b[1].patch; for (const auto& [k, v] : old_save) s.patch[k] = v; return s; };
+  check(diff(mine, old_load(bank)).empty(), "bank", "control: the old format reads back against its own bank");
+  check(!diff(mine, old_load(revoiced)).empty(), "bank", "control: the old format did not move with the bank, so this test sees nothing");
+
+  std::string text;
+  write(mine, schema, text);
+  Schema moved = schema;   // the new bank's build also has new defaults and different tables
+  for (Key& k : moved.keys) if (!k.steps) k.def = 0.9;
+  moved.table_slots[0].second = {"Reed", "t2", "", {}};
+  Sound out;
+  const Report rep = read(text, moved, out);
+  check(rep.ok && diff(mine, out).empty(), "bank", "a save moved with the bank or the defaults at " + diff(mine, out));
+}
+
+void fuzz(int rounds) {
+  const Schema schema = schema_of(5, 7);
+  Rng r{0xF022};
+  int accepted = 0, worst_ms = 0;
+  std::vector<std::string> seeds;
+  for (int i = 0; i < 24; ++i) { std::string t; Sound s = random_sound(r, schema); if (s.rack.size() > 1) s.rack.resize(1); write(s, schema, t); seeds.push_back(t); }
+  static const char* const junk[] = {"1e999", "NaN", "-", "null", "[", "]", "{", "}", "\"", "\\u", "\\ud800", ",", ":", "[[[[[[[[", "1e-400", "\xFF\xFE", "9223372036854775808", "true", "\"version\": 1,"};
+  const Sound before = random_sound(r, schema);
+  for (int i = 0; i < rounds; ++i) {
+    std::string t = seeds[std::size_t(r.below(24))];
+    for (int n = 1 + r.below(3); n > 0; --n) {
+      const std::size_t at = r.next() % (t.size() + 1);
+      switch (r.below(6)) {
+        case 0: if (at < t.size()) t[at] = char(r.next()); break;
+        case 1: t.resize(at); break;
+        case 2: t.erase(at, std::size_t(r.below(40))); break;
+        case 3: t.insert(at, junk[r.below(int(sizeof junk / sizeof junk[0]))]); break;
+        case 4: { const std::string& o = seeds[std::size_t(r.below(24))]; t.insert(at, o.substr(r.next() % o.size(), std::size_t(r.below(200)))); break; }
+        default: { std::size_t d = t.find_first_of("0123456789", at); if (d != std::string::npos) t.replace(d, 1, junk[r.below(5)]); }
+      }
+    }
+    Sound out = before;
+    const Report rep = read(t, schema, out);
+    if (!rep.ok) { check(!rep.error.empty() && diff(before, out).empty(), "fuzz", "a refused text changed the sound"); continue; }
+    ++accepted;
+    std::string once, twice;
+    Sound back;
+    for (const auto& [k, v] : out.patch) check(std::isfinite(v), "fuzz", k + " is not a number");
+    check(write(out, schema, once) && read(once, schema, back).ok && write(back, schema, twice) && once == twice && diff(out, back).empty(), "fuzz", "an accepted text does not save and load again");
+  }
+  // Shapes that could be slow rather than wrong: each as large as a text may be.
+  for (const char* unit : {"\"k%d\":0,", "[],", "{},", "0,"}) {
+    std::string t = unit[0] == '"' ? "{" : "[";
+    char b[32];
+    for (int i = 0; t.size() < kMaxBytes - 40; ++i) { std::snprintf(b, sizeof b, unit, i); t += b; }
+    if (unit[0] == '"') t += "\"format\":\"horde-sound\",\"version\":1,\"corners\":[{},{},{},{}]}";
+    else t.back() = ']';
+    const auto from = std::chrono::steady_clock::now();
+    Sound out;
+    read(t, schema, out);
+    worst_ms = std::max(worst_ms, int(std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - from).count()));
+  }
+  check(accepted > rounds / 100 && accepted < rounds, "fuzz", "the fuzz reaches only one side: " + std::to_string(accepted) + " accepted");
+  check(worst_ms < 5000, "fuzz", "a megabyte of junk took " + std::to_string(worst_ms) + " ms");
+  std::printf("fuzz: %d damaged texts, %d still readable, none crashed; the slowest megabyte of junk took %d ms\n", rounds, accepted, worst_ms);
+}
+
+void library(const Schema& schema, const fs::path& scratch) {
+  using R = PresetLibrary::Result;
+  const fs::path root = scratch / "presets";
+  fs::remove_all(root);
+  PresetLibrary lib(root);
+  Report rep;
+  std::string why;
+  Rng r{3};
+  Sound a = random_sound(r, schema), b = random_sound(r, schema), out;
+  a.name = b.name = "Pan flûte 音";
+  check(lib.list().empty(), "library", "a folder that isn't there lists something");
+  check(lib.save(a, schema, false, rep) == R::Ok && rep.ok, "library", "save: " + rep.error);
+  check(lib.save(b, schema, false, rep) == R::Exists && !rep.error.empty(), "library", "a second save of one name was not refused");
+  check(lib.load(a.name, schema, out, rep) == R::Ok && diff(a, out).empty(), "library", "the first preset was replaced or changed: " + rep.error);
+  check(lib.save(b, schema, true, rep) == R::Ok && lib.load(a.name, schema, out, rep) == R::Ok && diff(b, out).empty(), "library", "a replace that was asked for did not happen");
+  a.name = "Bass";
+  lib.save(a, schema, false, rep);
+  check(lib.list() == std::vector<std::string>{"Bass", "Pan flûte 音"}, "library", "the list is not the two presets");
+  check(lib.rename("Bass", "Pan flûte 音", why) == R::Exists && lib.list().size() == 2, "library", "a rename went over another preset");
+  check(lib.rename("Bass", "bass", why) == R::Ok && lib.rename("bass", "Deep bass", why) == R::Ok, "library", "rename: " + why);
+  check(lib.load("Deep bass", schema, out, rep) == R::Ok && out.name == "Deep bass", "library", "a renamed preset has its old name");
+  check(lib.rename("nobody", "x", why) == R::NotFound && lib.load("nobody", schema, out, rep) == R::NotFound, "library", "a missing preset is not said");
+  for (const char* name : {"", "../up", "a/b", ".hidden", "tab\t", "end.", "C:x"}) {
+    a.name = name;
+    check(lib.save(a, schema, false, rep) == R::BadName && lib.rename("Deep bass", name, why) == R::BadName, "library", std::string("took the name `") + name + "`");
+  }
+  // A save that stopped between its link and its remove: the temporary file and the finished preset are one file.
+  Sound mine = random_sound(r, schema), other = random_sound(r, schema);
+  mine.name = "Mine", other.name = "Other";
+  lib.save(mine, schema, false, rep);
+  fs::create_hard_link(root / "Mine.horde", root / (".saving-" + std::to_string(getpid()) + ".tmp"));
+  check(lib.save(other, schema, false, rep) == R::Ok && lib.load("Mine", schema, out, rep) == R::Ok && diff(mine, out).empty(), "leftover", "a save wrote over another preset through a leftover temporary file");
+  check(lib.load("Other", schema, out, rep) == R::Ok && diff(other, out).empty(), "leftover", "the save beside a leftover is not whole: " + rep.error);
+  // A rename that stopped at the same point: one file, two names. Asked for again, it finishes.
+  fs::create_hard_link(root / "Other.horde", root / "Moved.horde");
+  check(lib.rename("Other", "Moved", why) == R::Ok && lib.list() == std::vector<std::string>{"Deep bass", "Mine", "Moved", "Pan flûte 音"}, "leftover", "a renamed preset is still listed under its old name");
+  check(lib.load("Moved", schema, out, rep) == R::Ok && out.author == other.author, "leftover", "finishing a rename lost the preset");
+  if (std::FILE* f = std::fopen((root / "Broken.horde").c_str(), "wb")) { std::fputs("{\"format\": \"horde-sound\"", f); std::fclose(f); }
+  const Sound before = out;
+  check(lib.load("Broken", schema, out, rep) == R::Failed && diff(before, out).empty() && !rep.error.empty(), "library", "a broken file was loaded");
+  if (geteuid() != 0) {   // a save that fails part way leaves the old preset: here nothing new can be made in the folder
+    fs::permissions(root, fs::perms::owner_read | fs::perms::owner_exec);
+    a.name = "Deep bass";
+    a.author = "someone else";
+    const R got = lib.save(a, schema, true, rep);
+    fs::permissions(root, fs::perms::owner_all);
+    check(got == R::Failed, "library", "a save into a folder that can't be written to said it worked");
+    check(lib.load("Deep bass", schema, out, rep) == R::Ok && out.author != "someone else", "library", "a failed save changed the old preset");
+  }
+  for (const auto& e : fs::directory_iterator(root)) check(e.path().filename().string()[0] != '.', "library", "a temporary file was left behind");
+}
+
+void size(const Schema& schema) {
+  Rng r{1};
+  Sound plain = defaults(schema);
+  for (const Key& k : schema.keys)
+    if (!k.per_corner) plain.patch[k.name] = value_for(r, k);
+    else for (Corner& c : plain.corners) c.params[k.name] = value_for(r, k);
+  std::string a, b;
+  Report rep;
+  write(plain, schema, a);
+  const Sound full = random_sound(r, schema, true);
+  check(write(full, schema, b, &rep), "size", "the fullest sound does not fit: " + rep.error);
+  Sound out;
+  const auto t0 = std::chrono::steady_clock::now();
+  for (int i = 0; i < 20; ++i) write(full, schema, b);
+  const auto t1 = std::chrono::steady_clock::now();
+  for (int i = 0; i < 20; ++i) read(b, schema, out);
+  const auto t2 = std::chrono::steady_clock::now();
+  const auto us = [](auto d) { return int(std::chrono::duration_cast<std::chrono::microseconds>(d).count() / 20); };
+  std::printf("size: %zu keys, four different corners: %zu bytes with no effects; %zu bytes with 8 effects of 40 keys, 64 points, 64 routes, 8 macros (limit %zu)\n",
+              schema.keys.size(), a.size(), b.size(), kMaxBytes);
+  std::printf("time (this build): write %d us, read %d us for the fullest\n", us(t1 - t0), us(t2 - t1));
+}
+
+}  // namespace
+
+int main(int argc, char** argv) {
+  if (argc < 2) { std::printf("usage: sound_document_test <scratch folder> [plant]\n"); return 2; }
+  int rounds = 20000;
+#ifdef HORDE_SOUND_PLANTS
+  if (argc > 2) g_plant = std::atoi(argv[2]);
+  rounds = 500;
+#endif
+  const Schema schema = schema_of(60, 200);
+  round_trips(schema);
+  damage(schema);
+  gentle(schema);
+  carried(schema);
+  migrations(schema);
+  bank_change(schema);
+  fuzz(rounds);
+  library(schema, argv[1]);
+  size(schema);
+  std::printf(g_fails ? "sound_document_test: %d FAILED\n" : "sound_document_test: every check passed\n", g_fails);
+  return g_fails ? 1 : 0;
+}

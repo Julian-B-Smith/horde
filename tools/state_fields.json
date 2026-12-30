@@ -163,6 +163,8 @@
    "tools/engine-preview/bridge_test.cpp": "a test, render or probe executable, not linked into a plug-in",
    "tools/engine-preview/smoke.cpp": "a test, render or probe executable, not linked into a plug-in",
    "tools/engine-preview/short_probe.cpp": "a test, render or probe executable, not linked into a plug-in",
+    "tools/engine-preview/glide_probe.cpp": "a test, render or probe executable, not linked into a plug-in",
+   "tools/engine-preview/sound_document_test.cpp": "a test, render or probe executable, not linked into a plug-in",
    "tools/engine-preview/demo_render.cpp": "a test, render or probe executable, not linked into a plug-in",
    "tools/engine-preview/frames_dump.cpp": "a test, render or probe executable, not linked into a plug-in",
    "tools/engine-preview/gen_bank.cpp": "a test, render or probe executable, not linked into a plug-in",
@@ -372,6 +374,24 @@
     "RC-11.1"
    ],
    "about": "the horde 2 shell's patch document (B398): when it lands it should ship a schema whose annotations can be this declaration"
+  },
+  {
+   "id": "shell.sound",
+   "owner": "shell",
+   "status": "unbuilt",
+   "extractor": "census-only",
+   "rests_on": [
+    "B719",
+    "ADR-418",
+    "IF-14"
+   ],
+   "census": [
+    {
+     "file": "tools/engine-preview/preset_library.cpp",
+     "has": "std::FILE* f = std::fopen(path.string().c_str(), \"wb\")"
+    }
+   ],
+   "about": "the saved sound (tools/engine-preview/sound_document.h) and its preset folder: absolute values by name, B719's stage B. No plug-in writes it yet, so it is unbuilt here; its fields are declared when preview_plugin.cpp's state_save writes it, in place of preview.chunk's. Its own gate: tools/sound_document_check.py"
   },
   {
    "id": "fxdevice.document",
