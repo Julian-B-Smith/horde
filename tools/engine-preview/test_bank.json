@@ -136,7 +136,7 @@
 
     {"name": "Test 16 Macro 1 moves four things", "trim": -4,
      "rows": {"voice.polyphony": 8, "osc1.table": "Pulse width", "osc1.tablePos": 0.15, "osc1.unison": 5, "osc1.detune": 0.06, "osc1.phaseRandom": 100, "osc1.width": 0.5,
-              "osc2.on": "on", "osc2.table": "Organ", "osc2.tablePos": 0.3, "osc2.octave": 1, "osc2.unison": 2, "osc2.detune": 0.06, "osc2.phaseRandom": 100, "mix.osc2": -18,
+              "osc2.on": "on", "osc2.table": "Organ", "osc2.tablePos": 0.3, "osc2.octave": 1, "osc2.unison": 2, "osc2.detune": 0.06, "osc2.phaseRandom": 100, "mix.osc2": -12,
               "env1.attack": 0.02, "env1.decay": 1.4, "env1.sustain": 0.8, "env1.release": 0.5},
      "moves": [],
      "mod": {"routes": [
