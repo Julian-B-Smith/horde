@@ -106,6 +106,21 @@
       "chain": 20
     },
     {
+      "key": "compressor",
+      "module": "compressor",
+      "name": "Compressor",
+      "test_only": false,
+      "tree": {"var": "HORDE_BULWARK_DIR", "default": "~/Documents/Claude/synthetic-worlds/Bulwark", "pin": "tools/rack/pins/bulwark.pin", "clean": ["core"], "untracked_ok": false},
+      "manifest": "tools/rack/manifests/compressor.json",
+      "manifest_in_repo": true,
+      "vendored_foundations": "core/third_party/foundations/include/foundations/fx_operator.h",
+      "budget": {"file": "tools/admission/state_budgets.json", "key": "bulwark"},
+      "overlay": "tools/rack/law/compressor.json",
+      "recipe": "tools/rack/modules/bulwark.cmake",
+      "factory": "bulwarkCompModule",
+      "chain": 50
+    },
+    {
       "key": "passthrough",
       "module": "passthrough",
       "name": "Pass",
