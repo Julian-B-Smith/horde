@@ -16049,3 +16049,15 @@ ADR-432 (the human's four rulings by poll, 2026-12-16; the lead's PR #1585) hand
 - **Migration: none.** Nothing stored changes. A sound saved with the morph on and the pad off the first corner loses the slide at its first note.
 
 **FX device (ADR-254):** the start and the clock rules hold for any host of the resolver, so its shell needs them too. **CPU:** none while notes sound (within 0.1 % at 8 voices, in 40 cases); a silent instance with the morph on and a route takes 200 more instructions a sample. **State:** as above.
+
+**Amendment A5 (the lead's build, 2026-12-30): routes move the effects.**
+
+- **A route's target may be an effect's continuous key**, at a depth of its own in each corner. The rack runs up to each control tick at which such a value changes and takes it there, so the sound is the same at every block size and while an effect rings on in silence. The moved value is laid over the stored one and never saved. A loaded sound starts with none of the last one's.
+- **Not targets:** a switch, a stepped key, a slot's own gains, and every key of the output stage, which is the device's and not the patch's.
+- **A patch with no such route** takes the path it took: one run of the rack a block.
+- **A VST3 host that asks for the latency while the plug-in is inactive** is told to restart only when the latency it was told is wrong. The wrapper asked at every activation (`libs/patches/clap-wrapper-vst3-latency-inactive.patch`).
+- **An older save with one effect on** plays a note bit for bit as the build of 2026-12-28 did. Its chords differ, by A4's glide and not by the effect: they differ as much with every effect off. The direct comparison (`preview-smoke --migration`) is held on one note since.
+- **Test patches:** the effects' six are Tests 18 to 23; Tests 24 and 25 are routes onto effects.
+- **Migration: none.** A build before this one keeps a route onto an effect and plays without it.
+
+**FX device (ADR-254):** the routes, the ticks and the refusals are the rack's and the mapping core's, so its shell gets them by the same three calls. **CPU:** in the build's report. **State:** none new.

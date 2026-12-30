@@ -96,7 +96,12 @@ void everything(Host& h) {
   p.preset = 0;
   put(h, p);
   h.activate();
+  Events e;
+  e.param(h.id("osc2.on"), 1), e.param(h.id("osc2.unison"), 4), e.param(h.id("mix.osc2"), 0.7);
+  std::vector<float> l(kBlock), r(kBlock);
+  h.process(e, l.data(), r.data(), kBlock);
   work_on(h, true);
+  for (int c = 0; c < 4; ++c) corner_table(h, c, "osc2", 1 + 2 * c);
   page(h, "\"type\":\"set\",\"values\":{\"fx/1.on\":1,\"fx/2.on\":1,\"fx/4.on\":1,\"fx/5.on\":1,\"fx/6.on\":1,\"fx/7.on\":1,\"fx/8.on\":1,\"fx/3.on\":1,"
           "\"fx/1/fxfilter.cutoff\":0.6,\"fx/3/io.inGain\":0.65,\"fx/4/mix\":0.3,\"fx/5/drive.amount\":0.2,\"fx/7/mangle.mix\":0.3,"
           "\"macro1\":0.6,\"macro2\":0.3,\"lfo1.rate\":0.6,\"lfo2.voice\":1,\"lfo3.sync\":1}");
