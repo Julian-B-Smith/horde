@@ -51,6 +51,7 @@ bool prepare(Host& h, const Setup& how) {
   Patch p;
   p.preset = how.preset;
   if (!put(h, p)) return false;
+  h.limiter_out();   // it would hide a render past the trip guard's limit
   Events e;
   for (const auto& [name, text] : how.text) {
     double v = -1;

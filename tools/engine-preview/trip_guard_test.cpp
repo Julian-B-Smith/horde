@@ -147,6 +147,16 @@ int main() {
   for (float& x : loud) x = 8;
   check(g.process(loud, other, 64).tripped, "and it trips again on the next burst");
 
+  // The guard before the master limiter: a level the output's own mutes on passes untouched, and one sample past its limit mutes.
+  TripGuard before(TripGuard::kRunaway, TripGuard::kRunaway);
+  before.prepare(kRate);
+  std::fill_n(loud, 64, 900.0f);
+  std::fill_n(other, 64, 0.0f);
+  const bool passed = !before.process(loud, other, 64).tripped && loud[0] == 900 && loud[63] == 900;
+  loud[10] = 1001;
+  const auto ran = before.process(loud, other, 64);
+  check(passed && ran.tripped && ran.at == 10 && before.peak() == 1001, "the guard before the limiter passes +59 dBFS untouched, and one sample past +60 trips it");
+
   std::printf("trip_guard_test: %s (%d failed)\n", failures ? "RED" : "GREEN", failures);
   return failures ? 1 : 0;
 }

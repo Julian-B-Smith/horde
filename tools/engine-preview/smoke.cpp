@@ -2084,6 +2084,35 @@ void master_checks(const char* clap) {
   with.params->get_value(with.plugin, h.master[0].on.id, &now);
   check(now == 0 && apart(off, loud_in) <= 1e-7 && latency->get(with.plugin) == late,
         "master stage: switched off, and through a preset change since, the sound is its input again at the same latency (" + num17(apart(off, loud_in)) + ")");
+  // Each slot on, its output gain at the top, under the loudest chord: the stage holds it, and the synth isn't muted. The
+  // control is the same without the stage, where some of them must mute, or this proves nothing.
+  std::string muted_with;
+  int muted_without = 0, tried = 0;
+  double hottest = 0;
+  for (Loaded* p : {&with, &without}) {
+    set_hosts(*p, {{h.master[0].on.id, 1}});
+    blocks_of(p->plugin, 8, 512);   // past its fade in: until then the level is still the sound's own
+    for (const SlotDesc& s : h.slots) {
+      const auto k = std::find_if(s.keys.begin(), s.keys.end(), [](const SlotKey& q) { return q.key.ends_with("io.outGain"); });
+      if (k == s.keys.end()) continue;
+      fresh(*p, loudest);
+      set_hosts(*p, {{s.on.id, 1}, {k->id, host_max(*k)}});
+      const double most_here = sample_peak(play_here(*p, {128}));
+      const bool muted = *bridge_of(*p)->trip(p->plugin);
+      if (p == &with) {
+        ++tried;
+        hottest = std::max(hottest, most_here);
+        if (muted) muted_with += " " + s.name;
+      } else {
+        muted_without += muted;
+      }
+      if (muted) bridge_of(*p)->trip_clear(p->plugin);
+      set_hosts(*p, {{s.on.id, 0}, {k->id, host_form(*k, k->def)}});
+    }
+  }
+  check(tried > 0 && muted_with.empty() && hottest <= ceiling * 1.0001 && muted_without > 0,
+        "master stage: an effect's output gain at its top is held at the ceiling, never muted (" + std::to_string(tried) + " slots, " + std::to_string(muted_without) +
+            " mute without the stage" + (muted_with.empty() ? "" : "; muted:" + muted_with) + ")");
   hot_render = false;
   // Every key a step from its default, kept by a preset change and carried by a save.
   std::vector<std::pair<clap_id, double>> set;

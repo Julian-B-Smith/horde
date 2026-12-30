@@ -248,7 +248,7 @@ void trip_strip(const clap_plugin_t* plugin, NSView* content, const std::string&
   NSButton* clear = clear_button();
   check(clear != nil && clear.superview.hidden, "the trip guard's strip is in the window, hidden while sound passes");
   if (!clear) return;
-  bridge->plant_output(plugin, 10, 2000);
+  bridge->plant_output(plugin, 2000, 2000);   // past what the guard before the master limiter allows
   for (int i = 0; i < 20; ++i) block(plugin, false);
   pump(0.4);
   NSMutableArray* labels = [NSMutableArray array];

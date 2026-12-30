@@ -17,15 +17,16 @@ from concurrent.futures import ThreadPoolExecutor
 HERE = pathlib.Path(__file__).resolve().parent / "engine-preview"
 # (name, text in the header, what replaces it)
 PLANTS = [
-    ("it never trips", "if (++over_ > kFew || a > kDanger) trip(", "if (++over_ > 1 << 30) trip("),
+    ("it never trips", "if (++over_ > kFew || a > danger_) trip(", "if (++over_ > 1 << 30) trip("),
     ("one sample over trips it", "kFew = 4;", "kFew = 0;"),
-    ("a lone huge spike passes", "|| a > kDanger", ""),
+    ("a lone huge spike passes", "|| a > danger_", ""),
     ("a train of short spikes passes", "over_ -= int(std::min(std::uint64_t(over_), (clock_ - last_over_) / forget_over_));", "if (clock_ - last_over_ > forget_over_) over_ = 0;"),
     ("it lets go by itself", "if (left_ > 0) --left_;", "if (left_ > 0) --left_; else clear();"),
     ("it cuts instead of fading", "left_ = fade_;\n", "left_ = 0;\n"),
     ("it limits what is legal", "if (!tripped_) continue;", "if (!tripped_) { l[i] = std::clamp(l[i], -1.0f, 1.0f); continue; }"),
     ("it forgets at every block", "    Result out;\n", "    Result out;\n    over_ = bad_ = 0;\n"),
-    ("a runaway outruns the fade", "std::clamp(r[i], -kLevel, kLevel) * g", "r[i] * g"),
+    ("a runaway outruns the fade", "std::clamp(r[i], -level_, level_) * g", "r[i] * g"),
+    ("every guard has the output's limit", "level_(level), danger_(danger)", "level_(kLevel), danger_(kDanger)"),
     ("NaNs never trip", "if (++bad_ > kFew) trip(", "if (++bad_ > 1 << 30) trip("),
     ("a NaN gets out", "if (!std::isfinite(r[i])) r[i] = 0, ++out.bad", "if (!std::isfinite(r[i])) ++out.bad"),
 ]
