@@ -264,7 +264,10 @@ const Phrase kChord{{48, 55, 60, 64}, 0.8, 0.4}, kNote{{45}, 1.0, 0.3};
 
 Audio play(Host& h, const Phrase& p, std::uint32_t block, const std::string& plant = "") {
   Audio a;
-  const std::uint32_t frames = std::uint32_t((p.hold + p.tail) * kRate), off = std::uint32_t(p.hold * kRate);
+  // The plug-in's latency comes off the front, as a host takes it: the known clicks and every window are timed from the note.
+  const auto* lat = static_cast<const clap_plugin_latency_t*>(h.plugin->get_extension(h.plugin, CLAP_EXT_LATENCY));
+  const std::uint32_t late = lat ? lat->get(h.plugin) : 0;
+  const std::uint32_t frames = std::uint32_t((p.hold + p.tail) * kRate) + late, off = std::uint32_t(p.hold * kRate);
   a.l.resize(frames);
   a.r.resize(frames);
   allocations = 0;
@@ -282,6 +285,7 @@ Audio play(Host& h, const Phrase& p, std::uint32_t block, const std::string& pla
   a.allocations = allocations;
   a.nonfinite = h.bridge->nonfinite(h.plugin);
   a.trip = h.bridge->trip(h.plugin);
+  for (auto* c : {&a.l, &a.r}) c->erase(c->begin(), c->begin() + late);
   for (std::size_t i = 0; i < a.l.size(); ++i) a.nonfinite += !std::isfinite(a.l[i]) + !std::isfinite(a.r[i]);
   if (plant == "silence" || plant == "cut")
     for (auto* c : {&a.l, &a.r}) std::fill(c->begin() + (plant == "cut" ? 1500 : 0), c->end(), 0.0f);
