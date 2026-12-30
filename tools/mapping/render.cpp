@@ -7,8 +7,13 @@
 //     -DHORDE_ENGINE2_FIXTURE_DIR='"E/tests/fixtures"' -DHORDE_ENGINE2_WORK_DIR='"<an existing folder for the WAVs>"'
 //     tools/mapping/render.cpp tools/mapping/mapping.cpp L/libhorde_engine2.a -o mapping-render
 //
+// mapping-render [table] writes and judges; mapping-render --cost prints instructions per sample, engine and all.
 // It drives the engine as mapping.h's wiring plan has preview_plugin.cpp do it: spans end at control ticks, a note's
 // offsets follow its note-on, a tick's come before the span's later events.
+#include <libproc.h>
+#include <sys/resource.h>
+#include <unistd.h>
+
 #include <cstdio>
 #include <cstring>
 #include <string>
@@ -78,10 +83,14 @@ static Rendered render(const Case& c, int block = 256) {
     if (d.kind == 2) return d.e->act(map);
     horde::Event e = d.kind ? horde_test::note_off(0, d.n->id, d.n->key).ev : horde_test::note_on(0, d.n->id, d.n->key, d.n->velocity).ev;
     e.sample = at;
-    // The engine keeps a start offset whichever side of its note-on it comes, once it keeps it at all (ENGINE NEEDS 1)
+#ifdef HORDE_FIRST_SAMPLE   // an engine that keeps offsets for a note to come (ENGINE NEEDS 1): they go before it
+    if (d.kind == 0) send(map.note_on(d.at, d.n->id, 0, d.n->key, d.n->velocity), at);
     ev.push_back(e);
-    if (d.kind) map.note_off(d.at, d.n->id, 0, d.n->key, 0.5);
-    else send(map.note_on(d.at, d.n->id, 0, d.n->key, d.n->velocity), at);
+#else
+    ev.push_back(e);
+    if (d.kind == 0) send(map.note_on(d.at, d.n->id, 0, d.n->key, d.n->velocity), at);
+#endif
+    if (d.kind == 1) map.note_off(d.at, d.n->id, 0, d.n->key, 0.5);
   };
   std::vector<VoiceIn> voices(64);
   horde::VoiceView v;
@@ -122,7 +131,66 @@ static double apart(const Rendered& a, const Rendered& b, double from = 0, doubl
   return d == 0 ? -INFINITY : 20 * std::log10(d / peak(a));
 }
 
+static std::uint64_t instructions() {
+  rusage_info_v4 u{};
+  proc_pid_rusage(getpid(), RUSAGE_INFO_V4, reinterpret_cast<rusage_info_t*>(&u));
+  return u.ri_instructions;
+}
+// Held chords on one table oscillator of 6 members. Each route has a target of its own up to 40, half of them per note
+static void cost() {
+  std::printf("instructions per sample at 48 kHz, spans of one tick; engine and mapping, then the mapping alone\n");
+  std::vector<const char*> keys{"osc1.tablePos", "mix.osc1"};
+  for (std::size_t i = 0; i < horde::manifest_size() && keys.size() < 40; ++i) {
+    const auto& p = horde::manifest_param(i);
+    if (p.per_voice && p.rate == horde::Rate::Control && (!std::strncmp(p.key, "osc1.", 5) || !std::strncmp(p.key, "env", 3)) && !std::strstr(p.key, "blade") && std::strcmp(p.key, "osc1.tablePos")) keys.push_back(p.key);
+  }
+  for (int voices : {8, 16})
+    for (int routes : {0, -1, 1, 16, 64}) {   // -1: no route; the table position itself moved every tick, for scale
+      Routes r;
+      const int from[] = {kLfo1, kEnv2, kLfo3, kEnv3, kVelocity, kMacro1, kLfo2, kWheel};
+      for (int i = 0, step = 0; i < routes; ++step)
+        if (r.add(from[step % 8], target(keys[std::size_t(step / 2) % keys.size()])) == Refusal::None) r.set(r[i].uid, -1, {true, Polarity::Bipolar, Curve::Linear, 0.02, 0, 1}), ++i;
+      auto engine = horde::make_engine();
+      engine->prepare(kFs, 4096);
+      std::vector<horde::Event> ev{horde_test::param_event(horde_test::id_of("osc1.table"), horde_test::v_for("osc1.table", 1)), horde_test::param_event(horde_test::id_of("voice.polyphony"), horde_test::v_for("voice.polyphony", voices, true))};
+      engine->flush(ev.data(), ev.size());
+      engine->reset();
+      Mapping map;
+      map.prepare(kFs);
+      map.set_lfo(2, kVoice, 1);
+      map.set_routes(r);
+      map.reset();
+      ev.clear();
+      for (int i = 0; i < voices; ++i) ev.push_back(horde_test::note_on(0, i, 36 + 3 * i, 0.7).ev), map.note_on(0, i, 0, 36 + 3 * i, 0.7);
+      float left[32], right[32];
+      std::vector<VoiceIn> in(64);
+      horde::VoiceView v;
+      std::uint64_t start = 0, own = 0, before = 0;
+      const std::uint64_t ticks = 6000;
+      for (std::uint64_t k = 0; k < ticks + 600; ++k) {
+        if (k == 600) start = instructions(), own = 0;
+        if (map.active()) {
+          int n = 0;
+          before = k % 16 ? 0 : instructions();   // the reading costs too: one tick in 16
+          for (int i = 0; i < engine->voice_count(); ++i)
+            if (engine->observe_voice(i, v) && v.sounding) in[std::size_t(n++)] = {i, v.note_id, v.channel, v.key, v.velocity, v.note_counter, v.held, {v.env_levels[0], v.env_levels[1], v.env_levels[2], v.env_levels[3]}};
+          for (const Offset& o : map.tick(k * 32, in.data(), n)) {
+            horde::Event e;
+            e.type = horde::EventType::VoiceOffset, e.note_id = o.note_id, e.param_id = o.target, e.value = o.add;
+            ev.push_back(e);
+          }
+          if (before) own += instructions() - before;
+        }
+        if (routes < 0) ev.push_back(horde_test::param_event(horde_test::id_of("osc1.tablePos"), 0.02 + 0.02 * std::sin(double(k) / 240)));
+        engine->process(ev.data(), ev.size(), nullptr, 0, left, right, 32);
+        ev.clear();
+      }
+      std::printf("  %2d voices %2d routes  %8.0f  %6.0f\n", engine->voice_count(), routes, double(instructions() - start) / double(ticks * 32), double(own) * 16 / double(ticks * 32));
+    }
+}
+
 int main(int argc, char** argv) {
+  if (argc > 1 && !std::strcmp(argv[1], "--cost")) return cost(), 0;
   const char* wanted = argc > 1 ? argv[1] : "FM";   // the table whose plain tone the detector reads as clean
   int table = 1;
   for (int i = 0; wt::SharedTables::name_of(i); ++i) if (!std::strcmp(wt::SharedTables::name_of(i), wanted)) table = i + 1;
@@ -131,7 +199,7 @@ int main(int argc, char** argv) {
   const std::vector<std::pair<const char*, double>> plain{{"osc1.table", double(table)}, {"osc1.tablePos", 0.4}, {"osc1.unison", 0}, {"env2.attack", 0.3}, {"env2.decay", 0.8}, {"env2.sustain", 0.2}};
   auto with = [&](std::vector<std::pair<const char*, double>> more) { auto r = plain; r.insert(r.end(), more.begin(), more.end()); return r; };
   const std::vector<Note> chord{{0.1001, 1, 48, 0.8, 2.6}, {0.4237, 2, 55, 0.5, 2.3}, {0.9013, 3, 64, 0.9, 1.9}};
-  const std::vector<Note> one{{0.1, 1, 48, 0.8, 3.0}};
+  const std::vector<Note> one{{0.1001, 1, 48, 0.8, 3.0}};
 
   std::vector<Case> cases;
   auto add = [&](Case c) { cases.push_back(std::move(c)); };

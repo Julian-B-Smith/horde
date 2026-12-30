@@ -45,28 +45,35 @@
 //    it calls engine->skip(), so an LFO keeps its place in silence whatever the block size.
 // 5. Offsets -> events: Engine -> VoiceOffset {note_id (-1: every voice), param_id = target, value = add}. The engine has
 //    no Control input yet, so until ENGINE NEEDS 2 send add - (1 - keep) x param_v(target). Fx -> the rack (needs 3).
-// 6. translate(), each with clock + sample: NoteOn -> note_on, its offsets pushed right after the NoteOn event (and, once
-//    ENGINE NEEDS 1 is in, before or after); NoteOff -> note_off with its velocity; Tuning, Pressure, Brightness
+//    A tick can send one a target and voice: 64 x 16 at the default polyphony, so kMaxEvents grows to 8,192.
+// 6. translate(), each with clock + sample: NoteOn -> note_on, its offsets pushed right after the NoteOn event (right
+//    before it once ENGINE NEEDS 1 is in); NoteOff -> note_off with its velocity; Tuning, Pressure, Brightness
 //    expressions -> expression, whose offsets are pushed too; 0xD0 -> pressure; CC 1 -> wheel; 0xE0 -> bend (in MPE, the
 //    master channel's only). How a note starts: poly Fresh; mono with Retrigger on Rerun when a voice sounds; every other
 //    note in mono or legato over a sounding voice Continue. The process transport -> transport().
 // 7. LFO rows marked `host`, and the macros, are host parameters: set_param -> set_lfo / set_macro at the span they fall
 //    in. The routes, shapes and other rows change by page messages: the main thread edits a Routes, the audio thread
-//    takes a copy with set_routes (14 KB, no allocation).
+//    takes a copy with set_routes (13 KB, no allocation).
 // 8. set_morph when the position or a D.2 setting moves, with the weights from corner_weights(x, y) until ENGINE NEEDS 4.
 //    set_on_corners for the four sources' switches and each FX slot's when a corner's switch changes.
 // 9. set_release: ENV 1's release and curve (or whichever envelope osc 1 follows), for an LFO in envelope mode.
 //
-// ENGINE NEEDS (engine 43e82e3; the numbers above).
+// ENGINE NEEDS (engine 43e82e3; the numbers above). render.cpp measured 1, 5 and 6.
 // 1. A note's offsets at its first sample (MS-42, PA-2). Today an offset sent with a note-on waits for the next control
 //    tick and ramps in from 0, so a note sounds up to 2 ticks (1.3 ms) unmodulated, and one that takes a waiting voice
-//    loses it. Smallest change: Allocator keeps an offset for a note id that has no voice yet, as it already keeps an
-//    early pitch or pan, and start_voice puts it in place before Voice::start reads the settings. tools/mapping/
-//    engine_first_sample.patch is that change, tried: 34 lines in allocator.{h,cpp} and voice.{h,cpp}.
+//    loses it. Smallest change: the Allocator keeps an offset sent before its note's voice starts, as it already keeps an
+//    early pitch or pan, and start_voice puts it in place before Voice::start reads the settings. engine_first_sample.patch
+//    is that change, tried: 59 lines in voice/allocator and voice/voice, 12 KB. A note's velocity on its table position
+//    against the position set by hand: 13 dB down over the first 5 ms without it, 136 dB down with it.
 // 2. A Control input per voice and key (PA-2's q): VoiceOffset with a second value `keep`, multiplying the glided value.
 // 3. The rack: a per-key modulation pair (add, keep), laid over the stored value in send_values and never stored, and
 //    process() called on spans that end at the control tick while a rack target is routed, or its rate is the host's block.
 // 4. The resolver: a read of the weights it used at its last resolution (its w_, which holds Stepped's held position).
+// 5. Cost: the first offset on a voice adds about 800 instructions a sample to it, half as much again as the voice itself.
+//    with_own() rebuilds the voice's whole context at every visit in a tick; built once a tick and kept, as the shared one
+//    now is, it should cost much less (not measured). Today's bank routes already pay it.
+// 6. Cost: observe_voice fills the whole VoiceView, about 6,000 instructions a voice a tick, for the four envelope levels,
+//    the counter and the flags. A read of just those would do.
 //
 // SAVED, in the shell's document as a `mod` member (MS-36), never the engine's:
 //   routes: [{source: source_row().id, target: its key, or another route's "source>target", corners: {A..D: {depth,

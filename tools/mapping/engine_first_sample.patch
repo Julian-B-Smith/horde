@@ -1,0 +1,144 @@
+--- a/engine2/core/voice/allocator.cpp
++++ b/engine2/core/voice/allocator.cpp
+@@ -326,6 +326,23 @@
+   return &early_[n_early_++];
+ }
+ 
++void Allocator::forget_early() {
++  n_early_ = 0;
++  std::size_t kept = 0;
++  for (std::size_t k = 0; k < n_first_; ++k)
++    for (const auto& v : voices_)
++      if (v.waiting && v.next.id == first_[k].id) {
++        first_[kept++] = first_[k];
++        break;
++      }
++  n_first_ = kept;
++}
++
++void Allocator::begin_offsets(Voice& v, std::int32_t id) const {
++  for (std::size_t k = 0; k < n_first_; ++k)
++    if (first_[k].id == id) v.begin_offset(first_[k].row, first_[k].v);
++}
++
+ void Allocator::take_early(Note& n) {
+   for (std::size_t k = 0; k < n_early_; ++k)
+     if (early_[k].id == n.id) {
+@@ -557,12 +574,17 @@
+ void Allocator::offset(const Event& e) {
+   const std::size_t row = param_index(e.param_id);
+   if (row == kNoParam || !manifest_param(row).per_voice) return;   // PA-2: continuous rows only
++  bool reached = false;
+   for (auto& v : voices_) {
+     if (!v.sounding()) continue;
+     // The note a voice sounds, which a voice waiting for its next note still does: the next note is not addressed
+     // through it, since that note's fresh start clears its offsets anyway (PA-2).
+-    if (e.note_id == -1 || v.note().id == e.note_id) v.set_offset(row, e.value);
++    if (e.note_id == -1 || v.note().id == e.note_id) v.set_offset(row, e.value), reached = true;
+   }
++  if (reached || e.note_id < 0 || !std::isfinite(e.value)) return;
++  for (std::size_t k = 0; k < n_first_; ++k)
++    if (first_[k].id == e.note_id && first_[k].row == row) return void(first_[k].v = float(e.value));
++  if (n_first_ < kMaxFirst) first_[n_first_++] = {e.note_id, std::uint32_t(row), float(e.value)};
+ }
+ 
+ void Allocator::stepped(const VoiceContext& c) {
+@@ -616,9 +638,11 @@
+ }
+ 
+ void Allocator::start_voice(int index, const Note& n, const VoiceContext& c, EventLog& log) {
+-  SwarmStart feed[2];
+-  feeds(index, c, feed);
+-  voices_[index].start(n, ++note_counter_, c, feed, log);
++  start_with_offsets(voices_[index], n.id, c, [&](const VoiceContext& own) {
++    SwarmStart feed[2];
++    feeds(index, own, feed);
++    voices_[index].start(n, ++note_counter_, own, feed, log);
++  });
+ }
+ 
+ void Allocator::grid(const VoiceContext& c, double gravity, double grid_seconds) {
+@@ -683,9 +707,11 @@
+     if (retrigger) {
+       ghost_ = v;
+       ghost_.fade(ghost_.fade_gain(), 0, xfade, FadeEnd::Silence);
+-      SwarmStart feed[2];
+-      feeds(0, c, feed);
+-      v.rerun(n, true, true, ++note_counter_, c, feed);
++      start_with_offsets(v, n.id, c, [&](const VoiceContext& own) {
++        SwarmStart feed[2];
++        feeds(0, own, feed);
++        v.rerun(n, true, true, ++note_counter_, own, feed);
++      });
+       v.fade(0, 1, xfade, FadeEnd::Continue);
+     } else {
+       v.rerun(n, false, false, 0, c, nullptr);
+--- a/engine2/core/voice/allocator.h
++++ b/engine2/core/voice/allocator.h
+@@ -27,7 +27,7 @@
+   void all_sound_off();
+   void expression(const Event& e, const VoiceContext& c);
+   void note_pitch(const Event& e, const VoiceContext& c);
+-  void forget_early() { n_early_ = 0; }   // the end of a processing call (IF-2)
++  void forget_early();   // the end of a processing call (IF-2)
+   void set_mpe(const MpeConfig& config) { pedal_.set_mpe(config); }
+   void set_cap(int cap, bool take_held, const VoiceContext& c, Tally& t, EventLog& log);
+   void set_polyphony(int polyphony);   // VO-5
+@@ -125,6 +125,24 @@
+   std::size_t n_early_ = 0;
+   Early* early_for(std::int32_t id);   // the note's slot, made if there is room; null if not
+   void take_early(Note& n);
++  // PA-2, MS-42: the offsets sent for a note no voice sounds yet, before its note-on or while it waits for a taken voice.
++  // They are in force from its first sample. Room for 64 routes on 16 notes at once; one more is dropped, as before.
++  struct First {
++    std::int32_t id;
++    std::uint32_t row;
++    float v;
++  };
++  static constexpr std::size_t kMaxFirst = 1024;
++  First first_[kMaxFirst];
++  std::size_t n_first_ = 0;
++  void begin_offsets(Voice& v, std::int32_t id) const;
++  template <class F>
++  void start_with_offsets(Voice& v, std::int32_t id, const VoiceContext& c, F&& f) {
++    v.clear_offsets();
++    begin_offsets(v, id);
++    with_own(v, c, f);
++    begin_offsets(v, id);   // the start cleared them
++  }
+   static constexpr std::size_t kMaxHeld = 128;
+   Held held_[kMaxHeld];        // mono and legato's held notes, oldest first
+   std::size_t n_held_ = 0;
+--- a/engine2/core/voice/voice.cpp
++++ b/engine2/core/voice/voice.cpp
+@@ -359,6 +359,11 @@
+   pending_changed_ = true;
+ }
+ 
++void Voice::begin_offset(std::size_t row, float v) {
++  offset_[row] = offset_from_[row] = pending_[row] = v;
++  any_offset_ = any_offset_ || v != 0;
++}
++
+ void Voice::take_offsets() {
+   ramp_k_ = 0;
+   if (!any_offset_ && !pending_changed_) return;
+--- a/engine2/core/voice/voice.h
++++ b/engine2/core/voice/voice.h
+@@ -174,6 +174,8 @@
+   // at the note's fresh start. take_offsets, at a tick, makes the pending ones the voice's and starts their ramp
+   // across the interval; overlay() is what its own settings read lies over the glided values (null: none).
+   void set_offset(std::size_t row, double v);
++  void clear_offsets();
++  void begin_offset(std::size_t row, float v);   // MS-42: in force from the note's first sample, with no ramp
+   void take_offsets();
+   const float* overlay() const { return any_offset_ ? offset_ : nullptr; }
+   void move_seats(const VoiceContext& c);   // a grid tick: pan motion (C.8), C.16's refresh
+@@ -263,7 +265,6 @@
+   int ramp_k_ = 0;                            // samples since the last tick
+   std::size_t sustain_row_[4] = {}, level_row_[4] = {}, out_row_ = 0;   // PA-2's shared rows (Segment::shared_rows)
+   std::size_t pitch_row_[2][2] = {}, sub_pitch_row_[2] = {};            // pitch and fine: each oscillator's, the sub's
+-  void clear_offsets();
+   // A rate-A row's per-sample offset: the stream's (PA-4, or none) plus this voice's PA-2 ramp; the stream's own
+   // pointer when the voice has no offset on the row.
+   const float* row_offset(std::size_t row, const float* stream, int n, Scratch& scratch, int slot) const;
