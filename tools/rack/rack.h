@@ -17,8 +17,8 @@
 //   across a boundary, and its values land with no ramp; what a slot had rings no further (X115 (a): the levels reset
 //   at a load; a load's old audio ends in place). A DAW's state restore is not a patch load: chunk.h's apply.
 // - IDLE CUT (critic finding 4, one rule for every module). An on slot runs while the time since its input last held a
-//   non-zero sample is under its DECLARED tail, re-queried every block (a tail may change, TailDecl::may_change).
-//   After it, the slot is skipped and passes its input, which is zeros, so its output is exact zero; a module whose
+//   non-zero sample is under its DECLARED tail, asked again every 512 samples of silence (a tail may change,
+//   TailDecl::may_change), counted from the sound and not from the caller's blocks, so their size changes nothing. After it, the slot is skipped and passes its input, which is zeros, so its output is exact zero; a module whose
 //   tail is honest loses nothing. The rule is the same on the shell's idle path and its sounding path.
 // - VALUES. Every key is stored in its module's units (law.h). The audio thread sends a key to setParam only when it
 //   changed, once a block; the module's own smoothing is the only smoothing (RS-4.2).

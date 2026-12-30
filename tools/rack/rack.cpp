@@ -14,6 +14,10 @@
 namespace rack {
 
 namespace {
+// A silent slot asks its module whether its tail is over every this many samples of silence, counted from the last sound
+// and not from the caller's blocks: a module may answer from its state (ADR-413), and that state is at the same sample
+// whatever the blocks are.
+constexpr std::uint64_t kAskEvery = 512;
 constexpr std::uint64_t kRungOut = std::numeric_limits<std::uint64_t>::max() / 2;   // nothing in it: cleared
 // 0 dBFS. A clip is a sample past full scale: the meter's threshold.
 constexpr float kClipThreshold = 1.0f;
@@ -44,7 +48,8 @@ struct Rack::Slot {
   double sent[kMaxKeys] = {};
   bool was_on = false;
   std::atomic<bool> fresh{true};
-  std::uint64_t quiet = kRungOut;        // samples of zero input since the input last sounded (whole blocks)
+  bool cut = false, ask = true;         // skipped until its input sounds; ask before the next silent sample
+  std::uint64_t quiet = kRungOut;        // samples of zero input since the input last sounded
   int io[2] = {-1, -1};                  // supplied gains: key indices, or -1 where the module owns them
   int io_owned[2] = {-1, -1};            // the module's own io keys (the off-keeps-gains plant reads them)
   double g_cur[2] = {1, 1}, g_target[2] = {1, 1}, g_step[2] = {0, 0};
@@ -332,6 +337,7 @@ bool Rack::process(float* left, float* right, std::uint32_t frames, bool idle) {
         sl.mod->reset();
         sl.starts.fetch_add(1, std::memory_order_relaxed);
         sl.quiet = kRungOut;
+        sl.cut = false, sl.ask = true;
         for (int side = 0; side < 2; ++side) {   // RS-4.6: a supplied gain opens at its saved value, unglided
           if (sl.io[side] < 0) continue;
           sl.g_cur[side] = sl.g_target[side] = gain_of_db(sl.value[sl.io[side]].load(std::memory_order_relaxed));
@@ -341,73 +347,98 @@ bool Rack::process(float* left, float* right, std::uint32_t frames, bool idle) {
       } else {
         send_values(sl, s, false);
       }
-      bool zeros = true;
-      if (converted)
-        for (std::uint32_t i = 0; i < n && zeros; ++i) zeros = x[0][i] == 0 && x[1][i] == 0;
-      else
-        for (std::uint32_t i = 0; i < n && zeros; ++i) zeros = l[i] == 0 && r[i] == 0;
-      if (zeros && !never_cut) {
-#ifdef HORDE_RACK_PLANT_LEVEL_CUT   // must-fail: the slot stops once its last block was quiet, not when its tail is over
-        if (sl.last_out < kOldLevelThreshold) continue;
-#else
-        const foundations::OperatorProperties props = sl.mod->properties();   // re-queried: a tail may change
-        // kInfiniteTail is FOUNDATIONS' sentinel for "never decays to silence", never a count of samples, so a slot
-        // that declares it is never cut. A tail the module stops declaring after prepare is not read as 0 either
-        // (RS-2.3): the slot runs on, and the loss is latched and reported in its meters.
-        bool infinite = props.tail && props.tail->samples == foundations::kInfiniteTail;
+      const auto zero = [&](std::uint32_t i) { return converted ? x[0][i] == 0 && x[1][i] == 0 : l[i] == 0 && r[i] == 0; };
+      // Whether the slot runs sample i. A silent one is skipped once the module's tail is over.
+      const auto runs = [&](std::uint32_t i) {
+        if (!zero(i)) {
+          sl.quiet = 0;
+          sl.cut = sl.ask = false;
+          return true;
+        }
+        if (sl.ask && !never_cut) {
+          sl.ask = false;
+          const foundations::OperatorProperties props = sl.mod->properties();   // re-queried: a tail may change
+          // kInfiniteTail is FOUNDATIONS' sentinel for "never decays to silence", never a count of samples, so a slot
+          // that declares it is never cut. A tail the module stops declaring after prepare is not read as 0 either
+          // (RS-2.3): the slot runs on, and the loss is latched and reported in its meters.
+          bool infinite = props.tail && props.tail->samples == foundations::kInfiniteTail;
 #ifdef HORDE_RACK_PLANT_INFINITE_AS_FINITE   // must-fail: the sentinel read as 2^32 - 1 samples
-        infinite = false;
+          infinite = false;
 #endif
-        if (!props.tail) sl.tail_lost.store(true, std::memory_order_relaxed);
-        else if (!infinite && sl.quiet >= std::uint64_t(props.tail->samples)) continue;   // its tail has passed: its output would be the zeros already there
+          if (!props.tail) sl.tail_lost.store(true, std::memory_order_relaxed);
+          sl.cut = props.tail && !infinite && sl.quiet >= std::uint64_t(props.tail->samples);   // its output would be the zeros already there
+#ifdef HORDE_RACK_PLANT_LEVEL_CUT   // must-fail: the slot stops once its output is quiet, not when its tail is over
+          sl.cut = sl.last_out < kOldLevelThreshold;
 #endif
-      }
-      if (!converted) {
-        for (std::uint32_t i = 0; i < n; ++i) x[0][i] = l[i], x[1][i] = r[i];
-        converted = true;
-      }
-      float pk = sl.acc_in;
-      for (std::uint32_t i = 0; i < n; ++i) pk = std::max({pk, float(std::fabs(x[0][i])), float(std::fabs(x[1][i]))});
-      sl.acc_in_clip = sl.acc_in_clip || pk > kClipThreshold;
-      sl.acc_in = pk;
-      // The slot's own I/O gains, where the module declares none (RS-4.7): in before the module, out after it.
-      for (int side = 0; side < 2; ++side) {
-        if (sl.io[side] < 0) continue;
-        const double target = gain_of_db(sl.value[sl.io[side]].load(std::memory_order_relaxed));
-        if (target != sl.g_target[side]) {
-          const double glide = std::max(1.0, std::round(kGainGlideBoundS * sample_rate_));
-          sl.g_target[side] = target;
-          sl.g_step[side] = (target - sl.g_cur[side]) / glide;
-          sl.g_left[side] = std::uint32_t(glide);
         }
-      }
-      const auto apply_gain = [&](int side, double* const* io) {
-        if (sl.io[side] < 0 || (sl.g_left[side] == 0 && sl.g_cur[side] == 1)) return;
-        for (std::uint32_t i = 0; i < n; ++i) {
-          if (sl.g_left[side]) {
-            sl.g_cur[side] = --sl.g_left[side] ? sl.g_cur[side] + sl.g_step[side] : sl.g_target[side];
-          }
-          io[0][i] *= sl.g_cur[side];
-          io[1][i] *= sl.g_cur[side];
-        }
+        if (sl.cut && !never_cut) return false;
+        if (sl.quiet < kRungOut) ++sl.quiet;
+        return true;
       };
-      apply_gain(0, x);
-      sl.mod->process(x[0], x[1], y[0], y[1], n);
-      if (!flushing) sl.unflushed.fetch_add(1, std::memory_order_relaxed);
-      apply_gain(1, y);
-      std::uint64_t bad = 0;
       float po = sl.acc_out;
       double block_peak = 0;
-      for (std::uint32_t i = 0; i < n; ++i) {
-        for (int c = 0; c < 2; ++c)
-          if (!std::isfinite(y[c][i])) {
-            y[c][i] = 0;
-#ifndef HORDE_RACK_PLANT_GUARD_NO_LATCH   // must-fail: the guard zeroes the sample and says nothing
-            ++bad;
-#endif
+      std::uint64_t bad = 0;
+      bool ran_here = false;
+      for (std::uint32_t i = 0; i < n;) {
+        // [a, b) runs; what lies between two runs is zeros in and zeros out. A run ends where the module must be asked.
+        while (i < n && !runs(i)) ++i;
+        if (i == n) break;
+        const std::uint32_t a = i++;
+        const auto asking = [&] { return sl.quiet > 0 && sl.quiet < kRungOut && sl.quiet % kAskEvery == 0; };
+        while (i < n && !asking() && runs(i)) ++i;
+        if (asking()) sl.ask = true;
+        const std::uint32_t b = i, m = b - a;
+        if (!converted) {
+          for (std::uint32_t k = 0; k < n; ++k) x[0][k] = l[k], x[1][k] = r[k];
+          converted = true;
+        }
+        if (!ran_here) {
+          std::fill_n(y[0], n, 0.0), std::fill_n(y[1], n, 0.0);
+          // The slot's own I/O gains, where the module declares none (RS-4.7): in before the module, out after it.
+          for (int side = 0; side < 2; ++side) {
+            if (sl.io[side] < 0) continue;
+            const double target = gain_of_db(sl.value[sl.io[side]].load(std::memory_order_relaxed));
+            if (target != sl.g_target[side]) {
+              const double glide = std::max(1.0, std::round(kGainGlideBoundS * sample_rate_));
+              sl.g_target[side] = target;
+              sl.g_step[side] = (target - sl.g_cur[side]) / glide;
+              sl.g_left[side] = std::uint32_t(glide);
+            }
           }
-        block_peak = std::max({block_peak, std::fabs(y[0][i]), std::fabs(y[1][i])});
+          if (!flushing) sl.unflushed.fetch_add(1, std::memory_order_relaxed);
+          ran_here = true;
+        }
+        double* in[2] = {x[0] + a, x[1] + a};
+        double* out[2] = {y[0] + a, y[1] + a};
+        float pk = sl.acc_in;
+        for (std::uint32_t k = 0; k < m; ++k) pk = std::max({pk, float(std::fabs(in[0][k])), float(std::fabs(in[1][k]))});
+        sl.acc_in = pk;
+        const auto apply_gain = [&](int side, double* const* io) {
+          if (sl.io[side] < 0 || (sl.g_left[side] == 0 && sl.g_cur[side] == 1)) return;
+          for (std::uint32_t k = 0; k < m; ++k) {
+            if (sl.g_left[side]) {
+              sl.g_cur[side] = --sl.g_left[side] ? sl.g_cur[side] + sl.g_step[side] : sl.g_target[side];
+            }
+            io[0][k] *= sl.g_cur[side];
+            io[1][k] *= sl.g_cur[side];
+          }
+        };
+        apply_gain(0, in);
+        sl.mod->process(in[0], in[1], out[0], out[1], m);
+        apply_gain(1, out);
+        for (std::uint32_t k = 0; k < m; ++k) {
+          for (int c = 0; c < 2; ++c)
+            if (!std::isfinite(out[c][k])) {
+              out[c][k] = 0;
+#ifndef HORDE_RACK_PLANT_GUARD_NO_LATCH   // must-fail: the guard zeroes the sample and says nothing
+              ++bad;
+#endif
+            }
+          block_peak = std::max({block_peak, std::fabs(out[0][k]), std::fabs(out[1][k])});
+        }
       }
+      if (!ran_here) continue;
+      sl.acc_in_clip = sl.acc_in_clip || sl.acc_in > kClipThreshold;
       po = std::max(po, float(block_peak));
       sl.last_out = block_peak;
       sl.acc_out_clip = sl.acc_out_clip || po > kClipThreshold;
@@ -415,8 +446,6 @@ bool Rack::process(float* left, float* right, std::uint32_t frames, bool idle) {
       if (bad) sl.nonfinite.fetch_add(bad, std::memory_order_relaxed);
       std::swap(x[0], y[0]);
       std::swap(x[1], y[1]);
-      // Whole blocks only: a block with any sound restarts the count, which can only make a tail run longer.
-      sl.quiet = zeros ? std::min(sl.quiet, kRungOut - n) + n : 0;
       ran = true;
     }
     if (converted)

@@ -332,11 +332,11 @@ void guard_and_tail_rules() {
     auto r = make_rack(t);
     r->set_on(0, true);
     render(*r, burst(kBlock, 0, 7));
-    r->test_set_quiet(0, 0xFFFFFFFFull - 600);
+    r->test_set_quiet(0, (1ull << 32) - 512);
     const std::uint64_t before = made[0]->calls;
     bool ran = false;
     render(*r, burst(0, 4 * kBlock), &ran);
-    check(made[0]->calls == before + 4 && ran, "tail: a slot declaring kInfiniteTail still runs after 2^32 - 600 silent samples (" +
+    check(made[0]->calls == before + 4 && ran, "tail: a slot declaring kInfiniteTail still runs after 2^32 - 512 silent samples (" +
                                                    std::to_string(made[0]->calls - before) + " of 4 blocks)");
   }
   {  // a tail the module stops declaring after prepare is neither read as 0 nor hidden
@@ -465,17 +465,21 @@ int main() {
     check(finite, "fx/" + std::to_string(row.n) + " " + row.key + " at its stress settings: every sample finite");
     // The module's output doesn't depend on how the host cuts its blocks (B710's check on the old wrapper, now on the
     // slot): 1, 64, 100 and 4096 frames against 512, at the stress settings, the burst and the half second after it.
-    // With the idle cut held off, in both: the cut falls on a block's edge by design (rack.h: whole blocks only), so
-    // where a module declares its tail over at a level (ADR-413) the block size moves it; the idle check below bounds
-    // what that moves.
+    // The idle cut runs in both, and is met: a level a module declares its tail over at (ADR-413) is a step in the output,
+    // so it must fall on the same sample whatever the blocks are, and so must the module's start at the next sound.
+    std::vector<float> again = in;
+    {
+      const std::vector<float> second = burst(1000, 24000, 77);
+      again.insert(again.end(), 2 * 37, 0.0f);   // off every block's edge
+      again.insert(again.end(), second.begin(), second.end());
+    }
     bool split = true;
     std::vector<float> whole;
     for (std::uint32_t b : {512u, 1u, 64u, 100u, 4096u}) {
       auto other = make_rack(table);
       other->set_on(s, true);
-      other->set_never_cut(true);
       set_probe(*other, s, probe);
-      const std::vector<float> y = render(*other, in, nullptr, true, b);
+      const std::vector<float> y = render(*other, again, nullptr, true, b);
       if (b == 512u) whole = y;
       else split = split && y == whole;
     }
