@@ -54,8 +54,9 @@ struct FxState {
   bool empty() const { return slots.empty(); }
 };
 
-// What the rack holds now, as records (slots at the dry state left out).
-FxState capture(const Rack& rack);
+// What the rack holds now, as records (slots at the dry state left out). `every`: each hosted slot with every key, for a
+// save that must not move when a module's default does (sound_document.h).
+FxState capture(const Rack& rack, bool every = false);
 // Writes the two sections (nothing at all when `fx` is empty).
 void write_fx(const FxState& fx, std::string& text);
 // One line without its newline. True when it was an fx or prefs line (consumed, read or not).

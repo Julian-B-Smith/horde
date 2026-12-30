@@ -163,6 +163,7 @@
    "tools/engine-preview/bridge_test.cpp": "a test, render or probe executable, not linked into a plug-in",
    "tools/engine-preview/smoke.cpp": "a test, render or probe executable, not linked into a plug-in",
    "tools/engine-preview/short_probe.cpp": "a test, render or probe executable, not linked into a plug-in",
+    "tools/engine-preview/sound_probe.cpp": "a test, render or probe executable, not linked into a plug-in",
     "tools/engine-preview/glide_probe.cpp": "a test, render or probe executable, not linked into a plug-in",
    "tools/engine-preview/sound_document_test.cpp": "a test, render or probe executable, not linked into a plug-in",
    "tools/engine-preview/demo_render.cpp": "a test, render or probe executable, not linked into a plug-in",
@@ -244,6 +245,10 @@
     {
      "is": "const std::string text = preview::bridge::write_state(saved)",
      "delegate": "preview.chunk"
+    },
+    {
+     "is": "if (!sound_text(s, now, text))",
+     "delegate": "shell.sound"
     }
    ],
    "census": [
@@ -260,7 +265,7 @@
      "has": "if (!std::strcmp(id, CLAP_EXT_STATE)) return &kState;"
     }
    ],
-   "about": "the plug-in's state_save, whose `text` is what the host receives: its only write is the delegation to write_state, so any other write to `text` here is unattributed (structure) or undeclared"
+   "about": "the plug-in's state_save, whose `text` is what the host receives: its only write is the delegation to write_state or, in horde (HORDE_PRODUCT), to the sound document, so any other write to `text` here is unattributed (structure) or undeclared"
   },
   {
    "id": "preview.chunk",
@@ -378,7 +383,8 @@
   {
    "id": "shell.sound",
    "owner": "shell",
-   "status": "unbuilt",
+   "status": "built",
+   "source": "tools/engine-preview/sound_document.cpp",
    "extractor": "census-only",
    "rests_on": [
     "B719",
@@ -388,10 +394,10 @@
    "census": [
     {
      "file": "tools/engine-preview/preset_library.cpp",
-     "has": "std::FILE* f = std::fopen(path.string().c_str(), \"wb\")"
+     "has": "std::FILE* f = std::fopen(path.string().c_str(), mode)"
     }
    ],
-   "about": "the saved sound (tools/engine-preview/sound_document.h) and its preset folder: absolute values by name, B719's stage B. No plug-in writes it yet, so it is unbuilt here; its fields are declared when preview_plugin.cpp's state_save writes it, in place of preview.chunk's. Its own gate: tools/sound_document_check.py"
+   "about": "the saved sound (tools/engine-preview/sound_document.h), what horde (HORDE_PRODUCT) saves: absolute values by name, B719's stage B. The preview still writes preview.chunk. Its members are written through a Block, which the lines extractor does not read: tools/sound_document_check.py holds every member through a write and a read, and sound_probe.cpp holds them through the built plug-in. Its preset folder has no caller yet"
   },
   {
    "id": "fxdevice.document",
@@ -889,7 +895,7 @@
     "IF-14"
    ],
    "evidence": [
-    "tools/rack/chunk.cpp::if (u == row.keys[k].def) continue;"
+    "tools/rack/chunk.cpp::if (u == row.keys[k].def && !every) continue;"
    ],
    "family": "module-keys:morph|flip",
    "note": "F2: differences from the module default, which IF-14 (a) forbids; stage B (B719)"
@@ -1006,6 +1012,248 @@
    "evidence": [
     "tools/rack/chunk.h::A version 5 or 6 chunk's module line"
    ]
+  },
+  {
+   "writer": "shell.sound",
+   "token": "format, version",
+   "owner": "shell",
+   "scope": "chunk-header",
+   "load": {
+    "host": "versioned",
+    "patch": "n/a",
+    "absent": "refused"
+   },
+   "migration": "versioned",
+   "values": 1,
+   "status": "built",
+   "rests_on": [
+    "IF-14",
+    "B719"
+   ],
+   "evidence": [
+    "tools/engine-preview/sound_document.cpp::horde-sound"
+   ],
+   "note": "any other format, and a version this build doesn't read, is refused whole"
+  },
+  {
+   "writer": "shell.sound",
+   "token": "name, author, preset",
+   "owner": "shell",
+   "scope": "patch",
+   "load": {
+    "host": "apply",
+    "patch": "n/a",
+    "absent": "empty"
+   },
+   "migration": "none-needed:text",
+   "values": 1,
+   "status": "built",
+   "rests_on": [
+    "IF-14",
+    "B719"
+   ],
+   "evidence": [
+    "tools/engine-preview/preview_plugin.cpp::out.name = out.preset = kBank[now.preset].name"
+   ],
+   "note": "the sound's own names; `preset` is only what the menu shows (IF-14 (a))"
+  },
+  {
+   "writer": "shell.sound",
+   "token": "patch",
+   "owner": "engine",
+   "scope": "patch",
+   "load": {
+    "host": "apply",
+    "patch": "n/a",
+    "absent": "default"
+   },
+   "migration": "absolute",
+   "values": 1,
+   "status": "built",
+   "rests_on": [
+    "IF-14",
+    "B719"
+   ],
+   "evidence": [
+    "tools/engine-preview/preview_plugin.cpp::out.patch[\"morph.x\"]"
+   ],
+   "note": "every key no corner holds: Device rows, polyphony, the glide, D.2's settings, the position, the waypoint law"
+  },
+  {
+   "writer": "shell.sound",
+   "token": "corners.params",
+   "owner": "engine",
+   "scope": "patch-per-corner",
+   "load": {
+    "host": "apply",
+    "patch": "n/a",
+    "absent": "default"
+   },
+   "migration": "absolute",
+   "values": 1,
+   "status": "built",
+   "rests_on": [
+    "IF-14",
+    "B719"
+   ],
+   "evidence": [
+    "tools/engine-preview/preview_plugin.cpp::out.params[t.all[m]->key] = v_of(m)"
+   ],
+   "note": "every corner row's v, or its option by name"
+  },
+  {
+   "writer": "shell.sound",
+   "token": "corners.texts",
+   "owner": "engine",
+   "scope": "patch-per-corner",
+   "load": {
+    "host": "apply",
+    "patch": "n/a",
+    "absent": "default"
+   },
+   "migration": "absolute",
+   "values": 1,
+   "status": "built",
+   "rests_on": [
+    "IF-14",
+    "B719"
+   ],
+   "evidence": [
+    "tools/engine-preview/preview_plugin.cpp::out.texts[\"osc1.ratios\"] = text0"
+   ],
+   "note": "both ratios texts, the audible corner's included"
+  },
+  {
+   "writer": "shell.sound",
+   "token": "corners.tables",
+   "owner": "engine",
+   "scope": "patch-per-corner",
+   "load": {
+    "host": "apply",
+    "patch": "n/a",
+    "absent": "default"
+   },
+   "migration": "absolute",
+   "values": 1,
+   "status": "built",
+   "rests_on": [
+    "IF-14",
+    "B719"
+   ],
+   "evidence": [
+    "tools/engine-preview/preview_plugin.cpp::preview::sound::table_of(*t.all[m], v_of(m))"
+   ],
+   "note": "oscN.table by the table's name and id; one this build lacks plays none and is kept"
+  },
+  {
+   "writer": "shell.sound",
+   "token": "corners.routes",
+   "owner": "modulation",
+   "scope": "patch-per-corner",
+   "load": {
+    "host": "apply",
+    "patch": "n/a",
+    "absent": "empty"
+   },
+   "migration": "absolute",
+   "values": 1,
+   "status": "built",
+   "rests_on": [
+    "IF-14",
+    "B719"
+   ],
+   "evidence": [
+    "tools/engine-preview/preview_plugin.cpp::out.corners[c].routes = s.routes[c]"
+   ],
+   "note": "the routes a build plays, depth in the target's v; one it can't play is kept"
+  },
+  {
+   "writer": "shell.sound",
+   "token": "morph",
+   "owner": "morph",
+   "scope": "patch",
+   "load": {
+    "host": "apply",
+    "patch": "n/a",
+    "absent": "empty"
+   },
+   "migration": "absolute",
+   "values": 1,
+   "status": "built",
+   "rests_on": [
+    "IF-14",
+    "B719"
+   ],
+   "evidence": [
+    "tools/engine-preview/preview_plugin.cpp::key.mode = mode_name(s.modes[k].mode)"
+   ],
+   "note": "each key's mode, count, waypoints and lock, only where it holds one"
+  },
+  {
+   "writer": "shell.sound",
+   "token": "rack",
+   "owner": "rack",
+   "scope": "patch-per-corner",
+   "load": {
+    "host": "apply",
+    "patch": "n/a",
+    "absent": "dry"
+   },
+   "migration": "absolute",
+   "values": 1,
+   "status": "built",
+   "rests_on": [
+    "IF-14",
+    "B719"
+   ],
+   "evidence": [
+    "tools/engine-preview/preview_plugin.cpp::preview::sound::carry_rack(was, out)"
+   ],
+   "note": "every hosted slot with every key in units and v, its Device keys once; a slot or key this build lacks is carried (carry_rack)"
+  },
+  {
+   "writer": "shell.sound",
+   "token": "macros",
+   "owner": "intent",
+   "scope": "patch",
+   "load": {
+    "host": "apply",
+    "patch": "n/a",
+    "absent": "empty"
+   },
+   "migration": "absolute",
+   "values": 1,
+   "status": "built",
+   "rests_on": [
+    "IF-14",
+    "B719"
+   ],
+   "evidence": [
+    "tools/engine-preview/preview_plugin.cpp::out.macros = was.macros"
+   ],
+   "note": "kept from the document loaded; no build here has macros yet"
+  },
+  {
+   "writer": "shell.sound",
+   "token": "<unknown member>",
+   "owner": "shell",
+   "scope": "patch",
+   "load": {
+    "host": "n/a",
+    "patch": "n/a",
+    "absent": "empty"
+   },
+   "migration": "none-needed:unread",
+   "values": 1,
+   "status": "built",
+   "rests_on": [
+    "IF-14",
+    "B719"
+   ],
+   "evidence": [
+    "tools/engine-preview/preview_plugin.cpp::out.unknown = was.unknown"
+   ],
+   "note": "a member this build doesn't know, written back as it was read"
   },
   {
    "writer": "engine.if4",

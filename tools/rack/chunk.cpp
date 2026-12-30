@@ -57,7 +57,7 @@ void legacy_value(FxState& fx, const SlotTable& t, std::uint32_t id, double valu
 
 }  // namespace
 
-FxState capture(const Rack& rack) {
+FxState capture(const Rack& rack, bool every) {
   FxState fx;
   const SlotTable* t = rack.table();
   if (!t) return fx;
@@ -68,11 +68,11 @@ FxState capture(const Rack& rack) {
     r.module = row.module;
     r.version = row.module_version;
     const bool on = rack.on(s);
-    bool differs = on;
+    bool differs = on || every;
     for (bool& c : r.on) c = on;
     for (std::size_t k = 0; k < row.keys.size(); ++k) {
       const double u = rack.units(s, int(k));
-      if (u == row.keys[k].def) continue;   // exact: the same units reload to the same sound
+      if (u == row.keys[k].def && !every) continue;   // exact: the same units reload to the same sound
       differs = true;
       const KeyLaw& law = row.keys[k].law;
       const double host = rack.host(s, int(k));

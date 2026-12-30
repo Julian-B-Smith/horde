@@ -56,4 +56,7 @@ struct preview_bridge_ext {
   // where a runaway module's would, before the guards.
   std::uint64_t (*nonfinite)(const clap_plugin_t* plugin);
   void (*plant_output)(const clap_plugin_t* plugin, float level, std::uint32_t frames);
+  // The sound now, as the document horde saves (sound_document.h), valid until the next call; `note` then says what a load
+  // of it would change ("" for nothing). The preview writes its older text to a host, so this is its only way to one.
+  const char* (*sound)(const clap_plugin_t* plugin, const char** note);
 };

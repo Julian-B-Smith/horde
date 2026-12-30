@@ -241,7 +241,7 @@ file(WRITE ${CMAKE_BINARY_DIR}/generated/test_bank_fx.inc
 #                                 schedule that drives a build under it
 if(HORDE_PREVIEW_RTSAN)
   foreach(t preview-rtsan preview-rtsan-plant-swap-alloc)
-    add_library(${t} MODULE preview_plugin.cpp glide_voice.cpp bridge_core.cpp morph_core.cpp preview_gui.mm preview_entry.cpp)
+    add_library(${t} MODULE preview_plugin.cpp glide_voice.cpp sound_document.cpp sound_rows.cpp bridge_core.cpp morph_core.cpp preview_gui.mm preview_entry.cpp)
     add_dependencies(${t} bank_embedded)
     target_compile_definitions(${t} PRIVATE "HORDE_PREVIEW_BUILD_LABEL=\"${HORDE_PREVIEW_BUILD_LABEL}, RealtimeSanitizer\"" HORDE_PREVIEW_TEST_BANK_FX)
     target_include_directories(${t} PRIVATE ${CMAKE_BINARY_DIR}/generated ${CMAKE_CURRENT_SOURCE_DIR} ${HORDE_REPO_ROOT}/shared ${HORDE_REPO_ROOT}/src ${PREVIEW_CHOC_DIR})
@@ -264,7 +264,7 @@ if(HORDE_PREVIEW_RTSAN)
   return()
 endif()
 
-add_library(preview-impl STATIC preview_plugin.cpp glide_voice.cpp bridge_core.cpp morph_core.cpp ${PREVIEW_WINDOW})
+add_library(preview-impl STATIC preview_plugin.cpp glide_voice.cpp sound_document.cpp sound_rows.cpp bridge_core.cpp morph_core.cpp ${PREVIEW_WINDOW})
 # build.sh passes which engine commit and which build this is; the window, the log and the description show it.
 set(HORDE_PREVIEW_BUILD_LABEL "engine unknown, build 0" CACHE STRING "")
 # In a file, not a flag: build.sh counts every build, and a changed flag would recompile every source.
@@ -428,8 +428,9 @@ foreach(plant preview-plant preview-plant-map preview-plant-morph preview-plant-
               preview-plant-first-flush-empty-loads preview-plant-reactivation-resets preview-plant-inactive-load-no-morph
               preview-plant-reactivation-resets-texts preview-plant-restore-no-rescan preview-plant-edit-beats-restore
               preview-plant-save-no-drain preview-plant-edits-before-swap preview-plant-restore-no-resync
-              preview-plant-reload-passes-drain)
-  add_library(${plant} MODULE preview_plugin.cpp glide_voice.cpp bridge_core.cpp morph_core.cpp preview_gui.mm preview_entry.cpp)
+              preview-plant-reload-passes-drain preview-plant-bank-velocity preview-plant-bank-routes
+              preview-plant-bank-glide preview-plant-drop-unknown-fx)
+  add_library(${plant} MODULE preview_plugin.cpp glide_voice.cpp sound_document.cpp sound_rows.cpp bridge_core.cpp morph_core.cpp preview_gui.mm preview_entry.cpp)
   add_dependencies(${plant} bank_embedded)
   target_compile_definitions(${plant} PRIVATE "HORDE_PREVIEW_BUILD_LABEL=\"${HORDE_PREVIEW_BUILD_LABEL}\"")
   target_include_directories(${plant} PRIVATE ${CMAKE_BINARY_DIR}/generated ${CMAKE_CURRENT_SOURCE_DIR} ${HORDE_REPO_ROOT}/shared ${HORDE_REPO_ROOT}/src ${PREVIEW_CHOC_DIR})
@@ -497,6 +498,12 @@ target_compile_definitions(preview-plant-save-no-drain PRIVATE HORDE_PREVIEW_PLA
 target_compile_definitions(preview-plant-edits-before-swap PRIVATE HORDE_PREVIEW_PLANT_EDITS_BEFORE_SWAP)
 target_compile_definitions(preview-plant-restore-no-resync PRIVATE HORDE_PREVIEW_PLANT_RESTORE_NO_RESYNC)
 target_compile_definitions(preview-plant-reload-passes-drain PRIVATE HORDE_PREVIEW_PLANT_RELOAD_PASSES_DRAIN)
+# sound_probe.cpp's: part of a restored sound taken from the bank entry it runs over, and a save that forgets an effect
+# this build lacks.
+target_compile_definitions(preview-plant-bank-velocity PRIVATE HORDE_PREVIEW_PLANT_BANK_VELOCITY)
+target_compile_definitions(preview-plant-bank-routes PRIVATE HORDE_PREVIEW_PLANT_BANK_ROUTES)
+target_compile_definitions(preview-plant-bank-glide PRIVATE HORDE_PREVIEW_PLANT_BANK_GLIDE)
+target_compile_definitions(preview-plant-drop-unknown-fx PRIVATE HORDE_PREVIEW_PLANT_DROP_UNKNOWN_FX)
 # B714, acceptance (1): the TEST CONFIGURATION. The same preview_plugin.cpp and bridge_core.cpp, with the registry of
 # every modules.json entry (its test-only ones too: a module added by data alone) and the test module's own ledger block
 # beside the plug-in's. Never installed, never the plug-in. preview-plant-module-branch is the same build with one
@@ -519,7 +526,7 @@ foreach(i RANGE ${preview_last})
 endforeach()
 horde_rack_registry(preview_rack_testmods RACK preview_rack MODULES ${PREVIEW_ALL_MODULES} LEDGERS ${PREVIEW_TEST_LEDGERS})
 foreach(plant preview-testmods preview-plant-module-branch)
-  add_library(${plant} MODULE preview_plugin.cpp glide_voice.cpp bridge_core.cpp morph_core.cpp preview_gui.mm preview_entry.cpp)
+  add_library(${plant} MODULE preview_plugin.cpp glide_voice.cpp sound_document.cpp sound_rows.cpp bridge_core.cpp morph_core.cpp preview_gui.mm preview_entry.cpp)
   add_dependencies(${plant} bank_embedded)
   target_compile_definitions(${plant} PRIVATE "HORDE_PREVIEW_BUILD_LABEL=\"${HORDE_PREVIEW_BUILD_LABEL}, test configuration\"")
   target_include_directories(${plant} PRIVATE ${CMAKE_BINARY_DIR}/generated ${CMAKE_CURRENT_SOURCE_DIR} ${HORDE_REPO_ROOT}/shared ${HORDE_REPO_ROOT}/src ${PREVIEW_CHOC_DIR})
@@ -547,6 +554,12 @@ target_link_libraries(preview-test-patch-probe PRIVATE clap)
 add_executable(preview-glide-probe EXCLUDE_FROM_ALL glide_probe.cpp)
 target_include_directories(preview-glide-probe PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(preview-glide-probe PRIVATE clap)
+
+# The saved sound through the built plug-in (sound_probe.cpp), run by hand with its must-fail builds after a change to a save,
+# a load or a build of the engine.
+add_executable(preview-sound-probe EXCLUDE_FROM_ALL sound_probe.cpp sound_document.cpp)
+target_include_directories(preview-sound-probe PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+target_link_libraries(preview-sound-probe PRIVATE clap)
 
 # The AU as a host makes it, and the plug-in destroyed under its open window; build.sh --play runs both.
 add_executable(preview-host-probe EXCLUDE_FROM_ALL host_probe.mm)
@@ -577,7 +590,7 @@ target_link_libraries(preview-frames-dump PRIVATE clap horde_engine2_bank)
 # preview-morph-wholespan is its measurement build: the morph's events ride in the host's whole span (not cut at every
 # control interval), so the probe's --pair can time the two side by side and hold their outputs bit for bit (DT-2).
 add_executable(preview-morph-probe morph_probe.cpp)
-add_library(preview-morph-wholespan MODULE preview_plugin.cpp glide_voice.cpp bridge_core.cpp morph_core.cpp preview_gui.mm preview_entry.cpp)
+add_library(preview-morph-wholespan MODULE preview_plugin.cpp glide_voice.cpp sound_document.cpp sound_rows.cpp bridge_core.cpp morph_core.cpp preview_gui.mm preview_entry.cpp)
 add_dependencies(preview-morph-wholespan bank_embedded)
 target_compile_definitions(preview-morph-wholespan PRIVATE "HORDE_PREVIEW_BUILD_LABEL=\"${HORDE_PREVIEW_BUILD_LABEL}\"" HORDE_PREVIEW_PROBE_WHOLE_SPANS)
 target_include_directories(preview-morph-wholespan PRIVATE ${CMAKE_BINARY_DIR}/generated ${CMAKE_CURRENT_SOURCE_DIR} ${HORDE_REPO_ROOT}/shared ${HORDE_REPO_ROOT}/src ${PREVIEW_CHOC_DIR})

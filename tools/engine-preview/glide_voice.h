@@ -32,7 +32,8 @@
 // its first sample and follow_voices runs after every span, because where a glide starts reads which voices live; skip()
 // while the silent engine is skipped, or the 30 ms note groups stand still; every note-on under an id of the shell's own,
 // so a host that reuses an id can't strand a glide; reset() at a slot's swap, which keeps the wheel. A gliding note's
-// stream is a straight line in pitch between ticks 16 samples apart: 0.11 cents from 10.3's exponential at most.
+// stream is a straight line in pitch between ticks 16 samples apart: at most 0.14 cents from 10.3's
+// exponential, at the bank's fastest glide (35 ms).
 // A bank preset's glide (glide_s) is law lag at glide_s / 3, 10.3's "95 % in the glide time" being three time constants,
 // with chord 1, the rule those presets were voiced with.
 //

@@ -449,6 +449,7 @@ void read_sound(const Json& doc, const Schema& schema, Sound& s, Report& rep) {
     };
     for (const Key& k : schema.keys) if (k.per_corner) take(k.name);
     for (const TextKey& k : schema.texts) take(k.name);
+    for (const auto& [slot, table] : schema.table_slots) take(slot);   // a table is chosen per corner, so it morphs as a key does
     m.rest(s.unknown_morph, rep.unknown);
   }
   if (const Json* rack = f.take("rack"))

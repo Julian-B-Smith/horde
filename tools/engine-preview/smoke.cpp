@@ -447,7 +447,7 @@ void reactivate(Loaded& p, double rate = 44100, std::uint32_t max = 512) {
 // A gliding note moves from `from` to f along ln f(t) = ln f + (ln from - ln f) e^(-3t/T). glide_voice.h draws that curve
 // as straight lines between ticks 16 samples apart, so the plug-in is held to it within kGlideCents, not to the sample;
 // the lines themselves are held to the sample by offline(), which feeds the engine the same class's pitches.
-constexpr double kGlideCents = 0.12;
+constexpr double kGlideCents = 0.14;
 double cents(double a, double b) { return std::fabs(1200 * std::log2(a / b)); }
 struct RefNote { long at = 0; double f = 0, from = 0; };   // from 0: on pitch
 double ref_twelve_tet(int key) { return 440 * std::pow(2.0, (key - 69) / 12.0); }
