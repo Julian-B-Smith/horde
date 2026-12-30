@@ -17,7 +17,7 @@ from concurrent.futures import ThreadPoolExecutor
 TOOLS = pathlib.Path(__file__).resolve().parent
 CORE = TOOLS / "mapping" / "mapping.cpp"
 FLAGS = ["-std=c++20", "-O1", "-I", str(TOOLS)]
-# (group, the fault, text in mapping.cpp, what replaces it)
+# (group, the fault, text in mapping.cpp, what replaces it); two texts where either line alone would hide the other's loss
 PLANTS = [
     ("table", "the morph position is let in", 'if (!std::strncmp(t.key, "morph.", 6)) return Refusal::MorphPosition;', ""),
     ("table", "only morph.x is refused", '"morph.", 6)', '"morph.x", 7)'),
@@ -60,7 +60,7 @@ PLANTS = [
     ("lfo", "of two points at one time the first wins", "while (i + 1 < n && l.t[i + 1] <= x) ++i;", "while (i + 1 < n && l.t[i + 1] <= x && !(i + 2 == n - 1 && l.t[i + 1] == l.t[i])) ++i;"),
     ("lfo", "the draws start at the second", "const std::uint32_t a = h + (k + 1) * 0x6D2B79F5u;", "const std::uint32_t a = h + (k + 2) * 0x6D2B79F5u;"),
     ("lfo", "every note draws the same", "if (l.strike != 2) h = fnv_word(std::uint32_t(b.n), h);", ""),
-    ("lfo", "Rewind doesn't", 'l.strike == 2 ? "mod/lfo%d/global"', 'l.strike == 3 ? "mod/lfo%d/global"'),
+    ("lfo", "Rewind doesn't", 'l.strike == 2 ? "/global"', 'l.strike == 3 ? "/global"'),
     ("lfo", "linear is a step", "if (l.smooth == 0) return y0 + (y1 - y0) * x;", "if (l.smooth == 0) return y0;"),
     ("lfo", "cosine is linear", "(1 - std::cos(kTau / 2 * x)) / 2;", "x;"),
     ("lfo", "cubic forgets the draw before", "const double ym = y(std::uint32_t(-1)), y2 = y(2);", "const double ym = y0, y2 = y(2);"),
@@ -69,7 +69,9 @@ PLANTS = [
     ("lfo", "an undamped spring", "- 2 * v.at[kMZeta] * w * r.speed", ""),
     ("lfo", "envelope mode loops", "if (l.env && k > r.last) k = r.last, x = 1;", ""),
     ("lfo", "envelope mode has no release", "b->run[n].released = true, b->run[n].released_at = at;", ""),
-    ("lfo", "all LFOs share a stream", 'std::snprintf(purpose, sizeof purpose, "mod/lfo%d/global", n + 1);', 'std::snprintf(purpose, sizeof purpose, "mod/lfo%d/global", n - n + 1);'),
+    ("lfo", "an LFO's jump isn't glided", "constexpr double kSteepest = 0.12;", "constexpr double kSteepest = 2;"),
+    ("lfo", "after silence it still glides", "if (sounding_ == 0) run_[l].edge.jump(level(run_[l]));", ""),
+    ("lfo", "all LFOs share a stream", 'lfo_purpose(n, "/global")', 'lfo_purpose(0, "/global")'),
     ("tempo", "a jump is missed", "const bool moved = t.playing && std::abs(t.quarters - song(at)) > 1e-6;", "const bool moved = false;"),
     ("tempo", "a tempo change moves the past", "song_ = moved ? t.quarters : song(at);\n  song_at_ = at;", "if (moved) song_ = t.quarters, song_at_ = at;"),
     ("tempo", "the bar is always 4/4", "return bars ? len[i] * 4 * t.num / t.den : len[i];", "return bars ? len[i] * 4 : len[i];"),
@@ -95,11 +97,13 @@ PLANTS = [
     ("settings", "an LFO runs for nothing", "|| (t.kind == Kind::Lfo && !used[t.id / kLfoParams])) continue;\n      use(", ") continue;\n      use("),
     ("shared", "effects hear the oldest note", "if (b->held && (!newest || b->n > newest->n)) newest = b;", "if (b->held && (!newest || b->n < newest->n)) newest = b;"),
     ("shared", "a released note still leads", "if (b->held && (!newest || b->n > newest->n)) newest = b;", "if (!newest || b->n > newest->n) newest = b;"),
-    ("shared", "with no note held it falls to 0", "if (newest)   // MS-46", "if (!newest) for (int i = 0; i < kLfo1; ++i) s_[i] = 0;\n  if (newest)   // MS-46"),
+    ("shared", "with no note held it falls to 0", "  if (newest) {\n", "  if (!newest) for (int i = 0; i < kLfo1; ++i) s_[i] = 0;\n  if (newest) {\n"),
+    ("shared", "an effect jumps to the next note's value", "e.read(newest->s[i], passed ? 0 : 2);", "e.read(newest->s[i], 2);"),
     ("shared", "one event per voice", "if (!s.per_note && !settling) {", "if (false) {"),
     ("quiet", "depth 0 still runs", "acts[i] |= in.on && (in.depth > 0 || in.polarity == Polarity::Control);", "acts[i] |= in.on;"),
     ("quiet", "depth 0 with a wire is dropped", "wired_[j] = acts[j] = true;", "wired_[j] = true;"),
     ("edits", "an edit jumps", "const bool capture = edit_;", "edit_ = false;\n  const bool capture = edit_;"),
+    ("edits", "an edit jumps, and an LFO's jump too", ("const bool capture = edit_;", "constexpr double kSteepest = 0.12;"), ("edit_ = false;\n  const bool capture = edit_;", "constexpr double kSteepest = 2;")),
     ("edits", "a macro jumps", "in_[2 + i].to(", "in_[2 + i].set("),
     ("edits", "an edit lands whole at the end", "raw + left * res;", "raw + res;"),
     ("edits", "a removed target keeps its last value", "if (left == 0) return res = 0, raw;", "if (left == 0) return heard;"),
@@ -131,10 +135,15 @@ def reds(work, group):
 
 def main():
     core = CORE.read_text(encoding="utf-8")
-    for group, name, old, _ in PLANTS:
-        if core.count(old) != 1:
-            print(f"mapping_plants: FAIL: the plant '{name}' matches mapping.cpp {core.count(old)} times; update it")
-            return 1
+    broken = []
+    for _, name, old, new in PLANTS:
+        text = core
+        for a, b in zip(*((old, new) if isinstance(old, tuple) else ((old,), (new,)))):
+            if core.count(a) != 1:
+                print(f"mapping_plants: FAIL: the plant '{name}' matches mapping.cpp {core.count(a)} times; update it")
+                return 1
+            text = text.replace(a, b)
+        broken.append(text)
     with tempfile.TemporaryDirectory() as tmp:
         tmp = pathlib.Path(tmp)
         subprocess.run(["c++", *FLAGS, "-c", "-o", str(tmp / "check.o"), str(TOOLS / "mapping_check.cpp")], check=True)
@@ -146,9 +155,9 @@ def main():
         every = {re.sub(r"  \[.*", "", line[6:]) for line in text.splitlines() if line.startswith("ok")}
 
         def one(job):
-            i, (group, _, old, new) = job
+            i, (group, *_) = job
             work = tmp / str(i)
-            fault = build(work, core.replace(old, new))
+            fault = build(work, broken[i])
             return (None, "it didn't build: " + fault) if fault else reds(work, group)
 
         with ThreadPoolExecutor(int(sys.argv[sys.argv.index("-j") + 1]) if "-j" in sys.argv else 4) as pool:

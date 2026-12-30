@@ -10,6 +10,8 @@
 namespace mapping {
 namespace {
 
+// An LFO moving further than this in one tick has jumped: a 40 Hz sine's steepest tick is 0.09
+constexpr double kSteepest = 0.12;
 constexpr double kTau = 6.283185307179586476925286766559;
 static_assert(std::is_trivially_copyable_v<Routes>);   // set_routes copies it on the audio thread
 
@@ -22,6 +24,11 @@ std::uint32_t fnv_word(std::uint32_t word, std::uint32_t h) {
   for (int i = 0; i < 4; ++i) h = (h ^ ((word >> (8 * i)) & 255)) * 0x01000193u;
   return h;
 }
+std::uint32_t fnv_number(std::uint32_t n, std::uint32_t h) {   // its decimal digits; snprintf takes the locale's lock
+  if (n > 9) h = fnv_number(n / 10, h);
+  return (h ^ ('0' + n % 10)) * 0x01000193u;
+}
+std::uint32_t lfo_purpose(int lfo, const char* rest) { return fnv(rest, fnv_number(std::uint32_t(lfo + 1), fnv("mod/lfo"))); }
 double draw(std::uint32_t h, std::uint32_t k) {
   const std::uint32_t a = h + (k + 1) * 0x6D2B79F5u;
   std::uint32_t t = (a ^ (a >> 15)) * (a | 1);
@@ -38,7 +45,7 @@ double bent(double tau, double u) {
   return std::abs(c) < 1e-9 ? tau : std::expm1(-c * tau) / std::expm1(-c);
 }
 double travelled(double y0, double r, double seconds, double time) {   // LF-11's Time, the lab's SLEW
-  static const double bend = std::log(100.0) / 4;
+  constexpr double bend = 1.1512925464970229;   // ln(100) / 4: 99 % of the way before the last step
   return seconds >= time ? r : y0 + (r - y0) * bent(seconds / time, bend);
 }
 
@@ -470,17 +477,13 @@ void Mapping::begin(const Lfo& l, Run& r, const Live& v, std::uint64_t at, doubl
   r.y = r.y0 = raw(l, r, r.k, x);   // no travel into the first value: there is nothing to come from
 }
 void Mapping::begin_shared(int n, std::uint64_t at) {
-  char purpose[24];
-  std::snprintf(purpose, sizeof purpose, "mod/lfo%d/global", n + 1);
   const Live v = live(lfo_[n], nullptr);
-  begin(lfo_[n], run_[n], v, at, on_song(lfo_[n]) ? phase(lfo_[n], run_[n], v, at) : v.at[kMPhase], fnv_word(lfo_[n].seed, fnv(purpose)));
+  begin(lfo_[n], run_[n], v, at, on_song(lfo_[n]) ? phase(lfo_[n], run_[n], v, at) : v.at[kMPhase], fnv_word(lfo_[n].seed, lfo_purpose(n, "/global")));
 }
 void Mapping::begin_note(int n, Body& b, std::uint64_t at) const {
   const Lfo& l = lfo_[n];
   const Live v = live(l, &b);
-  char purpose[24];
-  std::snprintf(purpose, sizeof purpose, l.strike == 2 ? "mod/lfo%d/global" : "mod/lfo%d/note", n + 1);
-  std::uint32_t h = fnv(purpose);
+  std::uint32_t h = lfo_purpose(n, l.strike == 2 ? "/global" : "/note");
   if (l.strike != 2) h = fnv_word(std::uint32_t(b.n), h);   // Rewind: every note plays the one riff
   // Unstruck, it starts where an unstruck wave is now, so notes run free and agree in phase (LF-3)
   const double p = l.struck ? v.at[kMPhase] : on_song(l) ? phase(l, b.run[n], v, at) : run_[n].p + run_[n].inc * double(at - run_[n].at);
@@ -789,7 +792,8 @@ void Mapping::start_body(Body& b, int note, std::uint64_t at, Start how) {
     b.run[n].started = false;
     if (!lfo_[n].used) continue;
     if (lfo_[n].per_note) begin_note(n, b, at);
-    b.s[kLfo1 + n] = level(lfo_[n].per_note ? b.run[n] : run_[n]);
+    Run& r = lfo_[n].per_note ? b.run[n] : run_[n];
+    b.s[kLfo1 + n] = r.edge.read(level(r), kSteepest);
   }
 }
 void Mapping::start_values(Body& b) {
@@ -825,7 +829,10 @@ const Offsets& Mapping::note_on(std::uint64_t at, std::int32_t id, int channel, 
   if (n_slots_ == 0) return out_;
   advance_shared(at);
   for (int l = 0; l < kLfos; ++l)
-    if (lfo_[l].used && !lfo_[l].per_note && lfo_[l].struck && (how != Start::Continue || lfo_[l].env)) strike(lfo_[l], run_[l], live(lfo_[l], nullptr), at);
+    if (lfo_[l].used && !lfo_[l].per_note && lfo_[l].struck && (how != Start::Continue || lfo_[l].env)) {
+      strike(lfo_[l], run_[l], live(lfo_[l], nullptr), at);
+      if (sounding_ == 0) run_[l].edge.jump(level(run_[l]));   // nothing hears it jump
+    }
   if (how == Start::Continue) return out_;   // the voice sounds on: its next tick reads the new note
   Body& b = bodies_[std::size_t(make_body())];
   start_body(b, i, at, how);
@@ -955,7 +962,8 @@ const Offsets& Mapping::tick(std::uint64_t at, const VoiceIn* voices, int count)
   for (int n = 0; n < kLfos; ++n) {
     if (!lfo_[n].used || lfo_[n].per_note) continue;
     if (lfo_[n].env && held_ > 0 && held == 0 && !run_[n].released) run_[n].from = level(run_[n]), run_[n].released = true, run_[n].released_at = at;
-    s_[kLfo1 + n] = level(run_[n]);
+    run_[n].edge.step(span_);
+    s_[kLfo1 + n] = run_[n].edge.read(level(run_[n]), kSteepest);
   }
   held_ = held;
   for (Body& b : bodies_) b.seen = b.fresh = false;
@@ -968,7 +976,8 @@ const Offsets& Mapping::tick(std::uint64_t at, const VoiceIn* voices, int count)
     for (int n = 0; n < kLfos; ++n) {
       if (!lfo_[n].used) continue;
       if (lfo_[n].per_note && !b->run[n].started) begin_note(n, *b, at);
-      b->s[kLfo1 + n] = lfo_[n].per_note ? level(b->run[n]) : s_[kLfo1 + n];
+      b->run[n].edge.step(span_);
+      b->s[kLfo1 + n] = lfo_[n].per_note ? b->run[n].edge.read(level(b->run[n]), kSteepest) : s_[kLfo1 + n];
     }
     if (b->held && (!newest || b->n > newest->n)) newest = b;
   }
@@ -977,9 +986,20 @@ const Offsets& Mapping::tick(std::uint64_t at, const VoiceIn* voices, int count)
       if (b.voice >= 0) of_voice_[b.voice] = -1;
       b.live = false;
     }
-  if (newest)   // MS-46; with no note held, the last one's values stay
-    for (int i = 0; i < kSources; ++i)
-      if (per_note(i)) s_[i] = newest->s[i];
+  // MS-46; with no note held, the last one's values stay. From one note's to another's is a jump, unless all was silent.
+  for (Edge& e : lead_) e.step(span_);
+  if (newest) {
+    const bool passed = newest->n != leader_ && sounding_ > 0;
+    leader_ = newest->n;
+    for (int i = 0; i < kSources; ++i) {
+      if (!per_note(i)) continue;
+      Edge& e = i < kLfo1 ? lead_[i] : run_[i - kLfo1].edge;   // a per-note LFO leaves the shared run's idle
+      if (i >= kLfo1) e.step(span_);
+      if (sounding_ == 0) e.jump(newest->s[i]);
+      s_[i] = e.read(newest->s[i], passed ? 0 : 2);
+    }
+  }
+  sounding_ = count;
 
   // 3. The targets. An edit leaves each where it is heard and lets the difference die away (PA-1's law).
   const bool capture = edit_;
@@ -1085,7 +1105,8 @@ void Mapping::reset(std::uint64_t at) {
   for (Smooth& s : in_) s.set(s.target);
   for (auto& c : channel_) c[0] = c[1] = c[2] = 0;
   for (double& p : channel_pressure_) p = 0;
-  starts_ = 0, held_ = 0;
+  starts_ = leader_ = 0, held_ = sounding_ = 0;
+  for (Edge& e : lead_) e = Edge{};
   for (int i = 0; i < kSources; ++i) s_[i] = i == kKey || source_row(i).bipolar ? 0.5 : 0;   // MS-42's rest values
   for (int i = 0; i < 2 + kMacros; ++i) s_[kWheel + i] = in_[i].value();
   rebuild();
@@ -1118,10 +1139,8 @@ bool Mapping::set_shape(int lfo, const Shape& s) {
   l.shape = s;
   for (int i = 0; i < s.n; ++i) {
     Shape::Point& p = l.shape.p[i];
-    char purpose[40];
-    std::snprintf(purpose, sizeof purpose, "morph/lfo%d/point/%u", lfo + 1, unsigned(p.id));
     l.point[i] = Mix{};
-    l.point[i].purpose = fnv(purpose);
+    l.point[i].purpose = fnv_number(p.id, fnv("/point/", fnv_number(std::uint32_t(lfo + 1), fnv("morph/lfo"))));
     if (l.used) retarget(l.point[i], false, true);
     for (int c = 0; c < kCorners; ++c)
       p.t[c] = std::clamp(p.t[c], 0.0, 1.0), p.y[c] = std::clamp(p.y[c], -1.0, 1.0), p.u[c] = std::clamp(p.u[c], -2.5, 2.5);

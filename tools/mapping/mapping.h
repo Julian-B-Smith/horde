@@ -24,7 +24,10 @@
 // - Any EDIT (a route made, removed or changed, an LFO setting or shape changed or flipped by the morph) keeps every
 //   target where it is heard and lets the difference die away by the same law.
 // - A new note starts AT its values: note_on() returns its offsets for its own first sample.
-// - What stays sharp on purpose: a drawn vertical step, and a retriggered LFO, reach the target in one tick (0.67 ms).
+// - An LFO that jumps (a drawn vertical edge, sample and hold with no travel, a retrigger, a locate) glides over the jump by
+//   the same law, and so does a shared target passing from one newest note to the next. In one tick (0.67 ms) those edges
+//   click on a level or a table position (render.cpp measures it). The cost: a square's edges take about 15 ms, so above
+//   roughly 20 Hz it rounds off. SPEC-ENGINE E rules nothing here; this is the brief's "no clicks".
 // Block size never matters: nothing here knows it. Randomness is mulberry32, keyed by purpose and seed (MS-5).
 //
 // WIRING PLAN for preview_plugin.cpp (nothing there is changed by this file).
@@ -77,6 +80,7 @@
 // gravity and CLAP's vibrato and expression as sources; the erosion flag (MS-44); per-key morph modes, count 2, pins and
 // locks on an LFO's rows; a source's landing (MO-26 (4)). After 1.0 (ADR-439): the intent bus, ORBITAL, the Kuramoto LFO,
 // the 2-D random.
+#include <cmath>
 #include <cstdint>
 #include <vector>
 
@@ -263,6 +267,18 @@ class Mapping {
     void to(double v) { e1 += target - v; e2 += target - v; target = v; }
     void step(double p, double h);
   };
+  struct Edge {   // a jump let go: what is left of it dies away by PA-1's shape
+    double res = 0, x = 0, last = 0;
+    bool seen = false;
+    double heard(double s) const { return res == 0 ? s : s + res * (1 + x) * std::exp(-x); }
+    void jump(double s) { res = 0, last = s, seen = true; }
+    double read(double s, double steepest) {   // a move larger than `steepest` since the last look is a jump
+      if (seen && std::abs(s - last) > steepest) res = heard(last) - s, x = 0;
+      last = s, seen = true;
+      return heard(s);
+    }
+    void step(double h) { if (res != 0 && (x += h) > 20) res = 0; }
+  };
   struct Mix {   // one key's corner weights: its targets t, and k gliding to them (MS-25)
     std::uint32_t purpose = 0;   // the draw's hash before the seed
     double g[kCorners] = {};
@@ -295,6 +311,7 @@ class Mapping {
     std::uint64_t cycle_at = 0;
     bool started = false, released = false, on_song = false;
     double from = 0;                 // envelope mode: the value at the note-off
+    Edge edge;
     std::uint64_t released_at = 0;
   };
   struct Note {
@@ -383,6 +400,8 @@ class Mapping {
   Transport transport_;
 
   double s_[kSources] = {};      // the shared sources, and the newest held note's for the others
+  Edge lead_[kLfo1];             // from one newest note to the next
+  std::uint64_t leader_ = 0;     // whose values those are
   Slot slot_[kSlots];
   int n_slots_ = 0;              // live or dying
   Term term_[kRoutes * kCorners];
@@ -399,7 +418,7 @@ class Mapping {
   std::vector<Body> bodies_;
   int of_voice_[kVoices];
   std::uint64_t starts_ = 0;
-  int held_ = 0;                 // voices held at the last tick
+  int held_ = 0, sounding_ = 0;  // voices at the last tick
   Offsets out_;
   Counts counts_;
 };
