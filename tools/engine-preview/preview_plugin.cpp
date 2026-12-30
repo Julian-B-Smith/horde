@@ -675,7 +675,10 @@ struct Plugin {
   // The glide's settings, by GlideParam: `host` as the host set or reads them, `units` as the glide takes them and a save
   // writes them (each kept, as neither gives back the other to the last bit). kMode is the engine's row and unused here.
   std::atomic<double> glide_host[preview::kGlideParams] = {}, glide_units[preview::kGlideParams] = {};
-  int mode_row = -1;                      // voice.mode's manifest row
+  // Manifest rows the audio thread reads, found at init(): a function's own static would take a lock at its first note.
+  int mode_row = -1;                      // voice.mode
+  int retrigger_row = -1;                 // osc1.retrigger
+  int release_rows[2] = {-1, -1};         // env1.release, env1.releaseCurve
   std::int32_t next_note_id = 1;
   HostNote notes[kHostNotes];             // audio thread
   bool notes_asked = false;               // audio thread: one of them is `asked`
@@ -1429,7 +1432,7 @@ void push_offsets(Plugin& s, const mapping::Offsets& list, std::uint32_t sample)
 // One control tick (PA-3), at a span's first sample.
 void tick_mod(Plugin& s, Slot& slot, std::uint64_t clock) {
   feed_morph(s, slot, clock > 0);
-  static const int release[2] = {manifest_index(horde::find_param("env1.release")->id), manifest_index(horde::find_param("env1.releaseCurve")->id)};
+  const int* release = s.release_rows;
   const double v[2] = {s.heard[release[0]].load(std::memory_order_relaxed), s.heard[release[1]].load(std::memory_order_relaxed)};
   if (v[0] != slot.mod_release_v[0] || v[1] != slot.mod_release_v[1]) {
     slot.mod_release_v[0] = v[0], slot.mod_release_v[1] = v[1];
@@ -2255,11 +2258,10 @@ void push_event(Plugin& s, const horde::Event& e) {
 // voice; in mono a new note over a sounding one re-runs the start when osc 1's Retrigger is on; every other note of mono or
 // legato carries the voice on.
 mapping::Start start_kind(const Plugin& s) {
-  static const int retrigger = [] { const horde::ParamInfo* p = horde::find_param("osc1.retrigger"); return p ? manifest_index(p->id) : -1; }();
   const auto option = [&](int m) { return m < 0 ? 0 : option_of(*rows().all[std::size_t(m)], s.heard[m].load(std::memory_order_relaxed)); };
   const int mode = option(s.mode_row);
   if (mode == 0 || std::none_of(std::begin(s.notes), std::end(s.notes), [](const HostNote& n) { return n.sounds; })) return mapping::Start::Fresh;
-  return mode == 1 && option(retrigger) == 0 ? mapping::Start::Rerun : mapping::Start::Continue;
+  return mode == 1 && option(s.retrigger_row) == 0 ? mapping::Start::Rerun : mapping::Start::Continue;
 }
 void note_on(Plugin& s, horde::Event e, std::int32_t host, std::uint32_t sample) {
   double tuning = NAN;
@@ -3223,6 +3225,9 @@ bool plugin_init(const clap_plugin_t* p) {
   set_wanted(s, default_preset(), Count::Never);
   load_bank_extras(s, default_preset());
   if (const horde::ParamInfo* row = horde::find_param("voice.mode")) s.mode_row = manifest_index(row->id);
+  if (const horde::ParamInfo* row = horde::find_param("osc1.retrigger")) s.retrigger_row = manifest_index(row->id);
+  s.release_rows[0] = manifest_index(horde::find_param("env1.release")->id);
+  s.release_rows[1] = manifest_index(horde::find_param("env1.releaseCurve")->id);
   for (int k = 0; k < 2; ++k)
     if (const horde::ParamInfo* row = horde::find_param(k == 0 ? "osc1.unison" : "osc2.unison")) s.unison_row[k] = manifest_index(row->id);
   // ADR-418 r4 (the human 2026-11-28): an instance holds the default preset from its creation, its values, corners,

@@ -101,7 +101,9 @@ void everything(Host& h) {
   std::vector<float> l(kBlock), r(kBlock);
   h.process(e, l.data(), r.data(), kBlock);
   work_on(h, true);
-  for (int c = 0; c < 4; ++c) corner_table(h, c, "osc2", 1 + 2 * c);
+  // Heard wherever the pad is: both oscillators on, with a table, in every corner.
+  for (int c = 0; c < 4; ++c) corner_table(h, c, "osc2", 1 + 2 * c), page(h, fmt("\"type\":\"corner\",\"index\":%d,\"values\":{\"osc2.on\":1,\"osc3.on\":1}", c));
+  corner_table(h, 2, "osc3", 1);
   page(h, "\"type\":\"set\",\"values\":{\"fx/1.on\":1,\"fx/2.on\":1,\"fx/4.on\":1,\"fx/5.on\":1,\"fx/6.on\":1,\"fx/7.on\":1,\"fx/8.on\":1,\"fx/3.on\":1,"
           "\"fx/1/fxfilter.cutoff\":0.6,\"fx/3/io.inGain\":0.65,\"fx/4/mix\":0.3,\"fx/5/drive.amount\":0.2,\"fx/7/mangle.mix\":0.3,"
           "\"macro1\":0.6,\"macro2\":0.3,\"lfo1.rate\":0.6,\"lfo2.voice\":1,\"lfo3.sync\":1}");
@@ -505,6 +507,15 @@ int main(int argc, char** argv) {
   {
     Host a, b, c;
     everything(a);
+    for (const char* osc : {"osc1", "osc2", "osc3"}) {
+      Host without;
+      without.load(document(a)), without.activate();
+      for (int k = 0; k < 4; ++k) page(without, fmt("\"type\":\"corner\",\"index\":%d,\"values\":{\"%s.on\":0}", k, osc));
+      Host with;
+      with.load(document(a)), with.activate();
+      silence(with, 0.1), silence(without, 0.1);
+      say("work", !same(heard(with), heard(without)), "every part at once", fmt("control: %s is heard in it", osc));
+    }
     const std::string text = document(a);
     const bool loads = b.load(text) && c.load(document(b)) && document(c) == text;
     const Audio x = heard(a), y = heard(b), z = heard(c);
