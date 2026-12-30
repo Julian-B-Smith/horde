@@ -809,7 +809,7 @@ void note_trip(Plugin& s) {
   const TripRecord t = s.trip_record.read();
   char what[96];
   if (t.why == preview::TripGuard::Why::NonFinite) std::snprintf(what, sizeof what, "gave samples that aren't numbers");
-  else std::snprintf(what, sizeof what, "reached %+.1f dBFS%s (the limit is %+.0f)", 20 * std::log10(double(t.peak)), t.before ? " before the limiter" : "",
+  else std::snprintf(what, sizeof what, "reached %+.1f dBFS%s (the limit is %+.0f)", 20 * std::log10(double(t.peak)), t.before ? " before the output stage" : "",
                      20 * std::log10(double((t.before ? s.runaway : s.trip).level())));
   s.trip_text = std::string(kBank[t.preset].name) + " " + what + " at " + wall_clock("%H:%M:%S");
   char at[48];
@@ -2381,7 +2381,7 @@ void guard_output(Plugin& s, float* left, float* right, std::uint32_t frames) {
   if (s.master_in.load(std::memory_order_relaxed)) horde2::underFlushToZero([&] { s.rack.process_master(left, right, frames); });
   const preview::TripGuard::Result after = s.trip.process(left, right, frames);
   if (const std::uint64_t bad = before.bad + after.bad) s.nonfinite.fetch_add(bad, std::memory_order_relaxed);
-  if (!was_muted && muted(s)) {   // once for both: a runaway trips the second too when the limiter is off
+  if (!was_muted && muted(s)) {   // once for both: a runaway trips the second too when that stage is off
     const bool first = s.runaway.tripped();
     const preview::TripGuard& g = first ? s.runaway : s.trip;
     s.trip_record.write({g.why(), first, g.peak(), s.live->preset, (double(s.frames_total) + (first ? before : after).at) / s.sample_rate});

@@ -480,7 +480,7 @@ void guard_checks(const std::string& home) {
   ok(held && l[kBlock - 1] == 0, "a runaway at +66 dBFS is faded out inside one block, and never passes full scale");
   ok(allocations == 0, "without an allocation");
   const std::string said = h.bridge->trip(h.plugin);
-  ok(said.find("+66.0 dBFS before the limiter (the limit is +60)") != std::string::npos, ("the window says so: " + said).c_str());
+  ok(said.find("+66.0 dBFS before the output stage (the limit is +60)") != std::string::npos, ("the window says so: " + said).c_str());
   for (int i = 0; i < 40; ++i) block(h);
   ok(silent() && muted(h), "it stays muted while the notes hold, long after the burst");
   Events preset;
