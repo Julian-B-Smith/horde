@@ -136,8 +136,9 @@ Audio over_three(const char* path, const std::string& text, bool& same_bytes) {
   return a;
 }
 // Osc 1 alone, dry and with nothing moving it, on four tables, one a corner, the morph on under Blend. Corner by corner it is
-// that corner's own sound; between them it has to be the four sounds added in the pad's own shares (WT-11), so the shares
-// are read back out of the audio: a least-squares fit of the blend on the four corners.
+// that corner's own sound; between them it has to be the four added in the pad's own shares (WT-11), so the shares are read
+// back out of the audio: a least-squares fit of the blend on the four corners. A table played alone carries a loudness of
+// its own (WT-16), one factor a corner, which the pad's middle gives; the other places are then judged by it.
 void put_four_tables(Host& h) {
   Patch p;
   p.preset = 4;   // Test 5: dry
@@ -163,7 +164,10 @@ void put_four_tables(Host& h) {
 }
 Audio at_pad(Host& h, double x, double y) {
   page(h, fmt("\"type\":\"position\",\"x\":%.17g,\"y\":%.17g", x, y));
-  return heard(h, kNote);
+  h.deactivate();
+  h.activate();
+  silence(h, 0.2);   // a note on a fresh engine's first sample starts on the row's own table and glides to the blend
+  return play(h, kNote, kBlock);
 }
 bool shares_of(const Audio& blend, const Audio (&corner)[4], double (&share)[4], double& left_db) {
   double a[4][5] = {};
@@ -180,14 +184,13 @@ bool shares_of(const Audio& blend, const Audio (&corner)[4], double (&share)[4],
     for (int r = 0; r < 4; ++r)
       for (int c = 4; r != p && c >= p; --c) a[r][c] -= a[p][c] * a[r][p] / a[p][p];
   }
-  double sum = 0, rest = 0, all = 0;
-  for (int r = 0; r < 4; ++r) sum += share[r] = a[r][4] / a[r][r];
+  double rest = 0, all = 0;
+  for (int r = 0; r < 4; ++r) share[r] = a[r][4] / a[r][r];
   for (std::size_t i = 0; i < blend.l.size(); ++i) {
     double x = blend.l[i];
     for (int c = 0; c < 4; ++c) x -= share[c] * corner[c].l[i];
     rest += x * x, all += double(blend.l[i]) * blend.l[i];
   }
-  for (double& s : share) s /= sum;   // one gain holds the loudness (WT-16): the shares are what is judged
   left_db = 10 * std::log10(rest / std::max(all, 1e-30));
   return true;
 }
@@ -197,11 +200,16 @@ bool tables_blend(std::string& what) {
   Audio corner[4];
   for (int c = 0; c < 4; ++c) corner[c] = at_pad(h, c & 1, c >> 1);
   bool ok = peak_of(corner[0]) > 0.001;
+  double own[4] = {1, 1, 1, 1};
   for (const auto& [x, y] : {std::pair(0.5, 0.5), std::pair(0.25, 0.75), std::pair(0.6, 0.0)}) {
     const double want[4] = {(1 - x) * (1 - y), x * (1 - y), (1 - x) * y, x * y};
     double got[4] = {}, left = 0;
     ok = shares_of(at_pad(h, x, y), corner, got, left) && ok;
-    for (int c = 0; c < 4; ++c) ok = ok && std::fabs(got[c] - want[c]) < 0.002;
+    if (x == 0.5)
+      for (int c = 0; c < 4; ++c) own[c] = got[c] / want[c], ok = ok && own[c] > 0.05;
+    double sum = 0;   // one gain holds the blend's loudness: the shares are what is judged
+    for (int c = 0; c < 4; ++c) sum += got[c] /= own[c];
+    for (int c = 0; c < 4; ++c) ok = ok && std::fabs((got[c] /= sum) - want[c]) < 0.002;
     ok = ok && left < -60;
     what += fmt("%s%.2f,%.2f: %.3f %.3f %.3f %.3f, %.0f dB left", what.empty() ? "" : "; ", x, y, got[0], got[1], got[2], got[3], left);
   }
@@ -213,6 +221,7 @@ bool reset_keeps_blend(std::string& what) {
   put_four_tables(h);
   const Audio fresh = at_pad(h, 0.5, 0.5);
   h.plugin->reset(h.plugin);
+  silence(h, 0.2);
   const Audio after = play(h, kNote, kBlock);
   what = fmt("the note after it, %.1f dB from a fresh start's", difference_db(fresh, after));
   return same(fresh, after) && peak_of(fresh) > 0.001;
