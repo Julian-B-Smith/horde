@@ -38,6 +38,7 @@
 #include "bridge_ext.h"
 #include "flush_to_zero.h"
 #include "glide_voice.h"
+#include "manifest/manifest.h"
 #include "horde_engine.h"
 #include "morph_core.h"
 #include "product_identity.h"
@@ -146,6 +147,15 @@ bool heard_push(const clap_output_events_t* l, const clap_event_header_t* h) {
   else if (h->type == CLAP_EVENT_PARAM_VALUE)
     heard->list.emplace_back('v', reinterpret_cast<const clap_event_param_value_t*>(h)->param_id, reinterpret_cast<const clap_event_param_value_t*>(h)->value);
   return true;
+}
+
+// The bank's entries and the demos carry no FX; most of the test patches carry a reverb, and a build that has them opens
+// on the first. So a check that needs a dry rack asks for an entry with none, never for entry 0.
+bool wet(int preset) { return *kBank[preset].fx != 0; }
+int dry_entry(int not_a = -1, int not_b = -1) {
+  for (int i = 0; i < kBankSize; ++i)
+    if (!wet(i) && i != not_a && i != not_b) return i;
+  return 0;
 }
 
 struct Loaded {
@@ -319,27 +329,30 @@ constexpr std::int16_t kChord[4] = {60, 64, 67, 71};
 constexpr double kVelocity = 0.85;
 constexpr std::uint32_t kFrames = 44100 * 2, kOff = 44100 * 3 / 2;   // 2 s, released at 1.5 s
 
-// The rack's host parameters on an instance: every one that is none of the engine's rows, Preset or the morph pair.
+// The rack's host parameters on an instance: every one that is none of the engine's rows, Preset, the morph pair or the
+// glide's.
 bool engine_or_shell_id(clap_id id) {
-  if (id == 0xB00001 || id == 0xA00001 || id == 0xA00002) return true;
+  if (id == 0xB00001 || id == 0xA00001 || id == 0xA00002 || (id >= 0xA80000 && id < 0xB00000)) return true;   // the last, the glide's
   for (std::size_t i = 0; i < horde::manifest_size(); ++i)
     if (horde::manifest_param(i).id == id) return true;
   return false;
 }
-std::vector<std::pair<clap_id, double>> rack_values_off_default(Loaded& p) {
+std::vector<std::pair<clap_id, double>> rack_values(Loaded& p, bool at_default_too) {
   std::vector<std::pair<clap_id, double>> out;
   const std::uint32_t n = p.params->count(p.plugin);
   for (std::uint32_t i = 0; i < n; ++i) {
     clap_param_info_t info{};
     double v = 0;
-    if (p.params->get_info(p.plugin, i, &info) && !engine_or_shell_id(info.id) && p.params->get_value(p.plugin, info.id, &v) && v != info.default_value)
+    if (p.params->get_info(p.plugin, i, &info) && !engine_or_shell_id(info.id) && p.params->get_value(p.plugin, info.id, &v) &&
+        (at_default_too || v != info.default_value))
       out.emplace_back(info.id, v);
   }
   return out;
 }
 
 // Chooses the preset and lets the "main thread" build it, so the next block is a fresh engine's first. On an instance
-// that holds its FX (Loaded::hold_fx), that block sends its rack values again, after the load.
+// that holds its FX (Loaded::hold_fx), that block sends its rack values again, after the load: those off their defaults,
+// or every one where the preset's own FX would show through.
 // `after_first`: rack values set as host events once the intermediate preset's engine is taken (S2 round 4). That
 // intermediate change is a patch load of its own since S2, so without them `preset` always loads over a rack the
 // intermediate preset has just made dry, and a check that `preset`'s load replaces the FX it finds sees nothing of it.
@@ -353,13 +366,13 @@ struct AtLoad {
   int loads = 0, missed = 0;
 } at_load;
 void fresh(Loaded& p, int preset, const std::vector<std::pair<clap_id, double>>* after_first = nullptr) {
-  const std::vector<std::pair<clap_id, double>> held = p.hold_fx ? rack_values_off_default(p) : std::vector<std::pair<clap_id, double>>{};
+  const std::vector<std::pair<clap_id, double>> held = p.hold_fx ? rack_values(p, wet(preset)) : std::vector<std::pair<clap_id, double>>{};
   std::string before;
   if (p.hold_fx && save_to(p, before)) before = fx_lines(before);
   // Through another preset first: only a change builds an engine, and the offline render starts at a fresh engine's
   // clock 0, so replaying on the engine already loaded would differ for the wrong reason (its clock has moved on).
   float silent[2][64];
-  const int steps[2] = {preset == 0 ? 1 : 0, preset};
+  const int steps[2] = {dry_entry(preset), preset};
   for (int step = 0; step < 2; ++step) {
     Events choose;
     choose.param(0xB00001, steps[step]);
@@ -386,6 +399,19 @@ void fresh(Loaded& p, int preset, const std::vector<std::pair<clap_id, double>>*
     }
   }
   if (!held.empty()) held_fx.push_back(HeldFx{p.plugin, &p, held, before});
+}
+
+// An instance on a dry entry, whatever preset the build opens on.
+bool open_dry(Loaded& p, const char* path) {
+  if (!p.open(path)) return false;
+  const bool hold = p.hold_fx;
+  p.hold_fx = false;
+  fresh(p, dry_entry());
+  Events none;
+  float l[64], r[64];
+  process(p.plugin, none, l, r, 64);   // the block that takes the entry's engine, and with it its (dry) FX
+  p.hold_fx = hold;
+  return true;
 }
 
 // play()'s render from what the instance holds now, with no preset change before it: kFrames in `blocks`, the chord
@@ -1497,8 +1523,9 @@ double host_of(const Descriptor& d, double v) {
 std::string descriptor_miss(Loaded& p, const RackHello& h, int engine_rows) {
   const std::uint32_t n = p.params->count(p.plugin);
   const std::vector<Descriptor> rows = slot_descriptors(h);
-  if (int(n) - (1 + engine_rows + 2) != int(rows.size()))
-    return "the host has " + std::to_string(int(n) - (1 + engine_rows + 2)) + " rack parameters, hello.slots describes " + std::to_string(rows.size());
+  const int others = 1 + engine_rows + 2 + (preview::kGlideParams - preview::kLaw);   // Preset, the engine's rows, the morph's pair, the glide's
+  if (int(n) - others != int(rows.size()))
+    return "the host has " + std::to_string(int(n) - others) + " rack parameters, hello.slots describes " + std::to_string(rows.size());
   for (const Descriptor& d : rows) {
     clap_param_info_t info{};
     bool found = false;
@@ -1710,7 +1737,7 @@ void rack_checks(const char* clap, const char* norack, const char* rack_idle, co
   // S2 loads the rack dry: `p` holds its FX across that change (Loaded::hold_fx), so these hear the slots they set, as
   // on main before S2. Each has a control that reads the slots on.
   p.hold_fx = true;
-  check(p.open(clap), tag + "the plug-in loads");
+  check(open_dry(p, clap), tag + "the plug-in loads");
   const preview_bridge_ext* bridge = bridge_of(p);
   if (!bridge) return;
   long long seq = 0;
@@ -1759,7 +1786,7 @@ void rack_checks(const char* clap, const char* norack, const char* rack_idle, co
     }
     if (droptest) {
       Loaded q;
-      const auto* qb = q.open(droptest) ? bridge_of(q) : nullptr;
+      const auto* qb = open_dry(q, droptest) ? bridge_of(q) : nullptr;
       long long qs = 0;
       const RackHello qh = qb ? rack_hello(q, qb, qs) : RackHello{};
       const std::vector<Descriptor> qrows = slot_descriptors(qh);
@@ -2328,7 +2355,7 @@ int save_while_waiting(const char* path, int preset, int other, bool stopped) {
   // The fx lines alone, not the whole save: `during` is made while a preset change is due and not yet built, whose
   // engine values a save writes from the shadow, the old preset's under the new index (ADR-418 H4). The stage that fixes
   // H4 (a save writes what the plug-in has been sent, r2) makes this comparison whole.
-  const bool same = lines_of(during, "preset ") == "preset " + std::to_string(other) + "\n" && fx_lines(during) == fx_lines(after) &&
+  const bool same = lines_of(during, "preset ") == "preset " + std::to_string(chunk_of_preset(other)) + "\n" && fx_lines(during) == fx_lines(after) &&
                     lines_of(after, "preset ") == lines_of(during, "preset ");
   return dry && same ? 1 : 0;
 }
@@ -2541,7 +2568,7 @@ int second_change_run(const char* path, int preset, int other, int third, Second
   // engine values a save writes from the shadow, the old preset's under the new index (ADR-418 H4). The stage that fixes
   // H4 (a save writes what the plug-in has been sent, r2) makes this comparison whole.
   if (mode == Second::Save)
-    ok = ok && saved && lines_of(during, "preset ") == "preset " + std::to_string(third) + "\n" && fx_lines(during) == fx_lines(after);
+    ok = ok && saved && lines_of(during, "preset ") == "preset " + std::to_string(chunk_of_preset(third)) + "\n" && fx_lines(during) == fx_lines(after);
   close_instance(a);
   return ok ? 1 : 0;
 }
@@ -2702,7 +2729,8 @@ int page_load_deactivate_run(const char* path, int preset, int other) {
 // S2 round 8 (a reviewer's hypothesis: "the first activation adopts the default preset's dry patch over a rack value
 // an inactive flush set before it"). An instance only initialised; an inactive flush switches the first slot on and
 // sets its first non-Device continuous key at 0.8125 (late_key); then its FIRST activation, and blocks. The values the
-// flush set are the later event: they survive the activation, every other slot off, and a save carries them. The rack's
+// flush set are the later event: they survive the activation, every other slot as the opening preset has it, and a save
+// carries them. The rack's
 // ids come from a second instance's hello (an instance never active has had no block to drain the page's hello).
 // 1: so; 0: not; -1: no run.
 int first_activation_run(const char* path) {
@@ -2715,6 +2743,8 @@ int first_activation_run(const char* path) {
   }
   long long seq = 0;
   const RackHello h = rack_hello(ref, bridge, seq);
+  std::vector<double> opening(h.slots.size());   // each switch as the opening preset has it: a test patch opens on a reverb
+  for (std::size_t i = 0; i < h.slots.size(); ++i) ref.params->get_value(ref.plugin, h.slots[i].on.id, &opening[i]);
   close_instance(ref);
   const SlotKey* key = late_key(h, 0);
   if (!key || h.slots.size() < 2) {
@@ -2740,7 +2770,7 @@ int first_activation_run(const char* path) {
     return v;
   };
   bool ok = live && reads(h.slots[0].on.id) == 1 && reads(key->id) == kLate;
-  for (std::size_t i = 1; i < h.slots.size(); ++i) ok = ok && reads(h.slots[i].on.id) == 0;
+  for (std::size_t i = 1; i < h.slots.size(); ++i) ok = ok && reads(h.slots[i].on.id) == opening[i];
   std::string saved;
   ok = ok && save_to(a, saved) && has(saved, "\nfx.on " + std::to_string(h.slots[0].n) + " 0 1\n");
   close_instance(a);
@@ -3161,7 +3191,7 @@ int first_flush_guard_run(const char* path, int preset, Guard mode) {
     fixture = s2_fixture(h);
     fresh(ref, preset);
     set_hosts(ref, fixture);
-    if (!save_to(ref, chunk) || !has(chunk, "\nfx.on ") || lines_of(chunk, "preset ") != "preset " + std::to_string(preset) + "\n" ||
+    if (!save_to(ref, chunk) || !has(chunk, "\nfx.on ") || lines_of(chunk, "preset ") != "preset " + std::to_string(chunk_of_preset(preset)) + "\n" ||
         !state_only(a, chunk)) {
       close_instance(ref);
       a.plugin->destroy(a.plugin);
@@ -3896,7 +3926,7 @@ int save_race_run(const char* path, int dry, int wet) {
   const bool saved = save_to(a, chunk);
   bridge->save_seam(a.plugin, nullptr, nullptr);
   main_if_asked(a);
-  bool ok = !h.slots.empty() && saved && lines_of(chunk, "preset ") == "preset " + std::to_string(dry) + "\n";
+  bool ok = !h.slots.empty() && saved && lines_of(chunk, "preset ") == "preset " + std::to_string(chunk_of_preset(dry)) + "\n";
   for (const SlotDesc& sd : h.slots)
     for (int c = 0; c < 4; ++c) ok = ok && !has(chunk, "\nfx.on " + std::to_string(sd.n) + " " + std::to_string(c) + " 1\n");
   // Its own control, in the run: the change in the seam did land, so the chunk is not simply a save with no change.
@@ -4221,12 +4251,13 @@ void preset_load_checks(const char* clap, const char* norack, const S2Plants& pl
   // `bank`: how many bank entries the dry-load comparison plays (every one for the clean build; a few for the plant).
   const auto run = [&](const char* path, int bank) {
     Run out;
-    Loaded a, ref;
+    Loaded a, ref, clean;
     a.hold_fx = false;
     const preview_bridge_ext* bridge = a.open(path) ? bridge_of(a) : nullptr;
-    if (!bridge || !norack || !ref.open(norack)) {
+    if (!bridge || !norack || !ref.open(norack) || !clean.open(clap)) {
       close_instance(a);
       close_instance(ref);
+      close_instance(clean);
       return out;
     }
     long long seq = 0;
@@ -4283,14 +4314,23 @@ void preset_load_checks(const char* clap, const char* norack, const S2Plants& pl
     out.restore_heard = dry_loaded && peak(back) > 0 && back != dry_back;
     close_instance(b);
     close_instance(dry);
-    // The whole bank: each entry loaded over the fixture is the build with no rack module, bit for bit. The fixture is
+    // What an entry loaded over the fixture must play: the build with no rack module, or for a test patch with FX of its
+    // own the plug-in where it loads over a dry rack (the Device keys as the fixture has them, since a load keeps those).
+    std::vector<std::pair<clap_id, double>> devices;
+    for (const SlotDesc& s : h.slots)
+      for (const SlotKey& k : s.keys)
+        for (const auto& [id, v] : fixture)
+          if (id == k.id && k.cls == "device") devices.emplace_back(id, v);
+    set_hosts(clean, devices);
+    const auto alone = [&](int i) { return play(wet(i) ? clean : ref, i, {128}); };
+    // The whole bank: each entry loaded over the fixture plays that, bit for bit. The fixture is
     // set again after fresh's intermediate preset (S2 round 4): that change loads its own patch, dry, so without it
     // every entry but the first two loaded over a rack already dry.
     const auto t0 = std::chrono::steady_clock::now();
     at_load = AtLoad{&fixture, a.plugin};
     for (int i = 0; i < kBankSize && out.presets < bank; ++i) {
       set_hosts(a, fixture);
-      const std::vector<float> x = play(a, i, {128}, &fixture), y = play(ref, i, {128});
+      const std::vector<float> x = play(a, i, {128}, &fixture), y = alone(i);
       if (peak(y) <= 0 && bank < kBankSize) continue;   // the plant's few: only entries that sound, so a difference can show
       ++out.presets;
       out.identical += x == y;
@@ -4298,7 +4338,7 @@ void preset_load_checks(const char* clap, const char* norack, const S2Plants& pl
       if (x != y && out.first_bad < 0) out.first_bad = i;
     }
     for (int i = kFactorySize; i < kBankSize && bank < kBankSize && out.demo < 0; ++i) {   // the plant's few: a demo too
-      const std::vector<float> x = play(a, i, {128}, &fixture), y = play(ref, i, {128});
+      const std::vector<float> x = play(a, i, {128}, &fixture), y = alone(i);
       if (peak(y) <= 0) continue;
       out.demo = i;
       out.demo_same = x == y;
@@ -4316,6 +4356,7 @@ void preset_load_checks(const char* clap, const char* norack, const S2Plants& pl
     out.bank_dry = out.presets > 0 && out.identical == out.presets;
     close_instance(a);
     close_instance(ref);
+    close_instance(clean);
     return out;
   };
   const Run c = run(clap, kBankSize);
@@ -4332,7 +4373,7 @@ void preset_load_checks(const char* clap, const char* norack, const S2Plants& pl
   check(c.restored, "S2: a chunk with FX, a preset change, then the chunk again: every switch and key is back as saved");
   check(c.restored_plays, "S2: ... and it plays what a fresh instance loading that chunk plays, bit for bit");
   check(c.restore_heard, "control: the restored FX are heard (the build with no rack module, loading the same chunk, plays otherwise)");
-  check(c.bank_dry, "S2: every bank entry (" + std::to_string(c.presets) + ") loaded over the fixture is bit-identical to the build with no rack module" +
+  check(c.bank_dry, "S2: every bank entry (" + std::to_string(c.presets) + ") loaded over the fixture is bit-identical to the build with no rack module, or with FX of its own to itself over a dry rack" +
                         (c.first_bad >= 0 ? " (first difference: " + std::string(kBank[c.first_bad].name) + ")" : ""));
   check(c.at_loads == c.presets + 1 && c.at_missed == 0,
         "S2: the fixture is on the rack when each of those entries, and the preset change above, loads (" + std::to_string(c.at_missed) + " of " +
@@ -4529,8 +4570,7 @@ void preset_load_checks(const char* clap, const char* norack, const S2Plants& pl
   }
   // A second preset change while the first one's slot waits: a save, and a deactivation, take the latest change's patch.
   {
-    int third = 0;
-    while (third == preset || third == other) ++third;
+    const int third = dry_entry(preset, other);
     check(second_change_run(clap, preset, other, third, Second::Save) == 1,
           "S2: a save made after a second preset change, while the first one's built slot waits, writes the second's patch: its index, its (dry) FX, the value set after it and not the one before, as the save after both swaps");
     if (plants.save_ignores_due)
@@ -4582,8 +4622,7 @@ void preset_load_checks(const char* clap, const char* norack, const S2Plants& pl
     check(false, "the build whose first activation loads its preset's FX regardless was not given, so its control did not run");
   // A second change between the build's read of the preset and its read of the count: nothing set after it is lost.
   {
-    int third = 0;
-    while (third == preset || third == other) ++third;
+    const int third = dry_entry(preset, other);
     check(build_race_run(clap, preset, other, third) == 1,
           "S2: a second preset change made between a build's read of the wanted preset and its read of the count of changes: a rack value set after the second change survives both swaps (the survival is the evidence; late_lost stays 0 too, though it does not count this fault)");
     if (plants.forget_own_count)
@@ -4826,7 +4865,7 @@ void module_behaviour_checks(const char* clap, const char* norack, const char* r
   // what a load does: the S2 checks (preset_load_checks) hear that.
   Loaded p, ref;
   p.hold_fx = true;
-  const preview_bridge_ext* bridge = p.open(clap) ? bridge_of(p) : nullptr;
+  const preview_bridge_ext* bridge = open_dry(p, clap) ? bridge_of(p) : nullptr;
   if (!bridge || !norack || !ref.open(norack)) {
     check(false, "module behaviour: the plug-in or the build with no rack module was not given, so these checks did not run");
     close_instance(p);
@@ -4898,7 +4937,7 @@ void module_behaviour_checks(const char* clap, const char* norack, const char* r
       Loaded cut;
       cut.hold_fx = true;
       std::vector<float> cut_wet;
-      if (rack_idle && cut.open(rack_idle)) {
+      if (rack_idle && open_dry(cut, rack_idle)) {
         set_units(cut, key_of(h, "scape", "verb.mix"), 0.5);
         set_units(cut, key_of(h, "scape", "verb.decay"), 6);
         cut_wet = play_tail(cut, quick, {reverb->on.id}, every);
@@ -4916,7 +4955,7 @@ void module_behaviour_checks(const char* clap, const char* norack, const char* r
       // rack never sends a value (rack.cpp's no-values plant: Scape plays its own defaults, mix 0.35), which must miss.
       Loaded deaf;
       deaf.hold_fx = true;
-      const bool have_deaf = novalues && deaf.open(novalues);
+      const bool have_deaf = novalues && open_dry(deaf, novalues);
       check(have_deaf, "the build whose rack sends no value loads (the deaf control of the two checks below)");
       const auto mix0 = [&](Loaded& l) {
         set_units(l, key_of(h, "scape", "verb.mix"), 0);
@@ -4984,7 +5023,7 @@ void corner_checks(const char* clap, const char* noftz) {
         // play_tail changes preset first, which since S2 loads the rack dry: hold the corner across it (Loaded::hold_fx),
         // as on main before S2, so the run plays the corner, not the defaults (S2 round 3; its control is `held` below).
         p.hold_fx = true;
-        if (!p.open(path)) { out.finite = false; continue; }
+        if (!open_dry(p, path)) { out.finite = false; continue; }
         std::vector<std::pair<clap_id, double>> corner;
         std::string label = "fx/" + std::to_string(s.n) + " " + s.module;
         std::size_t rest = c;
@@ -5055,7 +5094,7 @@ bool idle_cost(const char* clap) {
   for (const Config& c : {Config{"Weir and Scape", true, true}, Config{"Weir alone", true, false}, Config{"Scape alone", false, true}}) {
     Loaded p;
     p.hold_fx = true;
-    if (!p.open(clap)) { std::printf("idle cost: %s does not load\n", clap); return false; }
+    if (!open_dry(p, clap)) { std::printf("idle cost: %s does not load\n", clap); return false; }
     const std::vector<std::pair<clap_id, double>> settings = {{0xA00010, c.weir ? 1.0 : 0.0}, {0xA00011, 0}, {0xA00012, cutoff_x}, {0xA00013, 1},
                                                               {0xA00014, 1}, {0xA00015, 1}, {0xA00016, c.scape ? 1.0 : 0.0}};
     set_hosts(p, settings);
@@ -5743,6 +5782,28 @@ int main(int argc, char** argv) {
       same = same && p.params->get_info(p.plugin, k++, &row_info) && row_info.id == row.id && !std::strcmp(row_info.name, row.key);
     }
     check(same, "each host parameter carries its engine row's own id and key, so automation survives the manifest growing");
+    // A stepped row reads as a player says it, never as the host's index: its option's name, or the number the engine
+    // plays. Held to the manifest's own option text and range, and typed back.
+    int stepped = 0, options = 0, wrong = 0;
+    for (std::size_t i = 0; i < horde::manifest_size(); ++i) {
+      const horde::ParamInfo& row = horde::manifest_param(i);
+      if (row.reserved || row.law != horde::Law::Step || row.steps < 2 || std::strstr(row.key, ".table")) continue;   // a table row is wider than its set, so the last name repeats
+      ++stepped;
+      const char* names = horde::param_text(horde::param_index(row.id)).options;
+      options += names != nullptr;
+      std::istringstream in(names ? names : "");
+      for (int k = 0; k < int(row.steps); k += names ? 1 : 1 + int(row.steps) / 100) {
+        std::string want;
+        if (names) std::getline(in, want, '|');
+        char text[128] = "";
+        double back = -1;
+        const bool ok = p.params->value_to_text(p.plugin, row.id, k, text, sizeof text) && p.params->text_to_value(p.plugin, row.id, text, &back) && back == k &&
+                        (names ? want == text : std::fabs(std::strtod(text, nullptr) - (row.lo + k * (row.hi - row.lo) / double(row.steps - 1))) < 1e-4);
+        if (!ok && !wrong++) std::printf("     %s at index %d reads '%s'\n", row.key, k, text);
+      }
+    }
+    check(stepped > 20 && options > 5 && stepped > options && wrong == 0, "every stepped row (" + std::to_string(stepped) + ", " + std::to_string(options) +
+                                                                          " with option names) reads as its option's name or its real number, and reads back when typed");
   }
   clap_param_info_t info;
   check(p.params->get_info(p.plugin, 0, &info) && !std::strcmp(info.name, "Preset"), "the first parameter is Preset");

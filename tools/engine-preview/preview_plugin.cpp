@@ -230,7 +230,9 @@ const preview::bridge::TestKeys& testkeys() {
 }
 
 int default_preset() {
+#ifndef HORDE_PREVIEW_TEST_DEFAULT_FX   // whose default is the entry given FX, tests or not
   if (kTestSize > 0) return 0;   // a build that carries the test patches opens on the first
+#endif
   for (int i = 0; i < kBankSize; ++i)
     if (!std::strcmp(kBank[i].name, kDefaultPreset)) return i;
   return 0;
@@ -2852,7 +2854,7 @@ bool params_get_info(const clap_plugin_t*, std::uint32_t index, clap_param_info_
   const int i = int(index) - 1;
   const horde::ParamInfo& row = *t.row[i];
   info->id = row.id;
-  if (stepped(row)) info->flags |= CLAP_PARAM_IS_STEPPED;
+  if (stepped(row)) info->flags |= CLAP_PARAM_IS_STEPPED | (preview::tables::is_table_key(row.key) || !preview::sound::options_of(row).empty() ? CLAP_PARAM_IS_ENUM : 0u);
   std::snprintf(info->name, sizeof info->name, "%s", row.key);
   info->min_value = 0;
   info->max_value = stepped(row) ? double(row.steps - 1) : 1.0;
@@ -2870,6 +2872,19 @@ bool params_get_value(const clap_plugin_t* p, clap_id id, double* out) {
   if (m < 0 || rows().host_of[std::size_t(m)] < 0) return false;
   *out = v_to_host(*rows().all[std::size_t(m)], s.shadow[m].load(std::memory_order_relaxed));
   return true;
+}
+
+double step_size(const horde::ParamInfo& row) { return (row.hi - row.lo) / double(row.steps - 1); }
+// A stepped row's value as a player says it: its option's name, or the count or offset itself. The host's own value is an
+// index from 0, which for a row that starts elsewhere (one voice, two octaves down) is the wrong number to show.
+std::string step_text(const horde::ParamInfo& row, int index) {
+  index = std::clamp(index, 0, int(row.steps) - 1);
+  if (preview::tables::is_table_key(row.key)) return preview::tables::text(index);
+  const std::vector<std::string> options = preview::sound::options_of(row);
+  if (std::size_t(index) < options.size()) return options[std::size_t(index)];
+  char text[32];
+  std::snprintf(text, sizeof text, "%.15g", row.lo + index * step_size(row));
+  return text;
 }
 
 bool params_value_to_text(const clap_plugin_t*, clap_id id, double value, char* out, std::uint32_t size) {
@@ -2906,8 +2921,7 @@ bool params_value_to_text(const clap_plugin_t*, clap_id id, double value, char* 
   const int m = manifest_index(id);
   if (m < 0 || rows().host_of[std::size_t(m)] < 0) return false;
   const horde::ParamInfo& row = *rows().all[std::size_t(m)];
-  if (preview::tables::is_table_key(row.key)) std::snprintf(out, size, "%s", preview::tables::text(int(std::lround(value))));
-  else if (stepped(row)) std::snprintf(out, size, "%d", int(std::lround(value)));
+  if (stepped(row)) std::snprintf(out, size, "%s", step_text(row, int(std::lround(value))).c_str());
   else std::snprintf(out, size, "%.3g", std::round(horde::value_of(row, value) * 1e9) / 1e9 + 0.0);   // nine places first: no -2e-15 on a panel
   return true;
 }
@@ -2920,9 +2934,17 @@ bool params_text_to_value(const clap_plugin_t*, clap_id id, const char* text, do
     return false;
   }
   if (const int g = glide_param(id); g >= 0) return preview::glide_from_text(g, text, *out);
-  if (const int m = manifest_index(id); m >= 0 && preview::tables::is_table_key(rows().all[std::size_t(m)]->key)) {
-    for (int i = 0; i <= preview::tables::count(); ++i)
-      if (!strcasecmp(preview::tables::text(i), text)) { *out = i; return true; }
+  if (const int m = manifest_index(id); m >= 0 && stepped(*rows().all[std::size_t(m)])) {
+    const horde::ParamInfo& row = *rows().all[std::size_t(m)];
+    if (!preview::tables::is_table_key(row.key) && preview::sound::options_of(row).empty()) {   // a number: a seed has a million of them
+      char* end = nullptr;
+      const double typed = std::strtod(text, &end);
+      if (end == text || !std::isfinite(typed)) return false;
+      *out = std::clamp(std::round((typed - row.lo) / step_size(row)), 0.0, double(row.steps - 1));
+      return true;
+    }
+    for (int i = 0; i < int(row.steps); ++i)
+      if (!strcasecmp(step_text(row, i).c_str(), text)) { *out = i; return true; }
   }
   return false;   // a continuous row's text is in its units, and no inverse law is exposed; the slider still works
 }

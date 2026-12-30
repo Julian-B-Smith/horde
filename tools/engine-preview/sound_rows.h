@@ -11,6 +11,8 @@
 namespace preview::sound {
 
 // A row a corner holds (MO-2): every one but Device rows and reserved ones, which no document names.
+// A stepped row's option names, in order; none for a count (voices, unison, octave), whose value is its own name.
+std::vector<std::string> options_of(const horde::ParamInfo& row);
 bool corner_row(const horde::ParamInfo& row);
 
 // `rows` in manifest order with their defaults as v. Built on the first call; every later call gets that one.

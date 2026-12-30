@@ -11,19 +11,6 @@
 namespace preview::sound {
 namespace {
 
-std::vector<std::string> options_of(const horde::ParamInfo& row) {
-  std::vector<std::string> out;
-  const std::size_t index = horde::param_index(row.id);
-  const char* all = index == horde::kNoParam ? nullptr : horde::param_text(index).options;
-  if (!all) return out;
-  out.emplace_back();
-  for (const char* c = all; *c; ++c) {
-    if (*c == '|') out.emplace_back();
-    else out.back() += *c;
-  }
-  return out;
-}
-
 Key key_of(const horde::ParamInfo& row, double def, bool per_corner) {
   Key k;
   k.name = row.key;
@@ -82,6 +69,19 @@ Schema build(const std::vector<const horde::ParamInfo*>& rows, const std::vector
 }
 
 }  // namespace
+
+std::vector<std::string> options_of(const horde::ParamInfo& row) {
+  std::vector<std::string> out;
+  const std::size_t index = horde::param_index(row.id);
+  const char* all = index == horde::kNoParam ? nullptr : horde::param_text(index).options;
+  if (!all) return out;
+  out.emplace_back();
+  for (const char* c = all; *c; ++c) {
+    if (*c == '|') out.emplace_back();
+    else out.back() += *c;
+  }
+  return out;
+}
 
 bool corner_row(const horde::ParamInfo& row) { return !row.reserved && row.cls != horde::ParamClass::Device; }
 
