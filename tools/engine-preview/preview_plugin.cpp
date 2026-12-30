@@ -2534,7 +2534,7 @@ bool starts_note(const clap_event_header_t* h) {
 // Whether the morph may still be moving. A span shorter than a control interval can hold no boundary, where alone the
 // resolver speaks: its silence there says nothing.
 void note_moving(Slot& slot, std::uint64_t clock, std::uint32_t span, std::size_t n) {
-#ifdef HORDE_PREVIEW_PLANT_IDLE_EARLY   // sound_probe.cpp's must-fail build, here and in skip_engine: what the shell did until 2026-12-30
+#ifdef HORDE_PREVIEW_PLANT_IDLE_EARLY   // sound_probe.cpp's must-fail build, here and in the skips: what the shell did until 2026-12-30
   slot.busy = n > 0;
 #endif
   if (n > 0 || (clock + slot.ci - 1) / slot.ci * slot.ci < clock + span) slot.busy = n > 0;
@@ -2660,7 +2660,7 @@ void publish_heard_sets(Plugin& s, Slot& slot) {
 // The engine skipped (OU-4), and the resolver's clock with it. What the resolver says goes in at its own sample, as in
 // render(): the engine's rows glide in silence too, so a change taken at the block's start would end its glide, and any
 // phase it moves, elsewhere at another block size.
-void skip_engine(Plugin& s, Slot& slot, std::uint32_t frames) {
+void skip_span(Plugin& s, Slot& slot, std::uint32_t frames) {
   std::uint32_t done = 0;
   if (slot.resolver) {
     const std::uint64_t clock = slot.resolver->clock();
@@ -2685,6 +2685,22 @@ void skip_engine(Plugin& s, Slot& slot, std::uint32_t frames) {
     }
   }
   slot.engine->skip(frames - done);
+}
+// The modulation's ticks with it, so its LFOs keep their place. With the morph on, each hears the pad first, as render()'s
+// do: the pad can still be on its way while the resolver says nothing (corners alike but for an LFO's rate, or a rare jump).
+void skip_engine(Plugin& s, Slot& slot, std::uint32_t frames) {
+  bool walk = slot.resolver && slot.settings.on && slot.mod.active();
+#ifdef HORDE_PREVIEW_PLANT_IDLE_EARLY
+  walk = false;
+#endif
+  for (std::uint32_t pos = 0; pos < frames;) {
+    const std::uint64_t clock = slot.engine->sample_clock();
+    const std::uint32_t span = walk ? std::min(frames - pos, std::uint32_t(slot.ci - clock % slot.ci)) : frames;
+    if (walk && clock % slot.ci == 0) feed_morph(s, slot, clock > 0);
+    slot.mod.skip(clock, span);
+    skip_span(s, slot, span);
+    pos += span;
+  }
 }
 
 void publish_heard_texts(Plugin& s, const Slot& slot) {
@@ -2865,7 +2881,6 @@ clap_process_status plugin_process(const clap_plugin_t* p, const clap_process_t*
     std::fill_n(left, frames, 0.0f);
     std::fill_n(right, frames, 0.0f);
     if (proc->transport) tell_transport(*s.live, *proc->transport, s.live->engine->sample_clock());
-    s.live->mod.skip(s.live->engine->sample_clock(), frames);   // its LFOs keep their place in silence
     skip_engine(s, *s.live, frames);
     s.pitch.skip(frames);
     // Zeros in: each slot still rings out while its declared tail runs (rack.h's idle cut). Whenever ANY slot ran, the

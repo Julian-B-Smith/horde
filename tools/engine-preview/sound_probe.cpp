@@ -262,8 +262,8 @@ bool starts_at_pad(std::string& what) {
   return ok;
 }
 // Nothing sounds, the pad moves, then a note: the same samples at every block size, though the engine is skipped as soon
-// as nothing moves.
-bool rests_alike(std::string& what) {
+// as nothing moves. `lfo`: the corners are alike but for the rate of an LFO that moves the pan, so only it follows the pad.
+bool rests_alike(bool lfo, std::string& what) {
   Audio want;
   int differ = 0;
   double most = -999;
@@ -271,8 +271,14 @@ bool rests_alike(std::string& what) {
   for (const std::uint32_t block : sizes) {
     Host h;
     put_four_tables(h);
-    page(h, "\"type\":\"corner\",\"index\":1,\"values\":{\"osc1.level\":0.35,\"osc1.detune\":0.9}");
-    page(h, "\"type\":\"morph\",\"settings\":{\"morph.glide\":0.1}");
+    if (lfo) {
+      for (int c = 1; c < 4; ++c) corner_table(h, c, "osc1", 1);
+      page(h, "\"type\":\"corner\",\"index\":1,\"values\":{\"lfo1.rate\":0.9}");
+      page(h, "\"type\":\"route\",\"op\":\"set\",\"source\":\"lfo1\",\"target\":\"osc1.pan\",\"depth\":0.5");
+    } else {
+      page(h, "\"type\":\"corner\",\"index\":1,\"values\":{\"osc1.level\":0.35,\"osc1.detune\":0.9}");
+    }
+    page(h, fmt("\"type\":\"morph\",\"settings\":{\"morph.glide\":0.1,\"morph.law\":%s}", lfo ? "0.5" : "0"));   // Quantum, which says nothing where the corners agree
     page(h, "\"type\":\"position\",\"x\":0.3,\"y\":0.4");
     h.deactivate();
     h.activate();
@@ -289,7 +295,7 @@ bool rests_alike(std::string& what) {
     if (block == sizes[0]) want = a;
     else if (!same(want, a)) ++differ, most = std::max(most, difference_db(want, a));
   }
-  what = fmt("%d of %d block sizes differ%s", differ, int(std::size(sizes)) - 1, differ ? fmt(", by up to %.1f dB", most).c_str() : "");
+  what += fmt("%s%d of %d block sizes differ%s", what.empty() ? "" : "; an LFO alone: ", differ, int(std::size(sizes)) - 1, differ ? fmt(", by up to %.1f dB", most).c_str() : "");
   return differ == 0 && peak_of(want) > 0.001;
 }
 void check_tables(const char* clap, char** plants) {   // plants: check_tables' four builds, or null
@@ -302,7 +308,9 @@ void check_tables(const char* clap, char** plants) {   // plants: check_tables' 
   what.clear();
   ok = starts_at_pad(what);
   say("starts", ok, "the first note, with the pad off the first corner", what);
-  ok = rests_alike(what);
+  what.clear();
+  ok = rests_alike(false, what);
+  ok = rests_alike(true, what) && ok;
   say("rests", ok, "the pad moves while nothing sounds, then a note", what);
   if (!plants) return;
   what.clear();
@@ -317,8 +325,11 @@ void check_tables(const char* clap, char** plants) {   // plants: check_tables' 
   ok = starts_at_pad(what);
   say("starts", !ok, "control: a start that glides from the first corner", what);
   open_factory(plants[3]);
-  ok = rests_alike(what);
-  say("rests", !ok, "control: the engine skipped before the morph rests", what);
+  for (const bool lfo : {false, true}) {
+    what.clear();
+    ok = rests_alike(lfo, what);
+    say("rests", !ok, lfo ? "control: the LFO left behind the pad in silence" : "control: the engine skipped before the morph rests", what);
+  }
   open_factory(clap);
 }
 int tests_in_bank(Host& h) {   // how many test patches stand before the factory bank in this build
