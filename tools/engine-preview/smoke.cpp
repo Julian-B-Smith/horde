@@ -5351,7 +5351,7 @@ const Migration kMigrations[] = {
 };
 // The chunk loaded into a fresh instance, then a chord held for 1.5 s (never released: the engine never idles, so the
 // render is the sounding path alone), interleaved.
-std::vector<float> migrated_render(const char* clap, const std::string& chunk, bool* loaded) {
+std::vector<float> migrated_render(const char* clap, const std::string& chunk, bool* loaded, int keys = 4) {
   Loaded p;
   *loaded = p.open(clap) && load_from(p, chunk);
   std::vector<float> out;
@@ -5361,7 +5361,7 @@ std::vector<float> migrated_render(const char* clap, const std::string& chunk, b
   for (std::uint32_t pos = 0; pos < kN; pos += 512) {
     Events e;
     if (pos == 0)
-      for (int k = 0; k < 4; ++k) e.note(true, 0, k + 1, kChord[k], kVelocity);
+      for (int k = 0; k < keys; ++k) e.note(true, 0, k + 1, kChord[k], kVelocity);
     process(p.plugin, e, l.data() + pos, r.data() + pos, std::min<std::uint32_t>(512, kN - pos));
   }
   for (std::uint32_t i = 0; i < kN; ++i) out.push_back(l[i]), out.push_back(r[i]);
@@ -5416,7 +5416,10 @@ void migration_checks(const char* clap, const char* reference, const std::string
       }
       std::printf("     migration %s against the pre-B714 build: max |difference| %.9g, RMS %.9g, over %zu samples (peak %.6g)\n", m.name, max_abs,
                   std::sqrt(sum / double(ours.size())), ours.size(), peak(theirs));
-      if (m.one_module) check(ours == theirs, std::string("migration ") + m.name + ": one module on, bit-identical to the pre-B714 build");
+      // Held on one note. The chord is only measured: since the shell's own glide its later voices start a phase away, with
+      // no effect on too (DECISIONS.md, ADR-439 A4), so it says nothing of the rack.
+      if (m.one_module)
+        check(migrated_render(clap, chunk, &ok, 1) == migrated_render(reference, chunk, &ref_ok, 1), std::string("migration ") + m.name + ": one module on, a note is bit-identical to the pre-B714 build's");
       continue;
     }
     // The goldens: the hashes `smoke --migration <this clap> <reference clap>` printed against a build of main, held in

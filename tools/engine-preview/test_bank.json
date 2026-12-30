@@ -194,6 +194,28 @@
               "env1.attack": 0.004, "env1.decay": 0.5, "env1.sustain": 0.3, "env1.release": 0.3,
               "env2.attack": 0.001, "env2.decay": 0.3, "env2.sustain": 0.15, "env2.release": 0.3},
      "moves": [{"env": 2, "osc": 1, "amount": 0.4}],
-     "fx": {"8 compressor": {"comp.thr": -30, "comp.ratio": 5, "comp.atk": 18, "comp.rel": 120, "comp.makeup": 5}}}
+     "fx": {"8 compressor": {"comp.thr": -30, "comp.ratio": 5, "comp.atk": 18, "comp.rel": 120, "comp.makeup": 5}}},
+
+    {"name": "Test 24 LFO opens the filter", "trim": -3,
+     "rows": {"voice.polyphony": 8, "osc1.table": "Sine to saw", "osc1.tablePos": 0.85, "osc1.unison": 5, "osc1.detune": 0.12, "osc1.phaseRandom": 100, "osc1.width": 0.7,
+              "env1.attack": 0.02, "env1.decay": 1.2, "env1.sustain": 0.85, "env1.release": 0.5},
+     "moves": [],
+     "mod": {"routes": [
+              {"source": "lfo1", "target": "fx/1/fxfilter.cutoff", "corners": {"A": {"depth": 0.2, "polarity": "bipolar"}, "B": {"depth": 0.2, "polarity": "bipolar"}, "C": {"depth": 0.2, "polarity": "bipolar"}, "D": {"depth": 0.2, "polarity": "bipolar"}}}],
+             "lfo": [{"sync": ["On", "On", "On", "On"], "division": ["1/4", "1/4", "1/4", "1/4"]}, {}, {}, {}]},
+     "fx": {"1 weir": {"fxfilter.cutoff": 900, "fxfilter.resonance": 0.35}, "2 scape": {"verb.mix": 0.15, "verb.decay": 1.8}}},
+
+    {"name": "Test 25 Macro 1 drives and echoes", "trim": -9,
+     "rows": {"voice.polyphony": 8, "osc1.table": "Organ", "osc1.tablePos": 0.35, "osc1.unison": 3, "osc1.detune": 0.08, "osc1.phaseRandom": 100, "osc1.width": 0.6,
+              "env1.attack": 0.006, "env1.decay": 0.6, "env1.sustain": 0.35, "env1.release": 0.3},
+     "moves": [],
+     "mod": {"routes": [
+              {"source": "macro1", "target": "fx/5/drive.amount", "corners": {"A": {"depth": 0.6, "polarity": "unipolar"}, "B": {"depth": 0.6, "polarity": "unipolar"}, "C": {"depth": 0.6, "polarity": "unipolar"}, "D": {"depth": 0.6, "polarity": "unipolar"}}},
+              {"source": "macro1", "target": "fx/5/drive.mix", "corners": {"A": {"depth": 0.6, "polarity": "unipolar"}, "B": {"depth": 0.6, "polarity": "unipolar"}, "C": {"depth": 0.6, "polarity": "unipolar"}, "D": {"depth": 0.6, "polarity": "unipolar"}}},
+              {"source": "macro1", "target": "fx/4/mix", "corners": {"A": {"depth": 0.35, "polarity": "unipolar"}, "B": {"depth": 0.35, "polarity": "unipolar"}, "C": {"depth": 0.35, "polarity": "unipolar"}, "D": {"depth": 0.35, "polarity": "unipolar"}}},
+              {"source": "macro1", "target": "fx/4/fb.amount", "corners": {"A": {"depth": 0.25, "polarity": "unipolar"}, "B": {"depth": 0.25, "polarity": "unipolar"}, "C": {"depth": 0.25, "polarity": "unipolar"}, "D": {"depth": 0.25, "polarity": "unipolar"}}}],
+             "lfo": [{}, {}, {}, {}],
+             "macros": [0.4, 0, 0, 0, 0, 0, 0, 0]},
+     "fx": {"5 drive": {"drive.curve": 2, "drive.amount": 2, "drive.shape": 0.6, "drive.mix": 0.2, "drive.autogain": 1}, "4 echo": {"mix": 5, "time.mode": 2, "time.div": 8, "fb.amount": 20, "route.mode": 1, "filt.loop.lpHz": 5000}}}
   ]
 }

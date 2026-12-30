@@ -1,6 +1,6 @@
 // The modulation through the built plug-in (mod_patch.h, tools/mapping, ADR-439 A3): what mapping_check can't see, because
 // it has no engine, host or save. Built on demand (preview-mod-probe), and run by hand after a change to the wiring.
-//   mod_probe <clap> [<bank-routes.clap> <mod-block.clap>]     the checks; the must-fail builds each miss their own row
+//   mod_probe <clap> [<bank-routes.clap> <mod-block.clap> <fx-block.clap> <fx-stays.clap>]     the checks; the must-fail builds each miss their own row
 //   mod_probe --cpu <clap>...    instructions a sample, whole plug-in, 8 and 16 notes held, 0, 1, 16 and 64 routes
 #define main short_probe_main
 #include "short_probe.cpp"
@@ -170,6 +170,137 @@ bool blocks_alike(int at, bool morph, std::string& what) {
   return ok;
 }
 
+// ---- routes onto effects ----
+// Three effects on, the filter's cutoff in the middle of its range: Test 5, which is dry of its own.
+constexpr int kDry = 4;
+void three_effects(Host& h, double cutoff = 0.5) {
+  put(h, preset(kDry));
+  h.activate();
+  page(h, fmt("\"type\":\"set\",\"values\":{\"fx/1.on\":1,\"fx/4.on\":1,\"fx/5.on\":1,\"fx/1/fxfilter.cutoff\":%.17g,\"fx/4/mix\":0.5,\"macro2\":1}", cutoff));
+}
+// The cutoff on an LFO, the drive and the echo's level on one macro, and the echo's own filter on another LFO: some of it
+// is only heard while the echo rings on after the voices.
+void route_effects(Host& h) {
+  route(h, "lfo1", "fx/1/fxfilter.cutoff", "\"depth\":0.2,\"polarity\":\"bipolar\"");
+  route(h, "macro1", "fx/5/drive.amount", "\"depth\":0.4");
+  route(h, "macro1", "fx/4/mix", "\"depth\":0.3");
+  route(h, "lfo2", "fx/4/filt.loop.lpHz", "\"depth\":0.4");
+  page(h, "\"type\":\"set\",\"values\":{\"lfo1.rate\":0.7,\"lfo2.rate\":0.6,\"macro1\":0.4}");
+}
+// A short note, then four seconds in which the voices end and the echo rings on.
+Audio ringing(Host& h, const std::string& from, std::uint32_t size) {
+  constexpr std::uint32_t kFrames = std::uint32_t(4 * kRate);
+  if (!h.load(from)) return {};
+  h.deactivate();
+  h.activate();
+  Audio a;
+  a.l.resize(kFrames), a.r.resize(kFrames);
+  for (std::uint32_t at = 0; at < kFrames; at += size) {
+    const std::uint32_t n = std::min(size, kFrames - at);
+    Events e;
+    if (at == 0) e.note(true, 0, 45);
+    if (4000 >= at && 4000 < at + n) e.note(false, 4000 - at, 45);
+    h.process(e, &a.l[at], &a.r[at], n);
+  }
+  return a;
+}
+bool effect_blocks(std::string& what) {
+  Host h;
+  three_effects(h);
+  route_effects(h);
+  const std::string text = document(h);
+  const Audio x = piece(h, text, 512), rung = ringing(h, text, 512);
+  bool ok = peak_of(x) > 0.001 && x.trip.empty() && x.allocations == 0;
+  float late = 0;
+  for (std::size_t i = rung.l.size() / 2; i < rung.l.size(); ++i) late = std::max(late, std::fabs(rung.l[i]));
+  ok = ok && late > 1e-5;
+  for (std::uint32_t size : {1u, 17u, 64u, 1024u, 0u}) {
+    const Audio y = piece(h, text, size);
+    if (!same(x, y)) ok = false, what += fmt("blocks of %u: from sample %ld, %.0f dB; ", size, first_difference(x, y), apart_db(x, y));
+  }
+  for (std::uint32_t size : {29u, 97u, 1024u}) {
+    const Audio y = ringing(h, text, size);
+    if (!same(rung, y)) ok = false, what += fmt("ringing on, blocks of %u: from sample %ld, %.0f dB; ", size, first_difference(rung, y), apart_db(rung, y));
+  }
+  what += fmt("peak %.3f, %ld allocations; two seconds after the note the echo is at %.4f", peak_of(x), x.allocations, double(late));
+  return ok;
+}
+// A sound whose cutoff is routed, then the same one without the route loaded over it: it plays as over itself.
+bool effect_let_go(std::string& what) {
+  Host h;
+  three_effects(h);
+  const std::string plain = document(h);
+  route(h, "macro2", "fx/1/fxfilter.cutoff", "\"depth\":0.25");
+  const std::string moved = document(h);
+  const auto over = [&](const std::string& first) {
+    Host g;
+    if (!g.load(first)) return Audio{};
+    g.activate();
+    (void)play(g, kNote, kBlock);
+    if (!g.load(plain)) return Audio{};
+    g.main_thread();
+    std::vector<float> l(kBlock), r(kBlock);
+    Events none;
+    for (int b = 0; b < int(8 * kRate / kBlock); ++b) g.process(none, l.data(), r.data(), kBlock);
+    return play(g, kNote, kBlock);
+  };
+  const Audio a = over(plain), b = over(moved);
+  what = fmt("first difference %ld, %.0f dB", first_difference(a, b), apart_db(a, b));
+  return same(a, b) && peak_of(a) > 0.001;
+}
+void effects(char** plants) {
+  Host h;
+  three_effects(h);
+  const std::string plain = document(h);
+  const Audio dry = piece(h, plain, 0);
+  route(h, "macro2", "fx/1/fxfilter.cutoff", "\"depth\":0.25");
+  const std::string moved = document(h);
+  const Audio x = piece(h, moved, 0);
+  double own = 0;
+  h.params->get_value(h.plugin, h.id("Filter cutoff"), &own);
+  Host g;
+  three_effects(g, 0.75);
+  const Audio want = piece(g, document(g), 0);
+  say("effects", same(x, want) && !same(x, dry) && peak_of(x) > 0.001, "a macro on the filter's cutoff plays what the cutoff set there plays", fmt("first difference %ld; %.0f dB from the sound without the route", first_difference(x, want), apart_db(x, dry)));
+  say("effects", own == 0.5 && document(h) == moved, "and the host and the save keep the cutoff's own value", fmt("%.3f", own));
+  route(h, "macro2", "fx/1/fxfilter.cutoff", "\"depth\":0");
+  page(h, "\"type\":\"route\",\"op\":\"remove\",\"source\":\"macro2\",\"target\":\"fx/1/fxfilter.cutoff\"");
+  say("effects", same(dry, piece(h, "", 0)), "the route taken away, the sound is what it was", "");
+  // A depth in one corner alone.
+  {
+    const auto at = [&](double pad, const char* corners) {
+      Host c;
+      three_effects(c);
+      page(c, "\"type\":\"morph\",\"settings\":{\"morph.on\":1,\"morph.law\":0}");
+      page(c, fmt("\"type\":\"position\",\"x\":%.17g,\"y\":0", pad));
+      if (*corners) route(c, "macro2", "fx/1/fxfilter.cutoff", std::string("\"depth\":0.25") + (*corners == 'B' ? ",\"corner\":1" : ""));
+      return piece(c, "", 0);
+    };
+    const bool off = same(at(0, "B"), at(0, "")), on = same(at(1, "B"), at(1, "all")) && !same(at(1, "B"), at(1, ""));
+    const Audio half = at(0.5, "B");
+    say("effects", off && on && !same(half, at(0.5, "")) && !same(half, at(0.5, "all")), "a depth in corner B alone: nothing at A, all of it at B, part between", "");
+  }
+  {
+    std::string took;
+    for (const char* key : {"fx/1/fxfilter.mode", "fx/3/lim.ceiling", "fx/1.on"})
+      if (page(h, std::string("\"type\":\"route\",\"op\":\"set\",\"source\":\"lfo2\",\"target\":\"") + key + "\"").find(key) == std::string::npos) took += std::string(" ") + key;
+    say("effects", took.empty() && parsed(document(h)).find("mod")->find("routes")->items.empty() == parsed(plain).find("mod")->find("routes")->items.empty(), "a switch, a stepped key and the output stage's take no route, and it is said", took);
+  }
+  std::string what;
+  bool ok = effect_blocks(what);
+  say("effects", ok, "routed effects at every block size, and while they ring on", what);
+  ok = effect_let_go(what);
+  say("effects", ok, "a sound without the route, loaded over one with it", what);
+  if (!plants) return;
+  what.clear();
+  open_factory(plants[0]);
+  ok = effect_blocks(what);
+  say("effects", !ok, "control: the effects take a route once a block", what);
+  open_factory(plants[1]);
+  ok = effect_let_go(what);
+  say("effects", !ok, "control: the routes stay on the effects at a load", what);
+}
+
 void cpu(const char* path) {
   if (!open_factory(path)) return;
   const auto instructions = [] {
@@ -224,7 +355,7 @@ int main(int argc, char** argv) {
     for (int i = 2; i < argc; ++i) std::printf("%s\n", argv[i]), cpu(argv[i]);
     return 0;
   }
-  if ((argc != 2 && argc != 4) || !open_factory(argv[1])) { std::fprintf(stderr, "usage: mod_probe <clap> [<bank-routes.clap> <mod-block.clap>]\n"); return 2; }
+  if ((argc != 2 && argc != 6) || !open_factory(argv[1])) { std::fprintf(stderr, "usage: mod_probe <clap> [<bank-routes.clap> <mod-block.clap> <fx-block.clap> <fx-stays.clap>]\n"); return 2; }
   audio_thread = pthread_self();
   malloc_logger = count_malloc;
   if (!hook_works()) return 2;
@@ -342,7 +473,9 @@ int main(int argc, char** argv) {
     d.find("mod")->find("routes")->items.push_back(parsed("{\"source\":3}"));
     say("refused", !h.load(preview::sound::text_of(d)) && document(h) == held, "a route that is no route", "the sound is untouched");
   }
-  if (argc == 4) {
+  effects(argc == 6 ? argv + 4 : nullptr);
+  if (argc == 6) {
+    open_factory(argv[1]);
     std::string what, text;
     // The same save in this build and in that one. comes_back can't tell: there every instance loses its table alike.
     const auto loaded = [&] { Host h; return h.load(text) ? piece(h, "", 0) : Audio{}; };

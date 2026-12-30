@@ -71,7 +71,8 @@ set(HS_CLAP_WRAPPER_DIR ${CMAKE_CURRENT_BINARY_DIR}/clap-wrapper-patched)
 set(HS_CLAP_WRAPPER_PATCHES
     ${CMAKE_CURRENT_SOURCE_DIR}/libs/patches/clap-wrapper-vst3-rescan-null-handler.patch
     ${CMAKE_CURRENT_SOURCE_DIR}/libs/patches/clap-wrapper-auv2-state-uninitialized.patch
-    ${CMAKE_CURRENT_SOURCE_DIR}/libs/patches/clap-wrapper-auv2-uninit-param-carry.patch)
+    ${CMAKE_CURRENT_SOURCE_DIR}/libs/patches/clap-wrapper-auv2-uninit-param-carry.patch
+    ${CMAKE_CURRENT_SOURCE_DIR}/libs/patches/clap-wrapper-vst3-latency-inactive.patch)
 execute_process(COMMAND ${CMAKE_COMMAND} -DSRC=${CMAKE_CURRENT_SOURCE_DIR}/libs/clap-wrapper
                         -DOUT=${HS_CLAP_WRAPPER_DIR} "-DPATCH=${HS_CLAP_WRAPPER_PATCHES}"
                         -P ${CMAKE_CURRENT_SOURCE_DIR}/libs/patches/apply_patch.cmake

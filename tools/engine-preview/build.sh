@@ -127,11 +127,15 @@ if [ -n "$play" ]; then
   "$probe" au "$(find "$build_dir" -name "$name.component" -maxdepth 3 | head -1)"
   "$probe" close "$(find "$build_dir" -name "$name.clap" -maxdepth 3 | head -1)"
   # A project saved, reopened and duplicated: one with the morph on and an effect of its own, one with macros, an LFO per
-  # note and a routed depth, one from the bank.
+  # note and a routed depth, one from the bank, and one that uses everything at once.
   bins="$(dirname "$probe")"
-  for i in 3 15 21; do "$bins/preview-sound-probe" --save "$(find "$build_dir" -name "$name.clap" -maxdepth 3 | head -1)" "$i" "$out/sound-$i.txt"; done
-  "$probe" save "$(find "$build_dir" -name "$name.component" -maxdepth 3 | head -1)" "$out/sound-3.txt" "$out/sound-15.txt" "$out/sound-21.txt"
-  "$bins/vst3_save_bench" --sound "$(find "$build_dir" -name "$name.vst3" -maxdepth 3 | head -1)" "$out/sound-3.txt" "$out/sound-15.txt" "$out/sound-21.txt"
+  sounds=()
+  for i in 3 15 40 everything; do
+    sounds+=("$out/sound-$i.txt")
+    "$bins/preview-sound-probe" --save "$(find "$build_dir" -name "$name.clap" -maxdepth 3 | head -1)" "$i" "$out/sound-$i.txt"
+  done
+  "$probe" save "$(find "$build_dir" -name "$name.component" -maxdepth 3 | head -1)" "${sounds[@]}"
+  "$bins/vst3_save_bench" --sound "$(find "$build_dir" -name "$name.vst3" -maxdepth 3 | head -1)" "${sounds[@]}"
   if [ -n "$install" ]; then install_bundles; fi
   echo "built: $shown, $label"
   exit 0

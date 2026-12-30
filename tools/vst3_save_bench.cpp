@@ -217,6 +217,7 @@ class Handler : public Vst::IComponentHandler
 {
  public:
   int restarts = 0;
+  int latency_asks = 0;
   tresult PLUGIN_API queryInterface(const TUID iid, void **obj) override
   {
     if (FUnknownPrivate::iidEqual(iid, FUnknown::iid) ||
@@ -233,9 +234,10 @@ class Handler : public Vst::IComponentHandler
   tresult PLUGIN_API beginEdit(Vst::ParamID) override { return kResultOk; }
   tresult PLUGIN_API performEdit(Vst::ParamID, Vst::ParamValue) override { return kResultOk; }
   tresult PLUGIN_API endEdit(Vst::ParamID) override { return kResultOk; }
-  tresult PLUGIN_API restartComponent(int32) override
+  tresult PLUGIN_API restartComponent(int32 flags) override
   {
     restarts++;
+    latency_asks += (flags & Vst::kLatencyChanged) != 0;
     return kResultOk;
   }
 };
@@ -332,13 +334,13 @@ struct Instance
            comp->initialize(context) == kResultOk &&
            comp->queryInterface(Vst::IAudioProcessor::iid, (void **)&proc) == kResultOk && proc;
   }
-  void start()
+  void start(double rate = 44100.0)
   {
     Vst::ProcessSetup setup{};
     setup.processMode = Vst::kRealtime;
     setup.symbolicSampleSize = Vst::kSample32;
     setup.maxSamplesPerBlock = kFrames;
-    setup.sampleRate = 44100.0;
+    setup.sampleRate = rate;
     proc->setupProcessing(setup);
     comp->activateBus(Vst::kAudio, Vst::kOutput, 0, true);
     comp->activateBus(Vst::kEvent, Vst::kInput, 0, true);
@@ -626,6 +628,37 @@ int main(int argc, char **argv)
       a.end();
       b.end();
       c.end();
+    }
+    // A host that asks for the latency whenever it likes, inactive too, and restarts each time it is told it changed: it
+    // comes to rest, on the true one, and a new sample rate (another latency) tells it again.
+    {
+      Instance a;
+      Handler told;
+      Vst::IEditController *controller = nullptr;
+      if (!a.make(factory, ci.cid, &app) || a.comp->queryInterface(Vst::IEditController::iid, (void **)&controller) != kResultOk) return 1;
+      controller->setComponentHandler(&told);
+      uint32 inactive = 0, active = 0;
+      for (const double rate : {44100.0, 96000.0})
+      {
+        const uint32 was = active;
+        int restarts = -1;
+        do
+        {
+          told.latency_asks = 0;
+          inactive = a.proc->getLatencySamples();
+          a.start(rate);
+          active = a.proc->getLatencySamples();
+          a.proc->setProcessing(false);
+          a.comp->setActive(false);
+        } while (++restarts < 10 && told.latency_asks);
+        const bool ok = restarts < 10 && (active == was ? restarts == 0 : restarts > 0) && inactive == active;
+        bad += !ok;
+        std::printf("%s latency at %.0f: %u samples, %d restarts asked for; told %u while inactive\n", ok ? "ok " : "RED", rate, active, restarts, inactive);
+      }
+      controller->setComponentHandler(nullptr);
+      controller->release();
+      a.comp->setActive(true);
+      a.end();
     }
     std::printf("vst3_save_bench --sound: %s\n", bad ? "RED" : "GREEN");
     return bad ? 1 : 0;

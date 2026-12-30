@@ -94,7 +94,7 @@ void Rack::attach(const SlotTable& table) {
     if (row.master) master_ = s;
     else order_[n_order_++] = s;
     for (int k = 0; k < sl.n_keys; ++k) {
-      sl.routable[k] = row.keys[std::size_t(k)].mod && !row.keys[std::size_t(k)].slot_io && !stepped(row.keys[std::size_t(k)].law);
+      sl.routable[k] = takes_route(row.keys[std::size_t(k)]);
       sl.law[k] = row.keys[std::size_t(k)].law;
       sl.is_param[k] = !row.keys[std::size_t(k)].slot_io;
       sl.value[k].store(row.keys[std::size_t(k)].def, std::memory_order_relaxed);

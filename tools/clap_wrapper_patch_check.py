@@ -135,6 +135,7 @@ PATCH_DIR = ROOT / "libs/patches"
 PATCH = "libs/patches/clap-wrapper-vst3-rescan-null-handler.patch"
 AU_PATCH = "libs/patches/clap-wrapper-auv2-state-uninitialized.patch"
 CARRY_PATCH = "libs/patches/clap-wrapper-auv2-uninit-param-carry.patch"
+LATENCY_PATCH = "libs/patches/clap-wrapper-vst3-latency-inactive.patch"
 README = PATCH_DIR / "README.md"
 SCRIPT = PATCH_DIR / "apply_patch.cmake"
 WRAPPER = ROOT / "libs/clap-wrapper"
@@ -199,7 +200,7 @@ def rule_list(listed, preview, on_disk, readme_text):
             errs.append(f"HS_CLAP_WRAPPER_PATCHES lists {rel}, which does not exist")
         if pathlib.PurePosixPath(rel).name not in readme_text:
             errs.append(f"libs/patches/README.md does not name {pathlib.PurePosixPath(rel).name}")
-    for rel in (PATCH, AU_PATCH, CARRY_PATCH):
+    for rel in (PATCH, AU_PATCH, CARRY_PATCH, LATENCY_PATCH):
         if rel not in listed:
             errs.append(f"HS_CLAP_WRAPPER_PATCHES does not list {rel}")
     if preview != listed:
@@ -282,6 +283,25 @@ def rule_shape_carry(patch_text):
     removed = [l[1:].strip() for l in body.splitlines() if l.startswith("-") and not l.startswith("---")]
     if removed != CARRY_REWRITTEN:
         errs.append(f"the carry patch removes {removed}, not only {CARRY_REWRITTEN}")
+    return errs
+
+
+def rule_shape_latency(patch_text):
+    """SHAPE for the latency patch: the header's paragraphs, only the VST3 wrapper's two files, and the two lines it
+    rewrites: the restart asked for at every activation, and the 0 told while inactive. A BACKUP to vst3_save_bench
+    --sound, the gate by outcome."""
+    head, _, body = patch_text.partition("\n--- a/")
+    errs = [f"the latency patch header lacks its {k[:-1]} paragraph"
+            for k in ("PURPOSE.", "UPSTREAM STATUS.", "REMOVAL CONDITION.") if k not in head]
+    targets = re.findall(r"^\+\+\+ b/(\S+)", body, re.M)
+    if targets != [TARGET, TARGET.replace(".cpp", ".h")]:
+        errs.append(f"the latency patch writes {targets}")
+    lines = body.splitlines()
+    removed = [l[1:].strip() for l in lines if l.startswith("-") and not l.startswith("---")]
+    if removed != ["if (_missedLatencyRequest)", "return 0;"]:
+        errs.append(f"the latency patch removes {removed}")
+    if not any(l.startswith("+") and "latency != _lastLatency" in l for l in lines):
+        errs.append("the latency patch asks for a restart without comparing the latency")
     return errs
 
 
@@ -532,16 +552,18 @@ def main():
     patch_text = (ROOT / PATCH).read_text(encoding="utf-8") if (ROOT / PATCH).is_file() else ""
     au_patch_text = (ROOT / AU_PATCH).read_text(encoding="utf-8") if (ROOT / AU_PATCH).is_file() else ""
     carry_text = (ROOT / CARRY_PATCH).read_text(encoding="utf-8") if (ROOT / CARRY_PATCH).is_file() else ""
+    latency_text = (ROOT / LATENCY_PATCH).read_text(encoding="utf-8") if (ROOT / LATENCY_PATCH).is_file() else ""
     listed = listed_patches(cmake_text)
     on_disk = sorted(p.relative_to(ROOT).as_posix() for p in PATCH_DIR.glob("clap-wrapper-*.patch"))
     pin = gitlink()
 
     errs += rule_list(listed, preview_listed(preview_text), on_disk, readme_text)
-    for text in (patch_text, au_patch_text, carry_text):
+    for text in (patch_text, au_patch_text, carry_text, latency_text):
         errs += rule_pin(text, pin) if pin else ["libs/clap-wrapper has no gitlink in the index"]
     errs += rule_shape(patch_text)
     errs += rule_shape_au(au_patch_text)
     errs += rule_shape_carry(carry_text)
+    errs += rule_shape_latency(latency_text)
     others = other_cmakelists()
     errs += rule_wiring(cmake_text, preview_text, others)
 
@@ -554,6 +576,8 @@ def main():
         control("C3 (AU) a gitlink other than the AU patch's Base fails PIN", rule_pin(au_patch_text, "0" * 40))
     control("C18 an AU patch adding any other line fails SHAPE",
             rule_shape_au(au_patch_text.replace("+  " + AU_GUARD + "\n", "+  " + AU_GUARD + "\n+  _initialized = true;\n", 1)))
+    control("C30 a latency patch that asks at every activation fails SHAPE",
+            rule_shape_latency(latency_text.replace(" && latency != _lastLatency", "")))
     control("C19 a list missing the AU patch fails LIST",
             rule_list([p for p in listed if p != AU_PATCH], [p for p in preview_listed(preview_text) if p != AU_PATCH],
                       on_disk, readme_text))

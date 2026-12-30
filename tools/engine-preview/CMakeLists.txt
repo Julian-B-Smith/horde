@@ -79,7 +79,8 @@ if(NOT HORDE_PREVIEW_RTSAN)
   set(PREVIEW_CLAP_WRAPPER_PATCHES
       ${HORDE_REPO_ROOT}/libs/patches/clap-wrapper-vst3-rescan-null-handler.patch
       ${HORDE_REPO_ROOT}/libs/patches/clap-wrapper-auv2-state-uninitialized.patch
-      ${HORDE_REPO_ROOT}/libs/patches/clap-wrapper-auv2-uninit-param-carry.patch)
+      ${HORDE_REPO_ROOT}/libs/patches/clap-wrapper-auv2-uninit-param-carry.patch
+      ${HORDE_REPO_ROOT}/libs/patches/clap-wrapper-vst3-latency-inactive.patch)
   execute_process(COMMAND ${CMAKE_COMMAND} -DSRC=${HORDE_LIBS_DIR}/clap-wrapper -DOUT=${PREVIEW_CLAP_WRAPPER_DIR}
                           "-DPATCH=${PREVIEW_CLAP_WRAPPER_PATCHES}" -P ${HORDE_REPO_ROOT}/libs/patches/apply_patch.cmake
                   RESULT_VARIABLE PREVIEW_CLAP_WRAPPER_RC)
@@ -435,7 +436,7 @@ foreach(plant preview-plant preview-plant-map preview-plant-morph preview-plant-
               preview-plant-save-no-drain preview-plant-edits-before-swap preview-plant-restore-no-resync
               preview-plant-reload-passes-drain preview-plant-bank-velocity preview-plant-bank-routes
               preview-plant-bank-glide preview-plant-drop-unknown-fx preview-plant-drop-tables preview-plant-reset-leaves-morph preview-plant-capped preview-plant-refused-rings
-              preview-plant-mod-block preview-plant-start-glides preview-plant-idle-early preview-plant-one-clock)
+              preview-plant-mod-block preview-plant-fx-block preview-plant-fx-stays preview-plant-start-glides preview-plant-idle-early preview-plant-one-clock)
   add_library(${plant} MODULE preview_plugin.cpp ${MOD_SRC} glide_voice.cpp sound_document.cpp sound_rows.cpp bridge_core.cpp morph_core.cpp preview_gui.mm preview_entry.cpp)
   add_dependencies(${plant} bank_embedded)
   target_compile_definitions(${plant} PRIVATE "HORDE_PREVIEW_BUILD_LABEL=\"${HORDE_PREVIEW_BUILD_LABEL}\"")
@@ -518,6 +519,8 @@ target_compile_definitions(preview-plant-start-glides PRIVATE HORDE_PREVIEW_PLAN
 target_compile_definitions(preview-plant-idle-early PRIVATE HORDE_PREVIEW_PLANT_IDLE_EARLY)
 target_compile_definitions(preview-plant-one-clock PRIVATE HORDE_PREVIEW_PLANT_ONE_CLOCK)
 target_compile_definitions(preview-plant-mod-block PRIVATE HORDE_PREVIEW_PLANT_MOD_BLOCK)   # mod_probe.cpp's
+target_compile_definitions(preview-plant-fx-block PRIVATE HORDE_PREVIEW_PLANT_FX_BLOCK)
+target_compile_definitions(preview-plant-fx-stays PRIVATE HORDE_PREVIEW_PLANT_FX_STAYS)
 target_compile_definitions(preview-plant-capped PRIVATE HORDE_PREVIEW_PLANT_VOICE_CAP)
 target_compile_definitions(preview-plant-refused-rings PRIVATE HORDE_PREVIEW_PLANT_VOICE_CAP HORDE_PREVIEW_PLANT_REFUSED_RINGS)
 # B714, acceptance (1): the TEST CONFIGURATION. The same preview_plugin.cpp and bridge_core.cpp, with the registry of
@@ -578,8 +581,8 @@ add_executable(preview-sound-probe EXCLUDE_FROM_ALL sound_probe.cpp sound_docume
 target_include_directories(preview-sound-probe PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(preview-sound-probe PRIVATE clap)
 
-# The modulation through the built plug-in (mod_probe.cpp), run by hand with preview-plant-bank-routes and
-# preview-plant-mod-block after a change to its wiring, its save or the mapping core.
+# The modulation through the built plug-in (mod_probe.cpp), run by hand with preview-plant-bank-routes, -mod-block,
+# -fx-block and -fx-stays after a change to its wiring, its save or the mapping core.
 add_executable(preview-mod-probe EXCLUDE_FROM_ALL mod_probe.cpp sound_document.cpp)
 target_include_directories(preview-mod-probe PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(preview-mod-probe PRIVATE clap)

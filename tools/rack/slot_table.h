@@ -57,6 +57,9 @@ struct KeyRow {
   std::vector<std::string> host_labels;
 };
 
+// Whether a route may move the key.
+inline bool takes_route(const KeyRow& k) { return k.mod && !k.slot_io && !stepped(k.law); }
+
 struct FixedControl { std::string label, address; };   // RS-5.8: at most four, the manifest's fixedControls
 
 struct SlotRow {

@@ -3,7 +3,8 @@
 //   sound_probe <clap> [<bank-velocity.clap> <bank-routes.clap> <bank-glide.clap> <drop-unknown-fx.clap> <drop-tables.clap> <reset-leaves-morph.clap>
 //                      <start-glides.clap> <idle-early.clap> <one-clock.clap>]
 //   sound_probe --tables <clap> [the last five of them]       the corners' own tables, and where the morph starts and rests, alone
-//   sound_probe --save <clap> <preset>|<saved file> <file>    that preset, or that sound, with edits a user makes, as a host saves it
+//   sound_probe --save <clap> <preset>|<saved file>|everything <file>    that preset, or that sound, with edits a user makes, or a
+//                                                             sound that uses every part at once, as a host saves it
 //   sound_probe --same <clap> <file> <file> <most db>         two saved states play alike, to within that
 // The must-fail builds are named in that order; each has to miss its own row.
 #define main short_probe_main
@@ -86,6 +87,29 @@ void work_on(Host& h, bool morph) {
   page(h, "\"type\":\"lock\",\"key\":\"osc1.detune\",\"offsets\":[0.1,-0.2,0.3]");
   page(h, "\"type\":\"morph\",\"settings\":{\"morph.on\":1,\"morph.temperature\":0.31,\"morph.seed\":0.5}");
   page(h, "\"type\":\"position\",\"x\":0.35,\"y\":0.62");
+}
+
+// Every part at once, on the running sound: three oscillators with a table in each corner, the morph, the glide, every effect,
+// the output stage held down, both kinds of source on the engine and on the effects, and a depth of a route's own.
+void everything(Host& h) {
+  Patch p;
+  p.preset = 0;
+  put(h, p);
+  h.activate();
+  work_on(h, true);
+  page(h, "\"type\":\"set\",\"values\":{\"fx/1.on\":1,\"fx/2.on\":1,\"fx/4.on\":1,\"fx/5.on\":1,\"fx/6.on\":1,\"fx/7.on\":1,\"fx/8.on\":1,\"fx/3.on\":1,"
+          "\"fx/1/fxfilter.cutoff\":0.6,\"fx/3/io.inGain\":0.65,\"fx/4/mix\":0.3,\"fx/5/drive.amount\":0.2,\"fx/7/mangle.mix\":0.3,"
+          "\"macro1\":0.6,\"macro2\":0.3,\"lfo1.rate\":0.6,\"lfo2.voice\":1,\"lfo3.sync\":1}");
+  const auto route = [&](const char* source, const char* target, const char* more) { page(h, fmt("\"type\":\"route\",\"op\":\"set\",\"source\":\"%s\",\"target\":\"%s\",%s", source, target, more)); };
+  route("lfo1", "fx/1/fxfilter.cutoff", "\"depth\":0.2,\"polarity\":\"bipolar\"");
+  route("macro1", "fx/5/drive.amount", "\"depth\":0.4");
+  route("macro1", "fx/4/mix", "\"depth\":0.3,\"corner\":2");
+  route("lfo3", "fx/2/verb.mix", "\"depth\":0.15");
+  route("lfo2", "osc3.tablePos", "\"depth\":0.3,\"polarity\":\"bipolar\"");
+  route("env2", "osc1.tablePos", "\"depth\":0.4");
+  route("vel", "env2>osc1.tablePos", "\"depth\":0.2");
+  route("macro2", "lfo1>fx/1/fxfilter.cutoff", "\"depth\":0.2");
+  route("random", "osc1.pan", "\"depth\":0.2");
 }
 
 // Loaded over `running` while it plays, then the chord: the same schedule for every caller, so the same samples.
@@ -389,9 +413,13 @@ int main(int argc, char** argv) {
   if (argc == 5 && mode == "--save") {
     if (!open_factory(argv[2])) return 2;
     Host h;
-    if (!put(h, patch_of(h, argv[3]))) return 2;
-    h.activate();
-    work_on(h, true);
+    if (!std::strcmp(argv[3], "everything")) {
+      everything(h);
+    } else {
+      if (!put(h, patch_of(h, argv[3]))) return 2;
+      h.activate();
+      work_on(h, true);
+    }
     std::ofstream(argv[4], std::ios::binary) << h.save();
     return 0;
   }
@@ -468,6 +496,23 @@ int main(int argc, char** argv) {
       }
       say("work", saved == text || saved[0] != '{', what, saved[0] == '{' ? "the host gets that text" : "this build gives a host the older text");
     }
+
+  {
+    Host a, b, c;
+    everything(a);
+    const std::string text = document(a);
+    const bool loads = b.load(text) && c.load(document(b)) && document(c) == text;
+    const Audio x = heard(a), y = heard(b), z = heard(c);
+    bool alike = true;
+    for (const std::uint32_t block : {64u, 97u, 1024u}) {
+      c.deactivate(), c.activate();
+      alike = same(x, play(c, kChord, block)) && alike;
+    }
+    int routes = 0;
+    for (std::size_t at = 0; (at = text.find("\"target\": \"fx/", at)) != std::string::npos; ++at) ++routes;
+    say("work", loads && routes == 4, "every part at once", fmt("reloaded and duplicated: the same text, %zu bytes, %d routes onto effects", text.size(), routes));
+    say("work", same(x, y) && same(x, z) && alike && peak_of(x) > 0.0005 && x.trip.empty(), "every part at once", fmt("the same samples, reloaded, duplicated and at three more block sizes (first difference %ld), peak %.3f", first_difference(x, y), peak_of(x)));
+  }
 
   // A change of preset still on its way: the save is that preset's document.
   for (int to : {5, size - 1}) {
@@ -554,7 +599,7 @@ int main(int argc, char** argv) {
   {
     Host a, b;
     Patch p;
-    p.preset = 21;
+    p.preset = tests_in_bank(a) + 4;
     put(a, p);
     double at = 0;
     const int level = int(a.id("osc1.level"));
@@ -564,7 +609,7 @@ int main(int argc, char** argv) {
     a.activate();
     std::vector<float> l(kBlock), r(kBlock);
     a.process(e, l.data(), r.data(), kBlock);
-    const bool loads = b.load(fmt("horde-engine-preview 2\npreset %d\n%d 0.33\n", 21 - tests_in_bank(b), level));
+    const bool loads = b.load(fmt("horde-engine-preview 2\npreset %d\n%d 0.33\n", p.preset - tests_in_bank(b), level));
     say("old text", loads && document(a) == document(b) && same(heard(a), heard(b)), "a build before the document", loads ? "restored: the same sound as that preset with that edit" : "refused");
   }
 

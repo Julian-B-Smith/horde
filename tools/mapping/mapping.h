@@ -43,9 +43,9 @@
 // IN THE PLUG-IN (tools/engine-preview/preview_plugin.cpp, mod_patch.h; probed by mod_probe.cpp).
 // - Each Slot holds a Mapping on its engine's own clock. A patch with no routes is never ticked and costs nothing.
 // - PA-3's order: a span's first-sample events, then tick() at clock % interval() == 0, then the rest. Spans end at control
-//   ticks while anything is routed. An idle block calls skip(), so an LFO keeps its place in silence at any block size.
+//   ticks while anything is routed. An idle block ticks too, with no voices, so an LFO keeps its place in silence at any block size.
 // - Offsets go to the engine as VoiceOffset {note_id (-1: every voice), add, keep}, a note-on's at the note-on's sample.
-//   Fx offsets reach one function, rack_offset(), which says what the rack still needs.
+//   Fx offsets reach one function, rack_offset(): the rack runs up to the tick that says one, then takes it.
 // - How a note starts: poly Fresh; mono with Retrigger on Rerun when a voice sounds; every other note in mono or legato over
 //   a sounding voice Continue.
 // - A route's edit is made on the audio thread on a copy (13 KB, no allocation). LFO rows and macros are ordinary values.

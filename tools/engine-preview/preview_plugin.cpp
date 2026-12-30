@@ -737,7 +737,13 @@ struct Plugin {
   std::atomic<double> wheel{0}, bend{0};       // audio thread writes: where the controllers stand, for the next engine
   std::atomic<bool> mod_live{false};           // the page's readout, once a block while anything is routed
   std::atomic<float> mod_source[mapping::kSources] = {}, mod_position[mapping::kLfos] = {};
-  std::atomic<std::uint64_t> mod_unsent{0};    // offsets for the rack, which takes none yet (rack_offset)
+  // The rack on the block being made, audio thread: how far it has run, and where the control tick being told stands.
+  struct RackRun {
+    float *left = nullptr, *right = nullptr;   // null: no block (a host's reset), so a value is only noted
+    const float* fade = nullptr;               // laid over what goes in (keep_tail)
+    bool idle = false, rang = false;
+    std::uint32_t done = 0, at = 0;
+  } rack_run;
   // The last document a restore applied, while its preset is still the one held (`applied_count`, against preset_word's):
   // the parts of it this build could not take go back into the next save, or saving here would erase them.
   preview::sound::Sound applied;
@@ -1238,8 +1244,8 @@ bool mod_target(const std::string& key, mapping::Target& out) {
     return true;
   }
   const int at = key.starts_with("fx/") ? testkeys().find(key) : -1;
-  const RackParam* rp = at < 0 || testkeys().row(at).stepped ? nullptr : rack_param(testkeys().row(at).id);
-  if (!rp || rp->key < 0) return false;
+  const RackParam* rp = at < 0 ? nullptr : rack_param(testkeys().row(at).id);
+  if (!rp || rp->key < 0 || !rack::takes_route(rack_table().slots[std::size_t(rp->slot)].keys[std::size_t(rp->key)])) return false;
   out = mapping::fx_target(rp->id, key.c_str(), rp->slot);
   return true;
 }
@@ -1377,12 +1383,30 @@ void start_mod(const Plugin& s, Slot& slot, bool wait = true) {
   slot.mod.reset(0);
 }
 
-// The one way modulation reaches the effects. NOT CONNECTED: this branch's rack takes none (B714's set_mod is on the
-// rack's own branch), so a route onto an effect is kept, saved and shown, and moves nothing. To connect it: call
-// s.rack.set_mod(o.target, o.add, o.keep) here; run the rack inside render(), on the spans the control ticks already cut
-// (Offset is said at a tick and holds from it), instead of once a block after it; after mod.skip() read mod.heard() for
-// each routed key, since an idle engine's block has no span; and clear_mods() where a slot is swapped in.
-void rack_offset(Plugin& s, const mapping::Offset&) { s.mod_unsent.fetch_add(1, std::memory_order_relaxed); }
+// ---- the rack on a block ----
+// It runs once, over the whole block, after the engine: unless a route moves an effect. A route's value changes at a control
+// tick, so the rack first runs up to that tick on the values it had (rack_offset), and the rest follows. So a routed effect
+// sounds the same at every block size, and a patch with no such route pays nothing.
+void rack_begin(Plugin& s, float* left, float* right, bool idle, const float* fade = nullptr) { s.rack_run = {left, right, fade, idle}; }
+void rack_to(Plugin& s, std::uint32_t until) {
+  Plugin::RackRun& r = s.rack_run;
+  if (!r.left || until <= r.done) return;
+  for (std::uint32_t i = r.done; r.fade && i < until; ++i) r.left[i] *= r.fade[i], r.right[i] *= r.fade[i];
+  r.rang = s.rack.process(r.left + r.done, r.right + r.done, until - r.done, r.idle) || r.rang;
+  r.done = until;
+}
+bool rack_end(Plugin& s, std::uint32_t frames) {   // true: some effect sounded
+  rack_to(s, frames);
+  s.rack_run.left = nullptr;
+  return s.rack_run.rang;
+}
+// The one way modulation reaches the effects: from the tick at rack_run.at on.
+void rack_offset(Plugin& s, const mapping::Offset& o) {
+#ifndef HORDE_PREVIEW_PLANT_FX_BLOCK   // mod_probe.cpp's must-fail build: a block's last value plays over all of it
+  rack_to(s, s.rack_run.at);
+#endif
+  s.rack.set_mod(o.target, o.add, o.keep);
+}
 
 // ---- the modulation as it plays, audio thread ----
 void push_offsets(Plugin& s, const mapping::Offsets& list, std::uint32_t sample) {
@@ -2558,6 +2582,7 @@ void render(Plugin& s, const clap_process_t* proc, float* left, float* right, st
   for (std::uint32_t pos = 0; pos < frames;) {
     std::uint32_t span = std::min(frames - pos, std::uint32_t(s.max_block));
     const std::uint64_t clock = engine.sample_clock();
+    s.rack_run.at = pos;
     s.events.clear();
     s.pitch.begin();
     if (transport_due) {
@@ -2700,6 +2725,15 @@ void skip_span(Plugin& s, Slot& slot, std::uint32_t frames) {
   }
   slot.engine->skip(frames - done);
 }
+// The modulation's ticks over a silent stretch that starts at the block's sample `pos`: an effect can still be ringing, and
+// moves with its routes.
+void skip_mod(Plugin& s, Slot& slot, std::uint64_t from, std::uint32_t frames, std::uint32_t pos) {
+  for (std::uint64_t at = (from + slot.ci - 1) / slot.ci * slot.ci; slot.mod.active() && at < from + frames; at += slot.ci) {
+    s.rack_run.at = pos + std::uint32_t(at - from);
+    for (const mapping::Offset& o : slot.mod.tick(at, nullptr, 0))
+      if (o.kind == mapping::Kind::Fx) horde2::underFlushToZero([&] { rack_offset(s, o); });
+  }
+}
 // The modulation's ticks with it, so its LFOs keep their place. With the morph on, each hears the pad first, as render()'s
 // do: the pad can still be on its way while the resolver says nothing (corners alike but for an LFO's rate, or a rare jump).
 void skip_engine(Plugin& s, Slot& slot, std::uint32_t frames) {
@@ -2711,7 +2745,7 @@ void skip_engine(Plugin& s, Slot& slot, std::uint32_t frames) {
     const std::uint64_t clock = slot.engine->sample_clock();
     const std::uint32_t span = walk ? std::min(frames - pos, std::uint32_t(slot.ci - clock % slot.ci)) : frames;
     if (walk && clock % slot.ci == 0) feed_morph(s, slot, clock > 0);
-    slot.mod.skip(clock, span);
+    skip_mod(s, slot, clock, span, pos);
     skip_span(s, slot, span);
     pos += span;
   }
@@ -2808,11 +2842,11 @@ void keep_tail(Plugin& s) {
   float* r = s.swap_r.data();
   const bool silent = s.live->engine->silent() && !s.live->busy;
   horde2::underFlushToZero([&] {
+    // Faded on its way in too: a kept rack goes on from this, and what resonates in it rings on an input that stops dead.
+    rack_begin(s, l, r, silent, s.swap_keep.data());
     if (silent) std::fill_n(l, n, 0.0f), std::fill_n(r, n, 0.0f);
     else render(s, &kNoInput, l, r, n, true);
-    // Faded here too: a kept rack goes on from this, and what resonates in it rings on an input that stops dead.
-    for (std::uint32_t i = 0; i < n; ++i) l[i] *= s.swap_keep[i], r[i] *= s.swap_keep[i];
-    s.rack.process(l, r, n, silent);
+    rack_end(s, n);
   });
   bool sounds = false;
   for (std::uint32_t i = 0; i < n; ++i) {
@@ -2845,6 +2879,9 @@ clap_process_status plugin_process(const clap_plugin_t* p, const clap_process_t*
     swap_took = std::chrono::duration<double>(std::chrono::steady_clock::now() - swap0).count();
     if (s.live) s.retired.store(s.live, std::memory_order_release);
     s.live = fresh;
+#ifndef HORDE_PREVIEW_PLANT_FX_STAYS   // mod_probe.cpp's must-fail build: the patch before leaves its routes on the effects
+    s.rack.clear_mods();   // the old patch's; this one says its own at its first tick
+#endif
     s.live_tag.store(fresh->generation << 8 | std::uint64_t(fresh->preset), std::memory_order_release);
     for (std::size_t m = 0; m < fresh->initial.size(); ++m) s.heard[m].store(fresh->initial[m], std::memory_order_relaxed);
     publish_heard_texts(s, *fresh);
@@ -2911,6 +2948,7 @@ clap_process_status plugin_process(const clap_plugin_t* p, const clap_process_t*
     std::fill_n(left, frames, 0.0f);
     std::fill_n(right, frames, 0.0f);
     if (proc->transport) tell_transport(*s.live, *proc->transport, s.live->engine->sample_clock());
+    rack_begin(s, left, right, true);
     skip_engine(s, *s.live, frames);
     s.pitch.skip(frames);
     // Zeros in: each slot still rings out while its declared tail runs (rack.h's idle cut). Whenever ANY slot ran, the
@@ -2918,7 +2956,7 @@ clap_process_status plugin_process(const clap_plugin_t* p, const clap_process_t*
     bool rang = false;
     horde2::underFlushToZero([&] {
 #ifndef HORDE_PREVIEW_PLANT_RACK_IDLE_CUT   // smoke.cpp's must-fail build: the idle engine's skip cuts every slot's tail
-      rang = s.rack.process(left, right, frames, true);
+      rang = rack_end(s, frames);
 #endif
     });
     rang = add_tail(s, left, right, frames) || rang || s.rack.master_due();
@@ -2947,14 +2985,15 @@ clap_process_status plugin_process(const clap_plugin_t* p, const clap_process_t*
   const auto t0 = std::chrono::steady_clock::now();
   // The rack inside the engine's flush-to-zero scope, as the engine is (rack.h, FLUSH-TO-ZERO): its slots' meters
   // count every block run outside it, and smoke.cpp holds that count at 0 against the build that moves it out.
+  rack_begin(s, left, right, false);
   horde2::underFlushToZero([&] {
     render(s, proc, left, right, frames);
 #ifndef HORDE_PREVIEW_PLANT_RACK_NO_FTZ
-    s.rack.process(left, right, frames, false);
+    rack_end(s, frames);
 #endif
   });
 #ifdef HORDE_PREVIEW_PLANT_RACK_NO_FTZ   // smoke.cpp's must-fail build: the rack runs outside flush-to-zero
-  s.rack.process(left, right, frames, false);
+  rack_end(s, frames);
 #endif
   add_tail(s, left, right, frames);
   guard_output(s, left, right, frames);
@@ -3082,6 +3121,7 @@ bool plugin_activate(const clap_plugin_t* p, double sample_rate, std::uint32_t, 
 #endif
   s.live = build_slot(s, wanted, keep);
   if (!s.live) return false;
+  s.rack.clear_mods();
   // B714 S2: the live slot takes no swap, so its FX are adopted here, while nothing processes, when this build is a
   // preset's load (`keep` false, which nothing above reaches in practice). A re-activation of the preset already built
   // is no load, and the FX stay. With the late sets since the latest change, as every patch load (adopt_patch).
@@ -3248,6 +3288,7 @@ void plugin_reset(const clap_plugin_t* p) {
   for (auto& n : s.notes) n = HostNote{};
   s.n_early = 0;
   slot.mod.reset(0);   // the engine's clock is at 0 again
+  s.rack.clear_mods();
 }
 
 // ---- params ----------------------------------------------------------------------------------------------------

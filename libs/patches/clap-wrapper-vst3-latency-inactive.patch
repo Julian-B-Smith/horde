@@ -1,0 +1,60 @@
+clap-wrapper-vst3-latency-inactive.patch: a VST3 host that asks for the
+latency while the plug-in is inactive is told to restart at most once per
+change, not at every activation (ADR-439 A5).
+
+Base:     clap-wrapper 35f524b771ec09f54c164720bb90f271273b37d3 (the libs/clap-wrapper pin, v0.15.1)
+Applied:  at configure time, after the other clap-wrapper patches, as they are.
+Checked:  tools/clap_wrapper_patch_check.py (./verify fast); the outcome by
+          tools/vst3_save_bench.cpp --sound on every --play build.
+
+PURPOSE. CLAP gives a latency only while active. Asked while inactive, the
+wrapper answered 0 and asked the host to restart at the next activation. A
+host that restarts on that request and asks again while inactive got the same
+again, without end. The wrapper now answers with the last activation's
+latency, and asks for a restart only when that answer was wrong.
+
+DEFAULT UNCHANGED. A plug-in without a latency answers 0 as before. A host
+that asks only while active hears what it heard.
+
+UPSTREAM STATUS. Not yet proposed. Suggesting it upstream is the lead's
+outward act.
+
+REMOVAL CONDITION. Delete this patch, its two list entries, its rule in
+tools/clap_wrapper_patch_check.py and its row in libs/patches/README.md when
+the pinned clap-wrapper settles by itself.
+
+--- a/clap-wrapper/src/wrapasvst3.cpp
++++ b/clap-wrapper/src/wrapasvst3.cpp
+@@ -211,7 +211,12 @@
+     // the freshly created ProcessAdapter needs the current bus activation states
+     updateAudioBusses();
+ 
+-    if (_missedLatencyRequest)
++    // Told once, and only if what the host was told while inactive is no longer so.
++    const uint32 latency = _plugin->_ext._latency ? _plugin->_ext._latency->get(_plugin->_plugin) : 0;
++    const bool told_wrong = _missedLatencyRequest && latency != _lastLatency;
++    _missedLatencyRequest = false;
++    _lastLatency = latency;
++    if (told_wrong)
+     {
+       latency_changed();
+     }
+@@ -287,7 +292,7 @@
+   if (!_active)
+   {
+     _missedLatencyRequest = true;
+-    return 0;
++    return _lastLatency;   // CLAP gives one only while active: the last activation's
+   }
+ 
+   _missedLatencyRequest = false;
+--- a/clap-wrapper/src/wrapasvst3.h
++++ b/clap-wrapper/src/wrapasvst3.h
+@@ -409,6 +409,7 @@
+   std::atomic_bool _requestUICallback = false;
+   std::atomic_bool _requestRestart = false;
+   bool _missedLatencyRequest = false;
++  uint32 _lastLatency = 0;
+ 
+   std::thread::id _main_thread_id{};
+   static const uint32_t _gui_invalid_size = 0xffffffff;
