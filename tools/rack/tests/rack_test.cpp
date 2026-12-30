@@ -429,26 +429,6 @@ struct Scale final : admission::Module {   // y = gain x + offset, so two of the
 void chain_and_transport_rules() {
   std::vector<Probe*> made;
   const rack::SlotTable base = probe_table({Probe::kRecorder, Probe::kRecorder}, made);
-  const auto play = [&](int first_chain, int second_chain) {
-    rack::SlotTable t = base;
-    t.slots[0].make = [] { return std::unique_ptr<admission::Module>(new Scale(2, 0)); };
-    t.slots[1].make = [] { return std::unique_ptr<admission::Module>(new Scale(1, 0.25)); };
-    t.slots[0].chain = first_chain;
-    t.slots[1].chain = second_chain;
-    rack::Rack r;
-    r.attach(t);
-    r.prepare(kRate);
-    r.set_on(0, true), r.set_on(1, true);
-    Scale::told = 0;
-    r.set_transport(93.5, 7, 8);
-    float l[4] = {0.5f, 0.5f, 0.5f, 0.5f}, rr[4] = {0.5f, 0.5f, 0.5f, 0.5f};
-    r.process(l, rr, 4, false);
-    r.set_transport(93.5, 7, 8);
-    r.set_transport(-1, 7, 8);
-    r.process(rr, l, 4, false);
-    return double(l[0]) == double(l[3]) ? float(rr[0]) : -1.0f;
-  };
-  // l after one pass, rr after two: read the first pass alone through a second rack for each order.
   const auto once = [&](int a, int b) {
     rack::SlotTable t = base;
     t.slots[0].make = [] { return std::unique_ptr<admission::Module>(new Scale(2, 0)); };
@@ -463,7 +443,21 @@ void chain_and_transport_rules() {
     return l[0];
   };
   check(once(0, 0) == 1.25f && once(1, 2) == 1.25f && once(2, 1) == 1.5f, "chain: slots run by the table's `chain`, lowest first, ties in slot order");
-  play(0, 0);
+  {
+    rack::SlotTable t = base;
+    for (rack::SlotRow& row : t.slots) row.make = [] { return std::unique_ptr<admission::Module>(new Scale(1, 0)); };
+    rack::Rack r;
+    r.attach(t);
+    r.prepare(kRate);
+    r.set_on(0, true), r.set_on(1, true);
+    Scale::told = 0;
+    float l[4] = {0.5f, 0.5f, 0.5f, 0.5f}, rr[4] = {0.5f, 0.5f, 0.5f, 0.5f};
+    r.set_transport(93.5, 7, 8);
+    r.process(l, rr, 4, false);
+    r.set_transport(93.5, 7, 8);
+    r.set_transport(-1, 7, 8);
+    r.process(l, rr, 4, false);
+  }
   check(Scale::bpm == 93.5 && Scale::num == 7 && Scale::den == 8 && Scale::told == 2,
         "tempo: every module is told the host's tempo and meter once, before it plays, and again only when they change; a tempo of -1 is no tempo (told " + std::to_string(Scale::told) + " for 2 slots)");
 }
