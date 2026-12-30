@@ -37,6 +37,7 @@
 #include "bank.h"
 #include "bridge_ext.h"
 #include "flush_to_zero.h"
+#include "glide_voice.h"
 #include "horde_engine.h"
 #include "morph_core.h"
 #include "product_identity.h"
@@ -443,10 +444,11 @@ void reactivate(Loaded& p, double rate = 44100, std::uint32_t max = 512) {
 }
 
 // ---- 10.3's glide, written again here from tests/wasm/item15b.mjs, not taken from the plug-in --------------------
-// A gliding note moves from `from` to f along ln f(t) = ln f + (ln from - ln f) e^(-3t/T). The plug-in carries a moving
-// pitch through IF-2's float stream, so the reference rounds each run value through float the same way, and a run ends
-// at the first sample whose float value is the note's own float pitch, where one event at f exactly takes over (the
-// render harness ends its double runs within 1e-9 of ln f, which a float can't resolve). The law is unchanged.
+// A gliding note moves from `from` to f along ln f(t) = ln f + (ln from - ln f) e^(-3t/T). glide_voice.h draws that curve
+// as straight lines between ticks 16 samples apart, so the plug-in is held to it within kGlideCents, not to the sample;
+// the lines themselves are held to the sample by offline(), which feeds the engine the same class's pitches.
+constexpr double kGlideCents = 0.12;
+double cents(double a, double b) { return std::fabs(1200 * std::log2(a / b)); }
 struct RefNote { long at = 0; double f = 0, from = 0; };   // from 0: on pitch
 double ref_twelve_tet(int key) { return 440 * std::pow(2.0, (key - 69) / 12.0); }
 double ref_law(const RefNote& n, long sample, double rate, double glide_s) {
@@ -454,14 +456,6 @@ double ref_law(const RefNote& n, long sample, double rate, double glide_s) {
   const double t = double(sample - n.at) / rate;
   return std::exp(std::log(n.f) + (std::log(n.from) - std::log(n.f)) * std::exp(-3 * t / glide_s));
 }
-// The pitch a note's voice reads at `sample`, as the plug-in feeds it: the float-rounded law, then f exactly.
-double ref_played(const RefNote& n, long sample, double rate, double glide_s) {
-  if (!n.from) return n.f;
-  for (long k = n.at; k <= sample; ++k)
-    if (float(ref_law(n, k, rate, glide_s)) == float(n.f)) return n.f;
-  return double(float(ref_law(n, sample, rate, glide_s)));
-}
-
 // The smoke chord's notes as 10.3 glides them: all four start at sample 0, each after the first gliding from the one
 // before it (held, so it glides; round 49), the first on pitch.
 std::vector<RefNote> chord_glides(int preset) {
@@ -486,21 +480,32 @@ std::vector<float> offline(int preset) {
     std::snprintf(line, sizeof line, "{\"sample\":0,\"time_s\":0,\"type\":\"note_on\",\"note_id\":%d,\"channel\":0,\"key\":%d,\"velocity\":%.17g}", k + 1, kChord[k], kVelocity);
     events.push_back({0, line});
   }
+  // The bank's glide through the plug-in's own class (its laws have a check of their own), each pitch held to 10.3 here.
   const std::vector<RefNote> glides = chord_glides(preset);
-  for (int k = 0; k < 4; ++k) {
-    const RefNote& n = glides[std::size_t(k)];
-    if (!n.from) continue;
-    std::string run = "{\"sample\":0,\"time_s\":0,\"type\":\"note_pitch\",\"note_id\":" + std::to_string(k + 1) + ",\"rate\":44100,\"hz_per_sample\":[";
-    long end = 0;
-    for (; end < long(kFrames); ++end) {
-      const float hz = float(ref_law(n, end, 44100, kBank[preset].glide_s));
-      if (hz == float(n.f)) break;
-      std::snprintf(line, sizeof line, "%s%.17g", end ? "," : "", double(hz));
-      run += line;
+  if (kBank[preset].glide_s > 0) {
+    preview::GlideVoices glide;
+    glide.prepare(44100, int(kFrames));
+    glide.set(preview::kLaw, 3);
+    glide.set(preview::kLagMs, kBank[preset].glide_s * 1000 / 3);
+    glide.set(preview::kChord, 1);
+    glide.begin();
+    for (int k = 0; k < 4; ++k) glide.note_on(0, k + 1, 0, kChord[k]);
+    glide.finish(kFrames);
+    double worst = 0;
+    for (const preview::PitchStream& x : glide.streams()) {
+      std::string run;
+      for (long i = 0; i < long(kFrames) && !std::isnan(x.hz[i]); ++i) {
+        worst = std::max(worst, cents(x.hz[i], ref_law(glides[std::size_t(x.id - 1)], i, 44100, kBank[preset].glide_s)));
+        std::snprintf(line, sizeof line, "%s%.17g", i ? "," : "", double(x.hz[i]));
+        run += line;
+      }
+      if (!run.empty()) events.push_back({0, "{\"sample\":0,\"time_s\":0,\"type\":\"note_pitch\",\"note_id\":" + std::to_string(x.id) + ",\"rate\":44100,\"hz_per_sample\":[" + run + "]}"});
     }
-    events.push_back({0, run + "]}"});
-    std::snprintf(line, sizeof line, "{\"sample\":%ld,\"time_s\":%.17g,\"type\":\"note_pitch\",\"note_id\":%d,\"hz\":%.17g}", end, end / 44100.0, k + 1, n.f);
-    if (end < long(kFrames)) events.push_back({end, line});
+    for (const preview::PitchEvent& e : glide.events()) {
+      std::snprintf(line, sizeof line, "{\"sample\":%u,\"time_s\":%.17g,\"type\":\"note_pitch\",\"note_id\":%d,\"hz\":%.17g}", e.sample, e.sample / 44100.0, e.id, e.hz);
+      events.push_back({long(e.sample), line});
+    }
+    check(!glide.streams().empty() && worst <= kGlideCents, std::string(kBank[preset].name) + ": the chord's glide is 10.3's within " + std::to_string(worst) + " cents");
   }
   for (int k = 0; k < 4; ++k) {
     std::snprintf(line, sizeof line, "{\"sample\":%u,\"time_s\":1.5,\"type\":\"note_off\",\"note_id\":%d,\"channel\":0,\"key\":%d}", kOff, k + 1, kChord[k]);
@@ -711,10 +716,10 @@ void chord_run(const clap_plugin_t* plugin, const preview_bridge_ext* bridge, in
   release_and_wait(plugin, {{8101, 60}, {8102, 64}, {8103, 67}});
 }
 
-// The first sample where `seen` and `want` differ, or -1.
+// The first sample where `seen` is further than kGlideCents from `want`, or -1.
 long first_miss(const std::vector<double>& seen, const std::vector<double>& want) {
   for (std::size_t k = 0; k < seen.size(); ++k)
-    if (!(seen[k] == want[k])) return long(k);
+    if (!(cents(seen[k], want[k]) <= kGlideCents)) return long(k);
   return -1;
 }
 
@@ -6056,14 +6061,14 @@ int main(int argc, char** argv) {
     const RefNote wrong{1000, ref_twelve_tet(67), ref_law(a, 1000, rate, glide_s)};   // from the first note, not the latest
     std::vector<double> want, linear, from_wrong;
     for (int k = 0; k < kSamples; ++k) {
-      want.push_back(ref_played(c, 1000 + k, rate, glide_s));
-      from_wrong.push_back(ref_played(wrong, 1000 + k, rate, glide_s));
+      want.push_back(ref_law(c, 1000 + k, rate, glide_s));
+      from_wrong.push_back(ref_law(wrong, 1000 + k, rate, glide_s));
       const double x = std::min(1.0, (k / rate) / glide_s);
       linear.push_back(double(float(c.from + (c.f - c.from) * x)));
     }
     const long miss = first_miss(seen, want);
     std::printf("     glide: C (67) from B (64, gliding from 60) over %d samples: first difference %ld; %.6f Hz -> %.6f Hz\n", kSamples, miss, seen.front(), seen.back());
-    check(miss < 0, "a note glides by 10.3's law, sample for sample, from the most recently started note");
+    check(miss < 0, "a note glides by 10.3's law, every sample within " + std::to_string(kGlideCents) + " cents, from the most recently started note");
     check(first_miss(seen, linear) >= 0, "control: a linear glide reads as different");
     check(first_miss(seen, from_wrong) >= 0, "control: a glide from the wrong note (the first, not the latest) reads as different");
 
@@ -6075,9 +6080,9 @@ int main(int argc, char** argv) {
     const RefNote n3{0, ref_twelve_tet(67), ref_law(n2, 0, rate, glide_s)};
     std::vector<double> want1, want2, want3;
     for (int k = 0; k < 2000; ++k) {
-      want1.push_back(ref_played(n1, k, rate, glide_s));
-      want2.push_back(ref_played(n2, k, rate, glide_s));
-      want3.push_back(ref_played(n3, k, rate, glide_s));
+      want1.push_back(ref_law(n1, k, rate, glide_s));
+      want2.push_back(ref_law(n2, k, rate, glide_s));
+      want3.push_back(ref_law(n3, k, rate, glide_s));
     }
     check(first_miss(chord[0], want1) < 0 && first_miss(chord[1], want2) < 0 && first_miss(chord[2], want3) < 0,
           "a chord: its first note on pitch, each later note gliding from the one before it (round 49)");

@@ -13,7 +13,9 @@
 #define HORDE_BANK_WITHOUT_TESTS   // this program makes what bank.h would include
 #include "bank.h"
 #include "demo_bank.h"
+#include "glide_voice.h"
 #include "horde_engine.h"
+#include "choc/text/choc_JSON.h"
 #include "manifest/manifest.h"
 
 namespace {
@@ -29,6 +31,25 @@ double level_db(const std::string& state, double by, std::string& out) {   // ou
   if (by != 0) e->flush(&ev, 1);
   out = e->save_state();
   return db;
+}
+// A test patch's own glide (glideSet: glide_row keys without "glide.", in units or option names), kept here and not in
+// demo_bank's reader: the whole bank is levelled again when that changes.
+bool glide_text_of(const choc::value::ValueView& set, std::string& out, std::string& error) {
+  char line[64];
+  for (std::uint32_t i = 0; i < set.size(); ++i) {
+    const auto member = set.getObjectMemberAt(i);
+    int param = -1;
+    for (int k = preview::kLaw; k < preview::kGlideParams; ++k)
+      if (std::string("glide.") + std::string(member.name) == preview::glide_row(k).key) param = k;
+    if (param < 0) { error = "no glide setting " + std::string(member.name); return false; }
+    double units = NAN, host = 0;
+    if (!member.value.isString()) units = member.value.getWithDefault<double>(NAN);
+    else if (preview::glide_from_text(param, std::string(member.value.getString()).c_str(), host)) units = preview::glide_units_of(param, host);
+    if (!(units >= preview::glide_row(param).lo && units <= preview::glide_row(param).hi)) { error = std::string(member.name) + ": out of range"; return false; }
+    std::snprintf(line, sizeof line, "{%d, %.17g}, ", param, units);
+    out += line;
+  }
+  return true;
 }
 }  // namespace
 
@@ -83,6 +104,18 @@ int main(int argc, char** argv) {
     }
     out << "{0, 0, 0}};\n";
   }
+  const choc::value::Value doc = choc::json::parse(text.str());
+  const auto patches = doc["patches"];
+  std::string glides = "static const TestGlide* const kTestGlides[] = {";
+  out << "struct TestGlide { int param; double units; };   // param: a preview::GlideParam; a patch's list ends at -1\n";
+  for (std::size_t i = 0; i < tests.size(); ++i) {
+    const auto patch = patches[std::uint32_t(i)];
+    std::string set;
+    if (patch.hasObjectMember("glideSet") && !glide_text_of(patch["glideSet"], set, error)) { std::fprintf(stderr, "gen_tests: %s: %s\n", tests[i].name.c_str(), error.c_str()); return 1; }
+    out << "static const TestGlide kTestGlide" << i << "[] = {" << set << "{-1, 0}};\n";
+    glides += "kTestGlide" + std::to_string(i) + ", ";
+  }
+  out << glides << "nullptr};\n";
   out << "static const EmbeddedPreset kTests[] = {\n";
   for (std::size_t i = 0; i < tests.size(); ++i) {
     std::snprintf(number, sizeof number, "%.17g", tests[i].glide_s);

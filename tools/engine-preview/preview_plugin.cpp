@@ -60,6 +60,7 @@
 #include "bridge_core.h"
 #include "bridge_ext.h"
 #include "flush_to_zero.h"
+#include "glide_voice.h"
 #include "horde_engine.h"
 #include "morph_core.h"
 #include "preview_gui.h"
@@ -88,8 +89,9 @@ constexpr int kPolyphonyCap = 8;
 // A power of two: edits waiting for the audio thread. A page `set` can carry every engine row at once (a preset morph,
 // a load), about 330 entries, and a message goes in whole or waits, so this holds a dozen of those.
 constexpr std::uint32_t kEditQueue = 4096;
-constexpr int kNoteRing = 128;
-constexpr std::uint64_t kScopeRing = 8192, kScopeWindow = 2048, kScopeStep = 16;   // a power of two; 128 points a frame          // recent note-ons, by note id, for the page's notes (a power of two)
+constexpr int kNoteRing = 128;   // recent note-ons, by note id, for the page's notes (a power of two)
+constexpr int kHostNotes = 256;  // the host's notes this follows from id to id (HostNote)
+constexpr std::uint64_t kScopeRing = 8192, kScopeWindow = 2048, kScopeStep = 16;   // a power of two; 128 points a frame
 #ifdef HORDE_PREVIEW_TEST_DEFAULT_FX   // preview-testfx-default alone (a test build, not a plant): the default carries FX
 constexpr const char* kDefaultPreset = kTestBankFxPreset;   // (ADR-417 r4's first activation, smoke.cpp)
 #else
@@ -102,6 +104,13 @@ constexpr clap_id kMorphXId = 0xA00001, kMorphYId = 0xA00002;
 // The rack's host parameters (B714) follow the morph's pair: every slot's switch and keys, by the ledger's ids
 // (host_ids.lock.json), in ascending id order, so the blocks laid before B714 keep their places and a new key lands
 // after them (rack_params below).
+// The glide's (B504), after the rack's in params order: glide_row's keys but voice.mode, which is the engine's own row.
+// A block of its own, far above the rack ledger's next free id.
+constexpr clap_id kGlideIdBase = 0xA80000;
+constexpr int kGlideCount = preview::kGlideParams - preview::kLaw;
+int glide_param(clap_id id) {   // its GlideParam, or -1
+  return id >= kGlideIdBase && id < kGlideIdBase + clap_id(kGlideCount) ? preview::kLaw + int(id - kGlideIdBase) : -1;
+}
 constexpr int kMaxPoints = 65;   // one key's waypoints as the page sends them: past MO-21's 8 the resolver refuses the list
 // The morph (B636). Events one span may carry: spans are cut at every control interval while the morph moves, so one
 // boundary's worth (every key and set) fits many times over. A resolver drop past this is counted, never silent.
@@ -198,7 +207,22 @@ const RackParam* rack_param(clap_id id) {
 // The rack's keys the page may name (B711, B714): fx/N/<address>, fx/N.on, and the ledger's pre-B714 aliases, each a
 // host parameter of this build. Built once on the main thread, read-only after; the audio thread knows them by id.
 const preview::bridge::TestKeys& testkeys() {
-  static const preview::bridge::TestKeys keys(preview::bridge::test_rows(rack_table()));
+  static const preview::bridge::TestKeys keys([] {
+    std::vector<preview::bridge::TestRow> list = preview::bridge::test_rows(rack_table());
+    for (int k = preview::kLaw; k < preview::kGlideParams; ++k) {   // the glide's, in the host's form, as a slot's own keys are
+      const preview::GlideRow& g = preview::glide_row(k);
+      preview::bridge::TestRow r;
+      r.key = g.key;
+      r.id = kGlideIdBase + clap_id(k - preview::kLaw);
+      r.name = g.key;
+      r.max = preview::glide_host_max(k);
+      r.def = preview::glide_host_of(k, g.def);
+      r.stepped = g.stepped;
+      for (int i = 0; g.stepped && i <= int(r.max); ++i) r.labels.push_back(preview::glide_option(k, i));
+      list.push_back(r);
+    }
+    return list;
+  }());
   return keys;
 }
 
@@ -230,8 +254,6 @@ struct Slot {
   std::uint32_t key_id[kMaxRouteKeys] = {};
   int n_keys = 0;
   double env_velocity[2] = {1, 1};
-  double glide_s = 0;          // B.1's glide and glideAlways, played by the pitch stand-in (B632)
-  bool glide_always = false;
   // The patch's FX (B714 S2, RS-6.15): staged on the main thread with the engine, adopted by the rack at the swap, the
   // engine's block boundary. Null for a build from a loaded state, whose chunk set the rack already (state_load). It
   // carries the rack's restore count (Staged::epoch), so a restore after the staging wins (rack.h, the one-writer rule).
@@ -423,33 +445,16 @@ struct Session {
   std::string out;               // the last frame's text, alive until the next
 };
 
-// The pitch stand-in's notes and bend (B632). Audio thread only; nothing here allocates once built.
-constexpr int kPitchNotes = 64;     // notes followed, newest first: an older one past this is forgotten
-constexpr int kPitchStreams = 16;   // notes gliding at once
-constexpr int kBendChanges = 64;    // bend messages in one span
-constexpr double kBendSemitones = 2;   // fixed, until B504's per-patch bend range
-struct PitchNote {
-  std::int32_t id = -1;
-  std::int16_t key = -1, channel = -1;
-  double tuning = 0;           // semitones, the note's tuning expression (IF-2: folded in once we set the pitch)
-  double f = 0;                // its 12-TET pitch, as the engine computes it (Note::hz), so a takeover changes nothing
-  double from = 0;             // where its glide starts; 0: it doesn't glide
-  std::uint64_t at = 0;        // its note-on on the engine's sample clock
-  bool held = false, gliding = false, taken = false, live = false;
+// One of the host's notes under the id this plug-in gives it. A host may give a note no id (a route's offset sent to -1
+// would reach every voice, PA-2), or give a new note an id whose last note still rings; the engine, the routes and the
+// glide see only `id`, which no two notes share. Audio thread only.
+struct HostNote {
+  std::int32_t host = -1, id = -1;
+  std::int16_t channel = -1, key = -1;
+  bool held = false, sounds = false;   // sounds: a voice plays it, as the engine reports it
 };
-struct BendChange { std::uint32_t sample; int channel; double semitones; };
-struct Pitch {
-  PitchNote notes[kPitchNotes];
-  int next = 0, last = -1;     // the next slot to fill; the most recently started note
-  double bend[16] = {};        // semitones per MIDI channel
-  double bend_at_start[16] = {};
-  BendChange changes[kBendChanges];
-  int n_changes = 0;
-  std::uint64_t span_clock = 0;   // the engine's sample clock at the span being built
-  float stream[kPitchStreams][kEngineMaxBlock];
-  horde::AudioStream streams[kPitchStreams];
-  int n_streams = 0;
-};
+// An expression sent before its note-on, at the same sample: the note-on takes the id it was sent under (IF-2, either order).
+struct EarlyNote { std::int32_t host = -1, id = -1; double tuning = NAN; };
 
 struct Plugin {
   clap_plugin_t plugin{};
@@ -617,8 +622,15 @@ struct Plugin {
   std::atomic<bool> out_peak_reset{false};
 
   std::vector<horde::Event> events;
-  Pitch pitch;                            // audio thread
-  std::int32_t next_note_id = 1 << 24;   // above any id a host's own counter reaches in a session
+  preview::GlideVoices pitch;             // audio thread while active
+  // The glide's settings, by GlideParam: `host` as the host set or reads them, `units` as the glide takes them and a save
+  // writes them (each kept, as neither gives back the other to the last bit). kMode is the engine's row and unused here.
+  std::atomic<double> glide_host[preview::kGlideParams] = {}, glide_units[preview::kGlideParams] = {};
+  int mode_row = -1;                      // voice.mode's manifest row
+  std::int32_t next_note_id = 1;
+  HostNote notes[kHostNotes];             // audio thread
+  EarlyNote early[8];                     // audio thread: this span's
+  int n_early = 0;
   std::atomic<std::uint64_t> nonfinite{0};
   // The trip guard. A trip lives in this instance alone and in no chunk, so what a project reopens as is never muted.
   // Clear names the trip it answers, by its number: a second click can't clear a later one.
@@ -667,7 +679,8 @@ struct Plugin {
   std::atomic<bool> want_morph{false};
   std::vector<horde::Event> morph_events, merged;   // audio thread: one span's morph events, and them merged with ours
   std::vector<horde::Event> piece;                  // audio thread: one piece of a span cut at a text
-  horde::AudioStream shifted[kPitchStreams];
+  horde::AudioStream pitch_streams[preview::GlideVoices::kStreams], shifted[preview::GlideVoices::kStreams];
+  int n_pitch_streams = 0;
   horde::HeardSet heard_scratch;                    // audio thread: one observe_setting_set's answer (kilobytes)
   std::atomic<std::uint32_t> last_frames{0};
   std::uint64_t frames_since_callback = 0;
@@ -1055,6 +1068,39 @@ bool load_due(const Plugin& s, int wanted) {
   return (s.force_build || wanted != s.built_preset || reload) && !keeps_shadow(s, wanted, reload);
 }
 
+// ---- the glide's settings (B504) -----------------------------------------------------------------------------------
+void store_glide(Plugin& s, int param, double units) {
+  s.glide_units[param].store(units, std::memory_order_relaxed);
+  s.glide_host[param].store(preview::glide_host_of(param, units), std::memory_order_relaxed);
+}
+// What a bank entry plays, every setting named, so nothing of the patch before it stays.
+void bank_glide(int preset, double (&units)[preview::kGlideParams]) {
+  for (int k = 0; k < preview::kGlideParams; ++k) units[k] = preview::glide_row(k).def;
+  const EmbeddedPreset& p = kBank[preset];
+  if (p.glide_s > 0) {   // 10.3's glide, 95 % there in glide_s: three time constants of a lag, each chord note from the one before
+    units[preview::kLaw] = 3;
+    units[preview::kLagMs] = p.glide_s * 1000 / 3;
+    units[preview::kFrom] = p.glide_always ? 2 : 0;
+    units[preview::kChord] = 1;
+  }
+  if (preset < kTestSize)
+    for (const TestGlide* g = kTestGlides[preset]; g->param >= 0; ++g) units[g->param] = g->units;
+}
+void load_glide(Plugin& s, int preset) {
+  double units[preview::kGlideParams];
+  bank_glide(preset, units);
+  for (int k = preview::kLaw; k < preview::kGlideParams; ++k) store_glide(s, k, units[k]);
+}
+int option_of(const horde::ParamInfo& p, double v) { return int(std::lround(v_to_host(p, v))); }
+// The live slot's settings into the glide, whose notes were just forgotten. Audio thread, or the activation.
+void start_glide(Plugin& s, const Slot& slot) {
+  s.pitch.reset();
+  if (s.mode_row >= 0) s.pitch.set(preview::kMode, option_of(*rows().all[std::size_t(s.mode_row)], slot.initial[std::size_t(s.mode_row)]));
+  for (int k = preview::kLaw; k < preview::kGlideParams; ++k) s.pitch.set(k, s.glide_units[k].load(std::memory_order_relaxed));
+  for (auto& n : s.notes) n = HostNote{};
+  s.n_early = 0;
+}
+
 Slot* build_slot(Plugin& s, int preset, bool keep_shadow) {
   auto slot = std::make_unique<Slot>();
   slot->preset = preset;
@@ -1064,8 +1110,7 @@ Slot* build_slot(Plugin& s, int preset, bool keep_shadow) {
   if (!slot->engine->load_state(kBank[preset].state).ok) return nullptr;
   slot->ci = std::uint64_t(std::max(1L, std::lround(s.sample_rate / 1500)));   // PA-3
   s.preset_text[std::size_t(preset)] = {slot->engine->ratios(0), slot->engine->ratios(1)};
-  slot->glide_s = kBank[preset].glide_s;
-  slot->glide_always = kBank[preset].glide_always;
+  if (!keep_shadow) load_glide(s, preset);
 
 #ifndef HORDE_PREVIEW_PLANT_NO_ROUTES   // the smoke test's must-fail build: without routes it must miss the reference
   for (int r = 0; r < kBank[preset].n_routes && slot->n_targets < kMaxTargets; ++r) {
@@ -1296,6 +1341,16 @@ bool set_param(Plugin& s, clap_id id, double value, std::uint32_t sample = 0) {
     if (s.live) note_late_set(s, id, value);   // active: the audio thread, and a preset's load may be on its way
     return true;
   }
+  if (const int g = glide_param(id); g >= 0) {   // the glide's own, never the engine's: heard from its sample
+    if (!std::isfinite(value)) return false;
+    value = std::clamp(value, 0.0, preview::glide_host_max(g));
+    if (preview::glide_row(g).stepped) value = std::round(value);
+    const double units = preview::glide_units_of(g, value);
+    s.glide_host[g].store(value, std::memory_order_relaxed);
+    s.glide_units[g].store(units, std::memory_order_relaxed);
+    if (s.live) s.pitch.set(g, units, sample);
+    return true;
+  }
   if (id == kMorphXId || id == kMorphYId) {   // the pad's position: the resolver's, never the engine's (IF-11, IF-12)
     if (!std::isfinite(value)) return false;
     const double v = std::clamp(value, 0.0, 1.0);
@@ -1315,6 +1370,7 @@ bool set_param(Plugin& s, clap_id id, double value, std::uint32_t sample = 0) {
   s.shadow[m].store(v, std::memory_order_relaxed);
   s.heard[m].store(v, std::memory_order_relaxed);
   if (slot && !slot->settings.on) corner_at(s, slot->settings.audible, std::size_t(m)).store(v, std::memory_order_relaxed);
+  if (slot && m == s.mode_row) s.pitch.set(preview::kMode, option_of(*rows().all[std::size_t(m)], v), sample);
   horde::Event e;
   e.type = horde::EventType::Param;
   e.param_id = id;
@@ -1325,7 +1381,7 @@ bool set_param(Plugin& s, clap_id id, double value, std::uint32_t sample = 0) {
 
 bool host_parameter(clap_id id) {
   if (id == kPresetId || id == kMorphXId || id == kMorphYId) return true;
-  if (rack_param(id)) return true;
+  if (rack_param(id) || glide_param(id) >= 0) return true;
   const int m = manifest_index(id);
   return m >= 0 && rows().host_of[std::size_t(m)] >= 0;
 }
@@ -1642,7 +1698,10 @@ std::uint64_t pack_note(const Plugin& s, std::int32_t note_id, bool gate) {
   return 0;   // a note we never saw start: no key to show
 }
 
-void pitch_forget_note(Pitch& p, std::int32_t id);
+void note_sounds(Plugin& s, std::int32_t id, bool sounds) {
+  for (auto& n : s.notes)
+    if (id >= 0 && n.id == id) n.sounds = sounds;
+}
 
 void follow_voices(Plugin& s, horde::Engine& engine) {
   horde::OutEvent buffer[64];
@@ -1653,16 +1712,26 @@ void follow_voices(Plugin& s, horde::Engine& engine) {
       if (e.voice < 0 || e.voice >= kMaxVoices) continue;
       std::atomic<std::uint64_t>& slot = s.voice_note[e.voice];
       switch (e.type) {
-        case horde::OutType::VoiceStarted: slot.store(pack_note(s, e.note_id, true), std::memory_order_relaxed); break;
+        case horde::OutType::VoiceStarted:
+          note_sounds(s, e.note_id, true);
+          slot.store(pack_note(s, e.note_id, true), std::memory_order_relaxed);
+          break;
         case horde::OutType::VoiceTaken:
-          pitch_forget_note(s.pitch, e.old_note_id);
+          s.pitch.voice_taken(e.old_note_id);
+          note_sounds(s, e.old_note_id, false);
+          note_sounds(s, e.new_note_id, true);
           slot.store(pack_note(s, e.new_note_id, true), std::memory_order_relaxed);
           break;
-        case horde::OutType::NoteChanged: slot.store(pack_note(s, e.new_note_id, true), std::memory_order_relaxed); break;
+        case horde::OutType::NoteChanged:
+          note_sounds(s, e.old_note_id, false);
+          note_sounds(s, e.new_note_id, true);
+          slot.store(pack_note(s, e.new_note_id, true), std::memory_order_relaxed);
+          break;
         case horde::OutType::VoiceReleased: slot.store(slot.load(std::memory_order_relaxed) & ~std::uint64_t(2), std::memory_order_relaxed); break;
         case horde::OutType::VoiceFreed:
           slot.store(0, std::memory_order_relaxed);
-          pitch_forget_note(s.pitch, e.note_id);
+          s.pitch.voice_freed(e.note_id);
+          note_sounds(s, e.note_id, false);
           break;
         default: break;
       }
@@ -1679,108 +1748,50 @@ void remember_note(Plugin& s, const horde::Event& on) {
   s.recent[s.recent_next++ % kNoteRing] = {on.note_id, on.key, on.value};
 }
 
-// ---- the pitch stand-in (B632) ---------------------------------------------------------------------------------
-// 10.3's glide, as tests/wasm/item15b.mjs writes it for the renders: a note that glides moves from `from` to its own
-// pitch f along ln f(t) = ln f + (ln from - ln f) e^(-3t/T), t seconds after its note-on, T the preset's glide (95 %
-// done at t = T). Unbent: the bend multiplies the result.
-double glide_hz(const PitchNote& n, std::uint64_t clock, double rate, double glide_s) {
-  if (!n.from) return n.f;
-  const double t = double(clock - n.at) / rate;
-  return std::exp(std::log(n.f) + (std::log(n.from) - std::log(n.f)) * std::exp(-3 * t / glide_s));
+// ---- the host's notes under our own ids ------------------------------------------------------------------------
+std::int32_t new_note_id(Plugin& s) {
+  const std::int32_t id = s.next_note_id;
+  s.next_note_id = id == std::numeric_limits<std::int32_t>::max() ? 1 : id + 1;
+  return id;
 }
-double bend_factor(double semitones) { return std::pow(2.0, semitones / 12.0); }
-double twelve_tet(int key, double tuning) { return 440 * std::pow(2.0, (key - 69) / 12.0 + tuning / 12); }   // the engine's Note::hz
-
-void forget_pitch(Pitch& p) {
-  for (auto& n : p.notes) n = PitchNote{};
-  p.next = 0;
-  p.last = -1;
-}
-
-PitchNote* pitch_note(Pitch& p, std::int32_t id) {
-  if (id < 0) return nullptr;
-  for (auto& n : p.notes)
-    if (n.live && n.id == id) return &n;
-  return nullptr;
-}
-
-void push_pitch(Plugin& s, std::int32_t id, double hz) {
-  horde::Event e;
-  e.type = horde::EventType::NotePitch;
-  e.note_id = id;
-  e.value = hz;
-  if (s.events.size() < kMaxEvents) s.events.push_back(e);
-}
-
-// A note-on: whether it glides (10.3: when a note is held, or always with glideAlways; from the most recently started
-// note, a chord's earlier note included, at the pitch that note sounds at this one's first sample), and if it glides
-// or a bend stands on its channel, its pitch from its first sample (IF-2), so it never sounds 12-TET first.
-void pitch_note_on(Plugin& s, const horde::Event& on, std::uint32_t sample) {
-  Pitch& p = s.pitch;
-  const Slot* slot = s.live;
-  const std::uint64_t at = p.span_clock + sample;
-  bool any_held = false;
-  for (const auto& n : p.notes) any_held = any_held || (n.live && n.held);
-  const PitchNote* src = p.last >= 0 && p.notes[p.last].live ? &p.notes[p.last] : nullptr;
-  PitchNote& n = p.notes[p.next];
-  const int index = p.next;
-  p.next = (p.next + 1) % kPitchNotes;
-  PitchNote fresh;
-  fresh.id = on.note_id;
-  fresh.key = on.key;
-  fresh.channel = on.channel;
-  fresh.f = twelve_tet(on.key, 0);
-  fresh.at = at;
-  fresh.held = fresh.live = true;
-  if (slot && slot->glide_s > 0 && src && (any_held || slot->glide_always)) {
-    const double from = glide_hz(*src, at, s.sample_rate, slot->glide_s);
-    if (from != fresh.f) {
-      fresh.from = from;
-      fresh.gliding = fresh.taken = true;
+// A note-on's own id. `tuning`: what an expression sent just before it gave this note, or NaN.
+std::int32_t start_note(Plugin& s, std::int32_t host, int channel, int key, double& tuning) {
+  std::int32_t id = -1;
+  for (int i = 0; host >= 0 && i < s.n_early; ++i)
+    if (s.early[i].host == host) {
+      id = s.early[i].id;
+      tuning = s.early[i].tuning;
+      s.early[i] = s.early[--s.n_early];
+      break;
     }
-  }
-  n = fresh;
-  p.last = index;
-  const int ch = std::clamp<int>(on.channel, 0, 15);
-  if (n.gliding) {
-    // The glide's first pitch as an event at the note-on too, not only in the stream: the engine sets up a voice from
-    // its pitch at the start (IF-2: "a glide begins at its start pitch"), and the stream reaches it one sample later.
-    // The same float value the stream carries there, so the two never disagree.
-    push_pitch(s, n.id, double(float(glide_hz(n, at, s.sample_rate, slot->glide_s) * bend_factor(p.bend[ch]))));
-  } else if (p.bend[ch] != 0) {
-    n.taken = true;
-    push_pitch(s, n.id, n.f * bend_factor(p.bend[ch]));
-  }
+  if (id < 0) id = new_note_id(s);
+  // The least missed entry: one no key or voice holds, else the oldest.
+  HostNote* at = &s.notes[0];
+  const auto rank = [](const HostNote& n) { return n.id < 0 ? 0 : !n.held && !n.sounds ? 1 : !n.held ? 2 : 3; };
+  for (auto& n : s.notes)
+    if (rank(n) < rank(*at) || (rank(n) == rank(*at) && n.id < at->id)) at = &n;
+  *at = {host, id, std::int16_t(channel), std::int16_t(key), true, true};
+  return id;
+}
+bool host_match(const HostNote& n, std::int32_t host, int channel, int key) {   // CLAP's: every field given must match
+  return n.id >= 0 && (host < 0 || n.host == host) && (channel < 0 || n.channel == channel) && (key < 0 || n.key == key);
+}
+// Calls `f(id)` for each note an event naming host id `host` (0 or more) means: the held ones, else the newest still
+// sounding. False when there is none.
+template <class F>
+bool each_note(Plugin& s, std::int32_t host, int channel, int key, F f) {
+  bool any = false;
+  for (const auto& n : s.notes)
+    if (n.held && host_match(n, host, channel, key)) any = true, f(n.id);
+  if (any) return true;
+  const HostNote* last = nullptr;
+  for (const auto& n : s.notes)
+    if (n.sounds && host_match(n, host, channel, key) && (!last || n.id > last->id)) last = &n;
+  if (last) f(last->id);
+  return last != nullptr;
 }
 
-void pitch_note_off(Pitch& p, const horde::Event& off) {
-  for (auto& n : p.notes) {
-    if (!n.live || !n.held) continue;
-    const bool match = off.note_id >= 0 ? n.id == off.note_id
-                                        : (off.channel < 0 || off.channel == n.channel) && (off.key < 0 || off.key == n.key);
-    if (match) n.held = false;
-  }
-}
-
-void pitch_bend(Plugin& s, int channel, double semitones, std::uint32_t sample) {
-  Pitch& p = s.pitch;
-  p.bend[channel] = semitones;
-  if (p.n_changes < kBendChanges) p.changes[p.n_changes++] = {sample, channel, semitones};
-  for (auto& n : p.notes) {
-    if (!n.live || n.channel != channel || n.gliding) continue;   // a gliding note's stream reads the bend sample by sample
-    n.taken = true;
-    push_pitch(s, n.id, n.f * bend_factor(semitones));
-  }
-}
-
-void pitch_tuning(Plugin& s, std::int32_t id, double semitones) {
-  PitchNote* n = pitch_note(s.pitch, id);
-  if (!n) return;
-  n->tuning = semitones;
-  n->f = twelve_tet(n->key, semitones);
-  if (n->taken && !n->gliding) push_pitch(s, n->id, n->f * bend_factor(s.pitch.bend[std::clamp<int>(n->channel, 0, 15)]));
-}
-
+// ---- the glide's pitch into the engine (B504, glide_voice.h) -----------------------------------------------------
 // Events stay in sample order, which the engine reads them in: a glide's last pitch goes in at its own sample.
 void insert_pitch(Plugin& s, std::uint32_t sample, std::int32_t id, double hz) {
   if (s.events.size() >= kMaxEvents) return;
@@ -1793,46 +1804,34 @@ void insert_pitch(Plugin& s, std::uint32_t sample, std::int32_t id, double hz) {
   s.events.insert(at, e);   // within the capacity reserved at activation: no allocation
 }
 
-// Each gliding note's pitch for the span, one value per sample (IF-2's audio-rate input, float32). NaN where it gives
-// none: before the note starts, and from the sample its glide arrives, where one exact NotePitch at f takes over. It
-// arrives when its float value equals the note's own float pitch: the stream can't carry anything finer, so this is
-// item15b.mjs's end of a run (within 1e-9 of ln f) at the resolution the stream has, and it needs no threshold.
-void pitch_streams(Plugin& s, std::uint32_t span) {
-  Pitch& p = s.pitch;
-  const Slot* slot = s.live;
-  p.n_streams = 0;
-  for (auto& n : p.notes) {
-    if (!n.live || !n.gliding || !slot || p.n_streams == kPitchStreams) continue;
-    float* out = p.stream[p.n_streams];
-    const int ch = std::clamp<int>(n.channel, 0, 15);
-    double semitones = p.bend_at_start[ch];
-    int change = 0;
-    for (std::uint32_t k = 0; k < span; ++k) {
-      while (change < p.n_changes && p.changes[change].sample <= k) {
-        if (p.changes[change].channel == ch) semitones = p.changes[change].semitones;
-        ++change;
-      }
-      const std::uint64_t clock = p.span_clock + k;
-      if (!n.gliding || clock < n.at) { out[k] = NAN; continue; }
-      const double factor = bend_factor(semitones);
-      const float value = float(glide_hz(n, clock, s.sample_rate, slot->glide_s) * factor);
-      if (value == float(n.f * factor)) {
-        n.gliding = false;
-        insert_pitch(s, k, n.id, n.f * factor);
-        out[k] = NAN;
-        continue;
-      }
-      out[k] = value;
-    }
-    p.streams[p.n_streams++] = {n.id, horde::StreamTarget::VoicePitchHz, 0, out};
-  }
-  std::copy(std::begin(p.bend), std::end(p.bend), std::begin(p.bend_at_start));
-  p.n_changes = 0;
+// The span's pitches: each exact one as an event at its sample, each moving one as a stream, NaN where it gives none.
+void finish_pitch(Plugin& s, std::uint32_t span) {
+  s.pitch.finish(span);
+  for (const preview::PitchEvent& e : s.pitch.events()) insert_pitch(s, e.sample, e.id, e.hz);
+  s.n_pitch_streams = 0;
+  for (const preview::PitchStream& x : s.pitch.streams()) s.pitch_streams[s.n_pitch_streams++] = {x.id, horde::StreamTarget::VoicePitchHz, 0, x.hz};
 }
 
-void pitch_forget_note(Pitch& p, std::int32_t id) {
-  for (auto& n : p.notes)
-    if (n.live && n.id == id) n.live = false;
+void push_event(Plugin& s, const horde::Event& e) {
+  if (s.events.size() < kMaxEvents) s.events.push_back(e);
+}
+void note_on(Plugin& s, horde::Event e, std::int32_t host, std::uint32_t sample) {
+  double tuning = NAN;
+  e.note_id = start_note(s, host, e.channel, e.key, tuning);
+  remember_note(s, e);
+  push_event(s, e);
+  s.pitch.note_on(sample, e.note_id, e.channel, e.key);
+  if (!std::isnan(tuning)) s.pitch.tuning(sample, e.note_id, e.channel, e.key, tuning);
+}
+void note_off(Plugin& s, horde::Event e, std::int32_t host, std::uint32_t sample) {
+  const auto off = [&](std::int32_t id) {
+    e.note_id = id;
+    push_event(s, e);
+    s.pitch.note_off(sample, id, e.channel, e.key);
+  };
+  if (host < 0) off(-1);   // by channel and key, as the engine finds it (VO-1)
+  else for (const auto& n : s.notes) if (n.held && host_match(n, host, e.channel, e.key)) off(n.id);
+  for (auto& n : s.notes) if (host_match(n, host, e.channel, e.key)) n.held = false;
 }
 
 // One CLAP event to engine events, at `sample` in the span being built.
@@ -1843,22 +1842,15 @@ void translate(Plugin& s, const clap_event_header_t* h, std::uint32_t sample) {
       const auto* n = reinterpret_cast<const clap_event_note_t*>(h);
       horde::Event e;
       e.type = h->type == CLAP_EVENT_NOTE_ON ? horde::EventType::NoteOn : horde::EventType::NoteOff;
-      e.note_id = n->note_id;
-      // VST3 and AU hosts often send -1. A route's offset addressed to -1 would reach every voice (PA-2), so a
-      // note-on always gets an id of its own; its note-off still finds it by channel and key (VO-1).
-      if (h->type == CLAP_EVENT_NOTE_ON && e.note_id < 0) e.note_id = s.next_note_id++;
       e.channel = n->channel;
       e.key = n->key;
       e.value = h->type == CLAP_EVENT_NOTE_CHOKE ? 0 : n->velocity;
-      if (h->type == CLAP_EVENT_NOTE_ON) remember_note(s, e);
-      if (s.events.size() < kMaxEvents) s.events.push_back(e);
-      if (h->type == CLAP_EVENT_NOTE_ON) pitch_note_on(s, e, sample);
-      else pitch_note_off(s.pitch, e);
+      if (h->type == CLAP_EVENT_NOTE_ON) note_on(s, e, n->note_id, sample);
+      else note_off(s, e, n->note_id, sample);
     } else if (h->type == CLAP_EVENT_NOTE_EXPRESSION) {
       const auto* x = reinterpret_cast<const clap_event_note_expression_t*>(h);
       horde::Event e;
       e.type = horde::EventType::Expression;
-      e.note_id = x->note_id;
       e.channel = x->channel;
       e.key = x->key;
       e.value = x->value;
@@ -1871,8 +1863,20 @@ void translate(Plugin& s, const clap_event_header_t* h, std::uint32_t sample) {
         case CLAP_NOTE_EXPRESSION_BRIGHTNESS: e.expression = horde::ExpressionKind::Brightness; break;
         default: e.expression = horde::ExpressionKind::Pressure; break;
       }
-      if (s.events.size() < kMaxEvents) s.events.push_back(e);
-      if (e.expression == horde::ExpressionKind::Tuning) pitch_tuning(s, e.note_id, e.value);
+      const bool tuning = e.expression == horde::ExpressionKind::Tuning;
+      const auto express = [&](std::int32_t id) {
+        e.note_id = id;
+        push_event(s, e);
+        if (tuning) s.pitch.tuning(sample, id, e.channel, e.key, e.value);
+      };
+      if (x->note_id < 0) express(-1);
+      else if (!each_note(s, x->note_id, e.channel, e.key, express) && s.n_early < int(std::size(s.early))) {
+        int k = 0;
+        while (k < s.n_early && s.early[k].host != x->note_id) ++k;
+        if (k == s.n_early) s.early[s.n_early++] = {x->note_id, new_note_id(s), NAN};
+        if (tuning) s.early[k].tuning = e.value;
+        express(s.early[k].id);
+      }
     } else if (h->type == CLAP_EVENT_PARAM_VALUE) {
       const auto* p = reinterpret_cast<const clap_event_param_value_t*>(h);
       set_param(s, p->param_id, p->value, sample);
@@ -1883,35 +1887,37 @@ void translate(Plugin& s, const clap_event_header_t* h, std::uint32_t sample) {
       e.channel = std::int16_t(channel);
       if (status == 0x90 && d2 > 0) {
         e.type = horde::EventType::NoteOn;
-        e.note_id = s.next_note_id++;
         e.key = std::int16_t(d1);
         e.value = d2 / 127.0;
-        remember_note(s, e);
-        if (s.events.size() < kMaxEvents) s.events.push_back(e);
-        pitch_note_on(s, e, sample);   // its pitch, if any, after it: same sample, either order (IF-2)
+        note_on(s, e, -1, sample);
         for (std::size_t i = before; i < s.events.size(); ++i) s.events[i].sample = sample;
         return;
       } else if (status == 0x80 || status == 0x90) {
         e.type = horde::EventType::NoteOff;
         e.key = std::int16_t(d1);
-        pitch_note_off(s.pitch, e);
+        note_off(s, e, -1, sample);
+        for (std::size_t i = before; i < s.events.size(); ++i) s.events[i].sample = sample;
+        return;
       } else if (status == 0xB0 && d1 == 64) {
         e.type = horde::EventType::Pedal;
         e.value = d2;
+        s.pitch.pedal(sample, channel, d2 >= 64);
       } else if (status == 0xB0 && d1 == 120) {
         e.type = horde::EventType::AllSoundOff;
-        for (auto& n : s.pitch.notes) n.held = false;
+        s.pitch.all_sound_off(sample);
+        for (auto& n : s.notes) n.held = false;
       } else if (status == 0xB0 && d1 == 123) {
         e.type = horde::EventType::AllNotesOff;
-        for (auto& n : s.pitch.notes) n.held = false;
+        s.pitch.all_notes_off(sample);
+        for (auto& n : s.notes) n.held = false;
       } else if (status == 0xD0) {
         e.type = horde::EventType::ChannelPressure;
         e.value = d1 / 127.0;
       } else if (status == 0xE0) {
 #ifndef HORDE_PREVIEW_PLANT_DROP_BEND   // smoke.cpp's must-fail build: a bend that never arrives
-        // 14 bits, centre 8192, at a fixed +/-2 semitones: the top and bottom values reach exactly +2 and -2.
+        // 14 bits, centre 8192: the top and bottom values reach the bend range exactly.
         const int value = (d1 & 0x7F) | ((d2 & 0x7F) << 7);
-        pitch_bend(s, channel, kBendSemitones * (value - 8192) / (value >= 8192 ? 8191.0 : 8192.0), sample);
+        s.pitch.bend(sample, channel, (value - 8192) / (value >= 8192 ? 8191.0 : 8192.0));
 #endif
         for (std::size_t i = before; i < s.events.size(); ++i) s.events[i].sample = sample;
         return;
@@ -1980,6 +1986,7 @@ std::size_t morph_to_events(Plugin& s, Slot& slot, std::size_t n, std::uint64_t 
       const int m = manifest_index(ev.param_id);
       if (m >= 0) {
         s.heard[m].store(ev.value, std::memory_order_relaxed);
+        if (m == s.mode_row) s.pitch.set(preview::kMode, option_of(*rows().all[std::size_t(m)], ev.value));   // from the next span
         // Not a parameter change the host is told of (IF-4: the morph's values aren't edits), but its panel would show
         // the old sound: a rescan of values, as a preset load asks for, keeps it truthful without writing automation.
         if (off) {
@@ -2018,6 +2025,7 @@ std::size_t morph_to_events(Plugin& s, Slot& slot, std::size_t n, std::uint64_t 
           }
           const int m = manifest_index(id);
           if (m >= 0 && top.values) s.heard[m].store(top.values[k], std::memory_order_relaxed);
+          if (m >= 0 && m == s.mode_row && top.values) s.pitch.set(preview::kMode, option_of(*rows().all[std::size_t(m)], top.values[k]));
         }
       }
     } else {
@@ -2044,9 +2052,9 @@ void merge_events(Plugin& s) {
 void run_span(Plugin& s, Slot& slot, const horde::Event* events, std::size_t n_events, const MorphTexts* texts, std::size_t n_texts,
               float* left, float* right, std::uint32_t span) {
   horde::Engine& engine = *slot.engine;
-  const horde::AudioStream* streams = s.pitch.n_streams ? s.pitch.streams : nullptr;
+  const horde::AudioStream* streams = s.n_pitch_streams ? s.pitch_streams : nullptr;
   if (n_texts == 0) {
-    engine.process(events, n_events, streams, std::size_t(s.pitch.n_streams), left, right, int(span));
+    engine.process(events, n_events, streams, std::size_t(s.n_pitch_streams), left, right, int(span));
     return;
   }
   horde::AudioStream* shifted = s.shifted;   // the pitch streams from a cut onwards
@@ -2061,11 +2069,11 @@ void run_span(Plugin& s, Slot& slot, const horde::Event* events, std::size_t n_e
         piece[n] = events[e];
         piece[n++].sample -= done;
       }
-      for (int k = 0; k < s.pitch.n_streams; ++k) {
-        shifted[k] = s.pitch.streams[k];
+      for (int k = 0; k < s.n_pitch_streams; ++k) {
+        shifted[k] = s.pitch_streams[k];
         shifted[k].samples += done;
       }
-      engine.process(piece, n, streams ? shifted : nullptr, std::size_t(s.pitch.n_streams), left + done, right + done, int(until - done));
+      engine.process(piece, n, streams ? shifted : nullptr, std::size_t(s.n_pitch_streams), left + done, right + done, int(until - done));
       done = until;
     }
     if (t < n_texts) {
@@ -2073,6 +2081,14 @@ void run_span(Plugin& s, Slot& slot, const horde::Event* events, std::size_t n_e
       copy_text(slot.heard_text[texts[t].osc], kTextBytes, texts[t].text);
     }
   }
+}
+
+bool starts_note(const clap_event_header_t* h) {
+  if (h->space_id != CLAP_CORE_EVENT_SPACE_ID) return false;
+  if (h->type == CLAP_EVENT_NOTE_ON) return true;
+  if (h->type != CLAP_EVENT_MIDI) return false;
+  const auto* m = reinterpret_cast<const clap_event_midi_t*>(h);
+  return (m->data[0] & 0xF0) == 0x90 && m->data[2] > 0;
 }
 
 // `tail`: the outgoing sound's last few ms (keep_tail). It plays on as it was: the edits waiting are the new sound's, and the
@@ -2090,7 +2106,7 @@ void render(Plugin& s, const clap_process_t* proc, float* left, float* right, st
     const bool routed = slot.n_targets > 0;
     if (routed) span = std::min(span, std::uint32_t(slot.ci - clock % slot.ci));
     s.events.clear();
-    s.pitch.span_clock = clock;
+    s.pitch.begin();
     if (transport_due) {
       transport_due = false;
       horde::Event e;
@@ -2118,6 +2134,13 @@ void render(Plugin& s, const clap_process_t* proc, float* left, float* right, st
 #ifndef HORDE_PREVIEW_PROBE_WHOLE_SPANS   // B642's measurement build: the morph's events ride in whole spans instead
     if (resolver && (slot.settings.on || slot.busy)) span = std::min(span, std::uint32_t(slot.ci - clock % slot.ci));
 #endif
+    // Up to the next note-on past the first sample: where a glide starts reads which voices live, and the engine says so
+    // only after a span, so a span that ran on past one would make the start depend on the host's block.
+    for (std::uint32_t k = next; k < n_in; ++k) {
+      const clap_event_header_t* h = in->get(in, k);
+      if (h->time >= pos + span) break;
+      if (h->time > pos && starts_note(h)) { span = h->time - pos; break; }
+    }
     // The span's first sample: its events, then the routes (PA-3's order, as the render harness plays them).
     while (next < n_in) {
       const clap_event_header_t* h = in->get(in, next);
@@ -2132,18 +2155,20 @@ void render(Plugin& s, const clap_process_t* proc, float* left, float* right, st
       translate(s, h, h->time - pos);
       ++next;
     }
-    pitch_streams(s, span);
+    finish_pitch(s, span);
     const std::size_t n_morph = resolver ? resolver->process(span, slot.morph_out.data(), slot.morph_out.size()) : 0;
     slot.busy = n_morph > 0;
     s.block_moving = s.block_moving || n_morph > 0;
     if (n_morph == 0) {   // the morph said nothing: the path every span took before it existed
-      engine.process(s.events.data(), s.events.size(), s.pitch.n_streams ? s.pitch.streams : nullptr, std::size_t(s.pitch.n_streams), left + pos, right + pos, int(span));
+      engine.process(s.events.data(), s.events.size(), s.n_pitch_streams ? s.pitch_streams : nullptr, std::size_t(s.n_pitch_streams), left + pos, right + pos, int(span));
     } else {
       MorphTexts texts[kMaxTexts];
       const std::size_t n_texts = morph_to_events(s, slot, n_morph, clock, texts);
       merge_events(s);
       run_span(s, slot, s.merged.data(), s.merged.size(), texts, n_texts, left + pos, right + pos, span);
     }
+    s.n_early = 0;   // the engine keeps an expression for a note-on of the same call only
+    follow_voices(s, engine);
     pos += span;
   }
 }
@@ -2311,7 +2336,7 @@ clap_process_status plugin_process(const clap_plugin_t* p, const clap_process_t*
     for (std::size_t m = 0; m < fresh->initial.size(); ++m) s.heard[m].store(fresh->initial[m], std::memory_order_relaxed);
     publish_heard_texts(s, *fresh);
     forget_voices(s);   // a new engine starts with no voices; the old one's notes stop at the swap
-    forget_pitch(s.pitch);   // and no note to glide from: a render on a fresh engine starts the same way
+    start_glide(s, *fresh);   // and no note to glide from: a render on a fresh engine starts the same way
     // B714 S2: the patch's FX at the same boundary, in one call (RS-6.6), before this block's rack runs, unless a state
     // restore began after they were staged (adopt refuses them: rack.h, the one-writer rule); the host is asked to read
     // the rack's values again, as the engine's were read when the slot was built.
@@ -2369,6 +2394,7 @@ clap_process_status plugin_process(const clap_plugin_t* p, const clap_process_t*
     std::fill_n(right, frames, 0.0f);
     skip_morph(s, *s.live, frames);
     s.live->engine->skip(frames);
+    s.pitch.skip(frames);
     // Zeros in: each slot still rings out while its declared tail runs (rack.h's idle cut). Whenever ANY slot ran, the
     // block is sound: guarded and metered as any block is (before B714 only one module's ringing set this).
     bool rang = false;
@@ -2416,8 +2442,6 @@ clap_process_status plugin_process(const clap_plugin_t* p, const clap_process_t*
   add_tail(s, left, right, frames);
   guard_output(s, left, right, frames);
   tap(s, left, right, frames);
-  // After the timed span: the page's notes and its silence flag cost a few loads, and aren't the engine's cost.
-  follow_voices(s, *s.live->engine);
   if (s.live->resolver && s.want_morph.load(std::memory_order_relaxed)) {
     publish_heard_sets(s, *s.live);
     publish_heard_texts(s, *s.live);
@@ -2548,6 +2572,8 @@ bool plugin_activate(const clap_plugin_t* p, double sample_rate, std::uint32_t, 
   s.reloads_taken = reloads;
   s.live->reloads = reloads;   // none on its way for the drain to wait for (load_on_its_way)
   s.live->fx_done.store(true, std::memory_order_release);   // taken or not, never a waiting load a save should write
+  s.pitch.prepare(sample_rate, s.max_block);
+  start_glide(s, *s.live);
   s.newest = s.live;
   s.live_tag.store(s.live->generation << 8 | std::uint64_t(s.live->preset), std::memory_order_release);
   s.built_preset = wanted;
@@ -2628,6 +2654,8 @@ bool plugin_init(const clap_plugin_t* p) {
   s.session.test_page_host.assign(tests, NAN);
   s.session.test_gesture_open.assign(tests, false);
   set_wanted(s, default_preset(), Count::Never);
+  load_glide(s, default_preset());
+  if (const horde::ParamInfo* row = horde::find_param("voice.mode")) s.mode_row = manifest_index(row->id);
   for (int k = 0; k < 2; ++k)
     if (const horde::ParamInfo* row = horde::find_param(k == 0 ? "osc1.unison" : "osc2.unison")) s.unison_row[k] = manifest_index(row->id);
   // ADR-418 r4 (the human 2026-11-28): an instance holds the default preset from its creation, its values, corners,
@@ -2677,20 +2705,33 @@ void plugin_reset(const clap_plugin_t* p) {
   if (!s.live) return;
   s.live->engine->reset();
   forget_voices(s);
-  forget_pitch(s.pitch);
+  s.pitch.reset();
+  for (auto& n : s.notes) n = HostNote{};
+  s.n_early = 0;
   std::fill_n(s.live->counter, kMaxVoices, std::uint64_t(0));
   for (auto& voice : s.live->last) std::fill_n(voice, kMaxRouteKeys, 0.0);
 }
 
 // ---- params ----------------------------------------------------------------------------------------------------
 // Preset, every engine row, then the morph's two (B639): last, so no earlier index moves.
-// The rack's (B714) follow the morph's two, by ascending id.
-std::uint32_t params_count(const clap_plugin_t*) { return std::uint32_t(1 + rows().count + 2 + rack_params().size()); }
+// The rack's (B714) follow the morph's two, by ascending id, and the glide's (B504) follow the rack's.
+std::uint32_t params_count(const clap_plugin_t*) { return std::uint32_t(1 + rows().count + 2 + rack_params().size() + kGlideCount); }
 
 bool params_get_info(const clap_plugin_t*, std::uint32_t index, clap_param_info_t* info) {
   if (index >= params_count(nullptr)) return false;
   std::memset(info, 0, sizeof *info);
   info->flags = CLAP_PARAM_IS_AUTOMATABLE;
+  if (index >= std::uint32_t(1 + rows().count + 2 + rack_params().size())) {
+    const int g = preview::kLaw + int(index - std::uint32_t(1 + rows().count + 2 + rack_params().size()));
+    const preview::GlideRow& row = preview::glide_row(g);
+    info->id = kGlideIdBase + clap_id(g - preview::kLaw);
+    if (row.stepped) info->flags |= CLAP_PARAM_IS_STEPPED | CLAP_PARAM_IS_ENUM;
+    std::snprintf(info->name, sizeof info->name, "%s", row.key);
+    info->min_value = 0;
+    info->max_value = preview::glide_host_max(g);
+    info->default_value = preview::glide_host_of(g, row.def);
+    return true;
+  }
   if (index >= std::uint32_t(1 + rows().count + 2)) {   // B714: a rack key, in its host form (v, or an option's index)
     const RackParam& rp = rack_params()[index - std::uint32_t(1 + rows().count + 2)];
     const rack::SlotRow& row = rack_table().slots[std::size_t(rp.slot)];
@@ -2744,6 +2785,7 @@ bool params_get_value(const clap_plugin_t* p, clap_id id, double* out) {
   if (id == kPresetId) { *out = wanted_preset(s); return true; }
   if (id == kMorphXId || id == kMorphYId) { *out = (id == kMorphXId ? s.pos_x : s.pos_y).load(std::memory_order_relaxed); return true; }
   if (rack_param(id)) return s.rack.get_host(id, *out);
+  if (const int g = glide_param(id); g >= 0) { *out = s.glide_host[g].load(std::memory_order_relaxed); return true; }
   const int m = manifest_index(id);
   if (m < 0 || rows().host_of[std::size_t(m)] < 0) return false;
   *out = v_to_host(*rows().all[std::size_t(m)], s.shadow[m].load(std::memory_order_relaxed));
@@ -2759,6 +2801,7 @@ bool params_value_to_text(const clap_plugin_t*, clap_id id, double value, char* 
     std::snprintf(out, size, "%.3g", value);
     return true;
   }
+  if (const int g = glide_param(id); g >= 0) { preview::glide_text(g, value, out, size); return true; }
   if (const RackParam* rp = rack_param(id)) {   // B714: off or on, an option's label, or the value in the module's unit
     if (rp->key < 0) {
       std::snprintf(out, size, "%s", std::lround(std::clamp(value, 0.0, 1.0)) != 0 ? "on" : "off");
@@ -2796,6 +2839,7 @@ bool params_text_to_value(const clap_plugin_t*, clap_id id, const char* text, do
     }
     return false;
   }
+  if (const int g = glide_param(id); g >= 0) return preview::glide_from_text(g, text, *out);
   if (const int m = manifest_index(id); m >= 0 && preview::tables::is_table_key(rows().all[std::size_t(m)]->key)) {
     for (int i = 0; i <= preview::tables::count(); ++i)
       if (!strcasecmp(preview::tables::text(i), text)) { *out = i; return true; }
@@ -2835,16 +2879,15 @@ void params_flush(const clap_plugin_t* p, const clap_input_events_t* in, const c
       note_host(s, "params flush: " + std::to_string(k) + " host value(s) while inactive");
     }
   }
+  if (s.live) s.pitch.begin();
   drain_edits(s, out);
-  if (s.live) s.pitch.span_clock = s.live->engine->sample_clock();
   for (std::uint32_t i = 0; i < n; ++i) {
     const int before = wanted_preset(s);
     translate(s, in->get(in, i), 0);
     flushed_preset(s, before);   // B714 S2 round 3: inactive, the host's Preset change is a patch load in its place
   }
-  // A flush has no samples: any bend it carried is simply the bend from now on.
-  std::copy(std::begin(s.pitch.bend), std::end(s.pitch.bend), std::begin(s.pitch.bend_at_start));
-  s.pitch.n_changes = 0;
+  if (s.live) finish_pitch(s, 0);   // no samples: a bend it carried is simply the bend from now on
+  s.n_early = 0;
   if (s.live) s.live->engine->flush(s.events.data(), s.events.size());
   else s.apply_shadow = n > 0 || edits_waiting || s.apply_shadow;   // inactive: the next build must keep these values
   if (wanted_preset(s) != s.built_preset || load_on_its_way(s)) s.host->request_callback(s.host);
@@ -2910,6 +2953,7 @@ const std::vector<double>& preset_values(Plugin& s, int preset) {
 void inactive_load(Plugin& s, int preset, bool tell_host) {
   const std::vector<double>& loaded = preset_values(s, preset);
   for (std::size_t m = 0; m < loaded.size(); ++m) s.shadow[m].store(loaded[m], std::memory_order_relaxed);
+  load_glide(s, preset);
   // smoke.cpp's must-fail builds: the inactive load of the shadow and the FX alone (S2 round 13's), which keeps the
   // previous corners, texts and demo morph; the retired first-flush plant (params_flush) needs that old load too.
 #if !defined(HORDE_PREVIEW_PLANT_INACTIVE_LOAD_NO_MORPH) && !defined(HORDE_PREVIEW_PLANT_FIRST_FLUSH_EMPTY_LOADS)
@@ -3218,6 +3262,7 @@ bool state_load(const clap_plugin_t* p, const clap_istream_t* stream) {
     if (m >= 0 && !t.all[std::size_t(m)]->reserved) s.shadow[m].store(std::clamp(v, 0.0, 1.0), std::memory_order_relaxed);
   }
   load_morph(s, preset, loaded, saved.morph);
+  load_glide(s, preset);   // a chunk of this kind names none, so its preset's
   // B714: the rack from the chunk's `fx` (version 7) or its migrated module lines (5, 6); anything else loads dry. A
   // value lands clamped to its module's range, as a host event's does; a record the rack can't take is said, not hidden.
   // apply makes every load staged before it stale and waits out one under way (rack.h, the one-writer rule).
@@ -3805,9 +3850,13 @@ bool ext_note_pitch(const clap_plugin_t* p, std::int32_t note_id, double* played
   Plugin& s = *self(p);
   if (!s.live) return false;
   static horde::VoiceView view;   // tens of KB; tests only, on one thread
+  std::int32_t id = -1;            // `note_id` is the host's: its newest note
+  for (const auto& n : s.notes)
+    if (n.host == note_id && n.id > id) id = n.id;
+  if (id < 0) return false;
   const int n = std::min(s.live->engine->voice_count(), kMaxVoices);
   for (int i = 0; i < n; ++i) {
-    if (!s.live->engine->observe_voice(i, view) || !view.sounding || view.note_id != note_id) continue;
+    if (!s.live->engine->observe_voice(i, view) || !view.sounding || view.note_id != id) continue;
     *played = view.played_pitch;
     *sounding = view.sounding_pitch;
     return true;

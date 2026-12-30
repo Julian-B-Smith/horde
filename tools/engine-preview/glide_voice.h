@@ -28,51 +28,20 @@
 //   always admitted, in every octave, so a played note outside the scale is never retuned (ADR-111's pitch class).
 // - Bend (per channel, times its range) and the note's tuning expression are added on top, unsnapped, at their sample.
 //
-// WIRING PLAN for preview_plugin.cpp (the next step; nothing there is changed by this file).
-// 1. Build: add glide_voice.cpp to every target in CMakeLists.txt that compiles preview_plugin.cpp (preview-impl, the
-//    preview-plant and preview-testmods families, preview-testfx, preview-morph-wholespan, preview-rtsan), and
-//    ${HORDE_REPO_ROOT}/src to their include paths for glide_core.h.
-// 2. Delete: PitchNote, BendChange, Pitch, kPitchNotes, kPitchStreams, kBendChanges, kBendSemitones, glide_hz,
-//    bend_factor, twelve_tet, pitch_note, push_pitch, pitch_note_on, pitch_note_off, pitch_bend, pitch_tuning,
-//    pitch_streams, pitch_forget_note, forget_pitch. `Plugin::pitch` becomes a preview::GlideVoices plus an array of
-//    GlideVoices::kStreams horde::AudioStream; Plugin::shifted (run_span's) grows to kStreams too. Keep insert_pitch: it puts a PitchEvent into s.events at its sample.
-// 3. activate: prepare(sample_rate, max_block), beside the engine's. It allocates.
-// 4. plugin_process's idle branch, beside engine->skip(frames): skip(frames), or the 30 ms groups stand still in silence.
-//    render(): begin() where s.pitch.span_clock is set now; where pitch_streams(s, span) is called now: finish(span),
-//    then insert_pitch for each of events(), then fill the AudioStreams {id, VoicePitchHz, 0, hz} from streams() for
-//    engine.process and run_span.
-// 5. translate(), each with its `sample`: NoteOn -> note_on; NoteOff and choke -> note_off; the Tuning expression ->
-//    tuning; MIDI 0xE0 -> bend with (value - 8192) / (8191 or 8192), -1 to 1, the range being bendRange's; CC 64 ->
-//    pedal(value >= 64); CC 123 -> all_notes_off; CC 120 -> all_sound_off. The engine's own events stay as they are.
-// 6. follow_voices: VoiceTaken -> voice_taken(old_note_id); VoiceFreed -> voice_freed(note_id). Not NoteChanged. The
-//    engine reports these after a process call, so call follow_voices after every span, and end every span at the next
-//    note-on past its first sample, whatever From and the law are. Every From reads which voices live (held: a taken
-//    note no longer counts), and a glide starts from the last note's travelling pitch while it lives, from its key once
-//    it is freed: told only at the host's block edge, a start would depend on the block size.
-// 7. forget_pitch's two callers (a slot's swap, plugin_reset) -> reset(). It keeps the settings and, as forget_pitch
-//    does, each channel's bend: the wheel is still where it was, and the host won't send it again.
-// 8. set_param: the new parameters below go to set(), at `sample`, when their event arrives; the audio thread owns them.
-//    set() refuses a non-finite value and clamps the rest. voice.mode's option index goes to set(kMode) wherever the
-//    engine gets it: set_param, a slot's build or swap (build_slot, load_preset), and morph_to_events when the morph
-//    resolves it (that one between spans, so it is heard from the next).
-//    The parameters also need rows in params_count, params_get_info, params_get_value, params_value_to_text,
-//    params_text_to_value and params_flush (from glide_row()), atomics for the window to read, and state_save and
-//    state_load: a session saved before them loads as its preset's glide by step 9.
-// 9. A bank preset that stores a glide (glide_s > 0) loads law = lag, lag = glide_s * 1000 / 3 ms (10.3's "95 % in the
-//    glide time" is three time constants), from = always if glide_always else held, chord = 1. That is today's sound;
-//    one that stores none loads law = off. `ringing` is no preset's.
-// 10. smoke.cpp's glide and bend rows: still true, except that a gliding note's stream is a straight line in pitch
-//    between ticks 16 samples apart rather than the exponential at each sample: 0.11 cents apart at most over a 17-
-//    semitone leap at 10.3's shortest bank glide, 40 ms (glide_voice_check prints it).
-// NEW PARAMETERS, one row each in glide_row() below (label, range, default, taper, unit): law, time, rate, lag, spring,
-// damping, distance, from, chord, quantize, scale, root, stick, stepTime, bendRange. Defaults give today's plug-in with
-// no bank glide: law off, bend range 2. kMode is the engine's own voice.mode, not a new one. Host ids: a block of their
-// own below 0xB00000, clear of the morph's (0xA00001 up) and of host_ids.lock.json. Rows marked `log` want a log taper.
+// WIRED into preview_plugin.cpp (2026-12-29). What the shell owes this class: every span ends at the next note-on past
+// its first sample and follow_voices runs after every span, because where a glide starts reads which voices live; skip()
+// while the silent engine is skipped, or the 30 ms note groups stand still; every note-on under an id of the shell's own,
+// so a host that reuses an id can't strand a glide; reset() at a slot's swap, which keeps the wheel. A gliding note's
+// stream is a straight line in pitch between ticks 16 samples apart: 0.11 cents from 10.3's exponential at most.
+// A bank preset's glide (glide_s) is law lag at glide_s / 3, 10.3's "95 % in the glide time" being three time constants,
+// with chord 1, the rule those presets were voiced with.
 //
 // NOT HERE: a tuning that arrives after its own note-on in mono (it moves the pitch at once), the bend lane's own laws
 // and quantize (B397), movable-do (ADR-112, the bend lane's), snap on modulation routes (B554), MTS-ESP (B431),
 // tempo-synced step time, the mono sub's own glide (SN-7), MPE zones' master channels.
+#include <cstddef>
 #include <cstdint>
+#include <string>
 #include <vector>
 
 #include "glide_core.h"
@@ -92,6 +61,15 @@ struct GlideRow {
   const char* options;   // a stepped row's, comma separated; "" when the number is the option
 };
 const GlideRow& glide_row(int param);
+
+// A row's host value: 0 to 1 by its taper, or a stepped row's option index, and back. The text is the option's name, or
+// the number in the row's unit; the way back reads either.
+double glide_host_max(int param);
+double glide_host_of(int param, double units);
+double glide_units_of(int param, double host);
+void glide_text(int param, double host, char* out, std::size_t size);
+bool glide_from_text(int param, const char* text, double& host);
+std::string glide_option(int param, int index);   // "" past the last
 
 constexpr int kGlideScales = 18;   // the legacy list, gui2.html's SCALES in its order
 const char* glide_scale_name(int scale);

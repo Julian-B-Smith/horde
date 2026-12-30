@@ -1,5 +1,5 @@
 {
-  "_about": "The test patches a wavetable build opens on (gen_tests.cpp, ADR-439), until the factory bank is voiced for tables. Rows are the engine's keys, in their units or option names, over its defaults; blades stay off. glide in seconds, trim in dB off the levelled Level (so an eight-note chord peaks under -6 dBFS). moves: an envelope on a table's position, per note, amount 1 the whole table. fx: \"<slot> <module>\", its keys in units.",
+  "_about": "The test patches a wavetable build opens on (gen_tests.cpp, ADR-439), until the factory bank is voiced for tables. Rows are the engine's keys, in their units or option names, over its defaults; blades stay off. glide in seconds, trim in dB off the levelled Level (so an eight-note chord peaks under -6 dBFS). glideSet: glide_voice.h's settings by name, in units or option names, over glide's. moves: an envelope on a table's position, per note, amount 1 the whole table. fx: \"<slot> <module>\", its keys in units.",
   "patches": [
     {"name": "Test 1 Vowel choir",
      "rows": {"voice.polyphony": 8, "osc1.table": "Vowel", "osc1.tablePos": 0.1, "osc1.unison": 6, "osc1.detune": 0.16, "osc1.distribution": "Gaussian", "osc1.coupling": 0.12, "osc1.driftDepth": 7, "osc1.driftRate": 0.35, "osc1.phaseRandom": 100, "osc1.width": 0.9,
@@ -70,6 +70,21 @@
               "env2.attack": 0.9, "env2.decay": 1.6, "env2.sustain": 0.3, "env2.release": 0.5,
               "env3.attack": 2.5, "env3.decay": 2, "env3.sustain": 0.5, "env3.release": 0.5},
      "moves": [{"env": 2, "osc": 1, "amount": 0.65}, {"env": 3, "osc": 2, "amount": 0.8}],
-     "fx": {"2 scape": {"verb.mix": 0.16, "verb.decay": 2}}}
+     "fx": {"2 scape": {"verb.mix": 0.16, "verb.decay": 2}}},
+    {"name": "Test 9 Spring lead", "trim": -2,
+     "glideSet": {"law": "spring", "spring": 3.4, "damping": 0.28, "from": "ringing"},
+     "rows": {"voice.mode": "mono", "voice.polyphony": 8, "osc1.table": "Hard sync", "osc1.tablePos": 0.2, "osc1.unison": 3, "osc1.detune": 0.1, "osc1.width": 0.5,
+              "osc2.on": "on", "osc2.table": "Sine to saw", "osc2.tablePos": 0.35, "osc2.octave": -1, "osc2.unison": 1, "mix.osc2": -4,
+              "env1.attack": 0.006, "env1.decay": 0.9, "env1.sustain": 0.8, "env1.release": 0.35,
+              "env2.attack": 0.02, "env2.decay": 0.7, "env2.sustain": 0.35, "env2.release": 0.3},
+     "moves": [{"env": 2, "osc": 1, "amount": 0.45}],
+     "fx": {"2 scape": {"verb.mix": 0.18, "verb.decay": 2}}},
+    {"name": "Test 10 Scale runs", "trim": -2,
+     "glideSet": {"law": "time", "time": 520, "from": "always", "quantize": "scale", "scale": "minor pentatonic", "root": "C"},
+     "rows": {"voice.polyphony": 8, "osc1.table": "Organ", "osc1.tablePos": 0.3, "osc1.unison": 3, "osc1.detune": 0.07, "osc1.width": 0.8, "osc1.phaseRandom": 100,
+              "env1.attack": 0.004, "env1.decay": 1.4, "env1.sustain": 0.7, "env1.release": 0.5,
+              "env2.attack": 0.3, "env2.decay": 1, "env2.sustain": 0.4, "env2.release": 0.5},
+     "moves": [{"env": 2, "osc": 1, "amount": 0.4}],
+     "fx": {"2 scape": {"verb.mix": 0.22, "verb.decay": 2.6}}}
   ]
 }

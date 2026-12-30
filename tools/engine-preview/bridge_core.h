@@ -74,6 +74,7 @@ struct TestRow {
 };
 constexpr std::string_view kTestPrefix = "preview.";
 constexpr std::string_view kRackPrefix = "fx/";
+constexpr std::string_view kGlidePrefix = "glide.";   // the glide's settings (glide_voice.h), which the engine doesn't have
 constexpr const char* kTestValueRule = "v = (host - min) / (max - min)";   // the descriptor states the convention
 double test_host(const TestRow& row, double v);   // v to the host value, clamped to the range, stepped rows rounded
 double test_v(const TestRow& row, double host);   // the host value to v
@@ -82,7 +83,7 @@ std::string test_rows_json(const std::vector<TestRow>& rows);   // {"value": kTe
 std::vector<TestRow> test_rows(const rack::SlotTable& table);
 // The host parameter's name for a slot's switch or key: "<module name> on", "<module name> <label>".
 std::string rack_param_name(const rack::SlotRow& row, int key);
-bool is_rack_key(std::string_view key);   // a key this TestKeys path owns: fx/... or preview....
+bool is_rack_key(std::string_view key);   // a key this TestKeys path owns: fx/..., glide.... or preview....
 
 class TestKeys {
  public:

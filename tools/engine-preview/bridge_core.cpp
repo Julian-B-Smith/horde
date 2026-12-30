@@ -196,7 +196,7 @@ std::string test_rows_json(const std::vector<TestRow>& rows) {
 
 std::string rack_param_name(const rack::SlotRow& row, int key) { return rack::param_name(row, key); }
 
-bool is_rack_key(std::string_view key) { return key.substr(0, kTestPrefix.size()) == kTestPrefix || key.substr(0, kRackPrefix.size()) == kRackPrefix; }
+bool is_rack_key(std::string_view key) { return key.starts_with(kTestPrefix) || key.starts_with(kRackPrefix) || key.starts_with(kGlidePrefix); }
 
 std::vector<TestRow> test_rows(const rack::SlotTable& table) {
   std::vector<TestRow> out;

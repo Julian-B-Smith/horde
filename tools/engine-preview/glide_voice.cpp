@@ -2,6 +2,9 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
 #include <initializer_list>
 #include <limits>
 
@@ -78,6 +81,46 @@ const GlideRow& glide_row(int param) { return kRows[std::clamp(param, 0, kGlideP
 const char* glide_scale_name(int scale) { return kScales[std::clamp(scale, 0, kGlideScales - 1)].name; }
 bool glide_scale_has(int scale, int root, int key) {
   return kScales[std::clamp(scale, 0, kGlideScales - 1)].notes >> (((key - root) % 12 + 12) % 12) & 1;
+}
+
+// ---- a row as the host sees it --------------------------------------------------------------------------------------
+double glide_host_max(int param) { return glide_row(param).stepped ? glide_row(param).hi - glide_row(param).lo : 1; }
+double glide_host_of(int param, double units) {
+  const GlideRow& row = glide_row(param);
+  units = std::clamp(units, row.lo, row.hi);
+  if (row.stepped) return std::round(units) - row.lo;
+  return row.log ? std::log(units / row.lo) / std::log(row.hi / row.lo) : (units - row.lo) / (row.hi - row.lo);
+}
+double glide_units_of(int param, double host) {
+  const GlideRow& row = glide_row(param);
+  host = std::clamp(host, 0.0, glide_host_max(param));
+  if (row.stepped) return row.lo + std::round(host);
+  return std::clamp(row.log ? row.lo * std::pow(row.hi / row.lo, host) : row.lo + (row.hi - row.lo) * host, row.lo, row.hi);
+}
+std::string glide_option(int param, int index) {
+  if (param == kScale) return index >= 0 && index < kGlideScales ? glide_scale_name(index) : "";
+  const char* at = glide_row(param).options;
+  for (; index > 0 && at; --index) at = std::strchr(at, ',') ? std::strchr(at, ',') + 1 : nullptr;
+  return at ? std::string(at, std::strcspn(at, ",")) : "";
+}
+void glide_text(int param, double host, char* out, std::size_t size) {
+  const GlideRow& row = glide_row(param);
+  const double units = glide_units_of(param, host);
+  if (row.stepped) std::snprintf(out, size, "%s", glide_option(param, int(units - row.lo)).c_str());
+  else std::snprintf(out, size, !*row.unit ? "%.3g" : std::fabs(units) >= 1000 ? "%.0f %s" : "%.3g %s", units, row.unit);
+}
+bool glide_from_text(int param, const char* text, double& host) {
+  const GlideRow& row = glide_row(param);
+  if (row.stepped) {
+    for (int i = 0; i <= int(row.hi - row.lo); ++i)
+      if (!strcasecmp(glide_option(param, i).c_str(), text)) { host = i; return true; }
+    return false;
+  }
+  char* end = nullptr;
+  const double units = std::strtod(text, &end);
+  if (end == text || !std::isfinite(units)) return false;
+  host = glide_host_of(param, units);
+  return true;
 }
 
 // ---- lifecycle and settings -----------------------------------------------------------------------------------------
