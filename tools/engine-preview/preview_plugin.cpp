@@ -1026,6 +1026,48 @@ void load_preset_morph(Plugin& s, int preset, const std::array<std::string, 2>& 
 #endif
 }
 
+void copy_text(char* dst, std::size_t size, const char* src);
+// A patch starts where its pad stands: the resolver's first resolution, which the engine takes at once, before any note.
+// Left to the first block it reached the engine as a change of the lead corner's sound, so every row, table and source
+// level was on its way for the first 50 ms: a corner with osc 1 turned down began with a burst. The resolver then starts
+// over and says the same on that block, which moves nothing. For an engine no note has reached: at its build, and after
+// its reset (audio thread; nothing here allocates).
+void start_at_pad(Slot& slot) {
+  if (!slot.resolver || !slot.settings.on) return;
+  const std::size_t n = slot.resolver->process(1, slot.morph_out.data(), slot.morph_out.size());
+  for (std::size_t i = 0; i < n; ++i) {
+    const horde::MorphEvent& ev = slot.morph_out[i];
+    horde::Event e;
+    e.landing = true;
+    if (ev.kind == horde::MorphEvent::Kind::Param) {
+      e.type = horde::EventType::Param;
+      e.param_id = ev.param_id;
+      e.value = ev.value;
+      if (const int m = manifest_index(ev.param_id); m >= 0) slot.initial[std::size_t(m)] = ev.value;
+#ifndef HORDE_PREVIEW_PLANT_DROP_LEVEL   // these two builds drop them in morph_to_events, so here as well
+    } else if (ev.kind == horde::MorphEvent::Kind::Level) {
+      e.type = horde::EventType::MorphLevel;
+      e.integer = ev.source;
+      e.value = ev.value;
+#endif
+#ifndef HORDE_PREVIEW_PLANT_DROP_TABLES
+    } else if (ev.kind == horde::MorphEvent::Kind::Tables) {
+      e.type = horde::EventType::TableBlend;
+      e.integer = ev.osc;
+      e.tables = &ev.tables;
+#endif
+    } else {
+      if (ev.kind == horde::MorphEvent::Kind::Ratios && ev.text) {
+        slot.engine->set_ratios(ev.osc, ev.text);
+        copy_text(slot.heard_text[ev.osc], kTextBytes, ev.text);
+      }
+      continue;
+    }
+    slot.engine->flush(&e, 1);
+  }
+  slot.resolver->reset();
+}
+
 // The slot's morph (B636), on the main thread beside its engine: a fresh resolver at clock 0, as the engine is, fed
 // the whole morph system at sample 0 (IF-12's calls), so the first boundary resolves what the state says. A preset load
 // (not a saved state's) is load_preset_morph's, with the texts the engine was just given. While the morph is off the
@@ -1085,6 +1127,9 @@ void build_morph(Plugin& s, Slot& slot, int preset, bool keep_shadow) {
   }
   slot.resolver->set_waypoint_law(s.waypoint_law, s.waypoint_clamp, 0);
   slot.resolver->set_position(s.pos_x.load(std::memory_order_relaxed), s.pos_y.load(std::memory_order_relaxed), 0);
+#ifndef HORDE_PREVIEW_PLANT_START_GLIDES   // sound_probe.cpp's must-fail build: what the shell did until 2026-12-30
+  start_at_pad(slot);
+#endif
 }
 
 // The FX a load of `preset` brings (B714 S2): its bank entry's `fx` text, read as a chunk's `fx` section and staged for
@@ -1708,7 +1753,7 @@ void fill_corner(Plugin& s, Slot& slot, int c) {
 // A ratios text copied into one of the fixed text buffers on the AUDIO thread: truncated to fit, always terminated.
 // Not snprintf: Apple's takes the locale's lock (localeconv_l, an os_unfair_lock) even for "%s", which RealtimeSanitizer
 // reports as an unsafe call (S2 round 9: B718's schedule, once it ran the morph and the window's Save edit, found it in
-// save_sound, morph_to_events, run_span and skip_morph; pre-existing since B636). Main-thread copies keep snprintf.
+// save_sound, morph_to_events, run_span and skip_engine; pre-existing since B636). Main-thread copies keep snprintf.
 void copy_text(char* dst, std::size_t size, const char* src) {
   std::size_t n = 0;
   while (n + 1 < size && src[n]) ++n;
@@ -2486,6 +2531,15 @@ bool starts_note(const clap_event_header_t* h) {
   return (m->data[0] & 0xF0) == 0x90 && m->data[2] > 0;
 }
 
+// Whether the morph may still be moving. A span shorter than a control interval can hold no boundary, where alone the
+// resolver speaks: its silence there says nothing.
+void note_moving(Slot& slot, std::uint64_t clock, std::uint32_t span, std::size_t n) {
+#ifdef HORDE_PREVIEW_PLANT_IDLE_EARLY   // sound_probe.cpp's must-fail build, here and in skip_engine: what the shell did until 2026-12-30
+  slot.busy = n > 0;
+#endif
+  if (n > 0 || (clock + slot.ci - 1) / slot.ci * slot.ci < clock + span) slot.busy = n > 0;
+}
+
 // `tail`: the outgoing sound's last few ms (keep_tail). It plays on as it was: the edits waiting are the new sound's, and the
 // morph holds still, because what its resolver says is published as the state the new sound has already written.
 void render(Plugin& s, const clap_process_t* proc, float* left, float* right, std::uint32_t frames, bool tail = false) {
@@ -2559,7 +2613,7 @@ void render(Plugin& s, const clap_process_t* proc, float* left, float* right, st
     }
     finish_pitch(s, span);
     const std::size_t n_morph = resolver ? resolver->process(span, slot.morph_out.data(), slot.morph_out.size()) : 0;
-    slot.busy = n_morph > 0;
+    if (resolver) note_moving(slot, clock, span, n_morph);
     s.block_moving = s.block_moving || n_morph > 0;
     if (n_morph == 0) {   // the morph said nothing: the path every span took before it existed
       engine.process(s.events.data(), s.events.size(), s.n_pitch_streams ? s.pitch_streams : nullptr, std::size_t(s.n_pitch_streams), left + pos, right + pos, int(span));
@@ -2603,22 +2657,34 @@ void publish_heard_sets(Plugin& s, Slot& slot) {
   s.heard_sets.write(out);
 }
 
-// The resolver's clock moves with the engine's even while the engine is skipped (OU-4). A skip is taken only when the
-// last span's resolver said nothing, so a still morph says nothing here either; if it does (a step, a transport jump),
-// its events go in by flush, whose sample times don't matter to an engine with no voice, and the next block renders.
-void skip_morph(Plugin& s, Slot& slot, std::uint32_t frames) {
-  if (!slot.resolver) return;
-  const std::uint64_t clock = slot.resolver->clock();
-  const std::size_t n = slot.resolver->process(frames, slot.morph_out.data(), slot.morph_out.size());
-  slot.busy = n > 0;
-  if (!n) return;
-  MorphTexts texts[kMaxTexts];
-  const std::size_t n_texts = morph_to_events(s, slot, n, clock, texts);
-  for (std::size_t t = 0; t < n_texts; ++t) {
-    slot.engine->set_ratios(texts[t].osc, texts[t].text);
-    copy_text(slot.heard_text[texts[t].osc], kTextBytes, texts[t].text);
+// The engine skipped (OU-4), and the resolver's clock with it. What the resolver says goes in at its own sample, as in
+// render(): the engine's rows glide in silence too, so a change taken at the block's start would end its glide, and any
+// phase it moves, elsewhere at another block size.
+void skip_engine(Plugin& s, Slot& slot, std::uint32_t frames) {
+  std::uint32_t done = 0;
+  if (slot.resolver) {
+    const std::uint64_t clock = slot.resolver->clock();
+    const std::size_t n = slot.resolver->process(frames, slot.morph_out.data(), slot.morph_out.size());
+    note_moving(slot, clock, frames, n);
+    MorphTexts texts[kMaxTexts];
+    const std::size_t n_texts = n ? morph_to_events(s, slot, n, clock, texts) : 0, n_events = n ? s.morph_events.size() : 0;
+#ifdef HORDE_PREVIEW_PLANT_IDLE_EARLY
+    for (std::size_t e = 0; e < n_events; ++e) s.morph_events[e].sample = 0;
+#endif
+    for (std::size_t e = 0, t = 0; e < n_events || t < n_texts;) {
+      const std::uint32_t at = std::min(e < n_events ? s.morph_events[e].sample : frames, t < n_texts ? texts[t].sample : frames);
+      slot.engine->skip(at - done);
+      done = at;
+      for (; t < n_texts && texts[t].sample == at; ++t) {
+        slot.engine->set_ratios(texts[t].osc, texts[t].text);
+        copy_text(slot.heard_text[texts[t].osc], kTextBytes, texts[t].text);
+      }
+      const std::size_t first = e;
+      while (e < n_events && s.morph_events[e].sample == at) ++e;
+      slot.engine->flush(s.morph_events.data() + first, e - first);
+    }
   }
-  slot.engine->flush(s.morph_events.data(), s.morph_events.size());
+  slot.engine->skip(frames - done);
 }
 
 void publish_heard_texts(Plugin& s, const Slot& slot) {
@@ -2798,10 +2864,9 @@ clap_process_status plugin_process(const clap_plugin_t* p, const clap_process_t*
   if (quiet_in && s.live->engine->silent() && !s.live->busy) {
     std::fill_n(left, frames, 0.0f);
     std::fill_n(right, frames, 0.0f);
-    skip_morph(s, *s.live, frames);
     if (proc->transport) tell_transport(*s.live, *proc->transport, s.live->engine->sample_clock());
     s.live->mod.skip(s.live->engine->sample_clock(), frames);   // its LFOs keep their place in silence
-    s.live->engine->skip(frames);
+    skip_engine(s, *s.live, frames);
     s.pitch.skip(frames);
     // Zeros in: each slot still rings out while its declared tail runs (rack.h's idle cut). Whenever ANY slot ran, the
     // block is sound: guarded and metered as any block is (before B714 only one module's ringing set this).
@@ -3122,10 +3187,13 @@ void plugin_reset(const clap_plugin_t* p) {
   // it and says them again; left alone it said nothing until the pad next moved, and a stopped transport took the blend
   // away. First what is still queued, so an edit made just before isn't lost; and a morph just switched off keeps its
   // clock while its last glide runs, since a reset would leave the rows part of the way.
-  skip_morph(s, slot, std::uint32_t(slot.ci));
+  skip_engine(s, slot, std::uint32_t(slot.ci));
   if (slot.resolver && (slot.settings.on || !slot.busy)) slot.resolver->reset(), slot.busy = true;
 #endif
   slot.engine->reset();
+#ifndef HORDE_PREVIEW_PLANT_RESET_LEAVES_MORPH
+  start_at_pad(slot);
+#endif
   forget_voices(s);
   s.pitch.reset();
   for (auto& n : s.notes) n = HostNote{};

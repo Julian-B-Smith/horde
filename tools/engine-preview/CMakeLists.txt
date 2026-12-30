@@ -435,7 +435,7 @@ foreach(plant preview-plant preview-plant-map preview-plant-morph preview-plant-
               preview-plant-save-no-drain preview-plant-edits-before-swap preview-plant-restore-no-resync
               preview-plant-reload-passes-drain preview-plant-bank-velocity preview-plant-bank-routes
               preview-plant-bank-glide preview-plant-drop-unknown-fx preview-plant-drop-tables preview-plant-reset-leaves-morph preview-plant-capped preview-plant-refused-rings
-              preview-plant-mod-block)
+              preview-plant-mod-block preview-plant-start-glides preview-plant-idle-early)
   add_library(${plant} MODULE preview_plugin.cpp ${MOD_SRC} glide_voice.cpp sound_document.cpp sound_rows.cpp bridge_core.cpp morph_core.cpp preview_gui.mm preview_entry.cpp)
   add_dependencies(${plant} bank_embedded)
   target_compile_definitions(${plant} PRIVATE "HORDE_PREVIEW_BUILD_LABEL=\"${HORDE_PREVIEW_BUILD_LABEL}\"")
@@ -505,13 +505,16 @@ target_compile_definitions(preview-plant-edits-before-swap PRIVATE HORDE_PREVIEW
 target_compile_definitions(preview-plant-restore-no-resync PRIVATE HORDE_PREVIEW_PLANT_RESTORE_NO_RESYNC)
 target_compile_definitions(preview-plant-reload-passes-drain PRIVATE HORDE_PREVIEW_PLANT_RELOAD_PASSES_DRAIN)
 # sound_probe.cpp's: part of a restored sound taken from the bank entry it runs over, and a save that forgets an effect
-# this build lacks; a pad that never blends its corners' tables, and a host's reset that leaves the morph behind.
+# this build lacks; a pad that never blends its corners' tables, a host's reset that leaves the morph behind, a start that
+# glides from the first corner to the pad, and an engine skipped before the morph rests.
 target_compile_definitions(preview-plant-bank-velocity PRIVATE HORDE_PREVIEW_PLANT_BANK_VELOCITY)
 target_compile_definitions(preview-plant-bank-routes PRIVATE HORDE_PREVIEW_PLANT_BANK_ROUTES)
 target_compile_definitions(preview-plant-bank-glide PRIVATE HORDE_PREVIEW_PLANT_BANK_GLIDE)
 target_compile_definitions(preview-plant-drop-unknown-fx PRIVATE HORDE_PREVIEW_PLANT_DROP_UNKNOWN_FX)
 target_compile_definitions(preview-plant-drop-tables PRIVATE HORDE_PREVIEW_PLANT_DROP_TABLES)
 target_compile_definitions(preview-plant-reset-leaves-morph PRIVATE HORDE_PREVIEW_PLANT_RESET_LEAVES_MORPH)
+target_compile_definitions(preview-plant-start-glides PRIVATE HORDE_PREVIEW_PLANT_START_GLIDES)
+target_compile_definitions(preview-plant-idle-early PRIVATE HORDE_PREVIEW_PLANT_IDLE_EARLY)
 target_compile_definitions(preview-plant-mod-block PRIVATE HORDE_PREVIEW_PLANT_MOD_BLOCK)   # mod_probe.cpp's
 target_compile_definitions(preview-plant-capped PRIVATE HORDE_PREVIEW_PLANT_VOICE_CAP)
 target_compile_definitions(preview-plant-refused-rings PRIVATE HORDE_PREVIEW_PLANT_VOICE_CAP HORDE_PREVIEW_PLANT_REFUSED_RINGS)
