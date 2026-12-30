@@ -83,7 +83,8 @@ std::string test_rows_json(const std::vector<TestRow>& rows);   // {"value": kTe
 std::vector<TestRow> test_rows(const rack::SlotTable& table);
 // The host parameter's name for a slot's switch or key: "<module name> on", "<module name> <label>".
 std::string rack_param_name(const rack::SlotRow& row, int key);
-bool is_rack_key(std::string_view key);   // a key this TestKeys path owns: fx/..., glide.... or preview....
+bool is_mod_key(std::string_view key);    // an LFO's row or a macro (mapping::row), which the engine doesn't have either
+bool is_rack_key(std::string_view key);   // a key this TestKeys path owns: fx/..., glide...., preview.... or one of those
 
 class TestKeys {
  public:
@@ -121,6 +122,8 @@ enum class Kind {
   Waypoints, // MO-21: one key's whole list of waypoints, `key` and `points` (B639)
   WaypointLaw,   // MO-21: the patch's waypoint law and its clamp, `law` and `clamp`
   Lock,      // MO-24: one key's region lock, `key` and `offsets`, or none (`has_offsets` false)
+  Route,     // one change of the modulation table; Shape, an LFO's points: both read from the text (mod_patch.h)
+  Shape,
   Held,      // rack, midi, clear, or a type nobody knows: acknowledged and dropped
   Invalid,   // unreadable, or no numeric seq: nothing to acknowledge
 };
@@ -134,7 +137,7 @@ struct Message {
   std::string error;                   // Invalid only
   struct Value { int row; double v; };  // row: a KeyMap index
   std::vector<Value> values;           // Set
-  std::vector<Value> test_values;      // Set, B711: row is a TestKeys index, v as the page sent it
+  std::vector<Value> test_values;      // Set and Corner, B711: row is a TestKeys index, v as the page sent it
   std::vector<std::string> unknown;    // keys the manifest lacks: reported, never sent
   std::vector<std::string> reserved;   // reserved rows' keys: reported, never sent
   bool unknown_type = false;           // Held because nobody knows the type
@@ -304,6 +307,7 @@ struct Pieces {
   std::string morph;                                       // morph_json's output, or empty: no `morph` member
   const std::vector<std::pair<std::string, double>>* params = nullptr;   // key, v
   std::string events;                                      // a JSON array, or empty
+  std::string mod, mod_live, mod_refused;                  // the modulation: its whole table when it changed, what its sources read now, the last edit refused
   const std::vector<std::string>* preset_names = nullptr;
   int preset_index = -1;
   const std::string* plugin_build = nullptr;               // `plugin`: the build label

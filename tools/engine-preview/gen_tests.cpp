@@ -15,6 +15,7 @@
 #include "demo_bank.h"
 #include "glide_voice.h"
 #include "horde_engine.h"
+#include "mod_patch.h"
 #include "choc/text/choc_JSON.h"
 #include "manifest/manifest.h"
 
@@ -49,6 +50,23 @@ bool glide_text_of(const choc::value::ValueView& set, std::string& out, std::str
     std::snprintf(line, sizeof line, "{%d, %.17g}, ", param, units);
     out += line;
   }
+  return true;
+}
+// A test patch's own modulation, in the document's form (mod_patch.h), read here so a wrong name stops the build.
+bool mod_text_of(const choc::value::ValueView& mod, std::string& out, std::string& error) {
+  out = choc::json::toString(mod);
+  const preview::mod::FindTarget find = [](const std::string& key, mapping::Target& t) {
+    const horde::ParamInfo* p = horde::find_param(key.c_str());
+    if (!p) return key.starts_with("fx/");
+    t = mapping::engine_target(p->id, p->key);
+    return p->per_voice && !p->reserved && p->law != horde::Law::Step;
+  };
+  preview::mod::Patch patch;
+  preview::mod::Kept kept;
+  std::vector<std::string> said;
+  if (!preview::mod::read(out, find, patch, kept, said, error)) return false;
+  for (const std::string& line : said)
+    if (line.find("missing: its default") == std::string::npos) { error = line; return false; }
   return true;
 }
 }  // namespace
@@ -124,6 +142,7 @@ int main(int argc, char** argv) {
   }
   const choc::value::Value doc = choc::json::parse(text.str());
   const auto patches = doc["patches"];
+  std::string mods = "static const char* const kTestMods[] = {";   // "" for a patch without
   std::string glides = "static const TestGlide* const kTestGlides[] = {";
   out << "struct TestGlide { int param; double units; };   // param: a preview::GlideParam; a patch's list ends at -1\n";
   for (std::size_t i = 0; i < tests.size(); ++i) {
@@ -132,8 +151,11 @@ int main(int argc, char** argv) {
     if (patch.hasObjectMember("glideSet") && !glide_text_of(patch["glideSet"], set, error)) { std::fprintf(stderr, "gen_tests: %s: %s\n", tests[i].name.c_str(), error.c_str()); return 1; }
     out << "static const TestGlide kTestGlide" << i << "[] = {" << set << "{-1, 0}};\n";
     glides += "kTestGlide" + std::to_string(i) + ", ";
+    std::string mod;
+    if (patch.hasObjectMember("mod") && !mod_text_of(patch["mod"], mod, error)) { std::fprintf(stderr, "gen_tests: %s: %s\n", tests[i].name.c_str(), error.c_str()); return 1; }
+    mods += "R\"HORDEBANK(" + mod + ")HORDEBANK\", ";
   }
-  out << glides << "nullptr};\n";
+  out << glides << "nullptr};\n" << mods << "\"\"};\n";
   out << "static const EmbeddedPreset kTests[] = {\n";
   for (std::size_t i = 0; i < tests.size(); ++i) {
     std::snprintf(number, sizeof number, "%.17g", tests[i].glide_s);

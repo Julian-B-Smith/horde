@@ -464,6 +464,7 @@ void read_sound(const Json& doc, const Schema& schema, Sound& s, Report& rep) {
       m.rest(macro.unknown, rep.unknown);
       s.macros.push_back(std::move(macro));
     }
+  if (const Json* mod = f.take("mod")) s.mod = text_of(want(*mod, Json::Object, "mod"));
   f.rest(s.unknown, rep.unknown);
 }
 
@@ -534,6 +535,17 @@ void write_rack_values(std::string& t, int depth, const std::map<std::string, Ra
     }
     b.member(name) += "[" + number_text(v.units) + (std::isfinite(v.v) ? ", " + number_text(v.v) : "") + "]";
   }
+  b.end();
+}
+
+// Another module's member, laid out as this file lays out its own: a list or object of plain values on one line.
+void write_tree(std::string& t, int depth, const Json& v) {
+  const auto plain = [](const Json& x) { return x.items.empty() && x.members.empty(); };
+  const bool flat = std::all_of(v.items.begin(), v.items.end(), plain) && std::all_of(v.members.begin(), v.members.end(), [&](const auto& m) { return plain(m.second); });
+  if (flat || (v.kind != Json::Array && v.kind != Json::Object)) { t += text_of(v); return; }
+  Block b(t, depth, v.kind == Json::Array ? '[' : '{');
+  for (const Json& i : v.items) write_tree(b.item(), depth + 1, i);
+  for (const auto& [name, m] : v.members) write_tree(b.member(name), depth + 1, m);
   b.end();
 }
 
@@ -764,6 +776,12 @@ bool write(const Sound& s, const Schema& schema, std::string& out, Report* repor
     macros.item() += "{\"key\": " + quoted(m.key) + ", \"label\": " + quoted(m.label) + ", \"value\": " + number_text(m.value) + inline_unknown(m.unknown) + "}";
   }
   macros.end();
+  if (!s.mod.empty()) {
+    Json mod;
+    std::string why;
+    if (parse(s.mod, mod, why) && mod.kind == Json::Object) write_tree(top.member("mod"), 1, mod);
+    else said.add("mod can't be read (" + why + "); left out");
+  }
   top.unknown(s.unknown);
   top.end();
   t += '\n';

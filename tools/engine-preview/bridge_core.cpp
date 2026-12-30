@@ -196,7 +196,8 @@ std::string test_rows_json(const std::vector<TestRow>& rows) {
 
 std::string rack_param_name(const rack::SlotRow& row, int key) { return rack::param_name(row, key); }
 
-bool is_rack_key(std::string_view key) { return key.starts_with(kTestPrefix) || key.starts_with(kRackPrefix) || key.starts_with(kGlidePrefix); }
+bool is_mod_key(std::string_view key) { return (key.starts_with("lfo") && key.size() > 5 && key[4] == '.') || key.starts_with("macro"); }
+bool is_rack_key(std::string_view key) { return key.starts_with(kTestPrefix) || key.starts_with(kRackPrefix) || key.starts_with(kGlidePrefix) || is_mod_key(key); }
 
 std::vector<TestRow> test_rows(const rack::SlotTable& table) {
   std::vector<TestRow> out;
@@ -415,6 +416,10 @@ Message parse_message(std::string_view json, const KeyMap& keys, const TestKeys*
         const auto member = values.getObjectMemberAt(i);
         const int row = keys.find(member.name);
         double v = 0;
+        if (const int mod = tests && is_mod_key(member.name) ? tests->find(member.name) : -1; mod >= 0 && number_of(member.value, v)) {
+          m.test_values.push_back({mod, std::clamp(v, 0.0, 1.0)});   // an LFO's row has four corners, as an engine row does
+          continue;
+        }
         if (row < 0) m.unknown.emplace_back(member.name);
         else if (keys.row(row).reserved) m.reserved.emplace_back(member.name);
         else if (number_of(member.value, v)) m.values.push_back({row, std::clamp(v, 0.0, 1.0)});
@@ -452,6 +457,10 @@ Message parse_message(std::string_view json, const KeyMap& keys, const TestKeys*
     } else {
       m.readable = !doc.hasObjectMember("offsets") || doc["offsets"].isVoid();   // null, or absent: no lock
     }
+  } else if (m.type == "route") {
+    m.kind = Kind::Route;
+  } else if (m.type == "shape") {
+    m.kind = Kind::Shape;
   } else if (m.type == "waypointLaw") {
     m.kind = Kind::WaypointLaw;
     const std::string law = doc.hasObjectMember("law") && doc["law"].isString() ? std::string(doc["law"].getString()) : "";
@@ -845,6 +854,9 @@ std::string snapshot_json(const Pieces& p) {
     out += '}';
   }
   if (!p.events.empty()) out += ",\"events\":" + p.events;
+  if (!p.mod.empty()) out += ",\"mod\":" + p.mod;
+  if (!p.mod_live.empty()) out += ",\"modLive\":" + p.mod_live;
+  if (!p.mod_refused.empty()) out += ",\"modRefused\":" + p.mod_refused;
   if (p.preset_names) {
     out += ",\"presets\":{\"names\":";
     put_strings(out, *p.preset_names);

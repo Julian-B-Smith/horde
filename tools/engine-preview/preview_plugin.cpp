@@ -63,6 +63,7 @@
 #include "flush_to_zero.h"
 #include "glide_voice.h"
 #include "horde_engine.h"
+#include "mod_patch.h"
 #include "morph_core.h"
 #include "preview_gui.h"
 #include "product_identity.h"
@@ -79,9 +80,7 @@ namespace {
 // kPresetId (preview_gui.h) sits above the engine's id range: IF-11 keeps its ids below 0xB00000.
 using preview::kPresetId;
 constexpr int kMaxVoices = 64;
-constexpr int kMaxRouteKeys = 8;
-constexpr int kMaxTargets = 16;
-constexpr int kMaxEvents = 4096;
+constexpr int kMaxEvents = 8192;   // a control tick can move 64 routed rows on each of 16 voices (4,096), and a block's notes ride with it
 constexpr double kSwapFade = 0.005;   // seconds: short enough to feel at once, long enough not to click
 constexpr int kEngineMaxBlock = 4096;   // the most prepare accepts (DT-2)
 // The plug-in's own safety rule, not the engine's: a preset that loads asking for more voices than this gets this many,
@@ -112,6 +111,27 @@ constexpr clap_id kGlideIdBase = 0xA80000;
 constexpr int kGlideCount = preview::kGlideParams - preview::kLaw;
 int glide_param(clap_id id) {   // its GlideParam, or -1
   return id >= kGlideIdBase && id < kGlideIdBase + clap_id(kGlideCount) ? preview::kLaw + int(id - kGlideIdBase) : -1;
+}
+// The modulation's (ADR-439 A3, MS-40), after the glide's: an LFO's rows by their place in it, then the macros. Every row
+// has an id, which the page and the edits use; the host is given those mapping::row marks `host`.
+namespace mapping = ::mapping;
+constexpr clap_id kModIdBase = 0xA90000, kLfoIdStep = 0x20, kMacroIds = 0x400;
+constexpr int kModRows = mapping::kParams;
+clap_id mod_id(int q) { return kModIdBase + (q < preview::mod::kMacroRow ? clap_id(q / mapping::kLfoParams) * kLfoIdStep + clap_id(q % mapping::kLfoParams) : kMacroIds + clap_id(q - preview::mod::kMacroRow)); }
+int mod_param(clap_id id) {   // its mapping::row, or -1
+  if (id < kModIdBase || id >= kModIdBase + kMacroIds + clap_id(preview::mod::kMacros)) return -1;
+  const clap_id at = id - kModIdBase;
+  if (at >= kMacroIds) return preview::mod::kMacroRow + int(at - kMacroIds);
+  return at / kLfoIdStep < clap_id(preview::mod::kLfos) && at % kLfoIdStep < clap_id(mapping::kLfoParams) ? int(at / kLfoIdStep) * mapping::kLfoParams + int(at % kLfoIdStep) : -1;
+}
+const std::vector<int>& mod_host_rows() {
+  static const std::vector<int> list = [] {
+    std::vector<int> out;
+    for (int q = 0; q < kModRows; ++q)
+      if (mapping::row(q).host) out.push_back(q);
+    return out;
+  }();
+  return list;
 }
 constexpr std::size_t kMaxWaypoints = 8;   // MO-21's
 constexpr int kMaxPoints = 65;   // one key's waypoints as the page sends them: past MO-21's 8 the resolver refuses the list
@@ -224,6 +244,16 @@ const preview::bridge::TestKeys& testkeys() {
       for (int i = 0; g.stepped && i <= int(r.max); ++i) r.labels.push_back(preview::glide_option(k, i));
       list.push_back(r);
     }
+    for (int q = 0; q < kModRows; ++q) {
+      preview::bridge::TestRow r;
+      r.key = r.name = mapping::row(q).key;
+      r.id = mod_id(q);
+      r.max = preview::mod::host_max(q);
+      r.def = preview::mod::host_of(q, mapping::row(q).def);
+      r.stepped = mapping::row(q).stepped;
+      for (int i = 0; r.stepped && i <= int(r.max); ++i) r.labels.push_back(preview::mod::option(q, i));
+      list.push_back(r);
+    }
     return list;
   }());
   return keys;
@@ -243,8 +273,7 @@ bool stepped(const horde::ParamInfo& p) { return p.law == horde::Law::Step && p.
 double host_to_v(const horde::ParamInfo& p, double host) { return stepped(p) ? host / double(p.steps - 1) : host; }
 double v_to_host(const horde::ParamInfo& p, double v) { return stepped(p) ? std::round(v * double(p.steps - 1)) : v; }
 
-// B.1's routes per note, as tests/harness/bank.h plays them, without its map: nothing here allocates once built.
-struct Target { int env; int key; double scale; };
+// A bank route's depth is in octaves: how much of a log row's v one octave is.
 double octave_in_v(const horde::ParamInfo& p) {
   if (p.law == horde::Law::LogOffZone) return 0.99 / std::log2(p.hi / 0.004);
   return 1.0 / std::log2(p.hi / p.lo);
@@ -254,11 +283,12 @@ struct Slot {
   std::unique_ptr<horde::Engine> engine;
   int preset = 0;
   std::uint64_t generation = 0;   // counts builds, so the main thread can tell a slot built after a load was asked for
-  Target targets[kMaxTargets];
-  int n_targets = 0;
-  std::uint32_t key_id[kMaxRouteKeys] = {};
-  int n_keys = 0;
-  double env_velocity[2] = {1, 1};
+  // The modulation (ADR-439 A3), beside its engine: its clock starts with the engine's. `mod_version`: the edits of it
+  // (Plugin::mod_version) it holds, so what was set between the build and the swap is taken at the swap.
+  mapping::Mapping mod;
+  std::uint64_t mod_version = 0;
+  mapping::Morph mod_morph;               // what it last heard of the morph
+  double mod_release_v[2] = {-1, -1};     // and of ENV 1's release and curve
   // The patch's FX (B714 S2, RS-6.15): staged on the main thread with the engine, adopted by the rack at the swap, the
   // engine's block boundary. Null for a build from a loaded state, whose chunk set the rack already (state_load). It
   // carries the rack's restore count (Staged::epoch), so a restore after the staging wins (rack.h, the one-writer rule).
@@ -274,8 +304,6 @@ struct Slot {
   // published, read only by the audio thread once it is live.
   std::uint64_t reloads = 0;
   std::uint64_t ci = 29;
-  std::uint64_t counter[kMaxVoices] = {};
-  double last[kMaxVoices][kMaxRouteKeys] = {};
 
   // The morph (B636), built and fed on the main thread with the engine, used by the audio thread after the swap.
   std::unique_ptr<horde::MorphResolver> resolver;   // null if the engine's build has none
@@ -329,9 +357,11 @@ struct OverrunRing {
 // The morph's kinds (B636): Setting (id: a D.2 index, value: its v), KeyMode (id: a manifest id or kRatiosKeyId, mode,
 // count), Corner (corner, id, value in v) and Save (corner). B639's: Waypoints (id, corner: the point count) followed by
 // that many Point (value, y, z: x, y and v), WaypointLaw (corner: 1 for TIN, value: 1 for Clamp on) and Lock (id, corner:
-// 1 for a lock, value, y, z: its offsets). The position is no kind of its own: it is two host parameters (B639).
+// 1 for a lock, value, y, z: its offsets). The modulation's (ADR-439 A3): Route (id: its target's, corner: the target's
+// Kind, `route` the rest), and Shape (id: the LFO, corner: the point count) followed by four ShapePoint for each point (id:
+// its own, corner, seq: its place, value, y, z: t, y and u). The position is no kind of its own: it is two host parameters (B639).
 struct Edit {
-  enum Kind : std::uint8_t { Value, Begin, End, Ack, Setting, KeyMode, Corner, Save, Waypoints, Point, WaypointLaw, Lock };
+  enum Kind : std::uint8_t { Value, Begin, End, Ack, Setting, KeyMode, Corner, Save, Waypoints, Point, WaypointLaw, Lock, Route, Shape, ShapePoint };
   Kind kind = Value;
   bool bracket = true;
   // The page's preset load (bridge_receive, Kind::Preset): a load even of the preset already wanted (a reload), so an
@@ -348,6 +378,7 @@ struct Edit {
   int corner = 0;
   horde::KeyMode mode = horde::KeyMode::Follow;
   horde::KeyCount count = horde::KeyCount::AsMorph;
+  preview::mod::RouteEdit route;
 };
 
 // One writer at a time publishes a block of plain data that another thread copies whole: a sequence lock. The reader
@@ -373,6 +404,13 @@ struct Published {
       std::atomic_thread_fence(std::memory_order_acquire);
       if (seq.load(std::memory_order_acquire) == a) return copy;
     }
+  }
+  bool try_read(T& out) const {   // the audio thread's: one attempt, never a wait for a main thread in the middle of a write
+    const std::uint32_t a = seq.load(std::memory_order_acquire);
+    if (a & 1) return false;
+    out = data;
+    std::atomic_thread_fence(std::memory_order_acquire);
+    return seq.load(std::memory_order_acquire) == a;
   }
 };
 struct CornerTexts { char t[4][2][kTextBytes] = {}; };
@@ -415,6 +453,8 @@ struct Session {
   bool saw_hello = false;        // this page loads on hello: no resending until a frame lands (bridge_resend)
   bool hello_due = false;        // the hello reply rides with the next completed load
   preview::bridge::Mismatch mismatch;
+  std::uint64_t sent_mod = std::numeric_limits<std::uint64_t>::max();   // Plugin::mod_table_version as last sent, and the refusal
+  std::uint32_t sent_mod_refused = 0;
   std::string events;            // gesture echoes waiting for the next frame, JSON objects joined by commas
   std::string state;
   bool state_due = false;
@@ -675,9 +715,24 @@ struct Plugin {
   bool waypoint_clamp = true;
   std::vector<std::array<double, 3>> lock_offsets;
   std::vector<bool> locked;
-  // The patch's modulation routes, by corner, as its preset or document gave them; a build plays the corner that leads
-  // (build_slot). Main thread.
-  std::vector<preview::sound::Route> routes[4];
+  // The modulation as the sound holds it (ADR-439 A3), written by the thread that drains or by a load, as the corners'
+  // texts are. A row's four corner values are in its unit; a macro has the first. `mod_host` is what the host or the page
+  // set, handed back exactly while it is still what the value says (mod_host_of).
+  Published<mapping::Routes> mod_routes;
+  Published<mapping::Shape> mod_shape[mapping::kLfos];
+  std::atomic<double> mod_value[kModRows][4] = {}, mod_host[kModRows] = {};
+  std::atomic<std::uint32_t> mod_seed[mapping::kLfos + 1] = {};
+  // Counted after each write: every one, for a slot built before it, and those the page can't see in its rows' values.
+  std::atomic<std::uint64_t> mod_version{0}, mod_table_version{0};
+  std::atomic<std::uint32_t> mod_refused{0};   // edits of the table refused so far << 8 | why the last one was
+  bool mod_routes_due = false;                 // the drain's: the live slot hears the table once, after it
+  mapping::Shape mod_shape_in;                 // the drain's: a shape gathered from its ShapePoint edits
+  int mod_shape_want = 0;
+  preview::mod::Kept mod_kept;                 // main thread: what this build can't use, for the next save
+  std::atomic<double> wheel{0}, bend{0};       // audio thread writes: where the controllers stand, for the next engine
+  std::atomic<bool> mod_live{false};           // the page's readout, once a block while anything is routed
+  std::atomic<float> mod_source[mapping::kSources] = {}, mod_position[mapping::kLfos] = {};
+  std::atomic<std::uint64_t> mod_unsent{0};    // offsets for the rack, which takes none yet (rack_offset)
   // The last document a restore applied, while its preset is still the one held (`applied_count`, against preset_word's):
   // the parts of it this build could not take go back into the next save, or saving here would erase them.
   preview::sound::Sound applied;
@@ -1123,9 +1178,79 @@ void start_glide(Plugin& s, const Slot& slot) {
   s.n_early = 0;
 }
 
-void bank_routes(int preset, std::vector<preview::sound::Route> (&routes)[4]) {
-  std::vector<preview::sound::Route> all;
+// ---- the modulation (ADR-439 A3, tools/mapping) ----------------------------------------------------------------------
+// What a route may move: a continuous row each voice has (MS-12), or a continuous key of an effect.
+bool mod_target(const std::string& key, mapping::Target& out) {
+  if (const horde::ParamInfo* p = horde::find_param(key.c_str())) {
+    if (p->reserved || !p->per_voice || p->law == horde::Law::Step) return false;
+    out = mapping::engine_target(p->id, p->key);
+    return true;
+  }
+  const int at = key.starts_with("fx/") ? testkeys().find(key) : -1;
+  const RackParam* rp = at < 0 || testkeys().row(at).stepped ? nullptr : rack_param(testkeys().row(at).id);
+  if (!rp || rp->key < 0) return false;
+  out = mapping::fx_target(rp->id, key.c_str(), rp->slot);
+  return true;
+}
+horde::MorphSettings held_settings(const Plugin& s) {
+  double v[kSettings];
+  for (int i = 0; i < kSettings; ++i) v[i] = s.morph_v[i].load(std::memory_order_relaxed);
+  return preview::morph::decode(v);
+}
+// The corner whose values the host and the page read as the sound's: A while the morph is on, else the one that sounds.
+int lead_corner(const Plugin& s) {
+  const horde::MorphSettings set = held_settings(s);
+  return set.on ? 0 : set.audible;
+}
+double mod_host_of(const Plugin& s, int q) {
+  const int lead = q >= preview::mod::kMacroRow ? 0 : lead_corner(s);
+  const double units = s.mod_value[q][lead].load(std::memory_order_relaxed), set = s.mod_host[q].load(std::memory_order_relaxed);
+  return preview::mod::units_of(q, set) == units ? set : preview::mod::host_of(q, units);
+}
+void count_mod(Plugin& s, bool table) {
+  if (table) s.mod_table_version.fetch_add(1, std::memory_order_release);
+  s.mod_version.fetch_add(1, std::memory_order_release);
+}
+// False when the main thread is writing it and the caller may not wait: that load's own build follows.
+bool held_mod(const Plugin& s, preview::mod::Patch& p, bool wait = true) {
+  if (wait) p.routes = s.mod_routes.read();
+  else if (!s.mod_routes.try_read(p.routes)) return false;
+  for (int n = 0; n < mapping::kLfos; ++n)
+    if (wait) p.shape[n] = s.mod_shape[n].read();
+    else if (!s.mod_shape[n].try_read(p.shape[n])) return false;
+  for (int q = 0; q < kModRows; ++q)
+    for (int c = 0; c < 4; ++c) p.value[q][c] = s.mod_value[q][c].load(std::memory_order_relaxed);
+  for (int n = 0; n <= mapping::kLfos; ++n) p.seed[n] = s.mod_seed[n].load(std::memory_order_relaxed);
+  return true;
+}
+void hold_mod(Plugin& s, const preview::mod::Patch& p) {
+  for (int q = 0; q < kModRows; ++q) {
+    for (int c = 0; c < 4; ++c) s.mod_value[q][c].store(p.value[q][c], std::memory_order_relaxed);
+    s.mod_host[q].store(preview::mod::host_of(q, p.value[q][0]), std::memory_order_relaxed);
+  }
+  for (int n = 0; n < mapping::kLfos; ++n) s.mod_shape[n].write(p.shape[n]);
+  for (int n = 0; n <= mapping::kLfos; ++n) s.mod_seed[n].store(p.seed[n], std::memory_order_relaxed);
+  s.mod_routes.write(p.routes);
+  count_mod(s, true);
+}
+
+const std::vector<double>& preset_values(Plugin& s, int preset);
+void env_velocities(double (&out)[2], const std::function<double(std::size_t)>& v) {
+  for (int k = 0; k < 2; ++k) {
+    const horde::ParamInfo* p = horde::find_param(k == 0 ? "env2.velocity" : "env3.velocity");
+    out[k] = p ? horde::value_of(*p, v(std::size_t(manifest_index(p->id)))) : 1;
+  }
+}
+// What a bank entry plays: a test patch's own `mod`, else its routes in octaves and its table moves, which a bank state
+// doesn't carry. `velocity`: how far the note's velocity scales each envelope's routes, null for the entry's own.
+void bank_mod(Plugin& s, int preset, preview::mod::Patch& out, preview::mod::Kept& kept, std::vector<std::string>& said, const double (*velocity)[2] = nullptr) {
   const EmbeddedPreset& p = kBank[preset];
+  std::string error;
+  if (preset < kTestSize && *kTestMods[preset]) {
+    if (!preview::mod::read(kTestMods[preset], mod_target, out, kept, said, error)) said.push_back(error);
+    return;
+  }
+  std::vector<preview::sound::Route> all;
   const auto add = [&](int env, const char* key, double depth) {
     preview::sound::Route route;
     route.source = "env" + std::to_string(env);
@@ -1139,28 +1264,130 @@ void bank_routes(int preset, std::vector<preview::sound::Route> (&routes)[4]) {
 #endif
   static const char* const kPosition[3] = {"osc1.tablePos", "osc2.tablePos", "osc3.tablePos"};
   for (int r = 0; r < p.n_moves; ++r) add(p.moves[r].env, kPosition[p.moves[r].osc - 1], p.moves[r].amount);   // linear, 0 to 1: its v is its value
-  for (auto& corner : routes) corner = all;
+  double own[2];
+  const std::vector<double>& loaded = preset_values(s, preset);
+  env_velocities(own, [&](std::size_t m) { return loaded[m]; });
+  preview::mod::add_old_routes(all, -1, velocity ? *velocity : own, mod_target, out, kept, said);
 }
-// A corner's routes into the slot's own list. What this build can't play (another source, too many) stays in the
-// document and is said.
-void play_list(Plugin& s, Slot& slot, const std::vector<preview::sound::Route>& routes) {
-  for (const preview::sound::Route& route : routes) {
-    const horde::ParamInfo* p = horde::find_param(route.target.c_str());
-    const int env = route.source == "env2" ? 2 : route.source == "env3" ? 3 : 0;
-    int key = 0;
-    while (p && key < slot.n_keys && slot.key_id[key] != p->id) ++key;
-    if (!p || !env || slot.n_targets == kMaxTargets || key == kMaxRouteKeys) {
-      note_load(s, "route " + route.source + " to " + route.target + ": not played by this build, and kept in the sound");
-      continue;
-    }
-    if (key == slot.n_keys) slot.key_id[slot.n_keys++] = p->id;
-    slot.targets[slot.n_targets++] = {env, key, route.depth};
-  }
+void load_mod(Plugin& s, int preset, const double (*velocity)[2] = nullptr) {
+  preview::mod::Patch p;
+  std::vector<std::string> said;
+  s.mod_kept = {};
+  bank_mod(s, preset, p, s.mod_kept, said, velocity);
+  for (const std::string& l : said) note_load(s, l);
+  hold_mod(s, p);
 }
-// A bank entry's glide and routes, which its engine state doesn't carry.
+// A bank entry's glide and modulation, which its engine state doesn't carry.
 void load_bank_extras(Plugin& s, int preset) {
   load_glide(s, preset);
-  bank_routes(preset, s.routes);
+  load_mod(s, preset);
+}
+
+// What the mapping core needs of the morph. A slot not yet running has no resolution to read, so its weights come from
+// the pad (MO-4's law, which the core has too).
+void feed_morph(const Plugin& s, Slot& slot, bool running) {
+  mapping::Morph m;
+  m.on = slot.settings.on && slot.resolver;
+  m.audible = slot.settings.audible;
+  m.law = slot.settings.law == horde::MorphLaw::Blend ? mapping::MorphLaw::Blend : slot.settings.law == horde::MorphLaw::Stepped ? mapping::MorphLaw::Stepped : mapping::MorphLaw::Quantum;
+  m.temperature = slot.settings.temperature;
+  m.cohesion = slot.settings.cohesion;
+  m.seed = std::uint32_t(slot.settings.seed);
+  m.glide = slot.settings.glide;
+  if (m.on && running) slot.resolver->corner_weights(m.w);
+  else if (m.on) mapping::corner_weights(s.pos_x.load(std::memory_order_relaxed), s.pos_y.load(std::memory_order_relaxed), m.w);
+  const mapping::Morph& was = slot.mod_morph;
+  if (running && m.on == was.on && m.audible == was.audible && m.law == was.law && m.temperature == was.temperature && m.cohesion == was.cohesion && m.seed == was.seed && m.glide == was.glide && std::equal(m.w, m.w + 4, was.w)) return;
+  slot.mod_morph = m;
+  slot.mod.set_morph(m);
+}
+// MS-24: a route onto a source follows the corners that source is on in.
+void feed_switches(const Plugin& s, Slot& slot) {
+  static constexpr const char* kOn[5] = {"osc1.on", "osc2.on", "osc3.on", "sub.on", "noise.on"};   // mapping's Group order
+  for (int g = 0; g < 5; ++g) {
+    const horde::ParamInfo* p = horde::find_param(kOn[g]);
+    const int m = p ? manifest_index(p->id) : -1;
+    unsigned on = 0;
+    for (int c = 0; c < 4; ++c) on |= m < 0 || s.corners[std::size_t(c) * rows().all.size() + std::size_t(m)].load(std::memory_order_relaxed) >= 0.5 ? 1u << c : 0u;
+    slot.mod.set_on_corners(g, on);
+  }
+}
+// The whole of it, for a slot no note has reached yet: at its build, and at the swap when an edit came between.
+void start_mod(const Plugin& s, Slot& slot, bool wait = true) {
+  const std::uint64_t version = s.mod_version.load(std::memory_order_acquire);
+  preview::mod::Patch held;
+  if (!held_mod(s, held, wait)) return;
+  slot.mod_version = version;
+  preview::mod::apply(held, slot.mod);
+  feed_morph(s, slot, false);
+  feed_switches(s, slot);
+  slot.mod.wheel(s.wheel.load(std::memory_order_relaxed));
+  slot.mod.bend(s.bend.load(std::memory_order_relaxed));
+  slot.mod.reset(0);
+}
+
+// The one way modulation reaches the effects. NOT CONNECTED: this branch's rack takes none (B714's set_mod is on the
+// rack's own branch), so a route onto an effect is kept, saved and shown, and moves nothing. To connect it: call
+// s.rack.set_mod(o.target, o.add, o.keep) here; run the rack inside render(), on the spans the control ticks already cut
+// (Offset is said at a tick and holds from it), instead of once a block after it; after mod.skip() read mod.heard() for
+// each routed key, since an idle engine's block has no span; and clear_mods() where a slot is swapped in.
+void rack_offset(Plugin& s, const mapping::Offset&) { s.mod_unsent.fetch_add(1, std::memory_order_relaxed); }
+
+// ---- the modulation as it plays, audio thread ----
+void push_offsets(Plugin& s, const mapping::Offsets& list, std::uint32_t sample) {
+  for (const mapping::Offset& o : list) {
+    if (o.kind != mapping::Kind::Engine) {
+      rack_offset(s, o);
+      continue;
+    }
+    if (s.events.size() >= kMaxEvents) return;
+    horde::Event e;
+    e.type = horde::EventType::VoiceOffset;
+    e.sample = sample;
+    e.note_id = o.note_id;
+    e.param_id = o.target;
+    e.value = o.add;
+    e.keep = o.keep;
+    s.events.push_back(e);
+  }
+}
+// One control tick (PA-3), at a span's first sample.
+void tick_mod(Plugin& s, Slot& slot, std::uint64_t clock) {
+  feed_morph(s, slot, clock > 0);
+  static const int release[2] = {manifest_index(horde::find_param("env1.release")->id), manifest_index(horde::find_param("env1.releaseCurve")->id)};
+  const double v[2] = {s.heard[release[0]].load(std::memory_order_relaxed), s.heard[release[1]].load(std::memory_order_relaxed)};
+  if (v[0] != slot.mod_release_v[0] || v[1] != slot.mod_release_v[1]) {
+    slot.mod_release_v[0] = v[0], slot.mod_release_v[1] = v[1];
+    slot.mod.set_release(horde::value_of(*rows().all[std::size_t(release[0])], v[0]), horde::value_of(*rows().all[std::size_t(release[1])], v[1]));
+  }
+  mapping::VoiceIn voices[kMaxVoices];
+  int n = 0;
+  horde::VoiceSources from;
+  for (int i = 0; i < std::min(slot.engine->voice_count(), kMaxVoices); ++i) {
+    if (!slot.engine->observe_sources(i, from)) continue;
+    mapping::VoiceIn& to = voices[n++];
+    to.voice = i, to.note_id = from.note_id, to.channel = from.channel, to.key = from.key, to.velocity = from.velocity;
+    to.counter = from.note_counter, to.held = from.held || from.sustained;
+    std::copy(from.env_levels, from.env_levels + 4, to.env);
+  }
+  push_offsets(s, slot.mod.tick(clock, voices, n), 0);
+}
+void tell_transport(Slot& slot, const clap_event_transport_t& t, std::uint64_t at) {
+  mapping::Transport to;
+  if (t.flags & CLAP_TRANSPORT_HAS_TEMPO) to.tempo = t.tempo;
+  if (t.flags & CLAP_TRANSPORT_HAS_TIME_SIGNATURE) to.num = t.tsig_num, to.den = t.tsig_denom;
+  if (t.flags & CLAP_TRANSPORT_HAS_BEATS_TIMELINE) {   // without a place in the song nothing can follow it
+    to.quarters = double(t.song_pos_beats) / double(CLAP_BEATTIME_FACTOR);
+    to.playing = (t.flags & CLAP_TRANSPORT_IS_PLAYING) != 0;
+  }
+  slot.mod.transport(at, to);
+}
+void publish_mod(Plugin& s, const Slot& slot) {
+  const bool live = slot.mod.active();
+  s.mod_live.store(live, std::memory_order_relaxed);
+  if (!live) return;
+  for (int i = 0; i < mapping::kSources; ++i) s.mod_source[i].store(float(slot.mod.shared_value(i)), std::memory_order_relaxed);
+  for (int n = 0; n < mapping::kLfos; ++n) s.mod_position[n].store(float(slot.mod.lfo_position(n)), std::memory_order_relaxed);
 }
 
 const std::vector<double>& preset_values(Plugin& s, int preset);
@@ -1205,29 +1432,13 @@ Slot* build_slot(Plugin& s, int preset, bool keep_shadow) {
   double set[kSettings];
   for (int i = 0; i < kSettings; ++i) set[i] = s.morph_v[i].load(std::memory_order_relaxed);
   const horde::MorphSettings morph = preview::morph::decode(set);
-  const int lead = morph.on ? 0 : morph.audible;
   // A state the engine refuses (a text it can't take) falls back to the bank entry's, every row sent after it.
   if (!(keep_shadow && slot->engine->load_state(held_state(s, preset, morph.audible)).ok) && !slot->engine->load_state(kBank[preset].state).ok) return nullptr;
   slot->ci = std::uint64_t(std::max(1L, std::lround(s.sample_rate / 1500)));   // PA-3
   if (!keep_shadow) load_bank_extras(s, preset);
 #ifdef HORDE_PREVIEW_PLANT_BANK_ROUTES   // sound_probe's must-fail builds: a restored sound's routes, their velocity, or its
-  std::vector<preview::sound::Route> bank[4];   // glide come from the bank entry it runs over
-  bank_routes(preset, bank);
-  play_list(s, *slot, bank[0]);
-#else
-  play_list(s, *slot, s.routes[keep_shadow ? lead : 0]);
+  load_mod(s, preset);                   // glide come from the bank entry it runs over
 #endif
-  // The amounts that scale every route, from the sound itself and never the bank entry it runs over.
-  for (int k = 0; k < 2; ++k) {
-    const horde::ParamInfo* p = horde::find_param(k == 0 ? "env2.velocity" : "env3.velocity");
-    if (!p) continue;
-    const std::size_t m = std::size_t(manifest_index(p->id));
-#ifdef HORDE_PREVIEW_PLANT_BANK_VELOCITY
-    slot->env_velocity[k] = horde::value_of(*p, preset_values(s, preset)[m]);
-#else
-    slot->env_velocity[k] = horde::value_of(*p, !keep_shadow ? slot->engine->param_v(p->id) : morph.on ? corner_at(s, 0, m).load(std::memory_order_relaxed) : s.shadow[m].load(std::memory_order_relaxed));
-#endif
-  }
 
   // What this preset loads, as the plug-in loads it (polyphony capped), before any value of ours: the saved state keeps
   // only the rows that differ from it. `actual` is what the engine holds now, so only rows that differ are sent.
@@ -1256,37 +1467,10 @@ Slot* build_slot(Plugin& s, int preset, bool keep_shadow) {
 #endif
   slot->engine->flush(setup.data(), setup.size());
   build_morph(s, *slot, preset, keep_shadow);
+  slot->mod.prepare(s.sample_rate);
+  start_mod(s, *slot);
   if (!keep_shadow) slot->fx = preset_fx(s, preset);   // a preset's own load: its FX replace the rack's (RS-6.15)
   return slot.release();
-}
-
-void play_routes(Plugin& s, Slot& slot) {
-  horde::Engine& e = *slot.engine;
-  horde::VoiceView v;
-  const int n = std::min(e.voice_count(), kMaxVoices);
-  for (int i = 0; i < n; ++i) {
-    if (!e.observe_voice(i, v) || !v.sounding) continue;
-    if (slot.counter[i] != v.note_counter) {   // a fresh start clears the offsets (PA-2)
-      slot.counter[i] = v.note_counter;
-      std::fill_n(slot.last[i], kMaxRouteKeys, 0.0);
-    }
-    double sum[kMaxRouteKeys] = {};
-    for (int t = 0; t < slot.n_targets; ++t) {
-      const Target& target = slot.targets[t];
-      const double row = slot.env_velocity[target.env - 2];
-      sum[target.key] += target.scale * v.env_levels[target.env - 1] * (1 - row + row * v.velocity);
-    }
-    for (int k = 0; k < slot.n_keys; ++k) {
-      if (sum[k] == slot.last[i][k] || s.events.size() >= kMaxEvents) continue;
-      slot.last[i][k] = sum[k];
-      horde::Event ev;
-      ev.type = horde::EventType::VoiceOffset;
-      ev.note_id = v.note_id;
-      ev.param_id = slot.key_id[k];
-      ev.value = sum[k];
-      s.events.push_back(ev);
-    }
-  }
 }
 
 // A key the morph resolves (MO-2: every row but Device ones; a reserved row is never a host parameter at all).
@@ -1435,6 +1619,23 @@ bool set_param(Plugin& s, clap_id id, double value, std::uint32_t sample = 0) {
     if (s.live) s.pitch.set(g, units, sample);
     return true;
   }
+  if (const int q = mod_param(id); q >= 0) {   // an LFO's row or a macro: the modulation's, from the next control tick
+    if (!std::isfinite(value)) return false;
+    value = std::clamp(value, 0.0, preview::mod::host_max(q));
+    if (mapping::row(q).stepped) value = std::round(value);
+    // An engine row's edit is refused while the morph is on, since the resolver owns it. Nothing but this owns an LFO's, and
+    // a rate a host automates must still move, so it is then every corner's.
+    const double units = preview::mod::units_of(q, value);
+    const horde::MorphSettings set = held_settings(s);
+    const bool macro = q >= preview::mod::kMacroRow;
+    for (int c = 0; c < 4; ++c)
+      if (macro || set.on || c == set.audible) s.mod_value[q][c].store(units, std::memory_order_relaxed);
+    s.mod_host[q].store(value, std::memory_order_relaxed);
+    if (s.live && macro) s.live->mod.set_macro(q - preview::mod::kMacroRow, units);
+    else if (s.live) s.live->mod.set_lfo(q / mapping::kLfoParams, q % mapping::kLfoParams, units, set.on ? -1 : set.audible);
+    count_mod(s, false);
+    return true;
+  }
   if (id == kMorphXId || id == kMorphYId) {   // the pad's position: the resolver's, never the engine's (IF-11, IF-12)
     if (!std::isfinite(value)) return false;
     const double v = std::clamp(value, 0.0, 1.0);
@@ -1466,6 +1667,7 @@ bool set_param(Plugin& s, clap_id id, double value, std::uint32_t sample = 0) {
 bool host_parameter(clap_id id) {
   if (id == kPresetId || id == kMorphXId || id == kMorphYId) return true;
   if (rack_param(id) || glide_param(id) >= 0) return true;
+  if (const int q = mod_param(id); q >= 0) return mapping::row(q).host;
   const int m = manifest_index(id);
   return m >= 0 && rows().host_of[std::size_t(m)] >= 0;
 }
@@ -1547,6 +1749,25 @@ void save_sound(Plugin& s, Slot& slot, int c) {
 
 // The morph's edits. A corner edit to the corner that sounds while the morph is off is an edit of the sound itself, so
 // it goes the way any edit does (and the host hears of it); any other lands in its corner for the resolver.
+// A route's target from what an edit carries, on whichever thread drains: no allocation.
+bool route_target(mapping::Kind kind, clap_id id, mapping::Target& out) {
+  if (kind == mapping::Kind::Lfo) return id < clap_id(preview::mod::kMacroRow) && (out = mapping::lfo_target(int(id) / mapping::kLfoParams, int(id) % mapping::kLfoParams), true);
+  if (kind == mapping::Kind::Engine) {
+    const int m = manifest_index(id);
+    return m >= 0 && (out = mapping::engine_target(id, rows().all[std::size_t(m)]->key), true);
+  }
+  const RackParam* rp = rack_param(id);
+  for (int i = 0; rp && i < testkeys().size(); ++i)
+    if (testkeys().row(i).id == id) return out = mapping::fx_target(id, testkeys().row(i).key.c_str(), rp->slot), true;
+  return false;
+}
+void hold_shape(Plugin& s, int lfo) {
+  if (lfo < 0 || lfo >= mapping::kLfos) return;
+  s.mod_shape_want = 0;
+  s.mod_shape[lfo].write(s.mod_shape_in);
+  if (s.live) s.live->mod.set_shape(lfo, s.mod_shape_in);
+  count_mod(s, true);
+}
 bool apply_morph_edit(Plugin& s, const Edit& edit) {
   Slot* slot = s.live;
   switch (edit.kind) {
@@ -1584,7 +1805,43 @@ bool apply_morph_edit(Plugin& s, const Edit& edit) {
     case Edit::KeyMode:
       if (slot && slot->resolver) slot->resolver->set_key(edit.id, edit.mode, edit.count, slot->resolver->clock());
       return false;
+    case Edit::Route: {
+      mapping::Target target;
+      mapping::Refusal no = route_target(mapping::Kind(edit.corner), edit.id, target) ? mapping::Refusal::None : mapping::Refusal::BadTarget;
+      mapping::Routes table = s.mod_routes.data;   // this thread's own writing
+      if (no == mapping::Refusal::None) no = preview::mod::edit_routes(table, target, edit.route);
+      if (no != mapping::Refusal::None) {   // said to the page, never dropped in silence
+        s.mod_refused.store(((s.mod_refused.load(std::memory_order_relaxed) >> 8) + 1) << 8 | std::uint32_t(no), std::memory_order_release);
+        return false;
+      }
+      s.mod_routes.write(table);
+      s.mod_routes_due = true;
+      count_mod(s, true);
+      return false;
+    }
+    case Edit::Shape:
+      s.mod_shape_in = {};
+      s.mod_shape_want = std::clamp(edit.corner, 0, mapping::kPoints);
+      s.mod_shape_in.n = s.mod_shape_want;
+      if (s.mod_shape_want == 0) hold_shape(s, int(edit.id));
+      return false;
+    case Edit::ShapePoint: {
+      const int at = int(edit.seq) >> 8, lfo = int(edit.seq) & 0xFF;
+      if (at < 0 || at >= s.mod_shape_want || edit.corner < 0 || edit.corner > 3) return false;
+      mapping::Shape::Point& p = s.mod_shape_in.p[at];
+      p.id = edit.id, p.t[edit.corner] = edit.value, p.y[edit.corner] = edit.y, p.u[edit.corner] = edit.z;
+      if (at == s.mod_shape_want - 1 && edit.corner == 3) hold_shape(s, lfo);
+      return false;
+    }
     case Edit::Corner: {
+      if (const int q = mod_param(edit.id); q >= 0) {   // an LFO's row in one corner; a macro has no corners
+        if (q >= preview::mod::kMacroRow || (slot && !slot->settings.on && edit.corner == slot->settings.audible)) return true;
+        const double units = preview::mod::units_of(q, std::clamp(edit.value, 0.0, preview::mod::host_max(q)));
+        s.mod_value[q][edit.corner].store(units, std::memory_order_relaxed);
+        if (slot) slot->mod.set_lfo(q / mapping::kLfoParams, q % mapping::kLfoParams, units, edit.corner);
+        count_mod(s, true);
+        return false;
+      }
       const int m = manifest_index(edit.id);
       if (m < 0) return false;
       if (slot && !slot->settings.on && edit.corner == slot->settings.audible) return true;   // the caller applies it
@@ -1605,6 +1862,7 @@ bool apply_morph_edit(Plugin& s, const Edit& edit) {
 void push_morph_inputs(Plugin& s, Slot& slot) {
   if (!slot.resolver) return;
   const std::uint64_t at = slot.resolver->clock();
+  const bool corners = std::any_of(slot.corner_dirty, slot.corner_dirty + 4, [](bool d) { return d; });
   for (int c = 0; c < 4; ++c) {
     if (!slot.corner_dirty[c] && !slot.settings_dirty) continue;
     fill_corner(s, slot, c);
@@ -1612,6 +1870,7 @@ void push_morph_inputs(Plugin& s, Slot& slot) {
     slot.corner_dirty[c] = false;
   }
   if (slot.settings_dirty) slot.resolver->set_settings(slot.settings, at);
+  if (corners || slot.settings_dirty) feed_switches(s, slot);
   slot.settings_dirty = false;
 }
 
@@ -1687,8 +1946,8 @@ bool page_load(Plugin& s, const Edit& edit) {
 bool apply_edit(Plugin& s, const Edit& edit, double& value) {
   if (edit.kind != Edit::Value) {
     if (!apply_morph_edit(s, edit)) return false;
-    const int m = manifest_index(edit.id);   // a corner edit of the sound: in the host's form, as a set's
-    const int host = rows().host_of[std::size_t(m)];
+    const int m = manifest_index(edit.id);   // a corner edit of the sound: in the host's form, as a set's (an LFO's row is already)
+    const int host = m < 0 ? -1 : rows().host_of[std::size_t(m)];
     if (host >= 0) value = v_to_host(*rows().row[host], value);
   }
   return set_param(s, edit.id, value);
@@ -1769,6 +2028,8 @@ void drain_edits(Plugin& s, const clap_output_events_t* out) {
     if (out && host_parameter(edit.id)) push_value(out, edit.id, value, edit.bracket);
   }
   s.edit_tail.store(tail, std::memory_order_release);
+  if (s.live && s.mod_routes_due) s.live->mod.set_routes(s.mod_routes.data);   // once for a whole message
+  s.mod_routes_due = false;
   if (s.live) push_morph_inputs(s, *s.live);
 }
 
@@ -1914,11 +2175,23 @@ void finish_pitch(Plugin& s, std::uint32_t span) {
 void push_event(Plugin& s, const horde::Event& e) {
   if (s.events.size() < kMaxEvents) s.events.push_back(e);
 }
+// How the engine will start a note (VO-6, SW-10), which the modulation's own starts follow (MS-42): in poly each is a new
+// voice; in mono a new note over a sounding one re-runs the start when osc 1's Retrigger is on; every other note of mono or
+// legato carries the voice on.
+mapping::Start start_kind(const Plugin& s) {
+  static const int retrigger = [] { const horde::ParamInfo* p = horde::find_param("osc1.retrigger"); return p ? manifest_index(p->id) : -1; }();
+  const auto option = [&](int m) { return m < 0 ? 0 : option_of(*rows().all[std::size_t(m)], s.heard[m].load(std::memory_order_relaxed)); };
+  const int mode = option(s.mode_row);
+  if (mode == 0 || std::none_of(std::begin(s.notes), std::end(s.notes), [](const HostNote& n) { return n.sounds; })) return mapping::Start::Fresh;
+  return mode == 1 && option(retrigger) == 0 ? mapping::Start::Rerun : mapping::Start::Continue;
+}
 void note_on(Plugin& s, horde::Event e, std::int32_t host, std::uint32_t sample) {
   double tuning = NAN;
+  const mapping::Start how = start_kind(s);
   e.note_id = start_note(s, host, e.channel, e.key, tuning);
   remember_note(s, e);
   push_event(s, e);
+  if (s.live) push_offsets(s, s.live->mod.note_on(s.live->engine->sample_clock() + sample, e.note_id, e.channel, e.key, e.value, how), sample);
   s.pitch.note_on(sample, e.note_id, e.channel, e.key);
   if (!std::isnan(tuning)) s.pitch.tuning(sample, e.note_id, e.channel, e.key, tuning);
 }
@@ -1926,6 +2199,7 @@ void note_off(Plugin& s, horde::Event e, std::int32_t host, std::uint32_t sample
   const auto off = [&](std::int32_t id) {
     e.note_id = id;
     push_event(s, e);
+    if (s.live) s.live->mod.note_off(s.live->engine->sample_clock() + sample, id, e.channel, e.key, e.value);
     s.pitch.note_off(sample, id, e.channel, e.key);
   };
   if (host < 0) off(-1);   // by channel and key, as the engine finds it (VO-1)
@@ -1967,6 +2241,9 @@ void translate(Plugin& s, const clap_event_header_t* h, std::uint32_t sample) {
         e.note_id = id;
         push_event(s, e);
         if (tuning) s.pitch.tuning(sample, id, e.channel, e.key, e.value);
+        const auto kind = tuning ? mapping::Expression::Tuning : e.expression == horde::ExpressionKind::Brightness ? mapping::Expression::Slide : mapping::Expression::Pressure;
+        if (s.live && (kind != mapping::Expression::Pressure || e.expression == horde::ExpressionKind::Pressure))
+          push_offsets(s, s.live->mod.expression(s.live->engine->sample_clock() + sample, id, e.channel, e.key, kind, e.value), sample);
       };
       if (x->note_id < 0) express(-1);
       else if (!each_note(s, x->note_id, e.channel, e.key, express) && s.n_early < int(std::size(s.early))) {
@@ -2012,11 +2289,19 @@ void translate(Plugin& s, const clap_event_header_t* h, std::uint32_t sample) {
       } else if (status == 0xD0) {
         e.type = horde::EventType::ChannelPressure;
         e.value = d1 / 127.0;
+        if (s.live) s.live->mod.pressure(channel, e.value);
+      } else if (status == 0xB0 && d1 == 1) {   // the wheel is a source of the modulation and nothing else
+        s.wheel.store(d2 / 127.0, std::memory_order_relaxed);
+        if (s.live) s.live->mod.wheel(d2 / 127.0);
+        return;
       } else if (status == 0xE0) {
 #ifndef HORDE_PREVIEW_PLANT_DROP_BEND   // smoke.cpp's must-fail build: a bend that never arrives
         // 14 bits, centre 8192: the top and bottom values reach the bend range exactly.
         const int value = (d1 & 0x7F) | ((d2 & 0x7F) << 7);
-        s.pitch.bend(sample, channel, (value - 8192) / (value >= 8192 ? 8191.0 : 8192.0));
+        const double bend = (value - 8192) / (value >= 8192 ? 8191.0 : 8192.0);
+        s.pitch.bend(sample, channel, bend);
+        s.bend.store(bend, std::memory_order_relaxed);
+        if (s.live) s.live->mod.bend(bend);
 #endif
         for (std::size_t i = before; i < s.events.size(); ++i) s.events[i].sample = sample;
         return;
@@ -2212,8 +2497,6 @@ void render(Plugin& s, const clap_process_t* proc, float* left, float* right, st
   for (std::uint32_t pos = 0; pos < frames;) {
     std::uint32_t span = std::min(frames - pos, std::uint32_t(s.max_block));
     const std::uint64_t clock = engine.sample_clock();
-    const bool routed = slot.n_targets > 0;
-    if (routed) span = std::min(span, std::uint32_t(slot.ci - clock % slot.ci));
     s.events.clear();
     s.pitch.begin();
     if (transport_due) {
@@ -2234,8 +2517,11 @@ void render(Plugin& s, const clap_process_t* proc, float* left, float* right, st
       e.transport.playing = (t.flags & CLAP_TRANSPORT_IS_PLAYING) != 0;
       e.transport.looping = (t.flags & CLAP_TRANSPORT_IS_LOOP_ACTIVE) != 0;
       s.events.push_back(e);
+      tell_transport(slot, t, clock);
     }
     if (pos == 0 && !tail) drain_edits(s, proc->out_events);
+    const bool routed = slot.mod.active();   // after the edits, which may have made the first route; without one, whole blocks
+    if (routed) span = std::min(span, std::uint32_t(slot.ci - clock % slot.ci));
     horde::MorphResolver* resolver = tail ? nullptr : slot.resolver.get();
     if (resolver && s.events.size() && s.events.front().type == horde::EventType::Transport && pos == 0)
       resolver->transport(s.events.front().transport, resolver->clock());   // RC-7 for Stepped's sync (MO-10)
@@ -2257,7 +2543,7 @@ void render(Plugin& s, const clap_process_t* proc, float* left, float* right, st
       translate(s, h, 0);
       ++next;
     }
-    if (routed && clock % slot.ci == 0) play_routes(s, slot);
+    if (routed && clock % slot.ci == 0) tick_mod(s, slot, clock);
     while (next < n_in) {
       const clap_event_header_t* h = in->get(in, next);
       if (h->time >= pos + span) break;
@@ -2449,6 +2735,7 @@ clap_process_status plugin_process(const clap_plugin_t* p, const clap_process_t*
     publish_heard_texts(s, *fresh);
     forget_voices(s);   // a new engine starts with no voices; the old one's notes stop at the swap
     start_glide(s, *fresh);   // and no note to glide from: a render on a fresh engine starts the same way
+    if (fresh->mod_version != s.mod_version.load(std::memory_order_acquire)) start_mod(s, *fresh, false);   // an edit since its build
     // B714 S2: the patch's FX at the same boundary, in one call (RS-6.6), before this block's rack runs, unless a state
     // restore began after they were staged (adopt refuses them: rack.h, the one-writer rule); the host is asked to read
     // the rack's values again, as the engine's were read when the slot was built.
@@ -2505,6 +2792,8 @@ clap_process_status plugin_process(const clap_plugin_t* p, const clap_process_t*
     std::fill_n(left, frames, 0.0f);
     std::fill_n(right, frames, 0.0f);
     skip_morph(s, *s.live, frames);
+    if (proc->transport) tell_transport(*s.live, *proc->transport, s.live->engine->sample_clock());
+    s.live->mod.skip(s.live->engine->sample_clock(), frames);   // its LFOs keep their place in silence
     s.live->engine->skip(frames);
     s.pitch.skip(frames);
     // Zeros in: each slot still rings out while its declared tail runs (rack.h's idle cut). Whenever ANY slot ran, the
@@ -2519,6 +2808,7 @@ clap_process_status plugin_process(const clap_plugin_t* p, const clap_process_t*
     if (rang) guard_output(s, left, right, frames);
     else s.trip.skip(frames);
     if (s.live->resolver && s.want_morph.load(std::memory_order_relaxed)) publish_heard_sets(s, *s.live);
+    publish_mod(s, *s.live);
     tap(s, left, right, frames);
     s.engine_silent.store(true, std::memory_order_relaxed);
     if (!rang && s.out_peak_reset.exchange(false, std::memory_order_relaxed)) {   // silence reads as silence, not the last loud frame
@@ -2558,6 +2848,7 @@ clap_process_status plugin_process(const clap_plugin_t* p, const clap_process_t*
     publish_heard_sets(s, *s.live);
     publish_heard_texts(s, *s.live);
   }
+  publish_mod(s, *s.live);
   s.engine_silent.store(s.live->engine->silent(), std::memory_order_relaxed);
 
   // Only blocks with sound count: an idle device's near-zero blocks would hide what a note costs.
@@ -2830,19 +3121,29 @@ void plugin_reset(const clap_plugin_t* p) {
   s.pitch.reset();
   for (auto& n : s.notes) n = HostNote{};
   s.n_early = 0;
-  std::fill_n(s.live->counter, kMaxVoices, std::uint64_t(0));
-  for (auto& voice : s.live->last) std::fill_n(voice, kMaxRouteKeys, 0.0);
+  slot.mod.reset(0);   // the engine's clock is at 0 again
 }
 
 // ---- params ----------------------------------------------------------------------------------------------------
 // Preset, every engine row, then the morph's two (B639): last, so no earlier index moves.
-// The rack's (B714) follow the morph's two, by ascending id, and the glide's (B504) follow the rack's.
-std::uint32_t params_count(const clap_plugin_t*) { return std::uint32_t(1 + rows().count + 2 + rack_params().size() + kGlideCount); }
+// The rack's (B714) follow the morph's two, by ascending id, the glide's (B504) follow the rack's, and the modulation's
+// (ADR-439 A3) the glide's.
+std::uint32_t params_count(const clap_plugin_t*) { return std::uint32_t(1 + rows().count + 2 + rack_params().size() + kGlideCount + mod_host_rows().size()); }
 
 bool params_get_info(const clap_plugin_t*, std::uint32_t index, clap_param_info_t* info) {
   if (index >= params_count(nullptr)) return false;
   std::memset(info, 0, sizeof *info);
   info->flags = CLAP_PARAM_IS_AUTOMATABLE;
+  if (index >= std::uint32_t(1 + rows().count + 2 + rack_params().size() + kGlideCount)) {
+    const int q = mod_host_rows()[index - std::uint32_t(1 + rows().count + 2 + rack_params().size() + kGlideCount)];
+    info->id = mod_id(q);
+    if (mapping::row(q).stepped) info->flags |= CLAP_PARAM_IS_STEPPED | CLAP_PARAM_IS_ENUM;
+    std::snprintf(info->name, sizeof info->name, "%s", mapping::row(q).key);
+    info->min_value = 0;
+    info->max_value = preview::mod::host_max(q);
+    info->default_value = preview::mod::host_of(q, mapping::row(q).def);
+    return true;
+  }
   if (index >= std::uint32_t(1 + rows().count + 2 + rack_params().size())) {
     const int g = preview::kLaw + int(index - std::uint32_t(1 + rows().count + 2 + rack_params().size()));
     const preview::GlideRow& row = preview::glide_row(g);
@@ -2908,6 +3209,10 @@ bool params_get_value(const clap_plugin_t* p, clap_id id, double* out) {
   if (id == kMorphXId || id == kMorphYId) { *out = (id == kMorphXId ? s.pos_x : s.pos_y).load(std::memory_order_relaxed); return true; }
   if (rack_param(id)) return s.rack.get_host(id, *out);
   if (const int g = glide_param(id); g >= 0) { *out = s.glide_host[g].load(std::memory_order_relaxed); return true; }
+  if (const int q = mod_param(id); q >= 0) {
+    if (mapping::row(q).host) *out = mod_host_of(s, q);
+    return mapping::row(q).host;
+  }
   const int m = manifest_index(id);
   if (m < 0 || rows().host_of[std::size_t(m)] < 0) return false;
   *out = v_to_host(*rows().all[std::size_t(m)], s.shadow[m].load(std::memory_order_relaxed));
@@ -2937,6 +3242,7 @@ bool params_value_to_text(const clap_plugin_t*, clap_id id, double value, char* 
     return true;
   }
   if (const int g = glide_param(id); g >= 0) { preview::glide_text(g, value, out, size); return true; }
+  if (const int q = mod_param(id); q >= 0) { preview::mod::row_text(q, value, out, size); return true; }
   if (const RackParam* rp = rack_param(id)) {   // B714: off or on, an option's label, or the value in the module's unit
     if (rp->key < 0) {
       std::snprintf(out, size, "%s", std::lround(std::clamp(value, 0.0, 1.0)) != 0 ? "on" : "off");
@@ -2974,6 +3280,7 @@ bool params_text_to_value(const clap_plugin_t*, clap_id id, const char* text, do
     return false;
   }
   if (const int g = glide_param(id); g >= 0) return preview::glide_from_text(g, text, *out);
+  if (const int q = mod_param(id); q >= 0) return preview::mod::row_from_text(q, text, *out);
   if (const int m = manifest_index(id); m >= 0 && stepped(*rows().all[std::size_t(m)])) {
     const horde::ParamInfo& row = *rows().all[std::size_t(m)];
     if (!preview::tables::is_table_key(row.key) && preview::sound::options_of(row).empty()) {   // a number: a seed has a million of them
@@ -3272,9 +3579,11 @@ void put_preset(Plugin& s, preview::sound::Sound& out, int preset) {
   double units[preview::kGlideParams];
   bank_glide(preset, units);
   put_glide(out, [&](int k) { return units[k]; });
-  std::vector<preview::sound::Route> routes[4];
-  bank_routes(preset, routes);
-  for (int c = 0; c < 4; ++c) out.corners[c].routes = routes[c];
+  preview::mod::Patch mod;
+  preview::mod::Kept kept;
+  std::vector<std::string> said;
+  bank_mod(s, preset, mod, kept, said);
+  out.mod = preview::mod::write(mod, &kept);
 }
 
 // The whole sound as it is held now, every value outright. Main thread; it allocates.
@@ -3296,8 +3605,10 @@ preview::sound::Sound capture_sound(Plugin& s, Wanted now) {
   for (int c = 0; c < 4; ++c) {
     const bool sounds = !set.on && c == set.audible;   // this corner is the sound itself, whose edits are the shadow's
     put_corner(out.corners[c], [&](std::size_t m) { return (sounds ? s.shadow[m] : corner_at(s, c, m)).load(std::memory_order_relaxed); }, texts.t[c][0], texts.t[c][1]);
-    out.corners[c].routes = s.routes[c];
   }
+  preview::mod::Patch mod;
+  (void)held_mod(s, mod);
+  out.mod = preview::mod::write(mod, &s.mod_kept);
   for (std::size_t k = 0; k < s.modes.size(); ++k) {
     const auto& points = s.waypoints[k].size() <= kMaxWaypoints ? s.waypoints[k] : s.waypoints_heard[k];
     if (s.modes[k] == KeyChoice{} && points.empty() && !s.locked[k]) continue;
@@ -3361,7 +3672,8 @@ bool sound_text(Plugin& s, Wanted now, std::string& text) {
 
 // A read document over everything the plug-in holds, state_load's body after its order of arrival. The next build plays
 // it (keep_shadow), so nothing of the preset it runs over is left.
-void apply_sound(Plugin& s, const preview::sound::Sound& in, std::vector<std::string>& said) {
+using HeldMod = std::pair<preview::mod::Patch, preview::mod::Kept>;
+void apply_sound(Plugin& s, const preview::sound::Sound& in, const HeldMod* mod, std::vector<std::string>& said) {
   using namespace preview::morph;
   const Rows& t = rows();
   const auto patch = [&](const char* key, double other) {
@@ -3398,10 +3710,24 @@ void apply_sound(Plugin& s, const preview::sound::Sound& in, std::vector<std::st
     };
     std::snprintf(texts.t[c][0], kTextBytes, "%s", text("osc1.ratios"));
     std::snprintf(texts.t[c][1], kTextBytes, "%s", text("osc2.ratios"));
-    s.routes[c] = corner.routes;
   }
   for (std::size_t m = 0; m < t.all.size(); ++m) s.shadow[m].store(corner_at(s, set.audible, m).load(std::memory_order_relaxed), std::memory_order_relaxed);
   s.corner_texts.write(texts);
+  // The modulation, which state_load has read already; or, in a document from before it, each corner's routes. Such a one
+  // played the corner that leads and that corner's velocity amounts, and its saves gave all four the same routes.
+  preview::mod::Patch held;
+  s.mod_kept = {};
+  if (mod) {
+    held = mod->first, s.mod_kept = mod->second;
+  } else {
+    double velocity[2];
+    env_velocities(velocity, [&](std::size_t m) { return corner_at(s, set.on ? 0 : set.audible, m).load(std::memory_order_relaxed); });
+#ifdef HORDE_PREVIEW_PLANT_BANK_VELOCITY   // sound_probe's must-fail build: they come from the bank entry it runs over
+    env_velocities(velocity, [&](std::size_t m) { return preset_values(s, wanted_preset(s))[m]; });
+#endif
+    for (int c = 0; c < 4; ++c) preview::mod::add_old_routes(in.corners[c].routes, c, velocity, mod_target, held, s.mod_kept, said);
+  }
+  hold_mod(s, held);
   std::fill(s.modes.begin(), s.modes.end(), KeyChoice{});
   std::fill(s.locked.begin(), s.locked.end(), false);
   for (auto* list : {&s.waypoints, &s.waypoints_heard})
@@ -3582,8 +3908,14 @@ bool state_load(const clap_plugin_t* p, const clap_istream_t* stream) {
   const bool document = first != std::string::npos && text[first] == '{';
   preview::sound::Sound sound;
   preview::sound::Report read;
+  std::unique_ptr<HeldMod> mod;
+  std::vector<std::string> said;
   if (document) {
     read = preview::sound::read(text, sound_schema(), sound);
+    if (read.ok && !sound.mod.empty()) {   // read before anything is applied, so a damaged one refuses the whole sound
+      mod = std::make_unique<HeldMod>();
+      read.ok = preview::mod::read(sound.mod, mod_target, mod->first, mod->second, said, read.error);
+    }
     report.version = read.version;
     report.refused = read.error;
   }
@@ -3631,14 +3963,13 @@ bool state_load(const clap_plugin_t* p, const clap_istream_t* stream) {
     s.session.load.after = s.generations;
   }
   set_wanted(s, preset, Count::Never);
-  std::vector<std::string> said;
   char line[96];
   s.has_applied = document;
   if (document) {
     s.applied_count = read_wanted(s).count;
     s.applied = sound;
     (void)preset_values(s, preset);
-    apply_sound(s, sound, said);
+    apply_sound(s, sound, mod.get(), said);
     for (const preview::sound::Notes* notes : {&read.tables, &read.defaulted, &read.adjusted, &read.unknown}) said.insert(said.end(), notes->list.begin(), notes->list.end());
     std::snprintf(line, sizeof line, "state loaded: sound document %d", read.version);
   } else {
@@ -3651,7 +3982,10 @@ bool state_load(const clap_plugin_t* p, const clap_istream_t* stream) {
       if (m >= 0 && !t.all[std::size_t(m)]->reserved) s.shadow[m].store(std::clamp(v, 0.0, 1.0), std::memory_order_relaxed);
     }
     load_morph(s, preset, loaded, saved.morph);
-    load_bank_extras(s, preset);   // a chunk of this kind names neither, so its preset's
+    load_glide(s, preset);   // a chunk of this kind names neither glide nor routes, so they are its preset's
+    double velocity[2];      // but a route's velocity amount is the chunk's own row, in the corner that leads
+    env_velocities(velocity, [&](std::size_t m) { return held_settings(s).on ? corner_at(s, 0, m).load(std::memory_order_relaxed) : s.shadow[m].load(std::memory_order_relaxed); });
+    load_mod(s, preset, &velocity);
     // B714: the rack from the chunk's `fx` (version 7) or its migrated module lines (5, 6); anything else loads dry. A
     // value lands clamped to its module's range, as a host event's does; a record the rack can't take is said, not hidden.
     // apply makes every load staged before it stale and waits out one under way (rack.h, the one-writer rule).
@@ -3728,6 +4062,7 @@ void resend_all(Plugin& s) {
   std::fill(ss.test_sent.begin(), ss.test_sent.end(), NAN);
   ss.sent_preset = -1;
   ss.sent_plugin = false;
+  ss.sent_mod = std::numeric_limits<std::uint64_t>::max();
   std::fill(ss.sent_corner.begin(), ss.sent_corner.end(), NAN);
   std::fill(ss.sent_heard.begin(), ss.sent_heard.end(), NAN);
   ss.sent_settings_ok = ss.sent_texts_ok = ss.sent_heard_text_ok = false;
@@ -3956,7 +4291,61 @@ void bridge_receive(Plugin& s, std::string_view json) {
         e.bracket = !ss.gesture_open[std::size_t(manifest_index(row.id))];
         batch.push_back(e);
       }
+      for (const auto& value : m.test_values) {   // an LFO's row, in the host's form as `set` sends it
+        Edit e;
+        e.kind = Edit::Corner;
+        e.corner = m.index;
+        e.id = testkeys().row(value.row).id;
+        e.value = test_host(testkeys().row(value.row), value.v);
+        e.bracket = !ss.test_gesture_open[std::size_t(value.row)];
+        batch.push_back(e);
+      }
       break;
+    case Kind::Route: {
+      std::string own, why;
+      mapping::Target target;
+      Edit e;
+      if (!preview::mod::read_route_message(json, e.route, own, why)) {
+        note_refused(ss.types, "route (" + why + ")", ss.refused_due);
+        break;
+      }
+      for (int q = 0; q < preview::mod::kMacroRow; ++q)
+        if (own == mapping::row(q).key) target = mapping::lfo_target(q / mapping::kLfoParams, q % mapping::kLfoParams);
+      if (target.kind != mapping::Kind::Lfo && !mod_target(own, target)) {
+        note_refused(ss.unknown, own, ss.refused_due);
+        break;
+      }
+      e.kind = Edit::Route;
+      e.id = target.id;
+      e.corner = int(target.kind);
+      batch.push_back(e);
+      break;
+    }
+    case Kind::Shape: {
+      std::string why;
+      mapping::Shape shape;
+      int lfo = 0;
+      if (!preview::mod::read_shape_message(json, lfo, shape, why)) {
+        note_refused(ss.types, "shape (" + why + ")", ss.refused_due);
+        break;
+      }
+      Edit e;
+      e.kind = Edit::Shape;
+      e.id = clap_id(lfo);
+      e.corner = shape.n;
+      batch.push_back(e);
+      for (int i = 0; i < shape.n; ++i)
+        for (int c = 0; c < 4; ++c) {
+          Edit p;
+          p.kind = Edit::ShapePoint;
+          p.id = shape.p[i].id;
+          p.corner = c;
+          p.seq = std::int64_t(i) << 8 | lfo;
+          p.value = shape.p[i].t[c], p.y = shape.p[i].y[c], p.z = shape.p[i].u[c];
+          batch.push_back(p);
+        }
+      break;
+    }
     case Kind::Save:
       if (m.index < 0) {
         note_refused(ss.types, "save (no index 0 to 3)", ss.refused_due);
@@ -4186,7 +4575,8 @@ const std::string& bridge_frame(Plugin& s) {
   for (int i = 0; i < tk.size() && !holding; ++i) {
     const preview::bridge::TestRow& row = tk.row(i);
     double host = 0;
-    if (!params_get_value(&s.plugin, row.id, &host)) continue;
+    if (const int q = mod_param(row.id); q >= 0) host = mod_host_of(s, q);   // the rows the host isn't given too
+    else if (!params_get_value(&s.plugin, row.id, &host)) continue;
     const std::size_t at = std::size_t(i);
     const double v = host == ss.test_page_host[at] ? ss.test_page_v[at] : test_v(row, host);
     if (v == ss.test_sent[at]) continue;
@@ -4222,6 +4612,25 @@ const std::string& bridge_frame(Plugin& s) {
     p.refused_types = &ss.types;
   }
   if (!ss.events.empty()) p.events = "[" + ss.events + "]";
+  // The version before the table: one changed in between is sent again.
+  if (const std::uint64_t table = s.mod_table_version.load(std::memory_order_acquire); table != ss.sent_mod && !holding) {
+    preview::mod::Patch mod;
+    (void)held_mod(s, mod);
+    p.mod = preview::mod::write(mod, &s.mod_kept);
+    ss.sent_mod = table;
+  }
+  if (s.mod_live.load(std::memory_order_relaxed)) {
+    p.mod_live = "{";
+    char one[64];
+    for (int i = 0; i < mapping::kSources; ++i) std::snprintf(one, sizeof one, "\"%s\":%.4g,", mapping::source_row(i).id, double(s.mod_source[i].load(std::memory_order_relaxed))), p.mod_live += one;
+    p.mod_live += "\"position\":[";
+    for (int n = 0; n < mapping::kLfos; ++n) std::snprintf(one, sizeof one, "%s%.4g", n ? "," : "", double(s.mod_position[n].load(std::memory_order_relaxed))), p.mod_live += one;
+    p.mod_live += "]}";
+  }
+  if (const std::uint32_t refused = s.mod_refused.load(std::memory_order_acquire); refused != ss.sent_mod_refused) {
+    p.mod_refused = "{\"count\":" + std::to_string(refused >> 8) + ",\"why\":" + quoted(mapping::refusal_text(mapping::Refusal(refused & 0xFF))) + "}";
+    ss.sent_mod_refused = refused;
+  }
   if (ss.want.morph) p.morph = morph_member(s, holding, p.ack);
   ss.out = snapshot_json(p);
   ss.events.clear();

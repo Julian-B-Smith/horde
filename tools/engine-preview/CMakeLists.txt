@@ -179,6 +179,8 @@ add_custom_command(OUTPUT ${BANK_INC}
 endif()
 # The test patches (test_bank.json), which a wavetable build puts in front of the bank and opens on (ADR-439). Generated
 # apart, from the levelled bank, so changing one never levels the bank again; empty where they are off.
+# The modulation (ADR-439 A3): the mapping core and the shell's side of it, in every target with preview_plugin.cpp.
+set(MOD_SRC mod_patch.cpp ${HORDE_REPO_ROOT}/tools/mapping/mapping.cpp)
 option(HORDE_PREVIEW_TEST_PATCHES "Put test_bank.json's patches in front of the bank" OFF)
 set(TEST_INC ${CMAKE_BINARY_DIR}/generated/test_embedded.inc)
 if(HORDE_PREVIEW_TEST_PATCHES)
@@ -188,8 +190,8 @@ if(HORDE_PREVIEW_TEST_PATCHES)
       file(REMOVE ${TEST_INC})
     endif()
   endif()
-  add_executable(gen_tests gen_tests.cpp glide_voice.cpp demo_bank.cpp morph_core.cpp ${BANK_INC})
-  target_include_directories(gen_tests PRIVATE ${CMAKE_BINARY_DIR}/generated ${CMAKE_CURRENT_SOURCE_DIR} ${HORDE_REPO_ROOT}/src ${PREVIEW_CHOC_DIR})
+  add_executable(gen_tests gen_tests.cpp ${MOD_SRC} sound_document.cpp glide_voice.cpp demo_bank.cpp morph_core.cpp ${BANK_INC})
+  target_include_directories(gen_tests PRIVATE ${CMAKE_BINARY_DIR}/generated ${CMAKE_CURRENT_SOURCE_DIR} ${HORDE_REPO_ROOT}/tools ${HORDE_REPO_ROOT}/src ${PREVIEW_CHOC_DIR})
   target_link_libraries(gen_tests PRIVATE horde_engine2_bank)
   add_custom_command(OUTPUT ${TEST_INC}
     COMMAND nice -n 10 $<TARGET_FILE:gen_tests> ${CMAKE_CURRENT_SOURCE_DIR}/test_bank.json ${TEST_INC}
@@ -197,7 +199,7 @@ if(HORDE_PREVIEW_TEST_PATCHES)
     COMMENT "Levelling the test patches")
 else()
   file(CONFIGURE OUTPUT ${TEST_INC} @ONLY
-       CONTENT "static const EmbeddedPreset kTests[] = {{\"\", \"\", nullptr, 0, 0, false}};\nstruct TestGlide { int param; double units; };\nstatic const TestGlide* const kTestGlides[] = {nullptr};\ninline constexpr int kTestSize = 0;\n")
+       CONTENT "static const EmbeddedPreset kTests[] = {{\"\", \"\", nullptr, 0, 0, false}};\nstruct TestGlide { int param; double units; };\nstatic const TestGlide* const kTestGlides[] = {nullptr};\nstatic const char* const kTestMods[] = {\"\"};\ninline constexpr int kTestSize = 0;\n")
 endif()
 add_custom_target(bank_embedded DEPENDS ${BANK_INC} ${TEST_INC})
 
@@ -241,10 +243,10 @@ file(WRITE ${CMAKE_BINARY_DIR}/generated/test_bank_fx.inc
 #                                 schedule that drives a build under it
 if(HORDE_PREVIEW_RTSAN)
   foreach(t preview-rtsan preview-rtsan-plant-swap-alloc)
-    add_library(${t} MODULE preview_plugin.cpp glide_voice.cpp sound_document.cpp sound_rows.cpp bridge_core.cpp morph_core.cpp preview_gui.mm preview_entry.cpp)
+    add_library(${t} MODULE preview_plugin.cpp ${MOD_SRC} glide_voice.cpp sound_document.cpp sound_rows.cpp bridge_core.cpp morph_core.cpp preview_gui.mm preview_entry.cpp)
     add_dependencies(${t} bank_embedded)
     target_compile_definitions(${t} PRIVATE "HORDE_PREVIEW_BUILD_LABEL=\"${HORDE_PREVIEW_BUILD_LABEL}, RealtimeSanitizer\"" HORDE_PREVIEW_TEST_BANK_FX)
-    target_include_directories(${t} PRIVATE ${CMAKE_BINARY_DIR}/generated ${CMAKE_CURRENT_SOURCE_DIR} ${HORDE_REPO_ROOT}/shared ${HORDE_REPO_ROOT}/src ${PREVIEW_CHOC_DIR})
+    target_include_directories(${t} PRIVATE ${CMAKE_BINARY_DIR}/generated ${CMAKE_CURRENT_SOURCE_DIR} ${HORDE_REPO_ROOT}/tools ${HORDE_REPO_ROOT}/shared ${HORDE_REPO_ROOT}/src ${PREVIEW_CHOC_DIR})
     target_link_libraries(${t} PRIVATE clap horde_engine2 preview_rack_modules "-framework AppKit")
     target_compile_options(${t} PRIVATE -fsanitize=realtime -g -fno-omit-frame-pointer)
     # Homebrew LLVM emits Objective-C selector stubs (objc_msgSendClass$...) the Command Line Tools' linker cannot
@@ -256,7 +258,7 @@ if(HORDE_PREVIEW_RTSAN)
   target_compile_definitions(preview-rtsan-plant-swap-alloc PRIVATE HORDE_PREVIEW_PLANT_SWAP_ALLOC)
   add_executable(preview-rtsan-smoke smoke.cpp morph_core.cpp glide_voice.cpp)
   add_dependencies(preview-rtsan-smoke bank_embedded)
-  target_include_directories(preview-rtsan-smoke PRIVATE ${CMAKE_BINARY_DIR}/generated ${CMAKE_CURRENT_SOURCE_DIR} ${HORDE_REPO_ROOT}/shared ${HORDE_REPO_ROOT}/src ${PREVIEW_CHOC_DIR})
+  target_include_directories(preview-rtsan-smoke PRIVATE ${CMAKE_BINARY_DIR}/generated ${CMAKE_CURRENT_SOURCE_DIR} ${HORDE_REPO_ROOT}/tools ${HORDE_REPO_ROOT}/shared ${HORDE_REPO_ROOT}/src ${PREVIEW_CHOC_DIR})
   target_link_libraries(preview-rtsan-smoke PRIVATE clap horde_engine2_bank)
   target_compile_definitions(preview-rtsan-smoke PRIVATE HORDE_PREVIEW_SMOKE_RTSAN)
   target_compile_options(preview-rtsan-smoke PRIVATE -fsanitize=realtime -g -fno-omit-frame-pointer)
@@ -264,14 +266,14 @@ if(HORDE_PREVIEW_RTSAN)
   return()
 endif()
 
-add_library(preview-impl STATIC preview_plugin.cpp glide_voice.cpp sound_document.cpp sound_rows.cpp bridge_core.cpp morph_core.cpp ${PREVIEW_WINDOW})
+add_library(preview-impl STATIC preview_plugin.cpp ${MOD_SRC} glide_voice.cpp sound_document.cpp sound_rows.cpp bridge_core.cpp morph_core.cpp ${PREVIEW_WINDOW})
 # build.sh passes which engine commit and which build this is; the window, the log and the description show it.
 set(HORDE_PREVIEW_BUILD_LABEL "engine unknown, build 0" CACHE STRING "")
 # In a file, not a flag: build.sh counts every build, and a changed flag would recompile every source.
 file(CONFIGURE OUTPUT ${CMAKE_BINARY_DIR}/generated/build_label.h CONTENT "#define HORDE_PREVIEW_BUILD_LABEL \"${HORDE_PREVIEW_BUILD_LABEL}\"\n")
 target_compile_definitions(preview-impl PRIVATE HORDE_PREVIEW_LABEL_FILE)
 add_dependencies(preview-impl bank_embedded preview_page)
-target_include_directories(preview-impl PUBLIC ${CMAKE_BINARY_DIR}/generated ${CMAKE_CURRENT_SOURCE_DIR} ${HORDE_REPO_ROOT}/shared ${HORDE_REPO_ROOT}/src ${PREVIEW_CHOC_DIR})
+target_include_directories(preview-impl PUBLIC ${CMAKE_BINARY_DIR}/generated ${CMAKE_CURRENT_SOURCE_DIR} ${HORDE_REPO_ROOT}/tools ${HORDE_REPO_ROOT}/shared ${HORDE_REPO_ROOT}/src ${PREVIEW_CHOC_DIR})
 target_link_libraries(preview-impl PUBLIC clap clap-wrapper-extensions horde_engine2 preview_rack_modules ${PREVIEW_WINDOW_LIBS})
 
 make_clapfirst_plugins(
@@ -433,10 +435,10 @@ foreach(plant preview-plant preview-plant-map preview-plant-morph preview-plant-
               preview-plant-save-no-drain preview-plant-edits-before-swap preview-plant-restore-no-resync
               preview-plant-reload-passes-drain preview-plant-bank-velocity preview-plant-bank-routes
               preview-plant-bank-glide preview-plant-drop-unknown-fx preview-plant-drop-tables preview-plant-reset-leaves-morph preview-plant-capped preview-plant-refused-rings)
-  add_library(${plant} MODULE preview_plugin.cpp glide_voice.cpp sound_document.cpp sound_rows.cpp bridge_core.cpp morph_core.cpp preview_gui.mm preview_entry.cpp)
+  add_library(${plant} MODULE preview_plugin.cpp ${MOD_SRC} glide_voice.cpp sound_document.cpp sound_rows.cpp bridge_core.cpp morph_core.cpp preview_gui.mm preview_entry.cpp)
   add_dependencies(${plant} bank_embedded)
   target_compile_definitions(${plant} PRIVATE "HORDE_PREVIEW_BUILD_LABEL=\"${HORDE_PREVIEW_BUILD_LABEL}\"")
-  target_include_directories(${plant} PRIVATE ${CMAKE_BINARY_DIR}/generated ${CMAKE_CURRENT_SOURCE_DIR} ${HORDE_REPO_ROOT}/shared ${HORDE_REPO_ROOT}/src ${PREVIEW_CHOC_DIR})
+  target_include_directories(${plant} PRIVATE ${CMAKE_BINARY_DIR}/generated ${CMAKE_CURRENT_SOURCE_DIR} ${HORDE_REPO_ROOT}/tools ${HORDE_REPO_ROOT}/shared ${HORDE_REPO_ROOT}/src ${PREVIEW_CHOC_DIR})
   target_link_libraries(${plant} PRIVATE clap horde_engine2 "-framework AppKit")
   if(plant STREQUAL "preview-plant-norack")
     target_link_libraries(${plant} PRIVATE preview_rack_none)
@@ -533,10 +535,10 @@ foreach(i RANGE ${preview_last})
 endforeach()
 horde_rack_registry(preview_rack_testmods RACK preview_rack MODULES ${PREVIEW_ALL_MODULES} LEDGERS ${PREVIEW_TEST_LEDGERS})
 foreach(plant preview-testmods preview-plant-module-branch)
-  add_library(${plant} MODULE preview_plugin.cpp glide_voice.cpp sound_document.cpp sound_rows.cpp bridge_core.cpp morph_core.cpp preview_gui.mm preview_entry.cpp)
+  add_library(${plant} MODULE preview_plugin.cpp ${MOD_SRC} glide_voice.cpp sound_document.cpp sound_rows.cpp bridge_core.cpp morph_core.cpp preview_gui.mm preview_entry.cpp)
   add_dependencies(${plant} bank_embedded)
   target_compile_definitions(${plant} PRIVATE "HORDE_PREVIEW_BUILD_LABEL=\"${HORDE_PREVIEW_BUILD_LABEL}, test configuration\"")
-  target_include_directories(${plant} PRIVATE ${CMAKE_BINARY_DIR}/generated ${CMAKE_CURRENT_SOURCE_DIR} ${HORDE_REPO_ROOT}/shared ${HORDE_REPO_ROOT}/src ${PREVIEW_CHOC_DIR})
+  target_include_directories(${plant} PRIVATE ${CMAKE_BINARY_DIR}/generated ${CMAKE_CURRENT_SOURCE_DIR} ${HORDE_REPO_ROOT}/tools ${HORDE_REPO_ROOT}/shared ${HORDE_REPO_ROOT}/src ${PREVIEW_CHOC_DIR})
   target_link_libraries(${plant} PRIVATE clap horde_engine2 preview_rack_testmods "-framework AppKit")
   set_target_properties(${plant} PROPERTIES PREFIX "" SUFFIX ".clap")
 endforeach()
@@ -545,7 +547,7 @@ target_compile_definitions(preview-plant-module-branch PRIVATE "HORDE_PREVIEW_PL
 add_executable(preview-smoke smoke.cpp morph_core.cpp glide_voice.cpp)
 add_dependencies(preview-smoke bank_embedded)
 # choc for its JSON reader alone (B711): the hello reply's test-row descriptors are read as JSON, not by string search.
-target_include_directories(preview-smoke PRIVATE ${CMAKE_BINARY_DIR}/generated ${CMAKE_CURRENT_SOURCE_DIR} ${HORDE_REPO_ROOT}/shared ${HORDE_REPO_ROOT}/src ${PREVIEW_CHOC_DIR})
+target_include_directories(preview-smoke PRIVATE ${CMAKE_BINARY_DIR}/generated ${CMAKE_CURRENT_SOURCE_DIR} ${HORDE_REPO_ROOT}/tools ${HORDE_REPO_ROOT}/shared ${HORDE_REPO_ROOT}/src ${PREVIEW_CHOC_DIR})
 target_link_libraries(preview-smoke PRIVATE clap horde_engine2_bank)
 
 # What tools/short_check.py drives (ADR-439): only the plug-in's own interface, so it links nothing of the engine.
@@ -598,10 +600,10 @@ target_link_libraries(preview-frames-dump PRIVATE clap horde_engine2_bank)
 # preview-morph-wholespan is its measurement build: the morph's events ride in the host's whole span (not cut at every
 # control interval), so the probe's --pair can time the two side by side and hold their outputs bit for bit (DT-2).
 add_executable(preview-morph-probe morph_probe.cpp)
-add_library(preview-morph-wholespan MODULE preview_plugin.cpp glide_voice.cpp sound_document.cpp sound_rows.cpp bridge_core.cpp morph_core.cpp preview_gui.mm preview_entry.cpp)
+add_library(preview-morph-wholespan MODULE preview_plugin.cpp ${MOD_SRC} glide_voice.cpp sound_document.cpp sound_rows.cpp bridge_core.cpp morph_core.cpp preview_gui.mm preview_entry.cpp)
 add_dependencies(preview-morph-wholespan bank_embedded)
 target_compile_definitions(preview-morph-wholespan PRIVATE "HORDE_PREVIEW_BUILD_LABEL=\"${HORDE_PREVIEW_BUILD_LABEL}\"" HORDE_PREVIEW_PROBE_WHOLE_SPANS)
-target_include_directories(preview-morph-wholespan PRIVATE ${CMAKE_BINARY_DIR}/generated ${CMAKE_CURRENT_SOURCE_DIR} ${HORDE_REPO_ROOT}/shared ${HORDE_REPO_ROOT}/src ${PREVIEW_CHOC_DIR})
+target_include_directories(preview-morph-wholespan PRIVATE ${CMAKE_BINARY_DIR}/generated ${CMAKE_CURRENT_SOURCE_DIR} ${HORDE_REPO_ROOT}/tools ${HORDE_REPO_ROOT}/shared ${HORDE_REPO_ROOT}/src ${PREVIEW_CHOC_DIR})
 target_link_libraries(preview-morph-wholespan PRIVATE clap horde_engine2 preview_rack_modules "-framework AppKit")
 set_target_properties(preview-morph-wholespan PROPERTIES PREFIX "" SUFFIX ".clap")
 target_include_directories(preview-morph-probe PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})

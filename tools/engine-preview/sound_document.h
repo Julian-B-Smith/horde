@@ -12,11 +12,12 @@
 //   name, author, preset    the sound's own name and author; `preset` is only the name a menu shows (IF-14 (a))
 //   patch    {key: value}   every key no corner holds: Device rows, polyphony, glide, the morph's settings and position
 //   corners  [A, B, C, D]   each {params {key: value}, texts {name: text}, tables {slot: {name, id, recipe}},
-//                           routes [{source, target, depth}]}
+//                           routes [{source, target, depth}]}   a text from before `mod` alone; read, never written with one
 //   morph    {key: {mode, count, points [[x, y, v]...], lock [B, C, D]}}   only keys that hold a choice (MO-11, 21, 24)
 //   rack     [{module, version, origin, slot, corners [{on, keys, chunk} x4], device {}}]   in chain order
 //            a rack key is [units, v]: what the module hears, and what the host reads (tools/rack/chunk.h says why both)
 //   macros   [{key, label, value}]
+//   mod      the modulation: routes, LFOs, macro values, seeds (mod_patch.h has its layout and reads it)
 // A continuous value is a number in its key's own scale (an engine row's v). A stepped one is its option's NAME, or its
 // NUMBER where the key has no names (polyphony 8, seed 1024): v = i/(n - 1) would move when an option is added.
 // A v off its option grid is written {"v": x}, so it still reads back exactly.
@@ -129,6 +130,7 @@ struct Sound {
   std::map<std::string, KeyMorph> morph;
   std::vector<RackSlot> rack;
   std::vector<Macro> macros;
+  std::string mod;               // JSON text; "" in a sound from before it, whose corners' `routes` say what moved
   Unknown unknown, unknown_patch, unknown_morph;
 };
 Sound defaults(const Schema& schema);
