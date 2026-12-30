@@ -612,7 +612,8 @@ target_link_libraries(preview-demo-render PRIVATE horde_engine2_bank)
 # The root build's VST3 host drive (tools/vst3_save_bench.cpp: CFBundle, bundleEntry, the factory, initialize, setState
 # with no component handler or, --handler-first, after one, then every value read through the controller), built here on demand, against this tree's own VST3 SDK, so tools/vst3_restore_order_check.py
 # can run it on this tree's wrapped VST3 and on its unpatched control in a worktree that has no build-release (B714 S2,
-# ADR-418 r7). Not in build.sh's target list: the human's preview build does not pay for it.
+# ADR-418 r7). A --play build also runs it as
+# --sound: save, reload and duplicate.
 if(APPLE AND TARGET base-sdk-vst3)
   add_executable(vst3_save_bench ${HORDE_REPO_ROOT}/tools/vst3_save_bench.cpp)
   target_link_libraries(vst3_save_bench PRIVATE base-sdk-vst3 clap "-framework CoreFoundation")

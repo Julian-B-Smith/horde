@@ -97,6 +97,7 @@
 #include "pluginterfaces/vst/ivstaudioprocessor.h"   // kVstAudioEffectClass
 #include "pluginterfaces/vst/ivstcomponent.h"
 #include "pluginterfaces/vst/ivsteditcontroller.h"   // IEditController, IComponentHandler
+#include "pluginterfaces/vst/ivstevents.h"   // --sound's notes
 #include "pluginterfaces/vst/ivsthostapplication.h"
 #include "pluginterfaces/vst/ivstparameterchanges.h"   // the edit legs' 0-sample process
 
@@ -292,6 +293,135 @@ class Changes : public Vst::IParameterChanges
   Vst::IParamValueQueue *PLUGIN_API addParameterData(const Vst::ParamID &, int32 &) override { return nullptr; }
 };
 
+/* --sound: the notes of one block. */
+class Events : public Vst::IEventList
+{
+ public:
+  std::vector<Vst::Event> list;
+  tresult PLUGIN_API queryInterface(const TUID iid, void **obj) override
+  {
+    if (FUnknownPrivate::iidEqual(iid, FUnknown::iid) || FUnknownPrivate::iidEqual(iid, Vst::IEventList::iid))
+    {
+      *obj = this;
+      return kResultOk;
+    }
+    *obj = nullptr;
+    return kNoInterface;
+  }
+  uint32 PLUGIN_API addRef() override { return 1; }
+  uint32 PLUGIN_API release() override { return 1; }
+  int32 PLUGIN_API getEventCount() override { return (int32)list.size(); }
+  tresult PLUGIN_API getEvent(int32 i, Vst::Event &e) override
+  {
+    if (i < 0 || i >= (int32)list.size()) return kInvalidArgument;
+    e = list[(size_t)i];
+    return kResultOk;
+  }
+  tresult PLUGIN_API addEvent(Vst::Event &) override { return kResultFalse; }
+};
+
+/* --sound: one instance in a host that saves and reloads. */
+struct Instance
+{
+  static constexpr int32 kFrames = 512;
+  Vst::IComponent *comp = nullptr;
+  Vst::IAudioProcessor *proc = nullptr;
+  bool make(IPluginFactory *factory, const TUID cid, FUnknown *context)
+  {
+    return factory->createInstance(cid, Vst::IComponent::iid, (void **)&comp) == kResultOk && comp &&
+           comp->initialize(context) == kResultOk &&
+           comp->queryInterface(Vst::IAudioProcessor::iid, (void **)&proc) == kResultOk && proc;
+  }
+  void start()
+  {
+    Vst::ProcessSetup setup{};
+    setup.processMode = Vst::kRealtime;
+    setup.symbolicSampleSize = Vst::kSample32;
+    setup.maxSamplesPerBlock = kFrames;
+    setup.sampleRate = 44100.0;
+    proc->setupProcessing(setup);
+    comp->activateBus(Vst::kAudio, Vst::kOutput, 0, true);
+    comp->activateBus(Vst::kEvent, Vst::kInput, 0, true);
+    comp->setActive(true);
+    proc->setProcessing(true);
+  }
+  void end()
+  {
+    proc->setProcessing(false);
+    comp->setActive(false);
+    proc->release();
+    comp->terminate();
+    comp->release();
+  }
+  std::string save()
+  {
+    MemStream s;
+    return comp->getState(&s) == kResultOk ? s.data : std::string();
+  }
+  bool load(const std::string &chunk)
+  {
+    MemStream s;
+    s.data = chunk;
+    return comp->setState(&s) == kResultOk;
+  }
+  void run(int blocks, std::vector<float> *heard = nullptr, std::vector<Vst::Event> notes = {})
+  {
+    std::vector<float> l((size_t)kFrames), r((size_t)kFrames);
+    float *channels[2] = {l.data(), r.data()};
+    for (int i = 0; i < blocks; i++)
+    {
+      Vst::AudioBusBuffers out;
+      out.numChannels = 2;
+      out.channelBuffers32 = channels;
+      Events events;
+      if (i == 0) events.list = notes;
+      Changes changes;
+      Vst::ProcessData data;
+      data.processMode = Vst::kRealtime;
+      data.symbolicSampleSize = Vst::kSample32;
+      data.numSamples = kFrames;
+      data.numOutputs = 1;
+      data.outputs = &out;
+      data.inputEvents = &events;
+      data.inputParameterChanges = &changes;
+      proc->process(data);
+      if (heard)
+      {
+        heard->insert(heard->end(), l.begin(), l.end());
+        heard->insert(heard->end(), r.begin(), r.end());
+      }
+      else CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.02, false);   // the wrapper's timer: a load's new sound is built there
+    }
+  }
+  static Vst::Event note(bool on, int16 key, int32 offset)
+  {
+    Vst::Event e{};
+    e.sampleOffset = offset;
+    e.type = on ? Vst::Event::kNoteOnEvent : Vst::Event::kNoteOffEvent;
+    if (on) e.noteOn = {0, key, 0.f, 0.8f, 0, -1};
+    else e.noteOff = {0, key, 0.f, -1, 0.f};
+    return e;
+  }
+  // Two notes, the second while the first is held, then a release. `saved` is taken while both sound. From a restart:
+  // when a running instance takes a load is the host's timer's business, and a free-running oscillator is then a block
+  // or two older.
+  std::vector<float> play(std::string *saved = nullptr)
+  {
+    proc->setProcessing(false);
+    comp->setActive(false);
+    comp->setActive(true);
+    proc->setProcessing(true);
+    run(8);
+    std::vector<float> heard;
+    run(40, &heard, {note(true, 60, 0)});
+    run(20, &heard, {note(true, 67, 100)});
+    if (saved) *saved = save();
+    run(20, &heard);
+    run(40, &heard, {note(false, 60, 0), note(false, 67, 0)});
+    return heard;
+  }
+};
+
 struct Timing
 {
   double minUs = 0, medUs = 0;
@@ -327,6 +457,7 @@ int main(int argc, char **argv)
      there is. */
   std::setvbuf(stdout, nullptr, _IONBF, 0);
   bool inactive = false, handlerFirst = false;
+  bool sound = false;
   int pump = 0;
   std::string leg;   // --leg: the edit legs (REPORTED)
   std::vector<std::pair<Vst::ParamID, Vst::ParamValue>> edits;
@@ -342,6 +473,7 @@ int main(int argc, char **argv)
   {
     if (std::strcmp(argv[1], "--inactive") == 0) inactive = true;
     else if (std::strcmp(argv[1], "--handler-first") == 0) handlerFirst = true;
+    else if (std::strcmp(argv[1], "--sound") == 0) sound = true;
     else if (std::strcmp(argv[1], "--leg") == 0 && argc >= 3)
     {
       leg = argv[2];
@@ -397,7 +529,7 @@ int main(int argc, char **argv)
   }
   if (argc < 2)
   {
-    std::printf("usage: vst3_save_bench [--inactive] [--handler-first] [--pump <n>] [--leg <edit leg> --edit id=normalized ...] "
+    std::printf("usage: vst3_save_bench --sound <bundle> <chunk>... | vst3_save_bench [--inactive] [--handler-first] [--pump <n>] [--leg <edit leg> --edit id=normalized ...] "
                 "[--leg <window leg> --window id=plain | --page id=key=v ...] "
                 "<path/to/horde.vst3> [state-chunk-file|-] [getState-out] [values-out]\n");
     return 1;
@@ -454,6 +586,50 @@ int main(int argc, char **argv)
     return 1;
   }
   std::printf("vst3_save_bench: class \"%s\" (%s)\n", ci.name, ci.category);
+
+  if (sound)
+  {
+    // Each chunk loaded, played, saved while it sounds, and given to a second instance before it is activated (a project
+    // opened) and to a third that already runs (a track duplicated): the same samples and the same save from all three.
+    static HostApp app;
+    int bad = argc < 3;
+    for (int i = 2; i < argc; i++)
+    {
+      std::ifstream f(argv[i], std::ios::binary);
+      std::stringstream ss;
+      ss << f.rdbuf();
+      Instance a, b, c;
+      if (!a.make(factory, ci.cid, &app) || !b.make(factory, ci.cid, &app) || !c.make(factory, ci.cid, &app)) return 1;
+      a.start();
+      a.run(4);
+      const bool took = a.load(ss.str());
+      a.run(8);
+      std::string saved;
+      const std::vector<float> first = a.play(&saved);
+      float peak = 0;
+      for (const float x : first) peak = std::max(peak, x < 0 ? -x : x);
+      b.load(saved);
+      b.start();
+      b.run(8);
+      c.start();
+      c.run(4);
+      c.load(saved);
+      c.run(8);
+      const bool text = b.save() == saved && c.save() == saved;
+      const bool reload = b.play() == first, duplicate = c.play() == first;
+      const bool ok = took && peak > 0.003f && !saved.empty() && reload && duplicate && text;
+      bad += !ok;
+      const std::string path(argv[i]);
+      std::printf("%s %s: %zu bytes saved while it sounds, peak %.3f; reloaded %s, duplicated %s, saved again %s\n", ok ? "ok " : "RED",
+                  path.substr(path.rfind('/') + 1).c_str(), saved.size(), peak, reload ? "the same samples" : "DIFFERS",
+                  duplicate ? "the same samples" : "DIFFERS", text ? "the same text" : "ANOTHER TEXT");
+      a.end();
+      b.end();
+      c.end();
+    }
+    std::printf("vst3_save_bench --sound: %s\n", bad ? "RED" : "GREEN");
+    return bad ? 1 : 0;
+  }
 
   Vst::IComponent *comp = nullptr;
   if (factory->createInstance(ci.cid, Vst::IComponent::iid, (void **)&comp) != kResultOk || !comp)

@@ -2,8 +2,8 @@
 # Builds and smoke-tests horde ENGINE PREVIEW against one committed version of the clean-room engine (B624).
 #   tools/engine-preview/build.sh <engine commit> [--play] [--install]
 # --play (ADR-439): the plug-in alone in CLAP, VST3 and AU, signed, with the programs tools/short_check.py drives, and no
-# must-fail builds: what a change is played on. It makes and plays the AU and closes the window the hard way
-# (host_probe.mm), and runs no other check; it builds horde (HORDE_PRODUCT) with GUI 3's page.
+# must-fail builds: what a change is played on. It makes and plays the AU, closes the window the hard way (host_probe.mm),
+# saves and reloads two sounds in AU and VST3, and runs no other check; it builds horde (HORDE_PRODUCT) with GUI 3's page.
 # The engine comes from `git archive` of that commit, never the builder's working tree, whose unfinished edits would
 # otherwise end up in what the human plays. The output goes outside the repo.
 #   HORDE_ENGINE2_REPO   the engine's git repo   (default: ~/Documents/Claude/cleanroom-engine)
@@ -114,17 +114,23 @@ install_bundles() {
 }
 
 if [ -n "$play" ]; then
-  nice -n 10 cmake --build "$build_dir" -j"$jobs" --target horde-engine-preview_all preview-smoke preview-short-probe preview-host-probe
+  nice -n 10 cmake --build "$build_dir" -j"$jobs" --target horde-engine-preview_all preview-smoke preview-short-probe preview-host-probe \
+    preview-sound-probe vst3_save_bench
   seal_au
   for ext in clap vst3 component; do
     bundle="$(find "$build_dir" -name "$name.$ext" -maxdepth 3 | head -1)"
     codesign --verify --deep --strict "$bundle"
     echo "$bundle"
   done
-  # A crash in either ends the build here, before anything is installed.
+  # A crash in any of these ends the build here, before anything is installed.
   probe="$(find "$build_dir" -name preview-host-probe -type f -maxdepth 3 | head -1)"
   "$probe" au "$(find "$build_dir" -name "$name.component" -maxdepth 3 | head -1)"
   "$probe" close "$(find "$build_dir" -name "$name.clap" -maxdepth 3 | head -1)"
+  # A project saved, reopened and duplicated: one with the morph on and an effect of its own, one from the bank.
+  bins="$(dirname "$probe")"
+  for i in 3 21; do "$bins/preview-sound-probe" --save "$(find "$build_dir" -name "$name.clap" -maxdepth 3 | head -1)" "$i" "$out/sound-$i.txt"; done
+  "$probe" save "$(find "$build_dir" -name "$name.component" -maxdepth 3 | head -1)" "$out/sound-3.txt" "$out/sound-21.txt"
+  "$bins/vst3_save_bench" --sound "$(find "$build_dir" -name "$name.vst3" -maxdepth 3 | head -1)" "$out/sound-3.txt" "$out/sound-21.txt"
   if [ -n "$install" ]; then install_bundles; fi
   echo "built: $shown, $label"
   exit 0
