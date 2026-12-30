@@ -1151,6 +1151,28 @@
    "owner": "modulation",
    "scope": "patch-per-corner",
    "load": {
+    "host": "migrated",
+    "patch": "n/a",
+    "absent": "empty"
+   },
+   "migration": "versioned",
+   "values": 1,
+   "status": "reader-only",
+   "rests_on": [
+    "IF-14",
+    "B719"
+   ],
+   "evidence": [
+    "tools/engine-preview/preview_plugin.cpp::preview::mod::add_old_routes(in.corners[c].routes"
+   ],
+   "note": "a save from before `mod` held its envelope routes here, depth in the target's v; they become the table's, and a save writes `mod` (ADR-439 A3)"
+  },
+  {
+   "writer": "shell.sound",
+   "token": "mod (per corner)",
+   "owner": "modulation",
+   "scope": "patch-per-corner",
+   "load": {
     "host": "apply",
     "patch": "n/a",
     "absent": "empty"
@@ -1159,13 +1181,35 @@
    "values": 1,
    "status": "built",
    "rests_on": [
-    "IF-14",
-    "B719"
+    "MS-36",
+    "IF-14"
    ],
    "evidence": [
-    "tools/engine-preview/preview_plugin.cpp::out.corners[c].routes = s.routes[c]"
+    "tools/engine-preview/preview_plugin.cpp::out.mod = preview::mod::write(mod, &s.mod_kept)"
    ],
-   "note": "the routes a build plays, depth in the target's v; one it can't play is kept"
+   "note": "MS-36: each route's instance, each LFO setting and each drawn point at each corner; one this build can't use is kept"
+  },
+  {
+   "writer": "shell.sound",
+   "token": "mod (per patch)",
+   "owner": "modulation",
+   "scope": "patch-once",
+   "load": {
+    "host": "apply",
+    "patch": "n/a",
+    "absent": "empty"
+   },
+   "migration": "absolute",
+   "values": 1,
+   "status": "built",
+   "rests_on": [
+    "MS-36",
+    "IF-14"
+   ],
+   "evidence": [
+    "tools/engine-preview/preview_plugin.cpp::out.mod = preview::mod::write(mod, &s.mod_kept)"
+   ],
+   "note": "MS-36: the eight macros and the seeds"
   },
   {
    "writer": "shell.sound",
@@ -1231,7 +1275,7 @@
    "evidence": [
     "tools/engine-preview/preview_plugin.cpp::out.macros = was.macros"
    ],
-   "note": "kept from the document loaded; no build here has macros yet"
+   "note": "kept from the document loaded; the eight macros that play are in `mod`"
   },
   {
    "writer": "shell.sound",
