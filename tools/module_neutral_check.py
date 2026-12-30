@@ -22,6 +22,11 @@ tools/rack/test/host_ids*.json), written as a number, hex or decimal (`0xA00016`
 its module). Two addresses are exempt by contract, not by module: io.inGain and io.outGain are the names RS-4.7 gives
 the I/O pair of EVERY module, and the slot supplies them under those names, so `io` is never a word.
 
+A HEAD THE HOST SPEAKS TOO. Some modules head their addresses with a word the engine and the host use for their own
+things (SHARED_HEADS, each with its reason). Banning the word would ban the engine's own rows, so such a head is
+matched where it can only be the module's: in a whole address (`time.div`), in a run-on, and as a prefix test's literal
+(`"time."`, quote to quote). An address that is the bare word (`mix`) cannot be told from the host's and is not matched.
+
 THE SOURCES: tools/engine-preview/preview_plugin.cpp, bridge_core.h and bridge_core.cpp, and the slot library itself
 (tools/rack/*.h, *.cpp and CMakeLists.txt), never its adapters, recipes, tests or data.
 
@@ -46,6 +51,13 @@ LEDGER = "tools/engine-preview/host_ids.lock.json"
 ID_LEDGERS = [LEDGER] + sorted(str(p.relative_to(ROOT)) for p in (ROOT / "tools/rack/test").glob("host_ids*.json"))
 SOURCES = ["tools/engine-preview/preview_plugin.cpp", "tools/engine-preview/bridge_core.h", "tools/engine-preview/bridge_core.cpp"]
 CONTRACT_NAMES = {"io.inGain", "io.outGain"}   # RS-4.7: every module's I/O pair, owned or supplied
+SHARED_HEADS = {
+    "mix": "the engine's mixer rows (mix.osc1)",
+    "mod": "the rack's modulation input, and a module pointer",
+    "route": "the engine's modulation routes",
+    "time": "time, and the host's time signature",
+}
+PREFIX_TEST = re.compile(r'"([A-Za-z0-9_]+)\."')
 TOKEN = re.compile(r"[A-Za-z0-9_.]+")
 
 
@@ -72,9 +84,12 @@ def names():
             for a in json.loads(over.read_text(encoding="utf-8")).get("keys", {}):
                 if a in CONTRACT_NAMES:
                     continue
-                addresses[a] = f"{m['overlay']}"
                 head, _, tail = a.partition(".")
-                if head and head != "io":
+                if tail or head.lower() not in SHARED_HEADS:
+                    addresses[a] = f"{m['overlay']}"
+                if head.lower() in SHARED_HEADS:
+                    own.append(head.lower())
+                elif head and head != "io":
                     words[head.lower()] = f"{m['overlay']} address segment"
                     own.append(head.lower())
                 if tail:
@@ -106,6 +121,7 @@ def as_number(tok):
     return int(m.group(1), 0) if m and not (len(m.group(1)) > 1 and m.group(1)[0] == "0" and m.group(1)[1] not in "xX") else None
 
 
+NUMBERED = re.compile(r"[A-Z]?[a-z]+\d[a-z0-9]*")   # a band's run-on holds a digit (`eqb1freq`), which CAMEL cuts at
 CAMEL = re.compile(r"[A-Z]+(?=[A-Z][a-z])|[A-Z]?[a-z]+|[A-Z]+|\d+")
 
 
@@ -114,13 +130,16 @@ def parts(tok):
     hold the word `scape`, while `escape` stays one word that is no module's."""
     out = []
     for piece in re.split(r"[._]", tok):
-        out += [w.lower() for w in CAMEL.findall(piece)]
+        out += [w.lower() for w in CAMEL.findall(piece)] + [w.lower() for w in NUMBERED.findall(piece)]
     return out
 
 
 def hits(text, words, addresses, ids):
     out = []
     for n, line in enumerate(text.splitlines(), 1):
+        for head in PREFIX_TEST.findall(line):
+            if head.lower() in SHARED_HEADS:
+                out.append((n, f'"{head}."', "a prefix test on a head the host speaks too"))
         for tok in TOKEN.findall(line):
             tok = tok.strip(".")
             if not tok:

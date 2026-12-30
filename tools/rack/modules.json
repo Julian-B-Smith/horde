@@ -46,6 +46,21 @@
       "master": {"switch": "lim.on"}
     },
     {
+      "key": "echo",
+      "module": "echo",
+      "name": "Echo",
+      "test_only": false,
+      "tree": {"var": "HORDE_ECHO_DIR", "default": "~/Documents/Claude/synthetic-worlds/Echo", "pin": "tools/rack/pins/echo.pin", "clean": ["core", "spec"], "untracked_ok": false},
+      "manifest": "tools/rack/manifests/echo.json",
+      "manifest_in_repo": true,
+      "vendored_foundations": "core/third_party/foundations/include/foundations/fx_operator.h",
+      "budget": {"file": "tools/admission/state_budgets.json", "key": "echo"},
+      "overlay": "tools/rack/law/echo.json",
+      "recipe": "tools/rack/modules/echo.cmake",
+      "factory": "echoModule",
+      "chain": 60
+    },
+    {
       "key": "passthrough",
       "module": "passthrough",
       "name": "Pass",
