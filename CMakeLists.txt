@@ -879,6 +879,14 @@ if(NOT MSVC)
   target_compile_options(glide_check PRIVATE -O2)
 endif()
 
+# horde's glide for the test plug-in (B504): where glides start, their timing in seconds, the snap and the pitch the
+# engine is sent, at three rates and eight block-size patterns. The laws themselves are glide_check's.
+add_executable(glide_voice_check tools/glide_voice_check.cpp tools/engine-preview/glide_voice.cpp)
+target_include_directories(glide_voice_check PRIVATE src)
+if(NOT MSVC)
+  target_compile_options(glide_voice_check PRIVATE -O2)
+endif()
+
 add_executable(cpu_bench tools/cpu_bench.cpp)
 target_include_directories(cpu_bench PRIVATE src)
 if(NOT MSVC)
