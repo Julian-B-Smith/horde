@@ -380,7 +380,8 @@ struct HeardTexts { char t[2][kTextBytes] = {}; };
 struct HeardSets {
   int n = 0;
   preview::bridge::HeardGroup group[kSetGroupCount];
-  double levels[horde::kSources] = {1, 1, 1, 1};   // IF-10's heard morph level per source (MO-26)
+  HeardSets() { std::fill(std::begin(levels), std::end(levels), 1.0); }
+  double levels[horde::kSources];   // IF-10's heard morph level per source (MO-26)
   horde::ResolverCounters counters{};
 };
 
@@ -1512,8 +1513,10 @@ void copy_text(char* dst, std::size_t size, const char* src) {
   std::memmove(dst, src, n);
   dst[n] = '\0';
 }
-constexpr const char* kSwitch[horde::kSources] = {"osc1.on", "osc2.on", "sub.on", "noise.on"};
-constexpr const char* kLevelKey[horde::kSources] = {"mix.osc1", "mix.osc2", "mix.sub", "mix.noise"};
+constexpr const char* kSwitch[] = {"osc1.on", "osc2.on", "sub.on", "noise.on", "osc3.on"};
+constexpr const char* kLevelKey[] = {"mix.osc1", "mix.osc2", "mix.sub", "mix.noise", "mix.osc3"};
+// At least: rack_check builds this on the goldens' engine, which has no osc 3. One too few is a null key and a crash in save_sound.
+static_assert(std::size(kSwitch) >= horde::kSources && std::size(kLevelKey) >= horde::kSources, "a source without its switch or level row");
 void save_sound(Plugin& s, Slot& slot, int c) {
   const Rows& t = rows();
   if (!slot.resolver) return;
