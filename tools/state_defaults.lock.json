@@ -395,6 +395,14 @@
   "module:passthrough:io.inGain": 0,
   "module:passthrough:io.outGain": 0,
   "base:tools/engine-preview/demo_bank.json": "2ab3a3cde4e0a1715d2310ad0d6ed4abdff1449654b8935906f9aa2261b71bda",
-  "base:tools/engine-preview/fixtures/migration-goldens.json#engine": "6cd98b5c6016aced3bef61c55d25c8f237523989"
+  "base:tools/engine-preview/fixtures/migration-goldens.json#engine": "6cd98b5c6016aced3bef61c55d25c8f237523989",
+  "module:limiter:lim.on": 1,
+  "module:limiter:lim.ceiling": -1,
+  "module:limiter:lim.autoRel": 1,
+  "module:limiter:lim.rel": 100,
+  "module:limiter:lim.relShort": 20,
+  "module:limiter:lim.relLong": 400,
+  "module:limiter:io.inGain": 0,
+  "module:limiter:io.outGain": 0
  }
 }

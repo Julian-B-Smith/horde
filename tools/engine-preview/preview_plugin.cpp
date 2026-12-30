@@ -2402,6 +2402,8 @@ void keep_tail(Plugin& s) {
   horde2::underFlushToZero([&] {
     if (silent) std::fill_n(l, n, 0.0f), std::fill_n(r, n, 0.0f);
     else render(s, &kNoInput, l, r, n, true);
+    // Faded here too: a kept rack goes on from this, and what resonates in it rings on an input that stops dead.
+    for (std::uint32_t i = 0; i < n; ++i) l[i] *= s.swap_keep[i], r[i] *= s.swap_keep[i];
     s.rack.process(l, r, n, silent);
   });
   bool sounds = false;

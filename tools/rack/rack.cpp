@@ -153,7 +153,7 @@ bool Rack::prepare(double sample_rate) {
       if (k < 0) continue;
       (row.keys[std::size_t(k)].slot_io ? sl.io : sl.io_owned)[side] = k;
     }
-    sl.budget = std::min<std::size_t>(row.budget_row, sl.mod->stateBudget());
+    sl.budget = row.budget_row;
     sl.usable = true;
     sl.was_on = false;
     sl.fade = 0;

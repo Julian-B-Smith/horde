@@ -522,7 +522,15 @@ void switch_rules(const rack::SlotTable& table) {
     const std::uint32_t step = frame / kStep;
     return (step >= 4 && step < 12) || (step == 13 && frame % kStep < 512) || step >= 16;
   };
-  const auto run = [&](int s, std::uint32_t block, int hold) {   // hold: -1 switch as above, 0 off, 1 on
+  // The same sound opening from silence over the 20 ms a switched-on slot's input takes, again where the switches open it.
+  std::vector<float> opening = in;
+  for (std::uint32_t i = 0; i < kStep * kSteps; ++i) {
+    const auto eased = [](double t) { t = std::clamp(t, 0.0, 1.0); return t * t * (3 - 2 * t); };
+    const auto since = [&](std::uint32_t step) { return double(i) - double(step * kStep); };
+    const double g = i < 15 * kStep ? eased(since(4) / (0.02 * kRate)) * (1 - eased(since(13) / kStep)) : eased(since(16) / (0.02 * kRate));
+    opening[2 * i] = float(opening[2 * i] * g), opening[2 * i + 1] = float(opening[2 * i + 1] * g);
+  }
+  const auto run = [&](int s, std::uint32_t block, int hold, const std::vector<float>& in) {   // hold: -1 switch as above, 0 off, 1 on
     auto r = make_rack(table);
     set_probe(*r, s, table.slots[std::size_t(s)].make()->stressProbe());
     std::vector<float> y(in.size()), l(block), rr(block);
@@ -538,8 +546,9 @@ void switch_rules(const rack::SlotTable& table) {
   for (int s = 0; s < int(table.slots.size()); ++s) {
     const rack::SlotRow& row = table.slots[std::size_t(s)];
     const std::string name = "fx/" + std::to_string(row.n) + " " + row.key;
-    const std::vector<float> y = run(s, 512, -1), on = run(s, 512, 1);
-    const double settled = std::max(roughest(on, kStep, kStep * kSteps), roughest(in, 0, kStep * kSteps));
+    const std::vector<float> y = run(s, 512, -1, in), on = run(s, 512, 1, in);
+    // Against the module's own answer to a note from silence as well: a level matcher overshoots there, switch or no switch.
+    const double settled = std::max({roughest(on, kStep, kStep * kSteps), roughest(in, 0, kStep * kSteps), roughest(run(s, 512, 1, opening), kStep, kStep * kSteps)});
     double at_switch = 0;
     for (std::uint32_t frame = 1; frame < kStep * kSteps; ++frame)
       if (wanted(frame) != wanted(frame - 1)) at_switch = std::max(at_switch, roughest(y, frame - 2, frame + kStep));
@@ -548,7 +557,7 @@ void switch_rules(const rack::SlotTable& table) {
     for (std::size_t i = 0; i < on.size(); ++i) between = std::max(between, std::fabs(double(on[i]) - double(in[i])));
     check(at_switch <= 1.25 * settled + 1e-4 + between * 3 / (0.02 * kRate), name + ": switched on and off mid-sound, on again inside its own fade: no step (roughest " + std::to_string(at_switch) + ", settled " + std::to_string(settled) + ")");
     bool same = true;
-    for (std::uint32_t b : {64u, 128u}) same = same && run(s, b, -1) == y;
+    for (std::uint32_t b : {64u, 128u}) same = same && run(s, b, -1, in) == y;
     check(same, name + ": its switch's fade is bit-identical whether the host's blocks are 64, 128 or 512 frames");
     bool dry = true;
     for (std::size_t i = 2 * kStep * 15; i < 2 * kStep * 16; ++i) dry = dry && y[i] == in[i];

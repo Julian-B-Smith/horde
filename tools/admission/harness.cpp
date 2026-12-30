@@ -516,9 +516,10 @@ Out rowA4(const Ctx& c) {
     const Buf y = render(*m2, x, 512);
     long best = 0;
     double bestV = -1;
-    for (long lag = -64; lag <= 64; ++lag) {
+    const long reach = 64 + static_cast<long>(p.latency->samples);   // past what is declared, both ways, so a lag the search can't see never reads as its edge
+    for (long lag = -reach; lag <= reach; ++lag) {
       double acc = 0;
-      for (std::size_t i = 64; i + 64 < n; ++i) {
+      for (std::size_t i = static_cast<std::size_t>(reach); i + static_cast<std::size_t>(reach) < n; ++i) {
         const std::size_t j = static_cast<std::size_t>(static_cast<long>(i) + lag);
         acc += x.L[i] * y.L[j] + x.R[i] * y.R[j];
       }
@@ -1071,7 +1072,7 @@ Out rowA11(const Ctx& c) {
     auto m = fresh(c, {}, sr, 512);
     Settings dev;
     for (const auto& s : spec)
-      if (s.cls == Cls::Device) dev.emplace_back(s.address, s.def + (s.max - s.def) / 4);
+      if (s.cls == Cls::Device) dev.emplace_back(s.address, s.steps > 1 ? (s.def == s.max ? s.min : s.max) : s.def + (s.max - s.def) / 4);   // a switch holds no quarter
     applyTo(*m, dev);
     render(*m, Buf(512), 512);
     std::vector<std::pair<std::string, std::string>> texts = c.presets;

@@ -56,10 +56,7 @@ class BulwarkAdapter final : public Module {
       p.max = d.max_value;
       p.def = d.default_value;
       p.transitionS = bulwark::kRampSec;
-      if (d.type != foundations::ValueType::kScalar) {
-        const auto& meta = face_ == Face::Limiter ? bulwark::kLimMeta[i] : bulwark::kMeta[i];
-        for (const auto& label : meta.labels) p.steps += !std::string_view(label).empty();
-      }
+      p.steps = stepsOf(i);
       if (const bulwark::SwitchRow* s = p.cls == Cls::Flip ? bulwark::switchRowFor(p.address) : nullptr) {
         p.sw = s->method == bulwark::SwitchMethod::Crossfade ? Switch::EqualGainCrossfade : Switch::SeededJump;
         p.switchSource = "Bulwark's switch declaration (switches.h): " + bulwark::contractSwitchJson(*s);
@@ -88,7 +85,16 @@ class BulwarkAdapter final : public Module {
       if (table_[i].address.path() == a) return int(i);
     return -1;
   }
-  bool setParam(int h, double v) override { return known(h) && m_.setParam(handle_[std::size_t(h)], v); }
+  // A patch's stepped key goes to its nearest step here; Bulwark reads its switches by a half. The rack sends whole steps only.
+  bool setParam(int h, double v) override {
+    if (!known(h)) return false;
+    const auto& d = table_[std::size_t(h)];
+    if (const int gaps = stepsOf(std::size_t(h)) - 1; gaps > 0 && !bulwark::state::isDevice(face_, std::size_t(h))) {
+      const double gap = (d.max_value - d.min_value) / gaps;
+      v = d.min_value + gap * std::round((v - d.min_value) / gap);
+    }
+    return m_.setParam(handle_[std::size_t(h)], v);
+  }
   double getParam(int h) const override { return known(h) ? m_.getParam(table_[std::size_t(h)].address.path()).value_or(0) : 0; }
 
   void process(const Sample* a, const Sample* b, Sample* c, Sample* d, std::uint32_t n) override { m_.process(a, b, c, d, int(n)); }
@@ -109,9 +115,12 @@ class BulwarkAdapter final : public Module {
   }
   bool adoptStaged() override {
     if (!ready_.load(std::memory_order_acquire)) return false;
-    bool ok = true;
+    // Bulwark's own patch load, not setParam: a load lands at once, a move ramps.
+    std::array<bulwark::StateEntry, bulwark::state::kMaxKeys> given{};
+    std::size_t n = 0;
     for (std::size_t i = 0; i < table_.size(); ++i)
-      if (staged_.has[i] && m_.getParam(table_[i].address.path()) != staged_.v[i]) ok = m_.setParam(handle_[i], staged_.v[i]) && ok;
+      if (staged_.has[i]) given[n++] = {table_[i].address.path(), staged_.v[i]};
+    const bool ok = m_.loadState(std::span<const bulwark::StateEntry>(given.data(), n));
     ready_.store(false, std::memory_order_release);
     return ok;
   }
@@ -202,6 +211,13 @@ class BulwarkAdapter final : public Module {
     bad_ = r.nonfinite;
   }
 
+  int stepsOf(std::size_t i) const {   // 0 where the key is continuous
+    int n = 0;
+    if (table_[i].type == foundations::ValueType::kScalar) return n;
+    for (const auto& label : (face_ == Face::Limiter ? bulwark::kLimMeta[i] : bulwark::kMeta[i]).labels) n += !std::string_view(label).empty();
+    return n;
+  }
+
   Face face_;
   mutable bulwark::Bulwark m_;   // meters() is a read-and-clear, so not const in Bulwark
   std::span<const foundations::ParamDesc> table_;
@@ -229,7 +245,7 @@ ModuleInfo bulwarkLimiterModule(const std::string&) {
   Patch worst;
   for (const auto& p : info.make()->manifest())
     if (p.cls != Cls::Device) worst.values.emplace_back(p.address, p.steps ? p.max : p.min + (p.max - p.min) * 0.123456789012345678);
-  info.own.emplace_back("worst case", cornerBytes(info.make()->writePatch(worst), ""));
+  info.own.emplace_back("worst-case", cornerBytes(info.make()->writePatch(worst), ""));
   return info;
 }
 ModuleInfo bulwarkCompModule(const std::string&) {

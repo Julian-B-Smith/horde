@@ -105,7 +105,8 @@ class Rack {
   const SlotTable* table() const { return table_; }
   int slots() const { return table_ ? int(table_->slots.size()) : 0; }
   bool usable(int slot) const;
-  // RS-6.12's figure per corner: the table's row, or the module's own declared budget where that is smaller.
+  // RS-6.12's ruled figure per corner. Never the module's own smaller one: that counts the module's text, and a record
+  // here is horde's, longer for the same values, so a saved sound would load with the slot dry.
   std::size_t effective_budget(int slot) const;
 
   // Values, any thread (atomics). Keys by the slot row's index; units are the module's, clamped to its range. `host`,
