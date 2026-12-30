@@ -38,7 +38,7 @@ jobs="${HORDE_BUILD_JOBS:-4}"
 full="$(git -C "$repo" rev-parse --short "$commit")"
 export_dir="$out/engine-$full"
 product="${HORDE_PRODUCT:-$([ -n "$play" ] && echo ON || echo OFF)}"
-if [ "$product" = ON ]; then name=mindlathe-horde; shown=horde; au_code="Hord Mndl"
+if [ "$product" = ON ]; then name=mindlathe-horde; shown="horde (new)"; au_code="Hord Mndl"
 else name=horde-engine-preview; shown="horde ENGINE PREVIEW"; au_code="HsEp LfTk"; fi
 # One tree per identity and kind: switching either in place would recompile everything.
 build_dir="$out/build-$full"
