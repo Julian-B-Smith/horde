@@ -1275,7 +1275,7 @@ std::vector<float> factory_after_demo(Loaded& p, const preview_bridge_ext* bridg
 void demo_checks(const char* clap, const char* plant, const char* plant_map, int factory, int engine_rows) {
   int first = -1, demos = 0;
   bool placed = true;
-  for (int i = 0; i < kBankSize; ++i) {
+  for (int i = kTestSize; i < kBankSize; ++i) {   // a test patch may have corners of its own
     const bool demo = kBank[i].morph != nullptr;
     if (demo && first < 0) first = i;
     demos += demo;
@@ -1293,14 +1293,15 @@ void demo_checks(const char* clap, const char* plant, const char* plant_map, int
   bool all = true;
   std::string detail;
   DemoLoad first_load;
-  for (int d = first; d < kBankSize; ++d) {
+  for (int d = 0; d < kBankSize; ++d) {
+    if (!kBank[d].morph) continue;
     const DemoLoad l = demo_load(p, bridge, seq, d);
     if (d == first) first_load = l;
     const bool ok = l.rows_a == engine_rows && l.apart[1] > 0 && l.apart[2] > 0 && l.apart[3] > 0 && l.on;
     all = all && ok;
-    detail += std::string(d == first ? "" : ", ") + std::to_string(l.apart[1]) + "/" + std::to_string(l.apart[2]) + "/" + std::to_string(l.apart[3]) + (ok ? "" : " (!)");
+    detail += std::string(detail.empty() ? "" : ", ") + std::to_string(l.apart[1]) + "/" + std::to_string(l.apart[2]) + "/" + std::to_string(l.apart[3]) + (ok ? "" : " (!)");
   }
-  check(all, "every demo loads with the morph on and corners B, C and D apart from A, in the frame that completes the load (rows apart: " + detail + ")");
+  check(all, "every demo, and every test patch with corners, loads with the morph on and corners B, C and D apart from A, in the frame that completes the load (rows apart: " + detail + ")");
 
   // Through a saved chunk: the demo, another preset, the chunk back; a hello then resends every corner.
   (void)demo_load(p, bridge, seq, first);
@@ -6045,7 +6046,7 @@ int main(int argc, char** argv) {
       // A polyphony chosen by hand and saved stands through a load, below the cap and above it.
       for (int count : {6, 12}) {
         char chunk[160];
-        std::snprintf(chunk, sizeof chunk, "horde-engine-preview 2\npreset %d\n%u %.17g\n", above, polyphony->id, v_of_count(*polyphony, count));
+        std::snprintf(chunk, sizeof chunk, "horde-engine-preview 2\npreset %d\n%u %.17g\n", chunk_of_preset(above), polyphony->id, v_of_count(*polyphony, count));
         struct Buffer { std::string text; std::size_t read = 0; } buffer{chunk};
         clap_istream_t is{&buffer, [](const clap_istream_t* s, void* data, std::uint64_t size) -> std::int64_t {
           auto* b = static_cast<Buffer*>(s->ctx);
