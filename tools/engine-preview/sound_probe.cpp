@@ -102,7 +102,8 @@ Audio over(int running, const std::string& text) {
   return play(h, kChord, kBlock);
 }
 // A sound with a spring glide and routes from both envelopes at unlike velocities, all of it unlike any bank entry's.
-std::string routed(const std::string& from) {
+// `before`: as a build from before the document's `mod` wrote it, each corner holding its own routes.
+std::string routed(const std::string& from, bool before = true) {
   Json doc;
   std::string error;
   if (!preview::sound::parse(from, doc, error, true)) return "";
@@ -124,8 +125,17 @@ std::string routed(const std::string& from) {
   for (Json& c : doc.find("corners")->items) {
     set(*c.find("params"), "env2.velocity", "0.9");
     set(*c.find("params"), "env3.velocity", "0.35");
-    set(c, "routes", "[{\"source\":\"env2\",\"target\":\"osc1.detune\",\"depth\":0.3},{\"source\":\"env3\",\"target\":\"osc1.level\",\"depth\":-0.4}]");
+    if (before) set(c, "routes", "[{\"source\":\"env2\",\"target\":\"osc1.detune\",\"depth\":0.3},{\"source\":\"env3\",\"target\":\"osc1.level\",\"depth\":-0.4}]");
   }
+  // The same two routes in the table: a depth's velocity share is a route onto it (mod_patch.h add_old_routes).
+  const auto one = [](const char* source, const char* target, double depth, const char* polarity) {
+    std::string at;
+    for (const char* c : {"A", "B", "C", "D"}) at += fmt("%s\"%s\":{\"depth\":%.17g,\"polarity\":\"%s\"}", at.empty() ? "" : ",", c, depth, polarity);
+    return fmt("{\"source\":\"%s\",\"target\":\"%s\",\"corners\":{", source, target) + at + "}}";
+  };
+  if (before) doc.members.erase(std::remove_if(doc.members.begin(), doc.members.end(), [](const auto& m) { return m.first == "mod"; }), doc.members.end());
+  else set(*doc.find("mod"), "routes", ("[" + one("env2", "osc1.detune", 0.3 * (1 - 0.9), "unipolar") + "," + one("vel", "env2>osc1.detune", 0.3 * 0.9, "unipolar") + "," +
+                                        one("env3", "osc1.level", 0.4 * (1 - 0.35), "inverse") + "," + one("vel", "env3>osc1.level", 0.4 * 0.35, "unipolar") + "]").c_str());
   return preview::sound::text_of(doc);
 }
 // Test 1, 7 and 9: no two share both velocity rows, their routes and their glide.
@@ -147,7 +157,7 @@ void put_four_tables(Host& h) {
   std::string error;
   preview::sound::parse(document(h), doc, error, true);
   preview::sound::parse("[]", none, error);
-  for (Json& c : doc.find("corners")->items) *c.find("routes") = none;
+  *doc.find("mod")->find("routes") = none;
   h.load(preview::sound::text_of(doc));
   h.activate();
   Events e;
@@ -444,11 +454,14 @@ int main(int argc, char** argv) {
 
   // One document over three running presets whose own rows, routes and glide all differ.
   {
-    const std::string text = routed(first);
+    const std::string text = routed(first);   // the older form, whose velocity amounts are the corner's own rows
     bool alike = false, twin = false;
     const Audio a = over_three(argv[1], text, alike);
     say("over", alike && peak_of(a) > 0.001, "a sound with both routes and a spring, over three running presets", "the same samples");
     say("over", !same(a, over(0, first)), "control", "without those routes and that glide it reads as different");
+    bool as_table = false;
+    const Audio now = over_three(argv[1], routed(first, false), as_table);
+    say("over", as_table && same(a, now), "the same routes as the document writes them now", fmt("%.1f dB from the older form's", difference_db(a, now)));
     for (int k = 2; k < 5 && argc == 8; ++k) {
       (void)over_three(argv[k], text, twin);
       say("over", !twin, "control: that part read from the bank entry", argv[k]);

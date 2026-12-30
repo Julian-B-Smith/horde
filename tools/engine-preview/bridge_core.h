@@ -68,7 +68,7 @@ struct TestRow {
   bool stepped = false;
   std::vector<std::string> labels;     // stepped: one per option, min to max, as the host's text reads it
   std::string unit;                    // the unit its value is in ("" for none, or where labels name the options)
-  bool published = false;              // a pre-B714 key: listed in hello.preview
+  bool published = false;              // listed in hello.preview: a pre-B714 key, an LFO's row or a macro
   bool units = false;                  // the published value is in module units: the host value is law(units)
   rack::KeyLaw law;                    // the key's law, where `units`
 };

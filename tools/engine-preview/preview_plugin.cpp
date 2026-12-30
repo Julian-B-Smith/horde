@@ -252,6 +252,7 @@ const preview::bridge::TestKeys& testkeys() {
       r.def = preview::mod::host_of(q, mapping::row(q).def);
       r.stepped = mapping::row(q).stepped;
       for (int i = 0; r.stepped && i <= int(r.max); ++i) r.labels.push_back(preview::mod::option(q, i));
+      r.published = true;   // no manifest or slot describes these to the page, so hello.preview does
       list.push_back(r);
     }
     return list;
@@ -2521,7 +2522,9 @@ void render(Plugin& s, const clap_process_t* proc, float* left, float* right, st
     }
     if (pos == 0 && !tail) drain_edits(s, proc->out_events);
     const bool routed = slot.mod.active();   // after the edits, which may have made the first route; without one, whole blocks
+#ifndef HORDE_PREVIEW_PLANT_MOD_BLOCK   // mod_probe.cpp's must-fail build: the modulation ticks once a block
     if (routed) span = std::min(span, std::uint32_t(slot.ci - clock % slot.ci));
+#endif
     horde::MorphResolver* resolver = tail ? nullptr : slot.resolver.get();
     if (resolver && s.events.size() && s.events.front().type == horde::EventType::Transport && pos == 0)
       resolver->transport(s.events.front().transport, resolver->clock());   // RC-7 for Stepped's sync (MO-10)
@@ -2543,7 +2546,11 @@ void render(Plugin& s, const clap_process_t* proc, float* left, float* right, st
       translate(s, h, 0);
       ++next;
     }
+#ifdef HORDE_PREVIEW_PLANT_MOD_BLOCK
+    if (routed && pos == 0) tick_mod(s, slot, clock);
+#else
     if (routed && clock % slot.ci == 0) tick_mod(s, slot, clock);
+#endif
     while (next < n_in) {
       const clap_event_header_t* h = in->get(in, next);
       if (h->time >= pos + span) break;
@@ -2975,6 +2982,8 @@ bool plugin_activate(const clap_plugin_t* p, double sample_rate, std::uint32_t, 
   s.reloads_taken = reloads;
   s.live->reloads = reloads;   // none on its way for the drain to wait for (load_on_its_way)
   s.live->fx_done.store(true, std::memory_order_release);   // taken or not, never a waiting load a save should write
+  // As at a swap: what the engine holds before its first sample. A note's start reads the voice mode here.
+  for (std::size_t m = 0; m < s.live->initial.size(); ++m) s.heard[m].store(s.live->initial[m], std::memory_order_relaxed);
   s.pitch.prepare(sample_rate, s.max_block);
   start_glide(s, *s.live);
   s.newest = s.live;
@@ -4291,7 +4300,7 @@ void bridge_receive(Plugin& s, std::string_view json) {
         e.bracket = !ss.gesture_open[std::size_t(manifest_index(row.id))];
         batch.push_back(e);
       }
-      for (const auto& value : m.test_values) {   // an LFO's row, in the host's form as `set` sends it
+      for (const auto& value : m.test_values) {   // an LFO's row, its v as `set` sends it
         Edit e;
         e.kind = Edit::Corner;
         e.corner = m.index;

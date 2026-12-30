@@ -1405,7 +1405,7 @@ struct SlotDesc {
 struct RackHello {
   std::string frame, rule;
   bool read = false;
-  std::vector<Descriptor> aliases;
+  std::vector<Descriptor> aliases, mods;   // mods: the LFOs' rows and the macros, no slot's
   std::vector<SlotDesc> slots;
   std::vector<std::string> refused;
 };
@@ -1474,7 +1474,7 @@ RackHello rack_hello(Loaded& p, const preview_bridge_ext* bridge, long long& seq
       d.stepped = r["stepped"].getBool();
       if (r.hasObjectMember("labels"))
         for (std::uint32_t k = 0; k < r["labels"].size(); ++k) d.labels.emplace_back(r["labels"][k].getString());
-      h.aliases.push_back(d);
+      (d.key.rfind("lfo", 0) == 0 || d.key.rfind("macro", 0) == 0 ? h.mods : h.aliases).push_back(d);
     }
     h.read = true;
   } catch (const std::exception&) {}
@@ -1522,10 +1522,11 @@ double host_of(const Descriptor& d, double v) {
 }
 // Each slot key against the plug-in's CLAP parameter of the same id, and every rack host parameter described once.
 // Returns the first difference ("" for none).
+constexpr int kModRows = 4 * 17 + 8, kModHost = 4 * 6 + 8;   // MS-40: an LFO's rate, sync, division, triplet, dotted and retrig, and the macros
 std::string descriptor_miss(Loaded& p, const RackHello& h, int engine_rows) {
   const std::uint32_t n = p.params->count(p.plugin);
   const std::vector<Descriptor> rows = slot_descriptors(h);
-  const int others = 1 + engine_rows + 2 + (preview::kGlideParams - preview::kLaw);   // Preset, the engine's rows, the morph's pair, the glide's
+  const int others = 1 + engine_rows + 2 + (preview::kGlideParams - preview::kLaw) + kModHost;   // Preset, the engine's rows, the morph's pair, the glide's, the modulation's
   if (int(n) - others != int(rows.size()))
     return "the host has " + std::to_string(int(n) - others) + " rack parameters, hello.slots describes " + std::to_string(rows.size());
   for (const Descriptor& d : rows) {
@@ -1560,6 +1561,21 @@ std::string descriptor_miss(Loaded& p, const RackHello& h, int engine_rows) {
     if (!found || a.name != info.name) return a.key + ": the alias names no host parameter of its id and name";
     if (!a.plain && (a.max != info.max_value || a.def != info.default_value)) return a.key + ": a host-form alias whose range or default is not its parameter's";
   }
+  int mod_host = 0;
+  for (const Descriptor& m : h.mods) {
+    clap_param_info_t info{};
+    bool found = false;
+    for (std::uint32_t i = 0; i < n && !found; ++i) found = p.params->get_info(p.plugin, i, &info) && info.id == m.id;
+    if (!found) continue;   // the page alone sets it
+    ++mod_host;
+    if (m.name != info.name || m.max != info.max_value || m.def != info.default_value || m.stepped != ((info.flags & CLAP_PARAM_IS_STEPPED) != 0)) return m.key + ": not its host parameter's name, range, default or stepping";
+    for (std::size_t k = 0; m.stepped && k < m.labels.size(); ++k) {
+      char text[64] = "";
+      p.params->value_to_text(p.plugin, m.id, double(k), text, sizeof text);
+      if (m.labels[k] != text) return m.key + ": label " + m.labels[k] + " where the host reads " + text;
+    }
+  }
+  if (int(h.mods.size()) != kModRows || mod_host != kModHost) return "hello.preview describes " + std::to_string(h.mods.size()) + " rows of the modulation, the host has " + std::to_string(mod_host);
   return "";
 }
 // One message, run with blocks whose output events are recorded, until it is acknowledged; the acknowledging frame.
@@ -5830,7 +5846,12 @@ int main(int argc, char** argv) {
     one_block(p.plugin);
     std::string frame = bridge->frame(p.plugin);
     try {
-      test_rows = rack_keys + int(choc::json::parse(frame)["hello"]["preview"]["rows"].size());
+      // The rows hello describes, less those a host has too (an LFO's rate, a macro), which are counted already.
+      const auto parsed = choc::json::parse(frame);
+      for (const auto row : parsed["hello"]["preview"]["rows"]) {
+        double value;
+        test_rows += !p.params->get_value(p.plugin, clap_id(row["id"].getWithDefault<std::int64_t>(0)), &value);
+      }
     } catch (const std::exception&) {}
     check(ack_of(frame) == 1 && params_rows(frame) == engine_rows + test_rows,
           "the frame that acknowledges hello carries every engine row (" + std::to_string(engine_rows) + ") and every test row (" + std::to_string(test_rows) + ")");

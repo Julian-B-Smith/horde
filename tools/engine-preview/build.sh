@@ -115,7 +115,7 @@ install_bundles() {
 
 if [ -n "$play" ]; then
   nice -n 10 cmake --build "$build_dir" -j"$jobs" --target horde-engine-preview_all preview-smoke preview-short-probe preview-host-probe \
-    preview-sound-probe vst3_save_bench
+    preview-sound-probe preview-mod-probe vst3_save_bench
   seal_au
   for ext in clap vst3 component; do
     bundle="$(find "$build_dir" -name "$name.$ext" -maxdepth 3 | head -1)"
@@ -126,11 +126,12 @@ if [ -n "$play" ]; then
   probe="$(find "$build_dir" -name preview-host-probe -type f -maxdepth 3 | head -1)"
   "$probe" au "$(find "$build_dir" -name "$name.component" -maxdepth 3 | head -1)"
   "$probe" close "$(find "$build_dir" -name "$name.clap" -maxdepth 3 | head -1)"
-  # A project saved, reopened and duplicated: one with the morph on and an effect of its own, one from the bank.
+  # A project saved, reopened and duplicated: one with the morph on and an effect of its own, one with macros, an LFO per
+  # note and a routed depth, one from the bank.
   bins="$(dirname "$probe")"
-  for i in 3 21; do "$bins/preview-sound-probe" --save "$(find "$build_dir" -name "$name.clap" -maxdepth 3 | head -1)" "$i" "$out/sound-$i.txt"; done
-  "$probe" save "$(find "$build_dir" -name "$name.component" -maxdepth 3 | head -1)" "$out/sound-3.txt" "$out/sound-21.txt"
-  "$bins/vst3_save_bench" --sound "$(find "$build_dir" -name "$name.vst3" -maxdepth 3 | head -1)" "$out/sound-3.txt" "$out/sound-21.txt"
+  for i in 3 15 21; do "$bins/preview-sound-probe" --save "$(find "$build_dir" -name "$name.clap" -maxdepth 3 | head -1)" "$i" "$out/sound-$i.txt"; done
+  "$probe" save "$(find "$build_dir" -name "$name.component" -maxdepth 3 | head -1)" "$out/sound-3.txt" "$out/sound-15.txt" "$out/sound-21.txt"
+  "$bins/vst3_save_bench" --sound "$(find "$build_dir" -name "$name.vst3" -maxdepth 3 | head -1)" "$out/sound-3.txt" "$out/sound-15.txt" "$out/sound-21.txt"
   if [ -n "$install" ]; then install_bundles; fi
   echo "built: $shown, $label"
   exit 0
