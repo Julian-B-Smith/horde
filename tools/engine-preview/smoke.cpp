@@ -5846,11 +5846,14 @@ int main(int argc, char** argv) {
     one_block(p.plugin);
     std::string frame = bridge->frame(p.plugin);
     try {
-      // The rows hello describes, less those a host has too (an LFO's rate, a macro), which are counted already.
+      // The rows hello describes. An alias is a second key beside its host row's own; an LFO's rate or a macro has one key,
+      // which the host's rows have counted already.
       const auto parsed = choc::json::parse(frame);
       for (const auto row : parsed["hello"]["preview"]["rows"]) {
+        const auto key = row["key"].getWithDefault<std::string>("");
         double value;
-        test_rows += !p.params->get_value(p.plugin, clap_id(row["id"].getWithDefault<std::int64_t>(0)), &value);
+        const bool mod = key.rfind("lfo", 0) == 0 || key.rfind("macro", 0) == 0;
+        test_rows += !mod || !p.params->get_value(p.plugin, clap_id(row["id"].getWithDefault<std::int64_t>(0)), &value);
       }
     } catch (const std::exception&) {}
     check(ack_of(frame) == 1 && params_rows(frame) == engine_rows + test_rows,

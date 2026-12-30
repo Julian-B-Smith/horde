@@ -343,10 +343,21 @@ int main(int argc, char** argv) {
     say("refused", !h.load(preview::sound::text_of(d)) && document(h) == held, "a route that is no route", "the sound is untouched");
   }
   if (argc == 4) {
-    std::string what;
+    std::string what, text;
+    // The same save in this build and in that one. comes_back can't tell: there every instance loses its table alike.
+    const auto loaded = [&] { Host h; return h.load(text) ? piece(h, "", 0) : Audio{}; };
+    {
+      Host h;
+      put(h, preset(1));
+      h.activate();
+      wire_up(h, false);
+      text = document(h);
+    }
+    const Audio good = loaded(), again = loaded();
     open_factory(argv[2]);
-    say("save", !comes_back(1, false, what), "control: a build that takes the table from the bank", what);
-    what.clear();
+    const Audio bad = loaded();
+    say("save", same(good, again) && peak_of(good) > 0.001 && peak_of(bad) > 0.001 && !same(good, bad), "control: a build that takes the table from the bank",
+        fmt("%.1f dB from this build's", apart_db(good, bad)));
     open_factory(argv[3]);
     say("blocks", !blocks_alike(1, false, what), "control: a build that ticks once a block", what);
   }
