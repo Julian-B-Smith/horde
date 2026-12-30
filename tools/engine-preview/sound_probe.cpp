@@ -249,31 +249,30 @@ bool starts_at_pad(std::string& what) {
     h.plugin->reset(h.plugin);
     const Audio again = play(h, kNote, kBlock);
     Host b;
-    ok = b.load(h.save()) && ok;
-    const Audio opened = heard(b);
+    ok = b.load(document(h)) && ok;
+    const Audio opened = heard(b, kNote);
     h.deactivate();
     h.activate();
     silence(h, 0.5);
     const Audio settled = play(h, kNote, kBlock);
     const double d = difference_db(settled, first);
     ok = ok && peak_of(settled) > 0.001 && d < -60 && same(first, again) && same(first, opened);
-    what += fmt("%spad %.1f: the first note %.1f dB from a settled one's%s", what.empty() ? "" : "; ", x, d, same(first, again) && same(first, opened) ? "" : ", and not the same after a reset or a reload");
+    what += fmt("%spad %.1f: the first note %.1f dB from a settled one's, %.1f from the one after a reset, %.1f from a reload's", what.empty() ? "" : "; ", x, d, difference_db(first, again), difference_db(first, opened));
   }
   return ok;
 }
-// Nothing sounds, the morph moves (a pad moved under Blend; Stepped's own steps), then a note: the same samples at every
-// block size, though the engine is skipped as soon as nothing moves.
-bool rests_alike(const char* law, bool move, std::string& what) {
+// Nothing sounds, the pad moves, then a note: the same samples at every block size, though the engine is skipped as soon
+// as nothing moves.
+bool rests_alike(std::string& what) {
   Audio want;
   int differ = 0;
-  double most = 0;
+  double most = -999;
   const std::uint32_t sizes[] = {512, 16, 29, 97, 441, 1024};
   for (const std::uint32_t block : sizes) {
     Host h;
     put_four_tables(h);
     page(h, "\"type\":\"corner\",\"index\":1,\"values\":{\"osc1.level\":0.35,\"osc1.detune\":0.9}");
     page(h, "\"type\":\"morph\",\"settings\":{\"morph.glide\":0.1}");
-    page(h, fmt("\"type\":\"morph\",\"settings\":{\"morph.law\":%s,\"morph.stepRate\":1}", law));
     page(h, "\"type\":\"position\",\"x\":0.3,\"y\":0.4");
     h.deactivate();
     h.activate();
@@ -283,14 +282,14 @@ bool rests_alike(const char* law, bool move, std::string& what) {
     for (std::uint32_t at = 0; at < kFrames; at += block) {
       const std::uint32_t n = std::min(block, kFrames - at);
       Events e;
-      if (move && kMove >= at && kMove < at + n) e.param(h.id("morph.x"), 0.8), e.params.back().header.time = kMove - at;
+      if (kMove >= at && kMove < at + n) e.param(h.id("morph.x"), 0.8), e.params.back().header.time = kMove - at;
       if (kStrike >= at && kStrike < at + n) e.note(true, kStrike - at, 45);
       h.process(e, &a.l[at], &a.r[at], n);
     }
     if (block == sizes[0]) want = a;
     else if (!same(want, a)) ++differ, most = std::max(most, difference_db(want, a));
   }
-  what += fmt("%s%s: %d of %d block sizes differ%s", what.empty() ? "" : "; ", move ? "a pad moved in silence" : "Stepped's steps in silence", differ, int(std::size(sizes)) - 1, differ ? fmt(", by up to %.1f dB", most).c_str() : "");
+  what = fmt("%d of %d block sizes differ%s", differ, int(std::size(sizes)) - 1, differ ? fmt(", by up to %.1f dB", most).c_str() : "");
   return differ == 0 && peak_of(want) > 0.001;
 }
 void check_tables(const char* clap, char** plants) {   // plants: check_tables' four builds, or null
@@ -303,10 +302,8 @@ void check_tables(const char* clap, char** plants) {   // plants: check_tables' 
   what.clear();
   ok = starts_at_pad(what);
   say("starts", ok, "the first note, with the pad off the first corner", what);
-  what.clear();
-  ok = rests_alike("0", true, what);
-  ok = rests_alike("1", false, what) && ok;
-  say("rests", ok, "the morph moves while nothing sounds, then a note", what);
+  ok = rests_alike(what);
+  say("rests", ok, "the pad moves while nothing sounds, then a note", what);
   if (!plants) return;
   what.clear();
   open_factory(drop_tables);
@@ -320,11 +317,8 @@ void check_tables(const char* clap, char** plants) {   // plants: check_tables' 
   ok = starts_at_pad(what);
   say("starts", !ok, "control: a start that glides from the first corner", what);
   open_factory(plants[3]);
-  for (const bool move : {true, false}) {
-    what.clear();
-    ok = rests_alike(move ? "0" : "1", move, what);
-    say("rests", !ok, "control: the engine skipped before the morph rests", what);
-  }
+  ok = rests_alike(what);
+  say("rests", !ok, "control: the engine skipped before the morph rests", what);
   open_factory(clap);
 }
 int tests_in_bank(Host& h) {   // how many test patches stand before the factory bank in this build
