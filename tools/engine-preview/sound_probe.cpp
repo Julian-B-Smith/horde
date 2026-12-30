@@ -327,12 +327,16 @@ int main(int argc, char** argv) {
       say("work", loads && again == text, what, "reloaded and duplicated: the same text");
       say("work", same(x, y) && same(x, z) && peak_of(x) > 0.0005, what, fmt("the same samples, reloaded and duplicated (first difference %ld), peak %.3f", first_difference(x, y), peak_of(x)));
       say("work", !same(x, before), what, "control: the work is heard");
-      if (!morph) {
+      double third = 0;
+      b.params->get_value(b.plugin, b.id("osc3.on"), &third);
+      if (!morph && preset == size - 1) {   // a demo: its morph is on, so the host's edits of morphing rows were refused
+        say("work", third == 0, what, "control: a host's edit is refused while the pad owns the row");
+      } else if (!morph) {
         Events off;
         off.param(b.id("osc3.on"), 0);
         std::vector<float> l(kBlock), r(kBlock);
         b.process(off, l.data(), r.data(), kBlock);
-        say("work", !same(x, heard(b)), what, "control: Osc 3 is part of what came back");
+        say("work", third == 1 && !same(x, heard(b)), what, "control: Osc 3 is part of what came back");
       }
       say("work", saved == text || saved[0] != '{', what, saved[0] == '{' ? "the host gets that text" : "this build gives a host the older text");
     }

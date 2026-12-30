@@ -119,6 +119,7 @@ int main(int argc, char** argv) {
       const std::string osc = "osc" + std::to_string(o);
       Audio at[3];   // the middle too: a table may come round to where it began, as Moving comb does
       double table = 0;
+      bool pad = false;
       for (int end_ = 0; end_ < 3; ++end_) {
         Host h;
         put(h, p);
@@ -127,6 +128,8 @@ int main(int argc, char** argv) {
         table = get(h, h.id((osc + ".table").c_str()));
         if (get(h, h.id((osc + ".on").c_str())) < 0.5 || table < 0.5) { table = 0; break; }
         set(h, id, 0.5 * end_);
+        pad = pad || get(h, id) != 0.5 * end_;
+        if (pad) set(h, h.id("morph.x"), 0.5 * end_);   // the morph owns the row, and refuses the host's own move of it: the pad is what moves the table
         at[end_] = play(h, {{48}, 0.8, 0.1}, kBlock);
       }
       if (table < 0.5) continue;
@@ -134,7 +137,7 @@ int main(int argc, char** argv) {
       { Host h; h.params->value_to_text(h.plugin, h.id((osc + ".table").c_str()), table, text, sizeof text); }
       double most = 0;
       for (std::size_t from : {std::size_t(0), std::size_t(2000), std::size_t(12000), std::size_t(22000)}) most = std::max({most, apart(bands(at[0], from), bands(at[1], from)), apart(bands(at[0], from), bands(at[2], from))});
-      say("position", most > 1.5, p.name, osc + ", " + text + fmt(": up to %.1f dB from its start", most));
+      say("position", most > 1.5, p.name, osc + ", " + text + (pad ? ", by the pad" : "") + fmt(": up to %.1f dB from its start", most));
     }
     {
       Host h;
