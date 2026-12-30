@@ -76,6 +76,21 @@
       "chain": 10
     },
     {
+      "key": "eq",
+      "module": "eq",
+      "name": "EQ",
+      "test_only": false,
+      "tree": {"var": "HORDE_KILN_DIR", "default": "~/Documents/Claude/synthetic-worlds/Kiln", "pin": "tools/rack/pins/kiln.pin", "clean": ["core"], "untracked_ok": false},
+      "manifest": "integrations/kiln/manifest-eq.json",
+      "manifest_in_repo": true,
+      "vendored_foundations": null,
+      "budget": {"file": "tools/admission/state_budgets.json", "key": "kiln-eq"},
+      "overlay": "tools/rack/law/eq.json",
+      "recipe": "tools/rack/modules/kiln.cmake",
+      "factory": "kilnEqModule",
+      "chain": 40
+    },
+    {
       "key": "passthrough",
       "module": "passthrough",
       "name": "Pass",
