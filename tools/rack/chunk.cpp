@@ -68,7 +68,7 @@ FxState capture(const Rack& rack, bool every) {
     r.module = row.module;
     r.version = row.module_version;
     const bool on = rack.on(s);
-    bool differs = on || every;
+    bool differs = on != row.on_def || every;
     for (bool& c : r.on) c = on;
     for (std::size_t k = 0; k < row.keys.size(); ++k) {
       const double u = rack.units(s, int(k));
@@ -207,6 +207,7 @@ std::vector<Final> resolve(const Rack& rack, const FxState& fx, std::vector<std:
   std::vector<Final> fin(std::size_t(rack.slots()));
   for (int s = 0; s < rack.slots(); ++s) {
     const SlotRow& row = t->slots[std::size_t(s)];
+    fin[std::size_t(s)].on = row.on_def;
     for (const KeyRow& k : row.keys) fin[std::size_t(s)].units.push_back(k.def), fin[std::size_t(s)].host.push_back(NAN);
   }
   for (const FxRecord& r : fx.slots) {

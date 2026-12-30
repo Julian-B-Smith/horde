@@ -32,6 +32,7 @@
 #include <memory>
 #include <sstream>
 #include <string>
+#include <tuple>
 #include <vector>
 
 #include "bridge_ext.h"
@@ -46,7 +47,8 @@ namespace {
 
 constexpr double kRate = 44100;
 constexpr std::uint32_t kMaxBlock = 1024, kBlock = 512;
-// The check's own limits. The peak is the trip guard's: a preset that mutes itself on a plain chord is broken.
+// The check's own limits. The peak is the trip guard's: a preset that mutes itself on a plain chord is broken. Judged with
+// the master limiter out: it would hold any preset at its ceiling, and the player may switch it off.
 // The floor is for the level over the whole held part, each channel alone: a peak hears one tick as a note. The bank's
 // quietest is a note of clicks, at -41.5; its next quietest -34 (2026-12-29). short_check.py is far closer on presets it knows.
 constexpr double kHeldFloorDb = -45, kPeakCeilingDb = 6;
@@ -120,7 +122,7 @@ struct Host {
   const clap_plugin_params_t* params = nullptr;
   const clap_plugin_state_t* state = nullptr;
   const preview_bridge_ext* bridge = nullptr;
-  bool active = false;
+  bool active = false, limiter = true;
 
   Host() {
     plugin = factory->create_plugin(factory, &kHost, factory->get_plugin_descriptor(factory, 0)->id);
@@ -142,6 +144,7 @@ struct Host {
     if (active) plugin->stop_processing(plugin), plugin->deactivate(plugin);
     active = false;
   }
+  void limiter_out() { bridge->master_in(plugin, limiter = false); }
   void main_thread() {
     if (!callback_requested) return;
     callback_requested = false;
@@ -264,7 +267,10 @@ const Phrase kChord{{48, 55, 60, 64}, 0.8, 0.4}, kNote{{45}, 1.0, 0.3};
 
 Audio play(Host& h, const Phrase& p, std::uint32_t block, const std::string& plant = "") {
   Audio a;
-  const std::uint32_t frames = std::uint32_t((p.hold + p.tail) * kRate), off = std::uint32_t(p.hold * kRate);
+  // The plug-in's latency comes off the front, as a host takes it: the known clicks and every window are timed from the note.
+  const auto* lat = static_cast<const clap_plugin_latency_t*>(h.plugin->get_extension(h.plugin, CLAP_EXT_LATENCY));
+  const std::uint32_t late = lat && h.limiter ? lat->get(h.plugin) : 0;
+  const std::uint32_t frames = std::uint32_t((p.hold + p.tail) * kRate) + late, off = std::uint32_t(p.hold * kRate);
   a.l.resize(frames);
   a.r.resize(frames);
   allocations = 0;
@@ -282,6 +288,7 @@ Audio play(Host& h, const Phrase& p, std::uint32_t block, const std::string& pla
   a.allocations = allocations;
   a.nonfinite = h.bridge->nonfinite(h.plugin);
   a.trip = h.bridge->trip(h.plugin);
+  for (auto* c : {&a.l, &a.r}) c->erase(c->begin(), c->begin() + late);
   for (std::size_t i = 0; i < a.l.size(); ++i) a.nonfinite += !std::isfinite(a.l[i]) + !std::isfinite(a.r[i]);
   if (plant == "silence" || plant == "cut")
     for (auto* c : {&a.l, &a.r}) std::fill(c->begin() + (plant == "cut" ? 1500 : 0), c->end(), 0.0f);
@@ -371,11 +378,20 @@ void audio_checks(const Patch& p, const std::string& wavs, const std::string& pl
   }
   const double cl = held_db(chord.l, kChord), cr = held_db(chord.r, kChord), nl = held_db(note.l, kNote), nr = held_db(note.r, kNote);
   say("sound", std::min({cl, cr, nl, nr}) > kHeldFloorDb, p.name, fmt("held level, left and right: chord %.1f %.1f note %.1f %.1f dBFS", cl, cr, nl, nr));
-  // A burst the guard caught leaves a low peak behind it, so the trip itself is red too.
-  const double peak = std::max(peak_of(chord), peak_of(note)), rms = std::max(loudest_rms(chord), loudest_rms(note));
-  say("loudness", db(peak) <= kPeakCeilingDb && db(rms) <= kLoudCeilingDb && chord.trip.empty() && note.trip.empty(), p.name,
-      fmt("peak %.1f dBFS, loudest 100 ms %.1f", db(peak), db(rms)) + (chord.trip.empty() ? "" : "; the chord muted: " + chord.trip) +
-          (note.trip.empty() ? "" : "; the note muted: " + note.trip));
+  // Before the limiter. A burst the guard caught leaves a low peak behind it, so the trip itself is red too, here or above.
+  double peak = 0, rms = 0;
+  std::string mutes;
+  for (const auto& [phrase, name, heard] : {std::tuple<const Phrase&, const char*, const Audio&>{kChord, "chord", chord}, {kNote, "note", note}}) {
+    Host h;
+    put(h, p);
+    h.limiter_out();
+    h.activate();
+    const Audio raw = play(h, phrase, kBlock, planted(name));
+    peak = std::max(peak, peak_of(raw)), rms = std::max(rms, loudest_rms(raw));
+    if (const std::string why = raw.trip.empty() ? heard.trip : raw.trip; !why.empty()) mutes += std::string("; the ") + name + " muted: " + why;
+  }
+  say("loudness", db(peak) <= kPeakCeilingDb && db(rms) <= kLoudCeilingDb && mutes.empty(), p.name,
+      fmt("peak %.1f dBFS, loudest 100 ms %.1f, before the limiter", db(peak), db(rms)) + mutes);
   say("numbers", chord.nonfinite + note.nonfinite == 0, p.name,
       fmt("%llu not finite in the chord, %llu in the note", (unsigned long long)chord.nonfinite, (unsigned long long)note.nonfinite));
   say("allocation", chord.allocations + note.allocations == 0, p.name, fmt("%ld calls to the allocator in process()", chord.allocations + note.allocations));
@@ -443,15 +459,28 @@ void guard_checks(const std::string& home) {
   block(h, chord());
   for (int i = 0; i < 20; ++i) block(h);
   ok(!silent() && !muted(h), "a chord sounds and nothing is muted");
+  // The limiter holds the level itself, so neither a gain turned up (+20 dBFS) nor far more (+59) is a mute, and what is
+  // heard never passes full scale. A runaway, past +60, is one.
+  for (const float level : {10.0f, 900.0f}) {
+    h.bridge->plant_output(h.plugin, level, 2000);
+    float most = 0;
+    for (int i = 0; i < 40; ++i) {
+      block(h);
+      for (float x : l) most = std::max(most, std::fabs(x));
+    }
+    ok(!muted(h) && most > 0.5f && most <= 1, fmt("a burst at %+.0f dBFS is held by the limiter (%.2f at most) and mutes nothing", db(level), most).c_str());
+  }
+  for (int i = 0; i < 200; ++i) block(h);
+  ok(!silent(), "and the chord is still there after it");
   allocations = 0;
-  h.bridge->plant_output(h.plugin, 10, 2000);
+  h.bridge->plant_output(h.plugin, 2000, 2000);
   block(h);
   bool held = true;
-  for (std::uint32_t i = 0; i < kBlock; ++i) held = held && (i < 5 || std::fabs(l[i]) < 2);
-  ok(held && l[kBlock - 1] == 0, "a burst at +20 dBFS is faded out inside one block");
+  for (float x : l) held = held && std::fabs(x) <= 1;
+  ok(held && l[kBlock - 1] == 0, "a runaway at +66 dBFS is faded out inside one block, and never passes full scale");
   ok(allocations == 0, "without an allocation");
   const std::string said = h.bridge->trip(h.plugin);
-  ok(said.find("+20.0 dBFS") != std::string::npos, ("the window says so: " + said).c_str());
+  ok(said.find("+66.0 dBFS before the output stage (the limit is +60)") != std::string::npos, ("the window says so: " + said).c_str());
   for (int i = 0; i < 40; ++i) block(h);
   ok(silent() && muted(h), "it stays muted while the notes hold, long after the burst");
   Events preset;
@@ -482,7 +511,7 @@ void guard_checks(const std::string& home) {
     Host t;
     t.activate();
     block(t, chord());
-    if (trip) t.bridge->plant_output(t.plugin, 10, 100);
+    if (trip) t.bridge->plant_output(t.plugin, 2000, 100);
     for (int i = 0; i < 6; ++i) block(t);
     if (trip) t.bridge->trip_clear(t.plugin);
     else t.plugin->reset(t.plugin);
@@ -512,6 +541,23 @@ void guard_checks(const std::string& home) {
   ok(!muted(h) && !silent(), "with the user's choice on, a preset load clears it");
   h.deactivate();
 
+  // The limiter switched off, by its own switch: the level is what is heard again, so +20 dBFS mutes as it always did.
+  Host bare;
+  bare.activate();
+  Events off = chord();
+  off.param(bare.id("Limiter on"), 0);
+  block(bare, off);
+  for (int i = 0; i < 20; ++i) block(bare);
+  ok(bare.id("Limiter on") != CLAP_INVALID_ID && !silent() && !muted(bare), "with the limiter off a chord sounds and nothing is muted");
+  bare.bridge->plant_output(bare.plugin, 10, 2000);
+  block(bare);
+  int over = 0;
+  for (float x : l) over += std::fabs(x) >= 2;
+  ok(over <= 5 && l[kBlock - 1] == 0, "with it off, a burst at +20 dBFS is faded out inside one block");
+  const std::string plain = bare.bridge->trip(bare.plugin);
+  ok(plain.find("+20.0 dBFS (the limit is +6)") != std::string::npos, ("and the window says so: " + plain).c_str());
+  bare.deactivate();
+
   std::string log;
   const std::string all = "cat '" + home + "'/Library/Logs/*/session-*.tsv 2>/dev/null";
   if (FILE* f = popen(all.c_str(), "r")) {
@@ -519,7 +565,7 @@ void guard_checks(const std::string& home) {
     for (std::size_t got; (got = std::fread(buf, 1, sizeof buf, f)) > 0;) log.append(buf, got);
     pclose(f);
   }
-  ok(log.find("# output muted (trip 1): ") != std::string::npos && log.find("+20.0 dBFS") != std::string::npos && log.find("# cleared (trip 1)") != std::string::npos,
+  ok(log.find("# output muted (trip 1): ") != std::string::npos && log.find("+66.0 dBFS") != std::string::npos && log.find("# cleared (trip 1)") != std::string::npos,
      "the session log has the preset, the level, the time and the clear");
 }
 

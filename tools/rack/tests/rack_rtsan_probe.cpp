@@ -14,6 +14,7 @@
 //   rack_rtsan_probe --control  an empty scope: must read zero
 //   rack_rtsan_probe            the schedule above: must read zero
 // The must-fail for the rack itself is the build with HORDE_RACK_PLANT_ALLOC (rack.cpp), whose process allocates.
+#include <algorithm>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -87,7 +88,7 @@ int main(int argc, char** argv) {
   const rack::Staged wet = rack::stage(r, every, said);
   std::vector<float> l(8192), rr(8192);
   std::uint32_t seed = 714;
-  std::uint64_t blocks = 0, extra = 0;
+  std::uint64_t blocks = 0, extra = 0, routed = 0;
   int wet_adopted = 0, dry_adopted = 0, stale_refused = 0;
   const std::uint32_t sizes[] = {1, 7, 64, 512, 4096, 5000};
   for (int round = 0; round < 40; ++round) {
@@ -111,10 +112,20 @@ int main(int argc, char** argv) {
         else (round % 8 == 1 ? wet_adopted : dry_adopted) += took;
         for (int b = 0; b < 4; ++b, ++extra) r.process(l.data(), rr.data(), n, round % 5 == 4);
       }
+      // The host's tempo, a routed value on every key in short spans, as the engine's control ticks cut a block, and the
+      // device's last stage. Values that draw nothing from the seed, as above.
+      r.set_transport(60 + 5 * round, 3 + round % 5, 4);
+      for (std::uint32_t span = 0; span < 4; ++span, ++routed) {
+        for (std::uint32_t id : ids) r.set_mod(id, 0.05 * span, 0.9);
+        r.process(l.data(), rr.data(), std::min<std::uint32_t>(n, 16), false);
+      }
+      r.clear_mods();
+      if (r.master_due() || round % 5 != 4) r.process_master(l.data(), rr.data(), n);
     });
   }
   std::printf("rack_rtsan_probe: %llu blocks over %zu slots and %zu host ids, every audio-thread call in the realtime scope\n", (unsigned long long)blocks,
               table.slots.size(), ids.size());
+  std::printf("rack_rtsan_probe: %llu spans with every key routed, the tempo told and the last stage run each round\n", (unsigned long long)routed);
   std::printf("rack_rtsan_probe: on top of them, %llu blocks after adoptions: %d wet and %d dry adopted, %d stale refused\n", (unsigned long long)extra,
               wet_adopted, dry_adopted, stale_refused);
   if (wet_adopted < 1 || dry_adopted < 1 || stale_refused < 1) {

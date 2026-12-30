@@ -144,7 +144,7 @@ def base_ledger(rel):
 
 def manifest_of(m):
     """The pinned manifest's text, or (None, why)."""
-    if m.get("tree") is None:
+    if m.get("tree") is None or m.get("manifest_in_repo"):
         p = ROOT / m["manifest"]
         return (p.read_text(encoding="utf-8"), None) if p.is_file() else (None, "its in-repo manifest is missing")
     t = m["tree"]
@@ -171,6 +171,8 @@ def complete(docs):
         addresses = set()
         for p in man.get("params", []):
             addresses.add(p["address"])
+            if p["address"] == (m.get("master") or {}).get("switch"):
+                continue   # a master stage's own switch is what the slot's switch id carries
             n = len(p.get("values", [])) or int(p.get("steps", 0))
             if (p.get("class") == "flip" or p.get("unit") == "enum") and n < 2:
                 continue   # a constant: never a host parameter

@@ -70,9 +70,11 @@ target_include_directories(rack_test PRIVATE ${HORDE_RACK_ROOT}/shared)
 #   restore-no-wait  a state restore writes while an adoption it raced is still storing (the one-writer rule's wait gone)
 #   after-outside    a load's caller's part (adopt's after: the test plug-in's late sets) runs after the adoption's mark
 #                    is cleared, so a restore that races it does not wait and the caller's stores land over the restore
+#   hard-switch      a slot's switch steps between its input and its output, no fade (RC-5.2)
+#   no-mod           a route's (add, keep) never reaches the module
 foreach(plant OFF_KEEPS_GAINS DEAF NO_VALUES IDLE_CUT LEVEL_CUT NEVER_CUT DROP_SLOT_STATE IGNORE_LEGACY GUARD_NO_LATCH INFINITE_AS_FINITE APPLY_VIA_DRY
               NO_CONST_CAP ADOPT_NO_RESTART LOAD_DROPS_DEVICE ADOPT_STALE RESTORE_NO_WAIT
-              AFTER_OUTSIDE)
+              AFTER_OUTSIDE HARD_SWITCH NO_MOD)
   string(TOLOWER ${plant} name)
   string(REPLACE "_" "-" name ${name})
   horde_rack_library(rack_${name} DEFINES HORDE_RACK_PLANT_${plant})

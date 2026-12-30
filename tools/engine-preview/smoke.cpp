@@ -26,6 +26,7 @@
 #include <fstream>
 #include <iterator>
 #include <optional>
+#include <random>
 #include <sstream>
 #include <string>
 #include <thread>
@@ -158,6 +159,7 @@ int dry_entry(int not_a = -1, int not_b = -1) {
   return 0;
 }
 
+const char* before_master = nullptr;   // --migration's reference, whose bridge ends before master_in
 struct Loaded {
   // B714 S2: a preset change loads the preset's FX, dry for every bank entry (RS-6.15), where it used to keep them. A
   // check written before S2 that sets slots up and then changes preset (fresh() below) turns this on, and every rack
@@ -168,6 +170,9 @@ struct Loaded {
   // S2 round 6: the re-send is held to the rack it replaces, not only to its host values: a save's fx lines after the
   // re-send block (units at %.17g) must equal those before the change (HeldFx, checked in main with its control).
   bool hold_fx = false;
+  // The master stage is left out of a check's path unless it asks (preview_bridge_ext::master_in): these checks hold the
+  // plug-in to the engine's samples and to slots they switch, and the stage delays every sound. master_checks hears it.
+  bool master = false;
   void* library = nullptr;
   const clap_plugin_t* plugin = nullptr;
   const clap_plugin_params_t* params = nullptr;
@@ -191,6 +196,8 @@ struct Loaded {
     if (!factory || factory->get_plugin_count(factory) != 1) return false;
     plugin = factory->create_plugin(factory, &kHost, factory->get_plugin_descriptor(factory, 0)->id);
     if (!plugin || !plugin->init(plugin)) return false;
+    const auto* bridge = static_cast<const preview_bridge_ext*>(plugin->get_extension(plugin, kPreviewBridgeExt));
+    if (bridge && path != before_master) bridge->master_in(plugin, master);
     params = static_cast<const clap_plugin_params_t*>(plugin->get_extension(plugin, CLAP_EXT_PARAMS));
     state = static_cast<const clap_plugin_state_t*>(plugin->get_extension(plugin, CLAP_EXT_STATE));
     if (params && state_dump_dir()) {   // B745: this build's host parameters, so the check can map a chunk's row ids
@@ -372,7 +379,11 @@ void fresh(Loaded& p, int preset, const std::vector<std::pair<clap_id, double>>*
   // Through another preset first: only a change builds an engine, and the offline render starts at a fresh engine's
   // clock 0, so replaying on the engine already loaded would differ for the wrong reason (its clock has moved on).
   float silent[2][64];
-  const int steps[2] = {dry_entry(preset), preset};
+  // Another than the one it plays now, too: choosing that again changes nothing, and a chord still held would be faded
+  // straight into the render.
+  double now = -1;
+  p.params->get_value(p.plugin, 0xB00001, &now);
+  const int steps[2] = {dry_entry(preset, int(now)), preset};
   for (int step = 0; step < 2; ++step) {
     Events choose;
     choose.param(0xB00001, steps[step]);
@@ -435,6 +446,16 @@ std::vector<float> play_here(Loaded& p, const std::vector<std::uint32_t>& blocks
   return interleaved;
 }
 
+// Where two renders part and by how much, for a red line.
+std::string parted(const std::vector<float>& a, const std::vector<float>& b) {
+  long first = -1, last = -1;
+  double most = 0;
+  for (std::size_t i = 0; i < std::min(a.size(), b.size()); ++i)
+    if (a[i] != b[i]) first = first < 0 ? long(i / 2) : first, last = long(i / 2), most = std::max(most, std::fabs(double(a[i]) - b[i]));
+  char t[128];
+  std::snprintf(t, sizeof t, ", frames %ld to %ld, at most %.1f dBFS", first, last, 20 * std::log10(most));
+  return t;
+}
 // Plays the chord from the fresh engine's first sample.
 // `after_first`: as fresh's.
 std::vector<float> play(Loaded& p, int preset, const std::vector<std::uint32_t>& blocks,
@@ -1393,6 +1414,8 @@ struct SlotKey {
   double min = 0, max = 1, def = 0;
   bool stepped = false;
   std::vector<std::string> labels;
+  int steps = 0;   // the option count of a stepped key whose options have no names
+  double last() const { return double(labels.empty() ? steps : int(labels.size())) - 1; }
 };
 struct SlotDesc {
   int n = 0;
@@ -1406,7 +1429,7 @@ struct RackHello {
   std::string frame, rule;
   bool read = false;
   std::vector<Descriptor> aliases, mods;   // mods: the LFOs' rows and the macros, no slot's
-  std::vector<SlotDesc> slots;
+  std::vector<SlotDesc> slots, master;   // master: the device's fixed last stage, at most one, which no slot check drives
   std::vector<std::string> refused;
 };
 
@@ -1418,9 +1441,9 @@ double v_by_law(const std::string& law, double lo, double hi, double u) {
 }
 double host_form(const SlotKey& k, double u) {
   const double v = v_by_law(k.stepped ? "lin" : k.law, k.min, k.max, u);
-  return k.stepped ? std::round(v * double(k.labels.size() - 1)) : v;
+  return k.stepped ? std::round(v * k.last()) : v;
 }
-double host_max(const SlotKey& k) { return k.stepped ? double(k.labels.size() - 1) : 1.0; }
+double host_max(const SlotKey& k) { return k.stepped ? k.last() : 1.0; }
 
 RackHello rack_hello(Loaded& p, const preview_bridge_ext* bridge, long long& seq) {
   RackHello h;
@@ -1436,7 +1459,9 @@ RackHello rack_hello(Loaded& p, const preview_bridge_ext* bridge, long long& seq
       if (r.hasObjectMember("law")) k.law = std::string(r["law"].getString());
       if (r.hasObjectMember("unit")) k.unit = std::string(r["unit"].getString());
       if (r.hasObjectMember("min")) k.min = r["min"].get<double>(), k.max = r["max"].get<double>(), k.def = r["default"].get<double>();
+      else if (r.hasObjectMember("default")) k.def = r["default"].get<double>();   // a switch that starts on
       if (r.hasObjectMember("stepped")) k.stepped = r["stepped"].getBool();
+      if (r.hasObjectMember("steps")) k.steps = int(r["steps"].get<double>());
       if (r.hasObjectMember("labels"))
         for (std::uint32_t i = 0; i < r["labels"].size(); ++i) k.labels.emplace_back(r["labels"][i].getString());
       return k;
@@ -1457,7 +1482,7 @@ RackHello rack_hello(Loaded& p, const preview_bridge_ext* bridge, long long& seq
       sd.on.labels = {"off", "on"};
       sd.on.name = sd.name + " on";
       for (std::uint32_t k = 0; k < d["keys"].size(); ++k) sd.keys.push_back(key_of(d["keys"][k]));
-      h.slots.push_back(sd);
+      (d.hasObjectMember("master") ? h.master : h.slots).push_back(sd);
     }
     const auto preview = doc["hello"]["preview"];
     h.rule = std::string(preview["value"].getString());
@@ -1488,7 +1513,8 @@ RackHello rack_hello(Loaded& p, const preview_bridge_ext* bridge, long long& seq
 // Every slot's switch and key, as the page's audit drives them: v is the host value's place on its host range.
 std::vector<Descriptor> slot_descriptors(const RackHello& h) {
   std::vector<Descriptor> out;
-  for (const SlotDesc& s : h.slots)
+  for (const auto* list : {&h.slots, &h.master})
+   for (const SlotDesc& s : *list)
     for (int k = -1; k < int(s.keys.size()); ++k) {
       const SlotKey& key = k < 0 ? s.on : s.keys[std::size_t(k)];
       Descriptor d;
@@ -1496,7 +1522,7 @@ std::vector<Descriptor> slot_descriptors(const RackHello& h) {
       d.name = key.name;
       d.id = key.id;
       d.max = host_max(key);
-      d.def = k < 0 ? 0 : host_form(key, key.def);
+      d.def = k < 0 ? key.def : host_form(key, key.def);
       d.stepped = key.stepped;
       d.labels = key.labels;
       out.push_back(d);
@@ -1504,11 +1530,12 @@ std::vector<Descriptor> slot_descriptors(const RackHello& h) {
   return out;
 }
 const SlotKey* slot_key(const RackHello& h, clap_id id) {
-  for (const SlotDesc& s : h.slots) {
-    if (s.on.id == id) return &s.on;
-    for (const SlotKey& k : s.keys)
-      if (k.id == id) return &k;
-  }
+  for (const auto* list : {&h.slots, &h.master})
+    for (const SlotDesc& s : *list) {
+      if (s.on.id == id) return &s.on;
+      for (const SlotKey& k : s.keys)
+        if (k.id == id) return &k;
+    }
   return nullptr;
 }
 // The host value a page's v names: the convention the reply states, written again here from its rule.
@@ -1868,16 +1895,17 @@ void rack_checks(const char* clap, const char* norack, const char* rack_idle, co
       }
       const auto t0 = std::chrono::steady_clock::now();
       int identical = 0, loud = 0, first_bad = -1;
+      std::string by;
       for (int i = 0; i < kBankSize; ++i) {
         const std::vector<float> a = play(p, i, {128}), b = play(ref, i, {128});
         identical += a == b;
         loud += peak(a) > 0;
-        if (a != b && first_bad < 0) first_bad = i;
+        if (a != b && first_bad < 0) first_bad = i, by = parted(a, b);
       }
       std::printf("     %s, every slot off%s: %d presets played twice in %.0f s\n", label, pass ? " after each ran" : "", kBankSize,
                   std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count());
       check(identical == kBankSize, tag + "every slot off" + (pass ? " (after each has run)" : "") + ": every preset (" + std::to_string(kBankSize) +
-                                        ") is bit-identical to the build with no rack module" + (first_bad >= 0 ? " (first difference: " + std::string(kBank[first_bad].name) + ")" : ""));
+                                        ") is bit-identical to the build with no rack module" + (first_bad >= 0 ? " (first difference: " + std::string(kBank[first_bad].name) + by + "; " + std::to_string(kBankSize - identical) + " in all)" : ""));
       check(loud >= kLoudPresetsThreshold, tag + "control: most of them make sound, so identical is not the silence of two dead builds (" + std::to_string(loud) + ")");
     }
     // Reported, never gating (ADR-347): what the slots cost here, on this machine under its load now.
@@ -2014,6 +2042,110 @@ void rack_checks(const char* clap, const char* norack, const char* rack_idle, co
     close_instance(plain);
   }
   close_instance(p);
+}
+
+// ---- B438: the device's fixed last stage, as the player hears it (every other check leaves it out: Loaded::master) ------
+// Its description, its latency told to the host, a quiet patch passed sample for sample, a loud one held under its
+// ceiling, off no louder than the input and still in time, and its settings the device's: a preset change leaves them, a
+// project carries them.
+double sample_peak(const std::vector<float>& x) {
+  double most = 0;
+  for (float v : x) most = std::max(most, std::fabs(double(v)));
+  return most;
+}
+void master_checks(const char* clap) {
+  Loaded with, without;
+  with.master = true;
+  if (!open_dry(with, clap) || !open_dry(without, clap)) { check(false, "master stage: two instances open"); return; }
+  const preview_bridge_ext* bridge = bridge_of(with);
+  long long seq = 0;
+  const RackHello h = rack_hello(with, bridge, seq);
+  const auto* latency = static_cast<const clap_plugin_latency_t*>(with.plugin->get_extension(with.plugin, CLAP_EXT_LATENCY));
+  const std::uint32_t late = latency ? latency->get(with.plugin) : 0;
+  check(h.master.size() == 1 && h.master[0].on.def == 1 && late > 0 && late < 44100 / 100,
+        "master stage: hello.slots gives one, on by default, and the host is told its latency, under 10 ms (" + std::to_string(late) + " samples at 44100 Hz)");
+  if (h.master.size() != 1 || !late) return;
+  // How far the stage's output is from its input, `late` samples earlier.
+  const auto apart = [&](const std::vector<float>& out, const std::vector<float>& in) {
+    double most = 0;
+    for (std::size_t i = 2 * std::size_t(late); i < out.size(); ++i) most = std::max(most, std::fabs(double(out[i]) - double(in[i - 2 * late])));
+    return most;
+  };
+  int quiet = 0, moved = 0, loudest = -1;
+  double most = 0, worst = 0;
+  std::vector<float> loud_in;
+  hot_render = true;   // the bank's loudest may be loud: a mute shows as a chord that is cut, below
+  const double ceiling = std::pow(10.0, -1.0 / 20);   // the stage's default
+  for (int i = 0; i < kBankSize; ++i) {
+    if (wet(i)) continue;
+    const std::vector<float> in = play(without, i, {128});
+    const double peak_in = sample_peak(in);
+    if (peak_in > most) most = peak_in, loudest = i, loud_in = in;
+    if (peak_in == 0 || peak_in > 0.5 * ceiling) continue;   // well under, so no peak between samples reaches it either
+    if (quiet == 12) continue;
+    ++quiet;
+    const double d = apart(play(with, i, {128}), in);
+    moved += d > 0;
+    worst = std::max(worst, d);
+  }
+  check(quiet > 0 && worst <= 1e-7, "master stage: a patch well under the ceiling passes unchanged but for the latency (" + std::to_string(quiet) + " presets, " +
+                                        std::to_string(moved) + " differ at all, by at most " + num17(worst) + ")");
+  std::printf("     master stage: the bank's loudest chord peaks at %.2f dBFS (%s)\n", 20 * std::log10(most), loudest < 0 ? "none" : kBank[loudest].name);
+  const std::vector<float> held = play(with, loudest, {128});
+  std::printf("     master stage: that chord leaves it at %.2f dBFS\n", 20 * std::log10(sample_peak(held)));
+  check(most > ceiling && sample_peak(held) <= ceiling * 1.0001 && sample_peak(held) > 0.5 * ceiling,
+        "master stage: the bank's loudest chord, over the ceiling without it, is held at it");
+  set_hosts(with, {{h.master[0].on.id, 0}});
+  blocks_of(with.plugin, 4, 512);   // past its fade out
+  const std::vector<float> off = play(with, loudest, {128});   // through a preset change, which must leave the switch
+  double now = NAN;
+  with.params->get_value(with.plugin, h.master[0].on.id, &now);
+  check(now == 0 && apart(off, loud_in) <= 1e-7 && latency->get(with.plugin) == late,
+        "master stage: switched off, and through a preset change since, the sound is its input again at the same latency (" + num17(apart(off, loud_in)) + ")");
+  // Each slot on, its output gain at the top, under the loudest chord: the stage holds it, and the synth isn't muted. The
+  // control is the same without the stage, where some of them must mute, or this proves nothing.
+  std::string muted_with;
+  int muted_without = 0, tried = 0;
+  double hottest = 0;
+  for (Loaded* p : {&with, &without}) {
+    set_hosts(*p, {{h.master[0].on.id, 1}});
+    blocks_of(p->plugin, 8, 512);   // past its fade in: until then the level is still the sound's own
+    for (const SlotDesc& s : h.slots) {
+      const auto k = std::find_if(s.keys.begin(), s.keys.end(), [](const SlotKey& q) { return q.key.ends_with("io.outGain"); });
+      if (k == s.keys.end()) continue;
+      fresh(*p, loudest);
+      set_hosts(*p, {{s.on.id, 1}, {k->id, host_max(*k)}});
+      const double most_here = sample_peak(play_here(*p, {128}));
+      const bool muted = *bridge_of(*p)->trip(p->plugin);
+      if (p == &with) {
+        ++tried;
+        hottest = std::max(hottest, most_here);
+        if (muted) muted_with += " " + s.name;
+      } else {
+        muted_without += muted;
+      }
+      if (muted) bridge_of(*p)->trip_clear(p->plugin);
+      set_hosts(*p, {{s.on.id, 0}, {k->id, host_form(*k, k->def)}});
+    }
+  }
+  check(tried > 0 && muted_with.empty() && hottest <= ceiling * 1.0001 && muted_without > 0,
+        "master stage: an effect's output gain at its top is held at the ceiling, never muted (" + std::to_string(tried) + " slots, " + std::to_string(muted_without) +
+            " mute without the stage" + (muted_with.empty() ? "" : "; muted:" + muted_with) + ")");
+  hot_render = false;
+  // Every key a step from its default, kept by a preset change and carried by a save.
+  std::vector<std::pair<clap_id, double>> set;
+  for (const SlotKey& k : h.master[0].keys) set.emplace_back(k.id, k.stepped ? (host_form(k, k.def) == 1 ? 0 : 1) : (host_form(k, k.def) == 0.375 ? 0.625 : 0.375));
+  set.emplace_back(h.master[0].on.id, 0);
+  set_hosts(with, set);
+  fresh(with, dry_entry(loudest));
+  const int after_preset = values_apart(with, set);
+  std::string saved;
+  Loaded again;
+  const bool carried = save_to(with, saved) && again.open(clap) && values_apart(again, set) > 0 && load_from(again, saved) && values_apart(again, set) == 0;
+  check(after_preset == 0 && carried, "master stage: a preset change leaves its settings alone, and a project carries them (it was at its defaults before the load)");
+  close_instance(again);
+  close_instance(with);
+  close_instance(without);
 }
 
 // ---- B714 S2: a patch load replaces the FX (RS-6.15; ADR-410 ruling 2; ADR-411's Q18 (a), X115 (a)) -----------------
@@ -4261,6 +4393,7 @@ void preset_load_checks(const char* clap, const char* norack, const S2Plants& pl
     bool ran = false, fixture_took = false, switches_off = false, keys_default = false, devices_kept = false, chunk_dry = false, devices_saved = false;
     bool restored = false, restored_plays = false, restore_heard = false, bank_dry = false;
     int devices = 0, identical = 0, loud = 0, first_bad = -1, presets = 0;
+    std::string by, restored_by;   // where the first of them parts, and the restored chord, for a red line
     int demo = -1;   // the plant's few: one sounding demo, loaded over the fixture too (S2 round 4), and whether it matched
     bool demo_same = false;
     int at_loads = 0, at_missed = 0;   // fresh's read-back of the fixture at each entry's load (S2 round 5; AtLoad)
@@ -4329,6 +4462,7 @@ void preset_load_checks(const char* clap, const char* norack, const S2Plants& pl
     const bool b_loaded = b.open(path) && load_from(b, with_fx), dry_loaded = dry.open(norack) && load_from(dry, with_fx);
     const std::vector<float> fresh_back = b_loaded ? chord_here(b) : std::vector<float>{}, dry_back = dry_loaded ? chord_here(dry) : std::vector<float>{};
     out.restored_plays = b_loaded && back == fresh_back;
+    if (!out.restored_plays) out.restored_by = parted(back, fresh_back);
     out.restore_heard = dry_loaded && peak(back) > 0 && back != dry_back;
     close_instance(b);
     close_instance(dry);
@@ -4353,7 +4487,7 @@ void preset_load_checks(const char* clap, const char* norack, const S2Plants& pl
       ++out.presets;
       out.identical += x == y;
       out.loud += peak(y) > 0;
-      if (x != y && out.first_bad < 0) out.first_bad = i;
+      if (x != y && out.first_bad < 0) out.first_bad = i, out.by = parted(x, y);
     }
     for (int i = kFactorySize; i < kBankSize && bank < kBankSize && out.demo < 0; ++i) {   // the plant's few: a demo too
       const std::vector<float> x = play(a, i, {128}, &fixture), y = alone(i);
@@ -4389,10 +4523,10 @@ void preset_load_checks(const char* clap, const char* norack, const S2Plants& pl
   check(c.chunk_dry, "S2: a save after the preset change carries the new patch's FX, dry: no switch on, no key off its default but a Device key's");
   check(c.devices_saved, "S2: ... and it carries every Device key the change kept, as the chunk before it did (its fx.device lines)");
   check(c.restored, "S2: a chunk with FX, a preset change, then the chunk again: every switch and key is back as saved");
-  check(c.restored_plays, "S2: ... and it plays what a fresh instance loading that chunk plays, bit for bit");
+  check(c.restored_plays, "S2: ... and it plays what a fresh instance loading that chunk plays, bit for bit" + c.restored_by);
   check(c.restore_heard, "control: the restored FX are heard (the build with no rack module, loading the same chunk, plays otherwise)");
   check(c.bank_dry, "S2: every bank entry (" + std::to_string(c.presets) + ") loaded over the fixture is bit-identical to the build with no rack module, or with FX of its own to itself over a dry rack" +
-                        (c.first_bad >= 0 ? " (first difference: " + std::string(kBank[c.first_bad].name) + ")" : ""));
+                        (c.first_bad >= 0 ? " (first difference: " + std::string(kBank[c.first_bad].name) + c.by + "; " + std::to_string(c.presets - c.identical) + " in all)" : ""));
   check(c.at_loads == c.presets + 1 && c.at_missed == 0,
         "S2: the fixture is on the rack when each of those entries, and the preset change above, loads (" + std::to_string(c.at_missed) + " of " +
             std::to_string(c.at_loads) + " found it gone), so their dry checks hear each entry's own load");
@@ -5005,7 +5139,8 @@ void module_behaviour_checks(const char* clap, const char* norack, const char* r
 
 // ---- Every slot at its corner through the plug-in, and the rack under flush-to-zero (B660's plug-in-level check) ----
 // The adapter's stress probe isn't the host's to read, so the corner here is hello.slots': each slot alone, every
-// value of its stepped keys crossed, every continuous key at the top of its range but the slot's I/O pair (left at
+// value of its stepped keys crossed (over kEveryCombo of them, as an equaliser's bands: each value alone, at most
+// kAlone of one key's, then kDraws seeded draws of all the keys at once: rack_test's sweep, with fewer draws), every continuous key at the top of its range but the slot's I/O pair (left at
 // 0 dB: the corner is the module's, not a +24 dB gain stage), through the brightest smoke chord and its tail. Each run
 // is finite and sounds (peak > 0), and no slot ran a block outside flush-to-zero (its meters' `unflushed`, rack.h),
 // held against the build that calls the rack outside the scope (preview_plugin.cpp's no-ftz plant), which must count.
@@ -5019,7 +5154,7 @@ std::uint64_t unflushed_in(const std::string& frame) {
   return n;
 }
 void corner_checks(const char* clap, const char* noftz) {
-  struct Run { bool finite = true, sounds = true, held = true; std::size_t subnormal = 0; std::uint64_t unflushed = 0; int runs = 0; std::string bad; };
+  struct Run { bool finite = true, sounds = true, held = true; std::size_t subnormal = 0; std::uint64_t unflushed = 0; int runs = 0, late = 0; std::string bad; };
   const auto sweep = [](const char* path) {
     Run out;
     Loaded probe;
@@ -5033,10 +5168,36 @@ void corner_checks(const char* clap, const char* noftz) {
     for (const SlotDesc& s : h.slots) every.push_back(s.on.id);
     for (const SlotDesc& s : h.slots) {
       std::vector<const SlotKey*> steps;
-      std::size_t combos = 1;
+      constexpr std::size_t kEveryCombo = 64, kAlone = 24, kDraws = 16;
+      const auto options = [](const SlotKey& k) { return std::size_t(k.last()) + 1; };
+      double product = 1;   // of up to 65536 options a key, so not a size_t
       for (const SlotKey& k : s.keys)
-        if (k.stepped) steps.push_back(&k), combos *= k.labels.size();
-      for (std::size_t c = 0; c < combos; ++c) {
+        if (k.stepped) steps.push_back(&k), product *= double(options(k));
+      std::vector<std::vector<std::size_t>> corners;   // each run's option of each stepped key
+      if (product <= double(kEveryCombo)) {
+        for (std::size_t c = 0; c < std::size_t(product); ++c) {
+          std::size_t rest = c;
+          corners.emplace_back();
+          for (const SlotKey* k : steps) corners.back().push_back(rest % options(*k)), rest /= options(*k);
+        }
+      } else {
+        std::vector<std::size_t> usual;
+        for (const SlotKey* k : steps) usual.push_back(std::size_t(host_form(*k, k->def)));
+        corners.push_back(usual);
+        for (std::size_t i = 0; i < steps.size(); ++i) {
+          const std::size_t n = options(*steps[i]), shown = std::min(n, kAlone);
+          for (std::size_t o = 0; o < shown; ++o) {
+            corners.push_back(usual);
+            corners.back()[i] = shown < 2 ? 0 : o * (n - 1) / (shown - 1);
+          }
+        }
+        std::mt19937 draw(714);   // the standard fixes its sequence, so every run draws the same
+        for (std::size_t d = 0; d < kDraws; ++d) {
+          corners.emplace_back();
+          for (const SlotKey* k : steps) corners.back().push_back(draw() % options(*k));
+        }
+      }
+      for (const std::vector<std::size_t>& chosen : corners) {
         Loaded p;   // one instance per run: a corner's tail never rings into the next
         // play_tail changes preset first, which since S2 loads the rack dry: hold the corner across it (Loaded::hold_fx),
         // as on main before S2, so the run plays the corner, not the defaults (S2 round 3; its control is `held` below).
@@ -5044,19 +5205,37 @@ void corner_checks(const char* clap, const char* noftz) {
         if (!open_dry(p, path)) { out.finite = false; continue; }
         std::vector<std::pair<clap_id, double>> corner;
         std::string label = "fx/" + std::to_string(s.n) + " " + s.module;
-        std::size_t rest = c;
         for (const SlotKey& k : s.keys) {
           if (k.stepped) continue;
           const bool io = k.key.find("/io.") != std::string::npos;
           corner.emplace_back(k.id, io ? host_form(k, k.def) : 1.0);
         }
-        for (const SlotKey* k : steps) {
-          corner.emplace_back(k->id, double(rest % k->labels.size()));
-          label += " " + k->key.substr(k->key.rfind('/') + 1) + "=" + k->labels[rest % k->labels.size()];
-          rest /= k->labels.size();
+        for (std::size_t i = 0; i < steps.size(); ++i) {
+          const SlotKey& k = *steps[i];
+          corner.emplace_back(k.id, double(chosen[i]));
+          label += " " + k.key.substr(k.key.rfind('/') + 1) + "=" + (k.labels.empty() ? std::to_string(chosen[i]) : k.labels[chosen[i]]);
         }
         set_hosts(p, corner);
-        const std::vector<float> y = play_tail(p, preset, {s.on.id}, every);
+        // A gain or a feedback at its top is meant to be hot: such a run may reach the trip guard, which then clears.
+        hot_render = std::any_of(s.keys.begin(), s.keys.end(), [](const SlotKey& k) {
+          return !k.stepped && k.key.find("/io.") == std::string::npos && ((k.unit == "dB" && k.max > 0) || (k.unit == "%" && k.max > 100));
+        });
+        std::vector<float> y = play_tail(p, preset, {s.on.id}, every);
+        if (!(peak(y) > 0)) {   // all wet, and the longest delay is longer than the render: this combination at the keys' defaults
+          Loaded q;
+          q.hold_fx = true;
+          if (open_dry(q, path)) {
+            std::vector<std::pair<clap_id, double>> usual = corner;
+            for (auto& [id, v] : usual)
+              for (const SlotKey& k : s.keys)
+                if (k.id == id && !k.stepped) v = host_form(k, k.def);
+            set_hosts(q, usual);
+            y = play_tail(q, preset, {s.on.id}, every);
+            ++out.late;
+          }
+          close_instance(q);
+        }
+        hot_render = false;
         for (const auto& [id, v] : corner) {
           double got = NAN;
           out.held = out.held && p.params->get_value(p.plugin, id, &got) && got == v;
@@ -5078,7 +5257,7 @@ void corner_checks(const char* clap, const char* noftz) {
     return out;
   };
   const Run clean = sweep(clap);
-  std::printf("     corner sweep through the plug-in: %d runs, %zu subnormal output samples, %llu slot blocks outside flush-to-zero\n", clean.runs, clean.subnormal,
+  std::printf("     corner sweep through the plug-in: %d runs (%d silent at the top, played at the defaults too), %zu subnormal output samples, %llu slot blocks outside flush-to-zero\n", clean.runs, clean.late, clean.subnormal,
               (unsigned long long)clean.unflushed);
   check(clean.runs > 0 && clean.finite && clean.sounds, "every slot at its corner, every value of its stepped keys (" + std::to_string(clean.runs) +
                                                             " runs): finite and sounding" + (clean.bad.empty() ? "" : " (first not: " + clean.bad + ")"));
@@ -5208,6 +5387,7 @@ std::string migration_chunk(const Migration& m) {
 // modules and the rack keeps double, so the difference is MEASURED and printed, never judged against a tolerance (1 (c)).
 // Without one, the committed goldens (fixtures/migration-goldens.json) are held where they were made on this engine.
 void migration_checks(const char* clap, const char* reference, const std::string& engine) {
+  before_master = reference;
   for (const Migration& m : kMigrations) {
     const std::string chunk = migration_chunk(m);
     Loaded p;
@@ -5691,6 +5871,7 @@ int main(int argc, char** argv) {
                 "                    <plant-restore-no-rescan>]]]]]]]]]]]\n"
                 "       smoke --migration <clap> <reference clap of main, before B714>\n"
                 "       smoke --rack <clap> [<plant-norack> [<plant-rack-idle>]]     the rack's generated checks alone\n"
+                "       smoke --slots <clap> <plant-norack> <plant-rack-idle> <plant-rack-novalues> <plant-rack-noftz>\n"
                 "       smoke --hello <clap> <out.json>                              the frame answering a hello, written whole\n");
     return 2;
   }
@@ -5749,6 +5930,28 @@ int main(int argc, char** argv) {
     rack_checks(argv[2], argc > 3 ? argv[3] : nullptr, argc > 4 ? argv[4] : nullptr, nullptr, nullptr, "default", engine_rows);
     trip_verdict(argv[2]);
     return verdict("engine-preview rack");
+  }
+  if (!std::strcmp(argv[1], "--slots")) {   // what each hosted module does, and every slot at its corner, alone (a quicker loop)
+    if (argc < 7) return 2;
+    char home[] = "/tmp/engine-preview-slots-XXXXXX";
+    if (!mkdtemp(home)) return 2;
+    setenv("HOME", home, 1);
+    mkdir((std::string(home) + "/Library").c_str(), 0755);
+    watch_trips = true;
+    module_behaviour_checks(argv[2], argv[3], argv[4], argv[5]);
+    corner_checks(argv[2], argv[6]);
+    trip_verdict(argv[2]);
+    return verdict("engine-preview slots");
+  }
+  if (!std::strcmp(argv[1], "--master")) {   // B438: the master stage's checks alone, on one build
+    if (argc < 3) return 2;
+    char home[] = "/tmp/engine-preview-master-XXXXXX";
+    if (!mkdtemp(home)) return 2;
+    setenv("HOME", home, 1);
+    mkdir((std::string(home) + "/Library").c_str(), 0755);
+    watch_trips = true;
+    master_checks(argv[2]);
+    return verdict("engine-preview master stage");
   }
   if (!std::strcmp(argv[1], "--migration")) {   // B714: the old chunks against a build of main, measured (critic finding 1)
     if (argc < 4) return 2;
@@ -6619,6 +6822,7 @@ int main(int argc, char** argv) {
     check(false, "the planted-branch build was not given, so acceptance (1)'s must-fail control did not run");
   }
 
+  master_checks(argv[1]);
   trip_verdict(argv[1]);
   return verdict("engine-preview smoke");
 }

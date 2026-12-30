@@ -1,7 +1,7 @@
 {
  "_about": "The test plug-in's host-id ledger for module keys (ROADMAP B714; ADR-411 Q17 (b); ADR-412 r2; RS-5.6). APPEND-ONLY: an id, once here, keeps its number and its (module, key) forever; tools/host_id_ledger_check.py in ./verify fast is red on a renumbered or removed entry, and on an id at or above next_free. Ids are generated from each manifest AS MORPH ROWS (ADR-412 r2): a key's host value is its v in [0, 1] by its law (tools/rack/law/), a stepped key's its option index, as the engine rows' are. `module` is the manifest's own module name, `key` a manifest address (or, with slot_io, the I/O pair a slot supplies to a module that declares none, RS-4.7), and `switch` the slot's on switch (fx/N.on). The seed is the pre-B714 numbering, kept: 0xA00010 Weir's on and 0xA00011-15 its keys in manifest order, leaving out the one-value fxfilter.type (a constant, never a host parameter); 0xA00016 Scape's on and 0xA00017 + k Scape's manifest id k. A new key takes next_free. `aliases` is DATA for the bridge and the host until GUI 3's page moves to hello.slots (critic finding 2, retired in S6): each maps a (module, key) to the pre-B714 page key and the form that row was published in (host: the host value itself, the filter rows; plain: module units, Scape's). `legacy` is the frozen table the chunk reader translates version 5 and 6 lines through (prefix -> an id list or an id base), so no module code reads them. Each alias also freezes the pre-B714 published name, and labels where they differed from the manifest's, so hello.preview and the host's parameter names and option texts read as main's did (filter_core.h param_name and mode_name, reverb_core.h param_name, as they were); the one difference is the cutoff's default, now the manifest's default (ADR-413, the lead's reading), 1000 Hz.",
  "version": 1,
- "next_free": "0xA00036",
+ "next_free": "0xA000C5",
  "ids": [
   {
    "id": "0xA00010",
@@ -194,6 +194,721 @@
    "module": "fxfilter",
    "key": "io.outGain",
    "slot_io": true
+  },
+  {
+   "id": "0xA00036",
+   "module": "limiter",
+   "switch": true
+  },
+  {
+   "id": "0xA00037",
+   "module": "limiter",
+   "key": "lim.ceiling"
+  },
+  {
+   "id": "0xA00038",
+   "module": "limiter",
+   "key": "lim.autoRel"
+  },
+  {
+   "id": "0xA00039",
+   "module": "limiter",
+   "key": "lim.rel"
+  },
+  {
+   "id": "0xA0003A",
+   "module": "limiter",
+   "key": "lim.relShort"
+  },
+  {
+   "id": "0xA0003B",
+   "module": "limiter",
+   "key": "lim.relLong"
+  },
+  {
+   "id": "0xA0003C",
+   "module": "limiter",
+   "key": "io.inGain"
+  },
+  {
+   "id": "0xA0003D",
+   "module": "limiter",
+   "key": "io.outGain"
+  },
+  {
+   "id": "0xA0003E",
+   "module": "echo",
+   "switch": true
+  },
+  {
+   "id": "0xA0003F",
+   "module": "echo",
+   "key": "io.inGain"
+  },
+  {
+   "id": "0xA00040",
+   "module": "echo",
+   "key": "io.outGain"
+  },
+  {
+   "id": "0xA00041",
+   "module": "echo",
+   "key": "mix"
+  },
+  {
+   "id": "0xA00042",
+   "module": "echo",
+   "key": "time.mode"
+  },
+  {
+   "id": "0xA00043",
+   "module": "echo",
+   "key": "time.ms"
+  },
+  {
+   "id": "0xA00044",
+   "module": "echo",
+   "key": "time.div"
+  },
+  {
+   "id": "0xA00045",
+   "module": "echo",
+   "key": "time.offL"
+  },
+  {
+   "id": "0xA00046",
+   "module": "echo",
+   "key": "time.offR"
+  },
+  {
+   "id": "0xA00047",
+   "module": "echo",
+   "key": "time.change"
+  },
+  {
+   "id": "0xA00048",
+   "module": "echo",
+   "key": "time.law"
+  },
+  {
+   "id": "0xA00049",
+   "module": "echo",
+   "key": "time.tempoMode"
+  },
+  {
+   "id": "0xA0004A",
+   "module": "echo",
+   "key": "time.glide"
+  },
+  {
+   "id": "0xA0004B",
+   "module": "echo",
+   "key": "time.xfadeMs"
+  },
+  {
+   "id": "0xA0004C",
+   "module": "echo",
+   "key": "fb.amount"
+  },
+  {
+   "id": "0xA0004D",
+   "module": "echo",
+   "key": "route.mode"
+  },
+  {
+   "id": "0xA0004E",
+   "module": "echo",
+   "key": "filt.in.on"
+  },
+  {
+   "id": "0xA0004F",
+   "module": "echo",
+   "key": "filt.in.hpHz"
+  },
+  {
+   "id": "0xA00050",
+   "module": "echo",
+   "key": "filt.in.lpHz"
+  },
+  {
+   "id": "0xA00051",
+   "module": "echo",
+   "key": "filt.loop.on"
+  },
+  {
+   "id": "0xA00052",
+   "module": "echo",
+   "key": "filt.loop.hpHz"
+  },
+  {
+   "id": "0xA00053",
+   "module": "echo",
+   "key": "filt.loop.lpHz"
+  },
+  {
+   "id": "0xA00054",
+   "module": "echo",
+   "key": "filt.out.on"
+  },
+  {
+   "id": "0xA00055",
+   "module": "echo",
+   "key": "filt.out.hpHz"
+  },
+  {
+   "id": "0xA00056",
+   "module": "echo",
+   "key": "filt.out.lpHz"
+  },
+  {
+   "id": "0xA00057",
+   "module": "echo",
+   "key": "mod.depthMs"
+  },
+  {
+   "id": "0xA00058",
+   "module": "echo",
+   "key": "mod.rateHz"
+  },
+  {
+   "id": "0xA00059",
+   "module": "echo",
+   "key": "mod.shape"
+  },
+  {
+   "id": "0xA0005A",
+   "module": "echo",
+   "key": "mod.spread"
+  },
+  {
+   "id": "0xA0005B",
+   "module": "echo",
+   "key": "mod.seed"
+  },
+  {
+   "id": "0xA0005C",
+   "module": "drive",
+   "switch": true
+  },
+  {
+   "id": "0xA0005D",
+   "module": "drive",
+   "key": "io.inGain"
+  },
+  {
+   "id": "0xA0005E",
+   "module": "drive",
+   "key": "io.outGain"
+  },
+  {
+   "id": "0xA0005F",
+   "module": "drive",
+   "key": "drive.curve"
+  },
+  {
+   "id": "0xA00060",
+   "module": "drive",
+   "key": "drive.amount"
+  },
+  {
+   "id": "0xA00061",
+   "module": "drive",
+   "key": "drive.shape"
+  },
+  {
+   "id": "0xA00062",
+   "module": "drive",
+   "key": "drive.mix"
+  },
+  {
+   "id": "0xA00063",
+   "module": "drive",
+   "key": "drive.autogain"
+  },
+  {
+   "id": "0xA00064",
+   "module": "drive",
+   "key": "drive.output"
+  },
+  {
+   "id": "0xA00065",
+   "module": "eq",
+   "switch": true
+  },
+  {
+   "id": "0xA00066",
+   "module": "eq",
+   "key": "eq.b1.on"
+  },
+  {
+   "id": "0xA00067",
+   "module": "eq",
+   "key": "eq.b1.type"
+  },
+  {
+   "id": "0xA00068",
+   "module": "eq",
+   "key": "eq.b1.freq"
+  },
+  {
+   "id": "0xA00069",
+   "module": "eq",
+   "key": "eq.b1.gain"
+  },
+  {
+   "id": "0xA0006A",
+   "module": "eq",
+   "key": "eq.b1.q"
+  },
+  {
+   "id": "0xA0006B",
+   "module": "eq",
+   "key": "eq.b1.slope"
+  },
+  {
+   "id": "0xA0006C",
+   "module": "eq",
+   "key": "eq.b2.on"
+  },
+  {
+   "id": "0xA0006D",
+   "module": "eq",
+   "key": "eq.b2.type"
+  },
+  {
+   "id": "0xA0006E",
+   "module": "eq",
+   "key": "eq.b2.freq"
+  },
+  {
+   "id": "0xA0006F",
+   "module": "eq",
+   "key": "eq.b2.gain"
+  },
+  {
+   "id": "0xA00070",
+   "module": "eq",
+   "key": "eq.b2.q"
+  },
+  {
+   "id": "0xA00071",
+   "module": "eq",
+   "key": "eq.b2.slope"
+  },
+  {
+   "id": "0xA00072",
+   "module": "eq",
+   "key": "eq.b3.on"
+  },
+  {
+   "id": "0xA00073",
+   "module": "eq",
+   "key": "eq.b3.type"
+  },
+  {
+   "id": "0xA00074",
+   "module": "eq",
+   "key": "eq.b3.freq"
+  },
+  {
+   "id": "0xA00075",
+   "module": "eq",
+   "key": "eq.b3.gain"
+  },
+  {
+   "id": "0xA00076",
+   "module": "eq",
+   "key": "eq.b3.q"
+  },
+  {
+   "id": "0xA00077",
+   "module": "eq",
+   "key": "eq.b3.slope"
+  },
+  {
+   "id": "0xA00078",
+   "module": "eq",
+   "key": "eq.b4.on"
+  },
+  {
+   "id": "0xA00079",
+   "module": "eq",
+   "key": "eq.b4.type"
+  },
+  {
+   "id": "0xA0007A",
+   "module": "eq",
+   "key": "eq.b4.freq"
+  },
+  {
+   "id": "0xA0007B",
+   "module": "eq",
+   "key": "eq.b4.gain"
+  },
+  {
+   "id": "0xA0007C",
+   "module": "eq",
+   "key": "eq.b4.q"
+  },
+  {
+   "id": "0xA0007D",
+   "module": "eq",
+   "key": "eq.b4.slope"
+  },
+  {
+   "id": "0xA0007E",
+   "module": "eq",
+   "key": "eq.b5.on"
+  },
+  {
+   "id": "0xA0007F",
+   "module": "eq",
+   "key": "eq.b5.type"
+  },
+  {
+   "id": "0xA00080",
+   "module": "eq",
+   "key": "eq.b5.freq"
+  },
+  {
+   "id": "0xA00081",
+   "module": "eq",
+   "key": "eq.b5.gain"
+  },
+  {
+   "id": "0xA00082",
+   "module": "eq",
+   "key": "eq.b5.q"
+  },
+  {
+   "id": "0xA00083",
+   "module": "eq",
+   "key": "eq.b5.slope"
+  },
+  {
+   "id": "0xA00084",
+   "module": "eq",
+   "key": "eq.b6.on"
+  },
+  {
+   "id": "0xA00085",
+   "module": "eq",
+   "key": "eq.b6.type"
+  },
+  {
+   "id": "0xA00086",
+   "module": "eq",
+   "key": "eq.b6.freq"
+  },
+  {
+   "id": "0xA00087",
+   "module": "eq",
+   "key": "eq.b6.gain"
+  },
+  {
+   "id": "0xA00088",
+   "module": "eq",
+   "key": "eq.b6.q"
+  },
+  {
+   "id": "0xA00089",
+   "module": "eq",
+   "key": "eq.b6.slope"
+  },
+  {
+   "id": "0xA0008A",
+   "module": "eq",
+   "key": "io.inGain"
+  },
+  {
+   "id": "0xA0008B",
+   "module": "eq",
+   "key": "io.outGain"
+  },
+  {
+   "id": "0xA0008C",
+   "module": "mangle",
+   "switch": true
+  },
+  {
+   "id": "0xA0008D",
+   "module": "mangle",
+   "key": "io.inGain"
+  },
+  {
+   "id": "0xA0008E",
+   "module": "mangle",
+   "key": "io.outGain"
+  },
+  {
+   "id": "0xA0008F",
+   "module": "mangle",
+   "key": "mangle.mode"
+  },
+  {
+   "id": "0xA00090",
+   "module": "mangle",
+   "key": "mangle.poverty"
+  },
+  {
+   "id": "0xA00091",
+   "module": "mangle",
+   "key": "mangle.character"
+  },
+  {
+   "id": "0xA00092",
+   "module": "mangle",
+   "key": "mangle.residue"
+  },
+  {
+   "id": "0xA00093",
+   "module": "mangle",
+   "key": "mangle.mix"
+  },
+  {
+   "id": "0xA00094",
+   "module": "compressor",
+   "switch": true
+  },
+  {
+   "id": "0xA00095",
+   "module": "compressor",
+   "key": "comp.thr"
+  },
+  {
+   "id": "0xA00096",
+   "module": "compressor",
+   "key": "comp.ratio"
+  },
+  {
+   "id": "0xA00097",
+   "module": "compressor",
+   "key": "comp.knee"
+  },
+  {
+   "id": "0xA00098",
+   "module": "compressor",
+   "key": "comp.atk"
+  },
+  {
+   "id": "0xA00099",
+   "module": "compressor",
+   "key": "comp.rel"
+  },
+  {
+   "id": "0xA0009A",
+   "module": "compressor",
+   "key": "comp.makeup"
+  },
+  {
+   "id": "0xA0009B",
+   "module": "compressor",
+   "key": "comp.detector"
+  },
+  {
+   "id": "0xA0009C",
+   "module": "compressor",
+   "key": "comp.rms"
+  },
+  {
+   "id": "0xA0009D",
+   "module": "compressor",
+   "key": "comp.rmsTime"
+  },
+  {
+   "id": "0xA0009E",
+   "module": "compressor",
+   "key": "comp.autoRel"
+  },
+  {
+   "id": "0xA0009F",
+   "module": "compressor",
+   "key": "comp.relShort"
+  },
+  {
+   "id": "0xA000A0",
+   "module": "compressor",
+   "key": "comp.relLong"
+  },
+  {
+   "id": "0xA000A1",
+   "module": "compressor",
+   "key": "comp.regen"
+  },
+  {
+   "id": "0xA000A2",
+   "module": "compressor",
+   "key": "comp.scOn"
+  },
+  {
+   "id": "0xA000A3",
+   "module": "compressor",
+   "key": "comp.scHz"
+  },
+  {
+   "id": "0xA000A4",
+   "module": "compressor",
+   "key": "comp.link"
+  },
+  {
+   "id": "0xA000A5",
+   "module": "compressor",
+   "key": "comp.stereo"
+  },
+  {
+   "id": "0xA000A6",
+   "module": "compressor",
+   "key": "comp.bypass"
+  },
+  {
+   "id": "0xA000A7",
+   "module": "compressor",
+   "key": "comp.bands"
+  },
+  {
+   "id": "0xA000A8",
+   "module": "compressor",
+   "key": "io.inGain"
+  },
+  {
+   "id": "0xA000A9",
+   "module": "compressor",
+   "key": "io.outGain"
+  },
+  {
+   "id": "0xA000AA",
+   "module": "compressor",
+   "key": "comp.mb.xLo"
+  },
+  {
+   "id": "0xA000AB",
+   "module": "compressor",
+   "key": "comp.mb.xHi"
+  },
+  {
+   "id": "0xA000AC",
+   "module": "compressor",
+   "key": "comp.mb.depth"
+  },
+  {
+   "id": "0xA000AD",
+   "module": "compressor",
+   "key": "comp.mb.time"
+  },
+  {
+   "id": "0xA000AE",
+   "module": "compressor",
+   "key": "comp.mb.upCap"
+  },
+  {
+   "id": "0xA000AF",
+   "module": "compressor",
+   "key": "comp.mb.floor"
+  },
+  {
+   "id": "0xA000B0",
+   "module": "compressor",
+   "key": "comp.mb.lo.dnThr"
+  },
+  {
+   "id": "0xA000B1",
+   "module": "compressor",
+   "key": "comp.mb.lo.dnRatio"
+  },
+  {
+   "id": "0xA000B2",
+   "module": "compressor",
+   "key": "comp.mb.lo.upThr"
+  },
+  {
+   "id": "0xA000B3",
+   "module": "compressor",
+   "key": "comp.mb.lo.upRatio"
+  },
+  {
+   "id": "0xA000B4",
+   "module": "compressor",
+   "key": "comp.mb.lo.atk"
+  },
+  {
+   "id": "0xA000B5",
+   "module": "compressor",
+   "key": "comp.mb.lo.rel"
+  },
+  {
+   "id": "0xA000B6",
+   "module": "compressor",
+   "key": "comp.mb.lo.gain"
+  },
+  {
+   "id": "0xA000B7",
+   "module": "compressor",
+   "key": "comp.mb.mid.dnThr"
+  },
+  {
+   "id": "0xA000B8",
+   "module": "compressor",
+   "key": "comp.mb.mid.dnRatio"
+  },
+  {
+   "id": "0xA000B9",
+   "module": "compressor",
+   "key": "comp.mb.mid.upThr"
+  },
+  {
+   "id": "0xA000BA",
+   "module": "compressor",
+   "key": "comp.mb.mid.upRatio"
+  },
+  {
+   "id": "0xA000BB",
+   "module": "compressor",
+   "key": "comp.mb.mid.atk"
+  },
+  {
+   "id": "0xA000BC",
+   "module": "compressor",
+   "key": "comp.mb.mid.rel"
+  },
+  {
+   "id": "0xA000BD",
+   "module": "compressor",
+   "key": "comp.mb.mid.gain"
+  },
+  {
+   "id": "0xA000BE",
+   "module": "compressor",
+   "key": "comp.mb.hi.dnThr"
+  },
+  {
+   "id": "0xA000BF",
+   "module": "compressor",
+   "key": "comp.mb.hi.dnRatio"
+  },
+  {
+   "id": "0xA000C0",
+   "module": "compressor",
+   "key": "comp.mb.hi.upThr"
+  },
+  {
+   "id": "0xA000C1",
+   "module": "compressor",
+   "key": "comp.mb.hi.upRatio"
+  },
+  {
+   "id": "0xA000C2",
+   "module": "compressor",
+   "key": "comp.mb.hi.atk"
+  },
+  {
+   "id": "0xA000C3",
+   "module": "compressor",
+   "key": "comp.mb.hi.rel"
+  },
+  {
+   "id": "0xA000C4",
+   "module": "compressor",
+   "key": "comp.mb.hi.gain"
   }
  ],
  "aliases": [

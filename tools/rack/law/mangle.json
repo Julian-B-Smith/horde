@@ -1,0 +1,14 @@
+{
+ "_about": "HORDE-INTERIM (RS-2.9, X123 (a)), as law/scape.json: this manifest declares no law and no mod flag, so horde chooses until it does. The mode steps, the I/O pair io, the rest lin (0 to 1). mod: true on the morph-class keys, false on flip and Device keys.",
+ "module": "mangle",
+ "status": "horde-interim",
+ "keys": {
+  "io.inGain": {"law": "io", "mod": false, "status": "horde-interim"},
+  "io.outGain": {"law": "io", "mod": false, "status": "horde-interim"},
+  "mangle.mode": {"law": "step", "mod": false, "status": "horde-interim"},
+  "mangle.poverty": {"law": "lin", "mod": true, "status": "horde-interim"},
+  "mangle.character": {"law": "lin", "mod": true, "status": "horde-interim"},
+  "mangle.residue": {"law": "lin", "mod": true, "status": "horde-interim"},
+  "mangle.mix": {"law": "lin", "mod": true, "status": "horde-interim"}
+ }
+}

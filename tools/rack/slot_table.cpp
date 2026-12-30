@@ -41,11 +41,24 @@ struct LedgerKey {
   bool operator<(const LedgerKey& o) const { return std::tie(module, key, sw) < std::tie(o.module, o.key, o.sw); }
 };
 
-// The four switch methods a manifest may declare (ADR-309). The slot itself builds none of them in S1: a module
-// switches its own flip keys by crossfade or silently, as every module hosted at S1 does. `gate` (the slot's duck, swap and un-duck,
-// RS-4.3) and `seeded-jump` (whose seed the slot would have to own, critic finding 18) are refused until built.
-bool switch_supported(const std::string& method, std::string& why) {
-  if (method == "crossfade" || method == "silent") return true;
+// The switch methods a manifest may declare (ADR-309, ADR-420). The slot itself builds none: a module switches its own
+// flip keys by crossfade, silently, or by a seeded jump, whose seed is the module's own running state (contract A11: the
+// module lists it with its click reading). `gate` (the slot's duck, swap and un-duck, RS-4.3) is refused until built.
+// `by-key`: another key chooses among those methods, so each one it names must be supported.
+bool switch_supported(const ValueView& sw, std::string& why) {
+  const std::string method = text(sw, "method");
+  if (method == "crossfade" || method == "silent" || method == "seeded-jump") return true;
+  if (method == "by-key" && sw.hasObjectMember("map") && sw["map"].isObject() && sw["map"].size() > 0) {
+    const auto map = sw["map"];
+    for (std::uint32_t i = 0; i < map.size(); ++i) {
+      const auto one = map.getObjectMemberAt(i).value;
+      if (text(one, "method") == "by-key" || !switch_supported(one, why)) {
+        if (why.empty()) why = "declares a by-key switch inside another (ADR-420)";
+        return false;
+      }
+    }
+    return true;
+  }
   why = method.empty() ? "declares no switch method (A11)" : "declares switch method \"" + method + "\", which the slot does not build yet (RS-4.3)";
   return false;
 }
@@ -137,6 +150,10 @@ SlotTable build_slot_table(const std::vector<ModuleSource>& modules, const std::
     row.module = text(man, "module");
     row.module_version = sha256_hex(src.manifest);
     row.make = src.make;
+    row.chain = src.chain;
+    row.master = !src.master_switch.empty();
+    row.master_switch = src.master_switch;
+    if (row.master && std::any_of(t.slots.begin(), t.slots.end(), [](const SlotRow& r) { return r.master; })) { refuse("a second master stage"); continue; }
     if (row.module.empty() || text(over, "module") != row.module) { refuse("the manifest's module \"" + row.module + "\" is not its overlay's \"" + text(over, "module") + "\""); continue; }
     {
       const auto b = budgets.hasObjectMember("modules") ? budgets["modules"] : budgets;
@@ -176,6 +193,11 @@ SlotTable build_slot_table(const std::vector<ModuleSource>& modules, const std::
       else if (cls == "flip") k.cls = Cls::Flip;
       else if (cls == "device") k.cls = Cls::Device;
       else { why = k.address + " declares no class (A1)"; break; }
+      if (k.address == row.master_switch) {   // the stage's switch id carries it
+        double on = 0;
+        row.on_def = number(p["default"], on) && on != 0;
+        continue;
+      }
       double lo = 0, hi = 0, def = 0;
       if (!number(p["min"], lo) || !number(p["max"], hi) || !number(p["default"], def)) { why = k.address + " lacks a finite min, max or default (RS-2.1)"; break; }
       k.unit = text(p, "unit");
@@ -210,11 +232,11 @@ SlotTable build_slot_table(const std::vector<ModuleSource>& modules, const std::
         if (k.law.law != Law::Step) { k.law.law = Law::Step; k.law_name = "step"; }
         if (k.cls == Cls::Flip) {
           const auto s = p.hasObjectMember("switch") ? p["switch"] : choc::value::Value();
-          if (!switch_supported(text(s, "method"), why)) { why = k.address + " " + why; break; }
+          if (!switch_supported(s, why)) { why = k.address + " " + why; break; }
         }
       }
       if (k.law.law == Law::Log && !(k.law.lo > 0 && k.law.hi > 0)) { why = k.address + " is log over a range that reaches 0"; break; }
-      k.label = k.address.substr(k.address.rfind('.') + 1);
+      k.label = p.hasObjectMember("label") ? text(p, "label") : k.address.substr(k.address.rfind('.') + 1);
       if (!the_type.empty() && p.hasObjectMember("label_by_type") && p["label_by_type"].hasObjectMember(the_type.c_str()))
         k.label = std::string(p["label_by_type"][the_type.c_str()].getString());
       const auto id = ids.find({row.module, k.address, false});
@@ -225,6 +247,19 @@ SlotTable build_slot_table(const std::vector<ModuleSource>& modules, const std::
       row.keys.push_back(std::move(k));
     }
     if (!why.empty()) { refuse(why); continue; }
+    for (KeyRow& k : row.keys) k.mod = k.mod && !row.master;   // a route belongs to a sound, and the stage to the device
+    if (row.master && !addresses.count(row.master_switch)) { refuse("its master switch " + row.master_switch + " is no key of its manifest"); continue; }
+    // Two keys that share their last word (a band's frequency, and the next band's) are told apart by the words before it:
+    // a host lists its parameters by name alone.
+    {
+      std::map<std::string, int> uses;
+      for (const KeyRow& k : row.keys) ++uses[k.label];
+      for (KeyRow& k : row.keys) {
+        if (uses[k.label] < 2) continue;
+        k.label = k.address.substr(k.address.find('.') + 1);
+        std::replace(k.label.begin(), k.label.end(), '.', ' ');
+      }
+    }
     // The overlay names exactly the manifest's addresses: an extra entry is a typo or a stale key.
     for (std::uint32_t i = 0; okeys.isObject() && i < okeys.size(); ++i)
       if (!addresses.count(std::string(okeys.getObjectMemberAt(i).name))) why = "its overlay names " + std::string(okeys.getObjectMemberAt(i).name) + ", which its manifest lacks";
