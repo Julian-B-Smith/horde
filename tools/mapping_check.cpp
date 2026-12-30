@@ -7,7 +7,7 @@
  * transport repeated at every block, silence skipped), keeps what each voice would hear, and judges that against
  * arithmetic written here: its own seed hash, generator, curve and shapes, never the class's.
  *
- * mapping_check --bench prints the instruction cost and judges nothing.
+ * mapping_check <group> runs one group. mapping_check --bench prints the instruction cost and judges nothing.
  */
 #include <libproc.h>
 #include <sys/resource.h>
@@ -114,7 +114,8 @@ static Trace play(Mapping& m, const Setup& s, std::vector<Ev> score) {
   std::map<int, std::map<std::uint32_t, std::pair<double, double>>> now;
   std::vector<VoiceIn> in(64);
   std::uint64_t counter = 0, pos = 0, next = 0, turn = 0;
-  double tempo = s.tempo, quarters = 0;
+  double tempo = s.tempo, song = 0;   // the host's song, from its last change
+  std::uint64_t song_at = 0;
   bool playing = s.playing;
   const std::uint64_t total = std::uint64_t(std::llround(s.seconds * s.rate)), ci = std::uint64_t(m.interval());
   std::stable_sort(score.begin(), score.end(), [](const Ev& a, const Ev& b) { return a.t < b.t; });
@@ -135,10 +136,8 @@ static Trace play(Mapping& m, const Setup& s, std::vector<Ev> score) {
   };
   while (pos < total) {
     const std::uint64_t block_end = std::min(total, pos + std::uint64_t(s.blocks[turn++ % s.blocks.size()]));
-    m.transport(pos, {tempo, s.num, s.den, quarters, playing});
-    const std::uint64_t block_start = pos;
-    double q0 = quarters;
-    std::uint64_t q_at = block_start;
+    auto quarters = [&](std::uint64_t at) { return playing ? song + double(at - song_at) * tempo / (60 * s.rate) : song; };
+    m.transport(pos, {tempo, s.num, s.den, quarters(pos) + 1e-9 * (double(turn % 3) - 1), playing});   // with a host's rounding
     while (pos < block_end) {
       while (next < score.size() && sample(score[next]) == pos) {
         const Ev& e = score[next++];
@@ -172,13 +171,12 @@ static Trace play(Mapping& m, const Setup& s, std::vector<Ev> score) {
           case Macro: m.set_macro(e.id, e.v); break;
           case Do: e.act(m); break;
           case Jump: case Tempo: case Stop: case Play:
-            if (playing) q0 += double(at - q_at) * tempo / (60 * s.rate);
-            q_at = at;
-            if (e.what == Jump) q0 = e.v;
+            song = e.what == Jump ? e.v : quarters(at);
+            song_at = at;
             if (e.what == Tempo) tempo = e.v;
             if (e.what == Stop) playing = false;
             if (e.what == Play) playing = true;
-            m.transport(at, {tempo, s.num, s.den, q0, playing});
+            m.transport(at, {tempo, s.num, s.den, song, playing});
             break;
         }
         tr.allocations += g_allocations - before;
@@ -226,8 +224,6 @@ static Trace play(Mapping& m, const Setup& s, std::vector<Ev> score) {
         }
       pos = end;
     }
-    if (playing) q0 += double(pos - q_at) * tempo / (60 * s.rate);
-    quarters = q0;
   }
   tr.counts = m.counts();
   return tr;
@@ -303,7 +299,7 @@ static void sources() {
   s.keep_sources = true;
   Routes r;
   wire(r, kVelocity, kPos, 1);
-  const Trace t = run(s, r, {{0.1, On, 1, 84, 0.7}, {0.15, On, 2, 36, 0.2}, {0.2, On, 3, 12, 1.0}, {0.3, Pres, 1, 0, 0.6}, {0.3, Slide, 1, 0, 0.3}, {0.3, Tune, 1, 0, 12.0},
+  const Trace t = run(s, r, {{0.1, On, 1, 84, 0.7}, {0.15, On, 2, 36, 0.2}, {0.2, On, 3, 5, 1.0}, {0.3, Pres, 1, 0, 0.6}, {0.3, Slide, 1, 0, 0.3}, {0.3, Tune, 1, 0, 12.0},
                              {0.3, Press, 0, 0, 0.9}, {0.3, Wheel, 0, 0, 0.4}, {0.3, Bend, 0, 0, -0.5}, {0.3, Macro, 4, 0, 0.8}, {0.5, Off, 1, 0, 0.35}});
   auto is = [&](int id, int source, double want, const char* what) {
     const double w = worst(t, id, source, [&](std::uint64_t) { return want; }, id < 0 ? 19200 : 14400, 1u << 30);
@@ -312,7 +308,7 @@ static void sources() {
   is(1, kVelocity, 0.7, "velocity");
   is(1, kKey, 0.75, "key: C6 is 0.75");
   is(2, kKey, 0.25, "key: C2 is 0.25");
-  is(3, kKey, 0, "key: C0 is 0");
+  is(3, kKey, 0, "key: 0 from C0 down");
   is(1, kMpePressure, 0.6, "MPE pressure is its own note's");
   is(2, kMpePressure, 0, "and no other's");
   is(1, kMpeSlide, 0.3, "MPE slide");
@@ -552,8 +548,9 @@ static void starts() {
   const double at[] = {4801 / 48000., 9629 / 48000., 14431 / 48000.};
   std::vector<Ev> score;
   for (int i = 0; i < 3; ++i) score.push_back({at[i], Pres, i + 1, 0, 0.2 * (i + 1)}), score.push_back({at[i], On, i + 1, 50 + i, 0.3 + 0.2 * i}), score.push_back({at[i], Pres, i + 1, 0, 0.25 * (i + 1)});
+  score.push_back({24007 / 48000., On, 4, 70, 0.9});   // and one with nothing after its note-on
   const Trace t = run(s, r, score, patch);
-  double w = 0;
+  double w = std::max(std::abs(t.at(4, 11, 24007) - 0.45), std::abs(t.at(4, 13, 24007) - 0.3 * ref::sine5(4 * 24007 / 48000.)));
   for (int i = 0; i < 3; ++i) {
     const std::uint64_t n = std::uint64_t(std::llround(at[i] * 48000));
     w = std::max(w, std::abs(t.at(i + 1, 11, n) - 0.5 * (0.3 + 0.2 * i)));
@@ -563,11 +560,11 @@ static void starts() {
   check(w < 1e-9, "a note between ticks has its velocity, its LFOs and its MPE at its own first sample", "%.2e", w);
   Setup mono = s;
   mono.mono = true, mono.keep_sources = true;
-  const Trace g = run(mono, r, {{0.1, On, 1, 60, 1.0}, {0.3, On, 2, 60, 0.2}}, patch);
-  double step = 0, last = -1;
-  for (const Point& p : g.note.at(2).at(11)) { if (last >= 0) step = std::max(step, std::abs(p.add - last)); last = p.add; }
+  const Trace g = run(mono, r, {{0.1, On, 1, 60, 1.0}, {0.33, On, 2, 60, 0.2}}, patch);
+  double step = 0, last = 0.5;
+  for (const Point& p : g.note.at(2).at(11)) { step = std::max(step, std::abs(p.add - last)); last = p.add; }
   check(std::abs(last - 0.1) < 1e-6 && step < 0.05, "a legato note glides to its velocity, it never steps", "largest step %.3f of 0.4", step);
-  const double phase = worst(g, 2, kLfo1, [&](std::uint64_t n) { return (ref::sine5(5 * (double(n) / 48000 + 0.2) + 1 / 6.) + 1) / 2; });
+  const double phase = worst(g, 2, kLfo1, [&](std::uint64_t n) { return (ref::sine5(5 * (double(n) / 48000 + 0.23) + 1 / 6.) + 1) / 2; });
   check(phase < 1e-9, "and its voice's LFO runs on", "%.2e", phase);
 }
 
@@ -591,7 +588,7 @@ static void busy_patch(Mapping& m) {
   m.set_lfo(0, kVoice, 1);
   m.set_lfo(1, kShape, 1), m.set_lfo(1, kRate, 11), m.set_lfo(1, kRetrig, 1), m.set_lfo(1, kSync, 1), m.set_lfo(1, kDivision, 3);
   m.set_lfo(2, kShape, 2), m.set_lfo(2, kSmooth, 2), m.set_lfo(2, kTravel, 3), m.set_lfo(2, kVoice, 1), m.set_lfo(2, kRetrig, 1), m.set_lfo(2, kRate, 9);
-  m.set_lfo(3, kSync, 1), m.set_lfo(3, kVoice, 1), m.set_lfo(3, kDivision, 4), m.set_lfo(3, kShape, 1), m.set_lfo(3, kTravel, 2);
+  m.set_lfo(3, kSync, 1), m.set_lfo(3, kVoice, 1), m.set_lfo(3, kDivision, 4);
   Morph q;
   q.on = true, q.law = MorphLaw::Quantum;
   corner_weights(0.3, 0.4, q.w);
@@ -790,6 +787,15 @@ static void edits() {
     // The glide's steepest tick is 1/e of ci / tau: 0.041 of the way
     check(step < 2 * 0.045 && std::abs(end - c.to) < 1e-6, c.what, "largest step %.4f, ends at %.6f", step, end);
   }
+  Routes fx;
+  wire(fx, kMacro1, kFx, 1);
+  Setup s;
+  s.seconds = 0.6;
+  const Trace t = run(s, fx, {{0.25, Do, 0, 0, 0, 0, [](Mapping& m) { m.set_routes(Routes{}); }}}, [](Mapping& m) { m.set_macro(0, 1); });
+  double step = 0, last = 1;
+  const std::vector<Point> told = t.note.count(-1) ? t.note.at(-1).at(900) : std::vector<Point>{};
+  for (const Point& p : told) step = std::max(step, std::abs(p.add - last)), last = p.add;
+  check(step < 0.045 && last == 0 && told.size() > 1 && told[0].add == 1, "an effect's route removed", "largest step %.4f, ends at %.6f", step, last);
 }
 
 static void limits() {
@@ -862,7 +868,10 @@ static void bench() {
 
 int main(int argc, char** argv) {
   if (argc > 1 && !std::strcmp(argv[1], "--bench")) return bench(), 0;
-  for (auto f : {table, sources, laws, lfos, song, starts, blocks, morphs, settings, shared, quiet, edits, limits}) f();
+  const std::pair<const char*, void (*)()> groups[] = {{"table", table}, {"sources", sources}, {"laws", laws}, {"lfo", lfos}, {"tempo", song}, {"start", starts}, {"blocks", blocks},
+                                                        {"morph", morphs}, {"settings", settings}, {"shared", shared}, {"quiet", quiet}, {"edits", edits}, {"limits", limits}};
+  for (auto [name, run_group] : groups)
+    if (argc < 2 || !std::strcmp(argv[1], name)) run_group();
   std::printf("%s: %d failed\n", g_fails ? "mapping_check RED" : "mapping_check green", g_fails);
   return g_fails != 0;
 }
