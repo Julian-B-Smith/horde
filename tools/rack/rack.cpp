@@ -428,7 +428,9 @@ bool Rack::run(const int* order, int count, float* left, float* right, std::uint
 #ifdef HORDE_RACK_PLANT_HARD_SWITCH
         sl.fade = 2 * fade_n;
 #else
-        sl.fade = fresh ? 2 * fade_n : 0;
+        // Switched on over silence it has nothing to step from, and a note played next keeps its attack.
+        const bool silent = converted ? x[0][0] == 0 && x[1][0] == 0 : l[0] == 0 && r[0] == 0;
+        sl.fade = fresh || silent ? 2 * fade_n : 0;
 #endif
         // Every value, then the reset, which snaps each to its target: the module starts cleared and lands at once.
         send_values(sl, s, true);

@@ -550,6 +550,24 @@ void switch_rules(const rack::SlotTable& table) {
     double between = 0;
     for (std::size_t i = 0; i < on.size(); ++i) between = std::max(between, std::fabs(double(on[i]) - double(in[i])));
     check(at_switch <= 1.25 * settled + 1e-4 + between * 3 / (0.02 * kRate), name + ": switched on and off mid-sound, on again inside its own fade: no step (roughest " + std::to_string(at_switch) + ", settled " + std::to_string(settled) + ")");
+    // Switched on over silence it opens at once: a note after it is the note a rack that started with it on plays.
+    const auto note_after = [&](std::uint32_t off_for) {
+      auto r = make_rack(table);
+      std::vector<float> l(512), rr(512), y;
+      for (std::uint32_t pos = 0; pos < off_for; pos += 512) {
+        std::fill(l.begin(), l.end(), 0.0f), std::fill(rr.begin(), rr.end(), 0.0f);
+        r->process(l.data(), rr.data(), 512, false);
+      }
+      set_probe(*r, s, row.make()->stressProbe());
+      r->set_on(s, true);
+      for (std::uint32_t pos = 0; pos < 3 * kStep; pos += 512) {
+        for (std::uint32_t i = 0; i < 512; ++i) l[i] = pos < 512 ? 0 : in[2 * (pos + i)], rr[i] = pos < 512 ? 0 : in[2 * (pos + i) + 1];
+        r->process(l.data(), rr.data(), 512, false);
+        for (std::uint32_t i = 0; i < 512; ++i) y.push_back(l[i]), y.push_back(rr[i]);
+      }
+      return y;
+    };
+    check(note_after(2048) == note_after(0), name + ": switched on over silence, the next note keeps its attack, bit for bit");
     bool same = true;
     for (std::uint32_t b : {64u, 128u}) same = same && run(s, b, -1, in) == y;
     check(same, name + ": its switch's fade is bit-identical whether the host's blocks are 64, 128 or 512 frames");

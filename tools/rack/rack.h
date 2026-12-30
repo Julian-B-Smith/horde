@@ -13,8 +13,8 @@
 // - SWITCH ON, SWITCH OFF (RC-5.2). A slot turned on sends every value, then resets its module, so it starts cleared with
 //   every value landed; its input opens over kSwitchFadeS (so nothing it echoes later starts on a step), then its output
 //   takes its input's place over as long again, an equal-gain crossfade. Turned off it gives it back the same way, its
-//   module running until the fade is over. A slot that starts at a host's reset or a patch load has no fade: the
-//   caller's own crossfade, or silence, covers that boundary.
+//   module running until the fade is over. A slot that starts at a host's reset, at a patch load or over silence has no
+//   fade: the caller's own crossfade, or the silence, covers that boundary.
 // - A PATCH LOAD (S2; RS-6.6, RS-6.7, RS-6.15). Staged off the audio thread (chunk.h's stage: parsed, validated and
 //   clamped into a fixed-size Staged), then adopted by ONE call at one block boundary (adopt): every switch and key at
 //   once, and every slot on after it starts cleared, as a switch-on does. So a load never leaves the rack half-loaded
