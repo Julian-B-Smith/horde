@@ -74,7 +74,8 @@ static Rendered render(const Case& c, int block = 256) {
     for (const Offset& o : offsets) {
       horde::Event e;
       e.sample = at, e.type = horde::EventType::VoiceOffset, e.note_id = o.note_id, e.param_id = o.target;
-      e.value = o.add - (1 - o.keep) * engine->param_v(o.target);   // ENGINE NEEDS 2's stand-in
+      e.value = o.add;
+      e.keep = o.keep;
       ev.push_back(e);
     }
   };
@@ -83,13 +84,8 @@ static Rendered render(const Case& c, int block = 256) {
     if (d.kind == 2) return d.e->act(map);
     horde::Event e = d.kind ? horde_test::note_off(0, d.n->id, d.n->key).ev : horde_test::note_on(0, d.n->id, d.n->key, d.n->velocity).ev;
     e.sample = at;
-#ifdef HORDE_FIRST_SAMPLE   // an engine that keeps offsets for a note to come (ENGINE NEEDS 1): they go before it
-    if (d.kind == 0) send(map.note_on(d.at, d.n->id, 0, d.n->key, d.n->velocity), at);
-    ev.push_back(e);
-#else
     ev.push_back(e);
     if (d.kind == 0) send(map.note_on(d.at, d.n->id, 0, d.n->key, d.n->velocity), at);
-#endif
     if (d.kind == 1) map.note_off(d.at, d.n->id, 0, d.n->key, 0.5);
   };
   std::vector<VoiceIn> voices(64);
@@ -247,7 +243,7 @@ int main(int argc, char** argv) {
     add(c); }
   { Case c{"control-one-tick", {}, {}, plain, one}; c.step = 1; add(c); }
   { Case c{"control-engine-glide", {}, {}, plain, one}; c.step = 2; add(c); }
-  // A note's velocity on the table position, against the position set to that value by hand: the start gap (ENGINE NEEDS 1)
+  // A note's velocity on the table position, against the position set to that value by hand: the note's first sample is modulated (MS-42)
   { Routes r; wire(r, kVelocity, target("osc1.tablePos"), 0.5); add({"velocity-routed", r, {}, plain, one}); }
   add({"velocity-by-hand", {}, {}, with({{"osc1.tablePos", 0.8}}), one});
 

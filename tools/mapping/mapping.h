@@ -40,58 +40,23 @@
 //   over 26 dB the click detector hears those corners, ticks or no ticks; at 3 to 6 Hz it hears nothing.
 // Block size never matters: nothing here knows it. Randomness is mulberry32, keyed by purpose and seed (MS-5).
 //
-// WIRING PLAN for preview_plugin.cpp (nothing there is changed by this file).
-// 1. Build: tools/mapping/mapping.cpp in every target that compiles preview_plugin.cpp, tools/ on their include path.
-// 2. Slot holds a mapping::Mapping. build_slot: prepare(sample_rate), then the patch: set_lfo, set_shape, set_seed,
-//    set_routes, set_macro, set_morph, reset(). A slot's engine clock starts at 0 and so does this one.
-// 3. Delete Target, octave_in_v, kMaxTargets, kMaxRouteKeys, Slot::targets/n_targets/key_id/n_keys/env_velocity/counter/
-//    last and play_routes. A bank route becomes routes in the table: ENV 2 or 3 to its key at depth |octaves x
-//    octave_in_v|, inverse when that is negative, in all four corners. Today's routes multiply by the envelope's velocity
-//    row a (1 - a + a x velocity); the ruled source is the level before it (X58), so store depth x (1 - a) and add a
-//    depth wire from velocity at depth x a: the same sound (mapping_check holds it).
-// 4. render(): `routed` becomes map.active(), so a patch with no routes takes today's path, whole blocks and all. In
-//    PA-3's order, as now: the span's first-sample events, then at clock % ci == 0 tick(clock, voices, n), then the rest.
-//    voices: observe_voice of every sounding voice -> VoiceIn (held = held || sustained). The idle path calls skip() where
-//    it calls engine->skip(), so an LFO keeps its place in silence whatever the block size.
-// 5. Offsets -> events: Engine -> VoiceOffset {note_id (-1: every voice), param_id = target, value = add}. The engine has
-//    no Control input yet, so until ENGINE NEEDS 2 send add - (1 - keep) x param_v(target). Fx -> the rack (needs 3).
-//    A tick can send one a target and voice: 64 x 16 at the default polyphony, so kMaxEvents grows to 8,192.
-// 6. translate(), each with clock + sample: NoteOn -> note_on, its offsets pushed right after the NoteOn event (right
-//    before it once ENGINE NEEDS 1 is in); NoteOff -> note_off with its velocity; Tuning, Pressure, Brightness
-//    expressions -> expression, whose offsets are pushed too; 0xD0 -> pressure; CC 1 -> wheel; 0xE0 -> bend (in MPE, the
-//    master channel's only). How a note starts: poly Fresh; mono with Retrigger on Rerun when a voice sounds; every other
-//    note in mono or legato over a sounding voice Continue. The process transport -> transport().
-// 7. LFO rows marked `host`, and the macros, are host parameters: set_param -> set_lfo / set_macro at the span they fall
-//    in. The routes, shapes and other rows change by page messages: the main thread edits a Routes, the audio thread
-//    takes a copy with set_routes (13 KB, no allocation).
-// 8. set_morph when the position or a D.2 setting moves, with the weights from corner_weights(x, y) until ENGINE NEEDS 4.
-//    set_on_corners for the five sources' switches (Group) and each FX slot's when a corner's switch changes.
-// 9. set_release: ENV 1's release and curve (or whichever envelope osc 1 follows), for an LFO in envelope mode.
+// IN THE PLUG-IN (tools/engine-preview/preview_plugin.cpp, mod_patch.h; probed by mod_probe.cpp).
+// - Each Slot holds a Mapping on its engine's own clock. A patch with no routes is never ticked and costs nothing.
+// - PA-3's order: a span's first-sample events, then tick() at clock % interval() == 0, then the rest. Spans end at control
+//   ticks while anything is routed. An idle block calls skip(), so an LFO keeps its place in silence at any block size.
+// - Offsets go to the engine as VoiceOffset {note_id (-1: every voice), add, keep}, a note-on's at the note-on's sample.
+//   Fx offsets reach one function, rack_offset(), which says what the rack still needs.
+// - How a note starts: poly Fresh; mono with Retrigger on Rerun when a voice sounds; every other note in mono or legato over
+//   a sounding voice Continue.
+// - A route's edit is made on the audio thread on a copy (13 KB, no allocation). LFO rows and macros are ordinary values.
 //
-// ENGINE NEEDS (engine 43e82e3; the numbers above). render.cpp measured 1, 5 and 6.
-// 1. A note's offsets at its first sample (MS-42, PA-2). Today an offset sent with a note-on waits for the next control
-//    tick and ramps in from 0, so a note sounds up to 2 ticks (1.3 ms) unmodulated, and one that takes a waiting voice
-//    loses it. Smallest change: the Allocator keeps an offset sent before its note's voice starts, as it already keeps an
-//    early pitch or pan, and start_voice puts it in place before Voice::start reads the settings. engine_first_sample.patch
-//    is that change, tried: 59 lines in voice/allocator and voice/voice, 12 KB. A note's velocity on its table position
-//    against the position set by hand: 13 dB down over the first 5 ms without it, 136 dB down with it.
-// 2. A Control input per voice and key (PA-2's q): VoiceOffset with a second value `keep`, multiplying the glided value.
-// 3. The rack: a per-key modulation pair (add, keep), laid over the stored value in send_values and never stored, and
-//    process() called on spans that end at the control tick while a rack target is routed, or its rate is the host's block.
-// 4. The resolver: a read of the weights it used at its last resolution (its w_, which holds Stepped's held position).
-// 5. Cost: the first offset on a voice adds about 800 instructions a sample to it, half as much again as the voice itself.
-//    with_own() rebuilds the voice's whole context at every visit in a tick; built once a tick and kept, as the shared one
-//    now is, it should cost much less (not measured). Today's bank routes already pay it.
-// 6. Cost: observe_voice fills the whole VoiceView, about 6,000 instructions a voice a tick, for the four envelope levels,
-//    the counter and the flags. A read of just those would do.
-//
-// SAVED, in the shell's document as a `mod` member (MS-36), never the engine's:
+// SAVED, in the shell's document as its `mod` member (MS-36, mod_patch.h), never the engine's:
 //   routes: [{source: source_row().id, target: its key, or another route's "source>target", corners: {A..D: {depth,
 //   polarity, curve, lo, hi}}}], lfo: [{every row() key: four corner values in the row's unit, points: [{id, t, y, u, four
-//   each}], seed}], macro: eight values, randomSeed. Never saved: phases, draws, offsets.
-// NEW PARAMETERS: row() below, the same shape as glide_row(): 17 rows per LFO, `host` marking the ones that are host
+//   each}], seed}], macros: eight values, randomSeed. Never saved: phases, draws, offsets.
+// PARAMETERS: row() below, the same shape as glide_row(): 17 rows per LFO, `host` marking the ones that are host
 // parameters (MS-40), then the eight macros. triplet and dotted only choose which divisions the menu lists.
-// Host ids: their own append-only block below 0xB00000.
+// Host ids: 0xA90000 + 0x20 x LFO + row, the macros from 0xA90400. Append-only: a saved automation lane names one.
 //
 // NOT HERE: the two refusing loop settings (MS-30; this is its default, allow one step late); Quantize on pitch routes
 // (MS-22); the engine path's per-sample routes (MS-41: everything here is control rate); the swarm's R, psi, onset and
