@@ -16025,4 +16025,4 @@ ADR-432 (the human's four rulings by poll, 2026-12-16; the lead's PR #1585) hand
 - **A host's reset now restarts the morph with the engine.** Before, a stopped transport or a sample-rate change took the pad's fades (and now its table blend) away until the pad next moved.
 - **Three more test patches** stand in front of the factory bank, so the Preset parameter's number for a factory preset moves by three. Saved projects name their preset and don't move; automation of Preset itself, in a project made with a test build, does.
 
-**FX device (ADR-254):** none. **CPU:** a rise only where the third oscillator or a blend is on; the third oscillator off costs nothing by the engine's own render.
+**FX device (ADR-254):** none. **CPU:** no preset costs more than in build 18 (median 0.6 % fewer instructions a sample, most +0 %); at 8 voices the three-oscillator patch runs 27,100 instructions a sample, 8.8 % of a core.
