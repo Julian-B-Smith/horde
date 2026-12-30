@@ -1,8 +1,8 @@
 // The saved sound through the built plug-in (sound_document.h, ADR-418): what sound_document_check can't see, because it
 // has no engine. Built on demand (preview-sound-probe), and run by hand after a change to a save, a load or a build.
 //   sound_probe <clap> [<bank-velocity.clap> <bank-routes.clap> <bank-glide.clap> <drop-unknown-fx.clap> <drop-tables.clap> <reset-leaves-morph.clap>
-//                      <start-glides.clap> <idle-early.clap>]
-//   sound_probe --tables <clap> [the last four of them]       the corners' own tables, and where the morph starts and rests, alone
+//                      <start-glides.clap> <idle-early.clap> <one-clock.clap>]
+//   sound_probe --tables <clap> [the last five of them]       the corners' own tables, and where the morph starts and rests, alone
 //   sound_probe --save <clap> <preset>|<saved file> <file>    that preset, or that sound, with edits a user makes, as a host saves it
 //   sound_probe --same <clap> <file> <file> <most db>         two saved states play alike, to within that
 // The must-fail builds are named in that order; each has to miss its own row.
@@ -298,7 +298,40 @@ bool rests_alike(bool lfo, std::string& what) {
   what += fmt("%s%d of %d block sizes differ%s", what.empty() ? "" : "; an LFO alone: ", differ, int(std::size(sizes)) - 1, differ ? fmt(", by up to %.1f dB", most).c_str() : "");
   return differ == 0 && peak_of(want) > 0.001;
 }
-void check_tables(const char* clap, char** plants) {   // plants: check_tables' four builds, or null
+// A host's reset just after the morph is switched off with the pad still on its way, then the morph on again: nothing is
+// written past the host's block, and the next note is the one the same sound plays from a fresh start.
+bool reset_in_a_glide(std::string& what) {
+  constexpr std::uint32_t kPast = 1 << 17;   // well over the samples played before the reset, which is how far a write could run
+  constexpr float kMark = 12345.0f;
+  Host h;
+  put_four_tables(h);
+  page(h, "\"type\":\"morph\",\"settings\":{\"morph.glide\":0.35}");
+  (void)at_pad(h, 0.2, 0.3);
+  std::vector<float> l(kBlock + kPast), r(kBlock + kPast);
+  std::size_t past = 0;
+  const auto block = [&](Events e) {
+    std::fill(l.begin() + kBlock, l.end(), kMark), std::fill(r.begin() + kBlock, r.end(), kMark);
+    h.process(e, l.data(), r.data(), kBlock);
+    for (std::uint32_t i = kBlock; i < kBlock + kPast; ++i) past += l[i] != kMark || r[i] != kMark;
+  };
+  Events pad;
+  pad.param(h.id("morph.x"), 0.9);
+  block(pad);
+  h.bridge->receive(h.plugin, "{\"seq\":90001,\"type\":\"morph\",\"settings\":{\"morph.on\":0}}");
+  block({});
+  h.plugin->reset(h.plugin);
+  for (int b = 0; b < 4; ++b) block({});
+  h.bridge->receive(h.plugin, "{\"seq\":90002,\"type\":\"morph\",\"settings\":{\"morph.on\":1}}");
+  for (int b = 0; b < int(6 * kRate / kBlock); ++b) block({});   // the glide's end
+  const Audio after = play(h, kNote, kBlock);
+  Host fresh;
+  const bool loaded = fresh.load(document(h));
+  const Audio want = heard(fresh, kNote);
+  const double d = difference_db(want, after);
+  what = fmt("%zu samples written past the block; the next note %.1f dB from a fresh start's", past, d);
+  return loaded && past == 0 && d < -60 && peak_of(want) > 0.001;
+}
+void check_tables(const char* clap, char** plants) {   // plants: this check's five builds, or null
   const char *drop_tables = plants ? plants[0] : nullptr, *reset_leaves = plants ? plants[1] : nullptr;
   std::string what, morphed;
   bool ok = tables_blend(what);
@@ -312,6 +345,8 @@ void check_tables(const char* clap, char** plants) {   // plants: check_tables' 
   ok = rests_alike(false, what);
   ok = rests_alike(true, what) && ok;
   say("rests", ok, "the pad moves while nothing sounds, then a note", what);
+  ok = reset_in_a_glide(what);
+  say("clocks", ok, "a host's reset in the glide of a morph just switched off", what);
   if (!plants) return;
   what.clear();
   open_factory(drop_tables);
@@ -324,6 +359,9 @@ void check_tables(const char* clap, char** plants) {   // plants: check_tables' 
   open_factory(plants[2]);
   ok = starts_at_pad(what);
   say("starts", !ok, "control: a start that glides from the first corner", what);
+  open_factory(plants[4]);
+  ok = reset_in_a_glide(what);
+  say("clocks", !ok, "control: the morph's events placed on the engine's clock", what);
   open_factory(plants[3]);
   for (const bool lfo : {false, true}) {
     what.clear();
@@ -367,13 +405,13 @@ int main(int argc, char** argv) {
     return failures ? 1 : 0;
   }
   audio_thread = pthread_self();
-  if ((argc == 3 || argc == 7) && mode == "--tables") {
+  if ((argc == 3 || argc == 8) && mode == "--tables") {
     if (!open_factory(argv[2])) return 2;
-    check_tables(argv[2], argc == 7 ? argv + 3 : nullptr);
+    check_tables(argv[2], argc == 8 ? argv + 3 : nullptr);
     std::printf(failures ? "sound probe, tables: RED, %d failed\n" : "sound probe, tables: GREEN\n", failures);
     return failures ? 1 : 0;
   }
-  if ((argc != 2 && argc != 10) || !open_factory(argv[1])) { std::fprintf(stderr, "usage: sound_probe <clap> [<8 must-fail builds>]\n"); return 2; }
+  if ((argc != 2 && argc != 11) || !open_factory(argv[1])) { std::fprintf(stderr, "usage: sound_probe <clap> [<9 must-fail builds>]\n"); return 2; }
   int size = 0;
   { Host h; size = bank_size(h); }
 
@@ -490,7 +528,7 @@ int main(int argc, char** argv) {
     std::string what;
     const bool all = kept(what);
     say("kept", all, "a made-up effect, key, table and member, loaded and saved", all ? "all there, and gone once another preset is loaded" : "missing:" + what);
-    if (argc == 10) {
+    if (argc == 11) {
       open_factory(argv[5]);
       what.clear();
       say("kept", !kept(what), "control: a save that forgets the effects it lacks", "missing:" + what);
@@ -530,7 +568,7 @@ int main(int argc, char** argv) {
     say("old text", loads && document(a) == document(b) && same(heard(a), heard(b)), "a build before the document", loads ? "restored: the same sound as that preset with that edit" : "refused");
   }
 
-  check_tables(argv[1], argc == 10 ? argv + 6 : nullptr);
+  check_tables(argv[1], argc == 11 ? argv + 6 : nullptr);
 
   // One document over three running presets whose own rows, routes and glide all differ.
   {
@@ -542,7 +580,7 @@ int main(int argc, char** argv) {
     bool as_table = false;
     const Audio now = over_three(argv[1], routed(first, false), as_table);
     say("over", as_table && same(a, now), "the same routes as the document writes them now", fmt("%.1f dB from the older form's", difference_db(a, now)));
-    for (int k = 2; k < 5 && argc == 10; ++k) {
+    for (int k = 2; k < 5 && argc == 11; ++k) {
       (void)over_three(argv[k], text, twin);
       say("over", !twin, "control: that part read from the bank entry", argv[k]);
     }

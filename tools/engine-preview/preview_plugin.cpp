@@ -2612,14 +2612,22 @@ void render(Plugin& s, const clap_process_t* proc, float* left, float* right, st
       ++next;
     }
     finish_pitch(s, span);
+#ifndef HORDE_PREVIEW_PLANT_ONE_CLOCK   // sound_probe.cpp's must-fail build: what the shell did until 2026-12-30
+    // What the resolver says is placed on the resolver's own clock. It is the engine's but after a host's reset that caught a
+    // morph just switched off (plugin_reset keeps its clock then); read on the engine's, a text landed thousands of samples
+    // past the span, and run_span rendered up to it, over the end of the host's buffer.
+    const std::uint64_t told = resolver ? resolver->clock() : clock;
+#else
+    const std::uint64_t told = clock;
+#endif
     const std::size_t n_morph = resolver ? resolver->process(span, slot.morph_out.data(), slot.morph_out.size()) : 0;
-    if (resolver) note_moving(slot, clock, span, n_morph);
+    if (resolver) note_moving(slot, told, span, n_morph);
     s.block_moving = s.block_moving || n_morph > 0;
     if (n_morph == 0) {   // the morph said nothing: the path every span took before it existed
       engine.process(s.events.data(), s.events.size(), s.n_pitch_streams ? s.pitch_streams : nullptr, std::size_t(s.n_pitch_streams), left + pos, right + pos, int(span));
     } else {
       MorphTexts texts[kMaxTexts];
-      const std::size_t n_texts = morph_to_events(s, slot, n_morph, clock, texts);
+      const std::size_t n_texts = morph_to_events(s, slot, n_morph, told, texts);
       merge_events(s);
       run_span(s, slot, s.merged.data(), s.merged.size(), texts, n_texts, left + pos, right + pos, span);
     }
