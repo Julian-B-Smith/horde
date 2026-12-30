@@ -28,6 +28,8 @@
 //   the same law, and so does a shared target passing from one newest note to the next. In one tick (0.67 ms) those edges
 //   click on a level or a table position (render.cpp measures it). The cost: a square's edges take about 15 ms, so above
 //   roughly 20 Hz it rounds off. SPEC-ENGINE E rules nothing here; this is the brief's "no clicks".
+// - Left as it is: the default sine is the lab's five points, which have corners at its peaks. At 40 Hz on a level swung
+//   over 26 dB the click detector hears those corners, ticks or no ticks; at 3 to 6 Hz it hears nothing.
 // Block size never matters: nothing here knows it. Randomness is mulberry32, keyed by purpose and seed (MS-5).
 //
 // WIRING PLAN for preview_plugin.cpp (nothing there is changed by this file).
@@ -80,7 +82,8 @@
 //   polarity, curve, lo, hi}}}], lfo: [{every row() key: four corner values in the row's unit, points: [{id, t, y, u, four
 //   each}], seed}], macro: eight values, randomSeed. Never saved: phases, draws, offsets.
 // NEW PARAMETERS: row() below, the same shape as glide_row(): 17 rows per LFO, `host` marking the ones that are host
-// parameters (MS-40), then the eight macros. Host ids: their own append-only block below 0xB00000.
+// parameters (MS-40), then the eight macros. triplet and dotted only choose which divisions the menu lists.
+// Host ids: their own append-only block below 0xB00000.
 //
 // NOT HERE: the two refusing loop settings (MS-30; this is its default, allow one step late); Quantize on pitch routes
 // (MS-22); the engine path's per-sample routes (MS-41: everything here is control rate); the swarm's R, psi, onset and
