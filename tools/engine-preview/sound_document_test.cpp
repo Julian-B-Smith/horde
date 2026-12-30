@@ -14,6 +14,7 @@
 #include <filesystem>
 #include <limits>
 
+#include "mod_patch.h"
 #include "preset_library.h"
 
 using namespace preview::sound;
@@ -119,6 +120,7 @@ Sound random_sound(Rng& r, const Schema& schema, bool full = false) {
     slot.unknown = unknown_for(r);
     s.rack.push_back(slot);
   }
+  if (full || r.below(3)) s.mod = "{\"routes\":[" + number_text(loose(r)) + "],\"later\":{\"a\":[true,null,\"x\"]}}";   // text to this reader: mod_patch.h's
   for (int n = full ? 8 : r.below(5); n > 0; --n) s.macros.push_back({"macro" + std::to_string(n), r.word(), r.unit(), unknown_for(r)});
   return s;
 }
@@ -137,6 +139,7 @@ std::string diff(const Sound& a, const Sound& b) {
     return "";
   };
   if (a.name != b.name || a.author != b.author || a.preset != b.preset) return "a name";
+  if (a.mod != b.mod) return "mod";
   if (a.unknown != b.unknown || a.unknown_patch != b.unknown_patch || a.unknown_morph != b.unknown_morph) return "an unknown member";
   if (auto d = values(a.patch, b.patch, "patch"); !d.empty()) return d;
   for (int i = 0; i < 4; ++i) {
@@ -231,6 +234,7 @@ void damage(const Schema& schema) {
   refused(replaced(text, "\"voice.row0\": ", "\"voice.row0\": 1e999, \"x\": "), "a number past double");
   refused(replaced(text, "\"voice.row0\": ", "\"voice.row0\": 0.5, \"voice.row0\": "), "a key given twice");
   refused(replaced(text, "\"macros\": [", "\"macros\": 3, \"x\": ["), "a number for a list, last in the file");
+  refused(replaced(text, "\"macros\": [", "\"mod\": 3, \"macros\": ["), "a number for the modulation");
   refused(replaced(text, "\"lock\": [1, 2, 3]", "\"lock\": [1, 2]"), "a lock of two");
   refused("{\"format\": \"horde-sound\", \"version\": 1, \"corners\": [{}, {}, {}]}", "three corners");
   refused(text + std::string(kMaxBytes, ' '), "an oversized file");
@@ -511,6 +515,90 @@ void library(const Schema& schema, const fs::path& scratch) {
   for (const auto& e : fs::directory_iterator(root)) check(e.path().filename().string()[0] != '.', "library", "a temporary file was left behind");
 }
 
+// The modulation's own text (mod_patch.h), whose reader the plug-in runs before it applies anything.
+void modulation() {
+  namespace mod = preview::mod;
+  Rng r{77};
+  const mod::FindTarget find = [](const std::string& key, mapping::Target& t) {
+    if (key.rfind("row", 0) != 0) return false;
+    t = mapping::engine_target(std::uint32_t(std::atoi(key.c_str() + 3)), key.c_str());
+    return true;
+  };
+  std::string error, fullest;
+  for (int round = 0; round < 200; ++round) {
+    mod::Patch p;
+    const auto wire = [&](const std::string& source, const std::string& target) {
+      mod::RouteEdit e;
+      std::string own;
+      mapping::Target t;
+      if (!mod::name_route(source, target, e, own) || !find(own, t)) return;
+      e.has = 31, e.corner = std::int8_t(r.below(5) - 1), e.depth = r.unit(), e.lo = r.unit(), e.hi = r.unit();
+      e.polarity = mapping::Polarity(r.below(3)), e.curve = mapping::Curve(r.below(3));
+      mod::edit_routes(p.routes, t, e);
+    };
+    for (int n = round ? r.below(70) : 90; n > 0; --n) {
+      const std::string source = mapping::source_row(r.below(mapping::kSources)).id, target = "row" + std::to_string(r.below(40));
+      wire(source, target);
+      if (r.below(3) == 0) wire(mapping::source_row(r.below(mapping::kSources)).id, source + ">" + target);
+    }
+    for (int q = 0; q < mapping::kParams; ++q) {
+      const double same = r.unit();
+      for (double& v : p.value[q]) v = mapping::from_v(mapping::row(q), q >= mod::kMacroRow ? same : r.unit());
+    }
+    for (std::uint32_t& s : p.seed) s = r.next();
+    const std::string text = mod::write(p);
+    if (!round) fullest = text;
+    mod::Patch back;
+    mod::Kept kept;
+    std::vector<std::string> said;
+    check(mod::read(text, find, back, kept, said, error) && said.empty(), "mod", "refused or adjusted: " + error + (said.empty() ? "" : said[0]));
+    check(mod::write(back, &kept) == text && back.routes.size() == p.routes.size(), "mod", "not the same text again");
+    for (int i = 0; i < p.routes.size(); ++i) {   // written from the table, not the text: a value both halves forget is seen
+      const mapping::Route& x = p.routes[i];
+      const mapping::Route* y = nullptr;
+      const auto onto = [](const mapping::Routes& all, const mapping::Route& of) {   // a depth's own route, else itself
+        return of.target.kind == mapping::Kind::Depth ? *all.find(of.target.id) : of;
+      };
+      for (int k = 0; k < back.routes.size() && !y; ++k) {
+        const mapping::Route& z = back.routes[k];
+        const mapping::Route a = onto(p.routes, x), b = onto(back.routes, z);
+        if (z.source == x.source && z.target.kind == x.target.kind && a.source == b.source && a.target.id == b.target.id) y = &z;
+      }
+      bool same = y != nullptr;
+      for (int c = 0; c < 4 && same; ++c) {
+        const mapping::Instance &m = x.corner[c], &n = y->corner[c];
+        same = m.on == n.on && (!m.on || (m.polarity == n.polarity && m.curve == n.curve && bits(m.depth, n.depth) && bits(m.lo, n.lo) && bits(m.hi, n.hi)));
+      }
+      check(same, "mod", "route " + std::to_string(i) + " came back changed");
+    }
+    for (int q = 0; q < mapping::kParams; ++q)
+      for (int c = 0; c < 4; ++c) check(bits(back.value[q][c], p.value[q][c]), "mod", mapping::row(q).key);
+  }
+  // What this build can't use is given back; what is out of range is clamped and said; a wrong type refuses the whole.
+  mod::Patch p;
+  mod::Kept kept;
+  std::vector<std::string> said;
+  const std::string odd = "{\"routes\":[{\"source\":\"tape\",\"target\":\"row1\",\"corners\":{\"A\":{\"depth\":0.5}}},{\"source\":\"env2\",\"target\":\"gone.row\",\"corners\":{\"B\":{\"depth\":0.5}}},"
+                          "{\"source\":\"env2\",\"target\":\"row2\",\"corners\":{\"A\":{\"depth\":7}}}],\"later\":[1]}";
+  check(mod::read(odd, find, p, kept, said, error) && p.routes.size() == 1 && p.routes[0].corner[0].depth == 1, "mod", "an odd text: " + error);
+  const std::string again = mod::write(p, &kept);
+  for (const char* part : {"tape", "gone.row", "\"later\":[1]"}) check(again.find(part) != std::string::npos, "mod", std::string("lost: ") + part);
+  bool depth_said = false;
+  for (const std::string& line : said) depth_said = depth_said || line.find("depth") != std::string::npos;
+  check(depth_said, "mod", "a clamped depth is not said");
+  for (const char* bad : {"{\"routes\":3}", "{\"routes\":[{\"source\":\"env1\"}]}", "{\"lfo\":[{}]}", "{\"macros\":[0,0]}", "{\"macros\":[0,0,0,0,0,0,0,true]}", "[", "3"})
+    check(!mod::read(bad, find, p, kept, said, error) && !error.empty() && mod::write(p, &kept) == again, "mod", std::string("taken, or half applied: ") + bad);
+  // Damaged at random: read or refused, never a crash (the sanitizers' part).
+  for (int k = 0; k < 4000; ++k) {
+    std::string text = fullest;
+    for (int n = 1 + r.below(4); n > 0; --n) text[std::size_t(r.below(int(text.size())))] = "{}[]\",:0-9e.x"[r.below(14)];
+    mod::Patch out;
+    mod::Kept lost;
+    (void)mod::read(text, find, out, lost, said, error);
+    said.clear();
+  }
+}
+
 void size(const Schema& schema) {
   Rng r{1};
   Sound plain = defaults(schema);
@@ -552,6 +640,7 @@ int main(int argc, char** argv) {
   bank_change(schema);
   fuzz(rounds);
   library(schema, argv[1]);
+  modulation();
   size(schema);
   std::printf(g_fails ? "sound_document_test: %d FAILED\n" : "sound_document_test: every check passed\n", g_fails);
   return g_fails ? 1 : 0;

@@ -9,12 +9,13 @@ WHY. ADR-418 r5 (B719): a save holds the sound itself, every value outright and 
 is the severest fault this plug-in can have, and the format (tools/engine-preview/sound_document.h, preset_library.h) is
 host-free so it can be held to that here, in seconds, with no plug-in, no engine and no submodule.
 
-WHAT RUNS. tools/engine-preview/sound_document_test.cpp, built twice from the two sources the plug-in will link:
+WHAT RUNS. tools/engine-preview/sound_document_test.cpp, built twice from the sources the plug-in links:
   - with the address and undefined-behaviour sanitizers: 500 random full documents there and back bit for bit; every cut
     of a file, wrong types, versions and numbers refused with nothing applied; missing keys, unknown keys, options and
     tables said, by the save as well as the load; an effect this build lacks still in its next save; the migration
     chain; a save against one bank read under another (with the old difference format as the control that must move);
-    20,000 damaged texts; the preset folder.
+    20,000 damaged texts; the preset folder; the modulation's own member (mod_patch.h): 200 random tables there and
+    back, what this build can't use given back, wrong types refused whole, 4,000 damaged texts.
   - with the plants compiled in: each must-fail plant below must turn the run red under its own tag, and the same build
     with no plant must be green.
 Apple's own compiler ships an address sanitizer that dies as it starts on macOS 26 (as ADR-199 found of its thread
@@ -31,14 +32,15 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from tsan_stress_check import sanitizer_cxx, sysroot_flags  # noqa: E402  (one rule for which compiler can sanitize)
 
 HERE = Path(__file__).resolve().parent / "engine-preview"
-SOURCES = [str(HERE / f) for f in ("sound_document.cpp", "preset_library.cpp", "sound_document_test.cpp")]
+SOURCES = [str(HERE / f) for f in ("sound_document.cpp", "preset_library.cpp", "mod_patch.cpp", "../mapping/mapping.cpp", "sound_document_test.cpp")]
 # In the order of sound_document.h's Plant, from 1: what is planted, and the tag that must read red.
 PLANTS = [("a key dropped from one corner", "round-trip"), ("two corners swapped", "round-trip"),
           ("values rounded to six places", "round-trip"), ("the file cut short", "round-trip"),
           ("a refused text half applied", "damage"), ("unknown keys forgotten", "unknown"),
           ("a missing table not said", "tables"), ("a preset replaced without being told", "library"),
           ("a preset written in place", "library"), ("a save that loads differently not said", "honest"),
-          ("a leftover temporary file written over", "leftover"), ("an effect this build lacks dropped at a save", "carried")]
+          ("a leftover temporary file written over", "leftover"), ("an effect this build lacks dropped at a save", "carried"),
+          ("a corner of a route dropped from the save", "mod")]
 
 
 def main(argv):
@@ -48,7 +50,7 @@ def main(argv):
         return 1
     out = Path(argv[0]) if argv else Path(tempfile.mkdtemp(prefix="sound-document-"))
     out.mkdir(parents=True, exist_ok=True)
-    flags = ["-std=c++20", "-Wall", "-Wextra", "-Werror", "-g", "-O1"]
+    flags = ["-std=c++20", "-Wall", "-Wextra", "-Werror", "-g", "-O1", "-I", str(HERE.parent)]
     if sys.platform == "darwin":
         flags.append("-mmacosx-version-min=13.3")   # std::to_chars for double, as the preview's own build
     bad = 0

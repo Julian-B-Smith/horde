@@ -374,7 +374,7 @@ std::string write(const Patch& p, const Kept* kept) {
       bool any = false;
       for (int c = 0; c < kCorners; ++c) {
         const Instance& in = r.corner[c];
-        if (!in.on) continue;
+        if (!in.on || (HORDE_SOUND_PLANTED(kDropRouteCorner) && any)) continue;
         o += std::string(any ? "," : "") + "\"" + kCorner[c] + "\":{\"depth\":" + sound::number_text(in.depth) + ",\"polarity\":\"" + kPolarity[int(in.polarity)] + "\",\"curve\":\"" +
              kCurve[int(in.curve)] + "\",\"lo\":" + sound::number_text(in.lo) + ",\"hi\":" + sound::number_text(in.hi) + "}";
         any = true;
