@@ -8,7 +8,7 @@
 // - Laws: off, constant time, constant rate, lag, spring (ADR-232, ADR-290). Evaluated every 16 samples counted from
 //   the note's own start, straight lines between in semitones, so the host's blocks can't move a glide.
 // - Poly: each new note glides from the nearest note of the note group before it, at that note's own pitch, note-ons
-//   within 30 ms being one group (GUI-92, RC-3, B504). Whether the group glides is From's answer at its FIRST note: held
+//   within 30 ms being one group (GUI-92, RC-3, B504). Whether a note glides is From's answer when IT is struck: held
 //   (a key is down; in mono and legato the sustain pedal counts, VO-12), ringing (a note still sounds, tail included),
 //   always (ADR-103).
 // - A chord with nothing to glide from: its first note starts on pitch and each later one glides from the note struck
@@ -16,10 +16,9 @@
 //   (2026-11-01) has every chord note glide from the one before it, GUI-92 (2026-12-16) from the chord before. GUI-92 is
 //   later and leads (chord 0); ADR-348 still answers what GUI-92 leaves open, and chord 1 is ADR-348 and SPEC-ENGINE
 //   10.3 exactly, for the bank presets that were voiced with it.
-//   OPEN, for the human (review, 2026-12-29): under From = held a chord struck with nothing held counts as one with
-//   nothing to glide from, so its later notes glide from each other. The demo asks From at every note instead: the
-//   chord's own first note is a held key by then, so its later notes glide from the chord before. C E G released, then
-//   F A C: starts F F F here, F G G in the demo. To follow the demo: `gate()` for `group_glides_` in start_of's chord 0.
+//   A chord struck with nothing held, under From = held: its first note starts on pitch and is then a held key itself, so
+//   the later ones glide from the chord before, as in the demo. C E G released, then F A C: F on pitch, A and C from G
+//   (the human, 2026-12-29, "use the demo's glide").
 // - Mono and legato: one travelling pitch, which carries on from where it is, momentum included (GUI-92). The two differ
 //   only in the envelopes, the engine's (VO-6). Between notes with different bends or tunings the heard pitch still
 //   carries on, at the cost of the momentum. Releasing the sounding key travels back to the newest key still held,
@@ -152,8 +151,8 @@ class GlideVoices {
   Note* slot();
   bool gate() const;
   static bool sounds(const Note& n) { return n.live && n.ends == ~std::uint64_t(0); }   // not a stolen note's fade
-  bool strike();
-  bool start_of(int key, bool leads, double& from) const;
+  void strike();
+  bool start_of(int key, double& from) const;
   void struck(int key);
   void poly_on(std::uint32_t sample, std::int32_t id, int channel, int key);
   void mono_on(std::uint32_t sample, std::int32_t id, int channel, int key);
@@ -179,7 +178,7 @@ class GlideVoices {
   static constexpr int kGroup = 16;
   int before_[kGroup] = {}, group_[kGroup] = {}, n_before_ = 0, n_group_ = 0;
   std::uint64_t last_on_ = 0, born_ = 0;
-  bool any_yet_ = false, group_glides_ = false;
+  bool any_yet_ = false;
   int last_key_ = 60, last_note_ = -1;
   std::vector<PitchEvent> events_;
   std::vector<PitchStream> streams_;

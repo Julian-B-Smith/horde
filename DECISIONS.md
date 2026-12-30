@@ -16010,3 +16010,10 @@ ADR-432 (the human's four rulings by poll, 2026-12-16; the lead's PR #1585) hand
 **Not decided here:** 64 frames (ADR-421 A7) stands until measured in the joined engine; free wiring between effects stays planned for 1.0 (ADR-410); the module cutoff date.
 
 **FX device (ADR-254):** the rack stays its own part, so the device's path is unchanged. **CPU:** read at 8 and 16 voices beside every build. **State:** a new plug-in id with its own saved format; nothing saved by the preview or the legacy plug-in changes.
+
+**Amendment A1 (the human, 2026-12-29): "use the demo's glide, and yes, rename it 'horde (new)'".** Two answers to the lead's two questions.
+
+1. **Glide after a detached chord follows the demo.** `From` is asked at every note, not once for a chord. So a chord struck with nothing held starts its first note on pitch, and the later ones glide from the chord before: C E G released, then F A C, gives F on pitch and A and C from G. Before this, A and C slid from the new F. It settles what ADR-348 and GUI-92 left open for `From` = held in poly, chord 0. Chord 1, the rule the bank's presets were voiced with, is unchanged. **State:** no stored value changes; a sound already saved with poly glide on, `From` = held and chord 0 plays detached chords the new way.
+2. **The new plug-in shows as "horde (new)"** in a host's list, in CLAP, VST3 and AU, until the legacy plug-in is gone. Only the shown name changes: the ids, file names and folders stay, so projects saved with it keep opening. The identity check no longer allows any two of the plug-ins to show one name.
+
+**FX device (ADR-254):** none. **CPU:** none; one comparison moved.

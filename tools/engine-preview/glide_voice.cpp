@@ -147,7 +147,7 @@ void GlideVoices::reset() {
   for (auto& n : mono_) n.live = n.held = n.travel.moving = false;
   std::fill(std::begin(pedal_), std::end(pedal_), false);
   n_keys_ = n_before_ = n_group_ = 0;
-  any_yet_ = group_glides_ = false;
+  any_yet_ = false;
   last_note_ = -1;
   clock_ = last_on_ = born_ = 0;
   counts_ = Counts{};
@@ -400,17 +400,15 @@ bool GlideVoices::gate() const {
   return false;
 }
 
-// Opens a new note group when this note-on is one's first. True then.
-bool GlideVoices::strike() {
+// Opens a new note group when this note-on is one's first.
+void GlideVoices::strike() {
   const bool leads = !any_yet_ || clock_ - last_on_ > std::uint64_t(std::llround(kGroupSeconds * rate_));
   if (leads) {
     std::copy(std::begin(group_), std::end(group_), std::begin(before_));
     n_before_ = n_group_;
     n_group_ = 0;
-    group_glides_ = gate();
   }
   last_on_ = clock_;
-  return leads;
 }
 
 void GlideVoices::struck(int key) {
@@ -419,16 +417,16 @@ void GlideVoices::struck(int key) {
   any_yet_ = true;
 }
 
-bool GlideVoices::start_of(int key, bool leads, double& from) const {
-  if (!travels()) return false;
-  if (values_[kChord] == 0 && group_glides_ && n_before_ > 0) {   // GUI-92: the nearest of the chord before
+bool GlideVoices::start_of(int key, double& from) const {
+  if (!travels() || !gate()) return false;
+  if (values_[kChord] == 0 && n_before_ > 0) {   // GUI-92: the nearest of the chord before
     int best = before_[0];
     for (int i = 1; i < n_before_; ++i)
       if (std::abs(before_[i] - key) < std::abs(best - key)) best = before_[i];
     from = best;
     return best != key;
   }
-  if (leads ? !group_glides_ : !gate()) return false;   // ADR-348: the note struck just before, where it sounds now
+  // ADR-348: the note struck just before, where it sounds now
   const Note* last = last_note_ >= 0 && notes_[std::size_t(last_note_)].live ? &notes_[std::size_t(last_note_)] : nullptr;
   from = last ? now(last->travel) + last->tuning : last_key_;
   return from != key;
@@ -454,9 +452,9 @@ void GlideVoices::note_on(std::uint32_t sample, std::int32_t id, int channel, in
 }
 
 void GlideVoices::poly_on(std::uint32_t sample, std::int32_t id, int channel, int key) {
-  const bool leads = strike();
+  strike();
   double from = 0;
-  const bool glides = start_of(key, leads, from);   // before slot(): an evicted note may be the one to start from
+  const bool glides = start_of(key, from);   // before slot(): an evicted note may be the one to start from
   for (auto& n : notes_) if (id >= 0 && n.id == id) n.live = false;   // a host's reused id: the newest note owns it
   Note& n = *slot();
   n.id = id;

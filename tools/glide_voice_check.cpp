@@ -401,7 +401,13 @@ static void starts() {
   t = play(48000, kPlain, with({{kChord, 1}}), chords, 1);
   check(!near(start(t, 12), 64) && std::fabs(start(t, 12) - start(t, 11)) < 0.02, "control: chord 1: the second note from the first instead", "%.3f after %.3f", start(t, 12), start(t, 11));
   t = play(48000, kPlain, with({}), {{0, On, 1, 60}, {0.1, Off, 1, 0}, {0.3, On, 2, 72}, {0.301, On, 3, 76}, {0.5, Off, 2, 0}}, 0.6);
-  check(near(start(t, 2), 72) && near(start(t, 3), 72), "a chord struck with nothing held: its first note on pitch, the next from it, not from the chord long gone", "%.3f %.3f", start(t, 2), start(t, 3));
+  check(near(start(t, 2), 72) && near(start(t, 3), 60), "a chord struck with nothing held: its first note on pitch, the next from the chord before it, however long gone (the demo's rule, 2026-12-29)", "%.3f %.3f", start(t, 2), start(t, 3));
+  const std::vector<Ev> detached = {{0, On, 1, 60}, {0, On, 2, 64}, {0, On, 3, 67}, {0.3, Off, 1, 0}, {0.3, Off, 2, 0}, {0.3, Off, 3, 0},
+                                    {0.6, On, 11, 65}, {0.6, On, 12, 69}, {0.6, On, 13, 72}};
+  t = play(48000, kPlain, with({}), detached, 1);
+  check(near(start(t, 11), 65) && near(start(t, 12), 67) && near(start(t, 13), 67), "C E G released, then F A C: F on pitch, A and C from G", "%.3f %.3f %.3f", start(t, 11), start(t, 12), start(t, 13));
+  t = play(48000, kPlain, with({{kChord, 1}}), detached, 1);
+  check(near(start(t, 12), 65) && std::fabs(start(t, 13) - start(t, 12)) < 0.02, "control: chord 1: A from the new F, C from A where it sounds", "%.3f %.3f", start(t, 12), start(t, 13));
   t = play(48000, kPlain, with({{kChord, 1}}), {{0, On, 1, 60}, {0.1, Tune, 1, 0, 0.5}, {0.3, On, 2, 72}}, 0.4);
   check(near(start(t, 2), 60.5), "chord 1: from the last note as it sounds, its tuning included", "%.3f", start(t, 2));
   const std::vector<Ev> spread = {{0, On, 1, 60}, {0.5, On, 2, 64}, {0.54, On, 3, 67}, {0.6, Off, 1, 0}};

@@ -20,8 +20,9 @@ struct Identity {
 };
 
 inline constexpr Identity kPreview = {"com.mindlathe.horde-engine-preview", "horde ENGINE PREVIEW", "A throwaway test build of horde's new engine: sound and CPU only. ", "horde-engine-preview", "Mindlathe/horde-engine-preview"};
-// com.mindlathe.horde: ADR-235 item 5.
-inline constexpr Identity kHorde = {"com.mindlathe.horde", "horde", "horde, a synthesizer by Mindlathe. ", "horde", "Mindlathe/horde"};
+// com.mindlathe.horde: ADR-235 item 5. "(new)" tells it from the legacy plug-in in a host's list until that one is gone
+// (the human, 2026-12-29); only the shown name changes then, never the id.
+inline constexpr Identity kHorde = {"com.mindlathe.horde", "horde (new)", "horde, a synthesizer by Mindlathe. ", "horde", "Mindlathe/horde"};
 
 inline constexpr const Identity& kIdentity =
 #ifdef HORDE_PRODUCT
