@@ -24,7 +24,8 @@ count, is written to short-check.json in the build folder.
               follows one pitch: on 2026-12-29 it saw a half-scale click in all 99 presets' chords, one a tenth of the
               chord's peak in 27
   numbers     no sample that isn't a number, before the plug-in's own guard zeroes it
-  loudness    the peak and the loudest 100 ms are under the limits in short_probe.cpp, and the guard never muted it
+  loudness    with the master limiter out, the peak and the loudest 100 ms are under the limits in short_probe.cpp, and the
+              guard never muted it, limiter in or out
   allocation  the audio thread never calls the allocator, a preset change under held notes included
   reload      edited, saved and opened in a new instance, it plays the same samples and saves the same bytes
   blocks      the same samples at block sizes 1, 97, 512 and 1024

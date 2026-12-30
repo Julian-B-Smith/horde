@@ -391,7 +391,7 @@ void audio_checks(const Patch& p, const std::string& wavs, const std::string& pl
     if (const std::string why = raw.trip.empty() ? heard.trip : raw.trip; !why.empty()) mutes += std::string("; the ") + name + " muted: " + why;
   }
   say("loudness", db(peak) <= kPeakCeilingDb && db(rms) <= kLoudCeilingDb && mutes.empty(), p.name,
-      fmt("before the limiter: peak %.1f dBFS, loudest 100 ms %.1f", db(peak), db(rms)) + mutes);
+      fmt("peak %.1f dBFS, loudest 100 ms %.1f, before the limiter", db(peak), db(rms)) + mutes);
   say("numbers", chord.nonfinite + note.nonfinite == 0, p.name,
       fmt("%llu not finite in the chord, %llu in the note", (unsigned long long)chord.nonfinite, (unsigned long long)note.nonfinite));
   say("allocation", chord.allocations + note.allocations == 0, p.name, fmt("%ld calls to the allocator in process()", chord.allocations + note.allocations));
