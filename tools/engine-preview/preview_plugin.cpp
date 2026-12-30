@@ -9,7 +9,7 @@
 // is the clean room's own resolver (IF-12), hosted here (B636; see "the morph system" below).
 //
 // Six choices worth keeping in mind before changing this file:
-// - Every non-reserved engine row is a host parameter (317, plus Preset; B632, ADR-370), under the engine's own id.
+// - Every non-reserved engine row is a host parameter (plus Preset; B632, ADR-370), under the engine's own id.
 //   Live gives a plug-in of more than 64 an empty panel that fills as controls in the plug-in's window are touched,
 //   which the page's gestures do. Polyphony is the one voice control (the human, 2026-11-05).
 // - A preset change builds a whole new engine on the main thread and hands it to the audio thread. load_state and
@@ -380,7 +380,7 @@ struct HeardTexts { char t[2][kTextBytes] = {}; };
 struct HeardSets {
   int n = 0;
   preview::bridge::HeardGroup group[kSetGroupCount];
-  double levels[horde::kSources] = {1, 1, 1, 1};   // IF-10's heard morph level per source (MO-26)
+  double levels[horde::kSources] = {1, 1, 1, 1, 1};   // IF-10's heard morph level per source (MO-26)
   horde::ResolverCounters counters{};
 };
 
@@ -1137,7 +1137,8 @@ void bank_routes(int preset, std::vector<preview::sound::Route> (&routes)[4]) {
   for (int r = 0; r < p.n_routes; ++r)
     if (const horde::ParamInfo* row = horde::find_param(p.routes[r].key); row && p.routes[r].octaves != 0) add(p.routes[r].env, p.routes[r].key, p.routes[r].octaves * octave_in_v(*row));
 #endif
-  for (int r = 0; r < p.n_moves; ++r) add(p.moves[r].env, p.moves[r].osc == 1 ? "osc1.tablePos" : "osc2.tablePos", p.moves[r].amount);   // linear, 0 to 1: its v is its value
+  static const char* const kPosition[3] = {"osc1.tablePos", "osc2.tablePos", "osc3.tablePos"};
+  for (int r = 0; r < p.n_moves; ++r) add(p.moves[r].env, kPosition[p.moves[r].osc - 1], p.moves[r].amount);   // linear, 0 to 1: its v is its value
   for (auto& corner : routes) corner = all;
 }
 // A corner's routes into the slot's own list. What this build can't play (another source, too many) stays in the
@@ -1511,8 +1512,9 @@ void copy_text(char* dst, std::size_t size, const char* src) {
   std::memmove(dst, src, n);
   dst[n] = '\0';
 }
-constexpr const char* kSwitch[horde::kSources] = {"osc1.on", "osc2.on", "sub.on", "noise.on"};
-constexpr const char* kLevelKey[horde::kSources] = {"mix.osc1", "mix.osc2", "mix.sub", "mix.noise"};
+constexpr const char* kSwitch[] = {"osc1.on", "osc2.on", "sub.on", "noise.on", "osc3.on"};
+constexpr const char* kLevelKey[] = {"mix.osc1", "mix.osc2", "mix.sub", "mix.noise", "mix.osc3"};
+static_assert(std::size(kSwitch) == horde::kSources && std::size(kLevelKey) == horde::kSources, "a source without its switch or level row");
 void save_sound(Plugin& s, Slot& slot, int c) {
   const Rows& t = rows();
   if (!slot.resolver) return;
@@ -2125,6 +2127,16 @@ std::size_t morph_to_events(Plugin& s, Slot& slot, std::size_t n, std::uint64_t 
           if (m >= 0 && m == s.mode_row && top.values) s.pitch.set(preview::kMode, option_of(*rows().all[std::size_t(m)], top.values[k]));
         }
       }
+    } else if (ev.kind == horde::MorphEvent::Kind::Tables) {
+#ifndef HORDE_PREVIEW_PLANT_DROP_TABLES   // sound_probe.cpp's must-fail build: the pad picks a corner's table and never blends them
+      horde::Event e;   // the corners' tables as the pad weighs them (WT-53): an input of the engine, never a row
+      e.type = horde::EventType::TableBlend;
+      e.sample = at;
+      e.integer = ev.osc;
+      e.tables = &ev.tables;   // the resolver's until its next process call, which comes after this span's engine call
+      e.landing = ev.landing;
+      s.morph_events.push_back(e);
+#endif
     } else {
       s.morph_unknown.fetch_add(1, std::memory_order_relaxed);
     }
@@ -2804,7 +2816,16 @@ void plugin_reset(const clap_plugin_t* p) {
   s.rack.reset();
   s.swap_at = std::uint32_t(s.swap_keep.size());
   if (!s.live) return;
-  s.live->engine->reset();
+  Slot& slot = *s.live;
+#ifndef HORDE_PREVIEW_PLANT_RESET_LEAVES_MORPH   // sound_probe.cpp's must-fail build: what the shell did until 2026-12-30
+  // The engine's reset forgets the morph's levels and its blend of the corners' tables, so the resolver starts over with
+  // it and says them again; left alone it said nothing until the pad next moved, and a stopped transport took the blend
+  // away. First what is still queued, so an edit made just before isn't lost; and a morph just switched off keeps its
+  // clock while its last glide runs, since a reset would leave the rows part of the way.
+  skip_morph(s, slot, std::uint32_t(slot.ci));
+  if (slot.resolver && (slot.settings.on || !slot.busy)) slot.resolver->reset(), slot.busy = true;
+#endif
+  slot.engine->reset();
   forget_voices(s);
   s.pitch.reset();
   for (auto& n : s.notes) n = HostNote{};
@@ -4124,8 +4145,9 @@ const std::string& bridge_frame(Plugin& s) {
     notes[i] = {(w & 1) != 0, int((w >> 8) & 0xFF), velocity, (w & 2) != 0};
   }
   in.notes = notes;
-  for (int o = 0; o < 2; ++o) {
-    const int m = keymap().find(o == 0 ? "osc1.unison" : "osc2.unison");
+  static const char* const kUnison[horde::kOscillators] = {"osc1.unison", "osc2.unison", "osc3.unison"};
+  for (int o = 0; o < horde::kOscillators; ++o) {
+    const int m = keymap().find(kUnison[o]);
     if (m < 0) continue;
     const horde::ParamInfo& row = keymap().row(m);
     const double v = s.shadow[manifest_index(row.id)].load(std::memory_order_relaxed);

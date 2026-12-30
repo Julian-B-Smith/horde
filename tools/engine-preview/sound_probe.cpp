@@ -1,6 +1,7 @@
 // The saved sound through the built plug-in (sound_document.h, ADR-418): what sound_document_check can't see, because it
 // has no engine. Built on demand (preview-sound-probe), and run by hand after a change to a save, a load or a build.
-//   sound_probe <clap> [<bank-velocity.clap> <bank-routes.clap> <bank-glide.clap> <drop-unknown-fx.clap>]
+//   sound_probe <clap> [<bank-velocity.clap> <bank-routes.clap> <bank-glide.clap> <drop-unknown-fx.clap> <drop-tables.clap> <reset-leaves-morph.clap>]
+//   sound_probe --tables <clap> [<drop-tables.clap> <reset-leaves-morph.clap>]    the corners' own tables alone
 //   sound_probe --save <clap> <preset>|<saved file> <file>    that preset, or that sound, with edits a user makes, as a host saves it
 //   sound_probe --same <clap> <file> <file> <most db>         two saved states play alike, to within that
 // The must-fail builds are named in that order; each has to miss its own row.
@@ -37,19 +38,32 @@ void page(Host& h, const std::string& body) {
   silence(h, 0);
   (void)h.bridge->frame(h.plugin);
 }
+constexpr int kTableSteps = 64;   // the rows' options: 0 for none, then the tables
+void corner_table(Host& h, int corner, const char* osc, int table) {
+  page(h, fmt("\"type\":\"corner\",\"index\":%d,\"values\":{\"%s.table\":%.17g}", corner, osc, double(table) / (kTableSteps - 1)));
+}
 double difference_db(const Audio& a, const Audio& b) {   // the RMS of the difference, against a's
   double d = 0, all = 0;
   for (std::size_t i = 0; i < std::min(a.l.size(), b.l.size()); ++i) d += std::pow(double(a.l[i]) - b.l[i], 2) + std::pow(double(a.r[i]) - b.r[i], 2), all += std::pow(double(a.l[i]), 2) + std::pow(double(a.r[i]), 2);
   return d == 0 ? -999 : 10 * std::log10(d / std::max(all, 1e-30));
 }
 
-// What a user does to a sound: rows, voices, the glide, an effect, the morph, its corners, modes, waypoints and locks.
+// What a user does to a sound: rows, voices, the third oscillator, tables, the glide, an effect, the morph, its corners and
+// their own tables, modes, waypoints and locks.
 void work_on(Host& h, bool morph) {
   Events e;
   e.param(h.id("osc1.level"), 0.61);
   e.param(h.id("osc1.detune"), 0.37);
   e.param(h.id("env1.release"), 0.42);
   e.param(h.id("voice.polyphony"), 4);
+  e.param(h.id("osc3.on"), 1);
+  e.param(h.id("osc3.table"), 5);
+  e.param(h.id("osc3.tablePos"), 0.4);
+  e.param(h.id("osc3.unison"), 3);
+  e.param(h.id("osc3.tableLaw"), 1);
+  e.param(h.id("mix.osc3"), 0.8);
+  e.param(h.id("osc1.table"), 3);
+  e.param(h.id("osc1.tableSpread"), 0.8);
   for (const auto& [name, text] : {std::pair("glide.law", "spring"), std::pair("glide.spring", "5"), std::pair("glide.from", "always")}) {
     double v = 0;
     if (h.id(name) != CLAP_INVALID_ID && h.params->text_to_value(h.plugin, h.id(name), text, &v)) e.param(h.id(name), v);
@@ -64,6 +78,8 @@ void work_on(Host& h, bool morph) {
   if (!morph) return;
   page(h, "\"type\":\"corner\",\"index\":1,\"values\":{\"osc1.level\":0.2,\"osc1.detune\":0.9}");
   page(h, "\"type\":\"corner\",\"index\":3,\"values\":{\"env1.release\":0.8}");
+  corner_table(h, 1, "osc1", 6), corner_table(h, 2, "osc1", 8), corner_table(h, 3, "osc1", 4);
+  corner_table(h, 1, "osc3", 2), corner_table(h, 3, "osc3", 7);
   page(h, "\"type\":\"modes\",\"modes\":{\"osc1.detune\":\"quantum\"},\"counts\":{\"osc1.level\":2}");
   page(h, "\"type\":\"waypoints\",\"key\":\"osc1.level\",\"points\":[{\"x\":0.2,\"y\":0.3,\"v\":0.4},{\"x\":0.6,\"y\":0.5,\"v\":0.7}]");
   page(h, "\"type\":\"lock\",\"key\":\"osc1.detune\",\"offsets\":[0.1,-0.2,0.3]");
@@ -119,6 +135,110 @@ Audio over_three(const char* path, const std::string& text, bool& same_bytes) {
   same_bytes = !a.l.empty() && same(a, b) && same(a, c);
   return a;
 }
+// Osc 1 alone, dry and with nothing moving it, on four tables, one a corner, the morph on under Blend. Corner by corner it is
+// that corner's own sound; between them it has to be the four sounds added in the pad's own shares (WT-11), so the shares
+// are read back out of the audio: a least-squares fit of the blend on the four corners.
+void put_four_tables(Host& h) {
+  Patch p;
+  p.preset = 4;   // Test 5: dry
+  put(h, p);
+  Json doc, none;
+  std::string error;
+  preview::sound::parse(document(h), doc, error, true);
+  preview::sound::parse("[]", none, error);
+  for (Json& c : doc.find("corners")->items) *c.find("routes") = none;
+  h.load(preview::sound::text_of(doc));
+  h.activate();
+  Events e;
+  for (const char* off : {"osc2.on", "osc3.on", "sub.on", "noise.on", "voice.mode"}) e.param(h.id(off), 0);
+  e.param(h.id("osc1.tablePos"), 0.3);
+  std::vector<float> l(kBlock), r(kBlock);
+  h.process(e, l.data(), r.data(), kBlock);
+  // Each corner is a sound of its own, so the others take these too.
+  for (int c = 0; c < 4; ++c) {
+    page(h, fmt("\"type\":\"corner\",\"index\":%d,\"values\":{\"osc2.on\":0,\"osc3.on\":0,\"sub.on\":0,\"noise.on\":0,\"voice.mode\":0,\"osc1.tablePos\":0.3}", c));
+    corner_table(h, c, "osc1", (const int[]){1, 3, 6, 8}[c]);
+  }
+  page(h, "\"type\":\"morph\",\"settings\":{\"morph.on\":1,\"morph.law\":0,\"morph.glide\":0}");
+}
+Audio at_pad(Host& h, double x, double y) {
+  page(h, fmt("\"type\":\"position\",\"x\":%.17g,\"y\":%.17g", x, y));
+  return heard(h, kNote);
+}
+bool shares_of(const Audio& blend, const Audio (&corner)[4], double (&share)[4], double& left_db) {
+  double a[4][5] = {};
+  for (std::size_t i = 0; i < blend.l.size(); ++i)
+    for (int r = 0; r < 4; ++r) {
+      for (int c = 0; c < 4; ++c) a[r][c] += double(corner[r].l[i]) * corner[c].l[i];
+      a[r][4] += double(corner[r].l[i]) * blend.l[i];
+    }
+  for (int p = 0; p < 4; ++p) {
+    int best = p;
+    for (int r = p; r < 4; ++r) if (std::fabs(a[r][p]) > std::fabs(a[best][p])) best = r;
+    std::swap(a[p], a[best]);
+    if (std::fabs(a[p][p]) < 1e-9) return false;
+    for (int r = 0; r < 4; ++r)
+      for (int c = 4; r != p && c >= p; --c) a[r][c] -= a[p][c] * a[r][p] / a[p][p];
+  }
+  double sum = 0, rest = 0, all = 0;
+  for (int r = 0; r < 4; ++r) sum += share[r] = a[r][4] / a[r][r];
+  for (std::size_t i = 0; i < blend.l.size(); ++i) {
+    double x = blend.l[i];
+    for (int c = 0; c < 4; ++c) x -= share[c] * corner[c].l[i];
+    rest += x * x, all += double(blend.l[i]) * blend.l[i];
+  }
+  for (double& s : share) s /= sum;   // one gain holds the loudness (WT-16): the shares are what is judged
+  left_db = 10 * std::log10(rest / std::max(all, 1e-30));
+  return true;
+}
+bool tables_blend(std::string& what) {
+  Host h;
+  put_four_tables(h);
+  Audio corner[4];
+  for (int c = 0; c < 4; ++c) corner[c] = at_pad(h, c & 1, c >> 1);
+  bool ok = peak_of(corner[0]) > 0.001;
+  for (const auto& [x, y] : {std::pair(0.5, 0.5), std::pair(0.25, 0.75), std::pair(0.6, 0.0)}) {
+    const double want[4] = {(1 - x) * (1 - y), x * (1 - y), (1 - x) * y, x * y};
+    double got[4] = {}, left = 0;
+    ok = shares_of(at_pad(h, x, y), corner, got, left) && ok;
+    for (int c = 0; c < 4; ++c) ok = ok && std::fabs(got[c] - want[c]) < 0.002;
+    ok = ok && left < -60;
+    what += fmt("%s%.2f,%.2f: %.3f %.3f %.3f %.3f, %.0f dB left", what.empty() ? "" : "; ", x, y, got[0], got[1], got[2], got[3], left);
+  }
+  return ok;
+}
+// A host's reset (a transport stopped, in some) in the middle of the pad: the next note is the one a fresh start plays.
+bool reset_keeps_blend(std::string& what) {
+  Host h;
+  put_four_tables(h);
+  const Audio fresh = at_pad(h, 0.5, 0.5);
+  h.plugin->reset(h.plugin);
+  const Audio after = play(h, kNote, kBlock);
+  what = fmt("the note after it, %.1f dB from a fresh start's", difference_db(fresh, after));
+  return same(fresh, after) && peak_of(fresh) > 0.001;
+}
+void check_tables(const char* clap, const char* drop_tables, const char* reset_leaves) {
+  std::string what, morphed;
+  bool ok = tables_blend(what);
+  say("tables", ok, "a table in each corner: the pad's shares, heard", what);
+  ok = reset_keeps_blend(what);
+  say("tables", ok, "a host's reset with the pad between them", what);
+  if (!drop_tables) return;
+  what.clear();
+  open_factory(drop_tables);
+  ok = tables_blend(what);
+  say("tables", !ok, "control: a shell that drops the blends", what);
+  open_factory(reset_leaves);
+  ok = reset_keeps_blend(what);
+  say("tables", !ok, "control: a reset that leaves the morph behind", what);
+  open_factory(clap);
+}
+int tests_in_bank(Host& h) {   // how many test patches stand before the factory bank in this build
+  int n = 0;
+  for (; n < bank_size(h); ++n)
+    if (patch_of(h, std::to_string(n)).name.rfind("Test ", 0) != 0) break;
+  return n;
+}
 std::string slurp(const char* path) {
   std::ifstream f(path, std::ios::binary);
   std::stringstream all;
@@ -147,8 +267,14 @@ int main(int argc, char** argv) {
     say("same", loaded && peak_of(x) > 0.001 && d <= std::atof(argv[5]), argv[3], fmt("against %s: %.1f dB", argv[4], d));
     return failures ? 1 : 0;
   }
-  if ((argc != 2 && argc != 6) || !open_factory(argv[1])) { std::fprintf(stderr, "usage: sound_probe <clap> [<4 must-fail builds>]\n"); return 2; }
   audio_thread = pthread_self();
+  if ((argc == 3 || argc == 5) && mode == "--tables") {
+    if (!open_factory(argv[2])) return 2;
+    check_tables(argv[2], argc == 5 ? argv[3] : nullptr, argc == 5 ? argv[4] : nullptr);
+    std::printf(failures ? "sound probe, tables: RED, %d failed\n" : "sound probe, tables: GREEN\n", failures);
+    return failures ? 1 : 0;
+  }
+  if ((argc != 2 && argc != 8) || !open_factory(argv[1])) { std::fprintf(stderr, "usage: sound_probe <clap> [<6 must-fail builds>]\n"); return 2; }
   int size = 0;
   { Host h; size = bank_size(h); }
 
@@ -192,6 +318,13 @@ int main(int argc, char** argv) {
       say("work", loads && again == text, what, "reloaded and duplicated: the same text");
       say("work", same(x, y) && same(x, z) && peak_of(x) > 0.0005, what, fmt("the same samples, reloaded and duplicated (first difference %ld), peak %.3f", first_difference(x, y), peak_of(x)));
       say("work", !same(x, before), what, "control: the work is heard");
+      if (!morph) {
+        Events off;
+        off.param(b.id("osc3.on"), 0);
+        std::vector<float> l(kBlock), r(kBlock);
+        b.process(off, l.data(), r.data(), kBlock);
+        say("work", !same(x, heard(b)), what, "control: Osc 3 is part of what came back");
+      }
       say("work", saved == text || saved[0] != '{', what, saved[0] == '{' ? "the host gets that text" : "this build gives a host the older text");
     }
 
@@ -254,7 +387,7 @@ int main(int argc, char** argv) {
     std::string what;
     const bool all = kept(what);
     say("kept", all, "a made-up effect, key, table and member, loaded and saved", all ? "all there, and gone once another preset is loaded" : "missing:" + what);
-    if (argc == 6) {
+    if (argc == 8) {
       open_factory(argv[5]);
       what.clear();
       say("kept", !kept(what), "control: a save that forgets the effects it lacks", "missing:" + what);
@@ -290,9 +423,11 @@ int main(int argc, char** argv) {
     a.activate();
     std::vector<float> l(kBlock), r(kBlock);
     a.process(e, l.data(), r.data(), kBlock);
-    const bool loads = b.load(fmt("horde-engine-preview 2\npreset %d\n%d 0.33\n", 21 - 10, level));
+    const bool loads = b.load(fmt("horde-engine-preview 2\npreset %d\n%d 0.33\n", 21 - tests_in_bank(b), level));
     say("old text", loads && document(a) == document(b) && same(heard(a), heard(b)), "a build before the document", loads ? "restored: the same sound as that preset with that edit" : "refused");
   }
+
+  check_tables(argv[1], argc == 8 ? argv[6] : nullptr, argc == 8 ? argv[7] : nullptr);
 
   // One document over three running presets whose own rows, routes and glide all differ.
   {
@@ -301,7 +436,7 @@ int main(int argc, char** argv) {
     const Audio a = over_three(argv[1], text, alike);
     say("over", alike && peak_of(a) > 0.001, "a sound with both routes and a spring, over three running presets", "the same samples");
     say("over", !same(a, over(0, first)), "control", "without those routes and that glide it reads as different");
-    for (int k = 2; k < 5 && argc == 6; ++k) {
+    for (int k = 2; k < 5 && argc == 8; ++k) {
       (void)over_three(argv[k], text, twin);
       say("over", !twin, "control: that part read from the bank entry", argv[k]);
     }

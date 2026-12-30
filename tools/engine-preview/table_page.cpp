@@ -77,7 +77,7 @@ constexpr const char* kScript = R"JS(
   };
   function tell(m) { m.seq = sent; native(JSON.stringify(m)); }
   function clamp01(x) { return x < 0 ? 0 : x > 1 ? 1 : x; }
-  var KEYS = ['osc1.table', 'osc1.tablePos', 'osc2.table', 'osc2.tablePos'];
+  var KEYS = ['osc1.table', 'osc1.tablePos', 'osc2.table', 'osc2.tablePos', 'osc3.table', 'osc3.tablePos'];
   var corner = [0, 1, 2, 3].map(function () { return {}; }), own = {}, later = {}, touching = null, armed = false;
   // The morph as the page last set it or the plug-in last said it: the page keeps its own to itself inside the plug-in.
   var pad = { on: false, audible: 0, x: 0, y: 0, own: 0 };

@@ -323,11 +323,11 @@ Message parse_message(std::string_view json, const KeyMap& keys, const TestKeys*
   } else if (m.type == "want") {
     m.kind = Kind::Want;
     if (doc.hasObjectMember("osc") && doc["osc"].isArray()) {
-      m.want.osc[0] = m.want.osc[1] = false;
+      for (bool& one : m.want.osc) one = false;
       const auto osc = doc["osc"];
       for (std::uint32_t i = 0; i < osc.size(); ++i) {
         double n = 0;
-        if (number_of(osc[i], n) && (n == 1 || n == 2)) m.want.osc[int(n) - 1] = true;
+        if (number_of(osc[i], n) && (n == 1 || n == 2 || n == 3)) m.want.osc[int(n) - 1] = true;
       }
     }
     if (doc.hasObjectMember("members") && doc["members"].isBool()) m.want.members = doc["members"].getBool();
@@ -641,7 +641,7 @@ std::string observe_json(const FrameInputs& in, const Want& want) {
       out += "null";
     }
     out += ",\"osc\":[";
-    for (int o = 0; o < 2; ++o) {
+    for (int o = 0; o < horde::kOscillators; ++o) {
       if (o) out += ',';
       if (!want.osc[o]) { out += "null"; continue; }
       out += "{\"R\":";
@@ -665,7 +665,7 @@ std::string observe_json(const FrameInputs& in, const Want& want) {
         out += ']';
       }
       out += ",\"blades\":[";
-      for (int b = 0; b < 2; ++b) {
+      for (int b = 0; o < 2 && b < 2; ++b) {   // Osc 3 has no blades
         if (b) out += ',';
         out += "{\"pos\":";
         put_float(out, v.window_position[o][b]);
@@ -678,8 +678,9 @@ std::string observe_json(const FrameInputs& in, const Want& want) {
     out += "]}";
   }
   out += "],\"meters\":{";
-  static const char* const kSources[4] = {"osc1", "osc2", "sub", "noise"};
-  for (int s = 0; s < 4; ++s) {
+  static const char* const kSources[] = {"osc1", "osc2", "sub", "noise", "osc3"};
+  static_assert(std::size(kSources) == horde::kSources, "a source without a name");
+  for (int s = 0; s < horde::kSources; ++s) {
     out += quoted(kSources[s]) + ":{\"peak\":";
     put_float(out, f ? f->meters.source[s].peak : 0.0f);
     out += ",\"clip\":";
@@ -769,7 +770,7 @@ std::string morph_json(const MorphFrame& m) {
   if (m.texts) out += ",\"texts\":[" + quoted(m.texts[0]) + ',' + quoted(m.texts[1]) + ']';
   if (m.levels) {
     out += ",\"levels\":[";
-    for (int s = 0; s < 4; ++s) {
+    for (int s = 0; s < horde::kSources; ++s) {
       if (s) out += ',';
       put_num(out, m.levels[s]);   // NaN reads as null: an engine without the morph level (horde_engine.h)
     }

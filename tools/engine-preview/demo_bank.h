@@ -50,13 +50,16 @@ struct Demo {
 bool read(std::string_view json, const std::vector<horde::BankPreset>& factory, std::vector<Demo>& out, std::string& error);
 
 // The test patches (test_bank.json, ADR-439): what the wavetable builds open on until the factory bank is voiced for it.
-// One sound each, no corners: every row it sets over the engine's defaults, in demo_bank.json's units and names.
+// One sound each: every row it sets over the engine's defaults, in demo_bank.json's units and names. A patch that names
+// `corners` is the pad's: each corner's own rows over those, and D.2's settings as a demo names them.
 struct TableMove { int env = 2, osc = 1; double amount = 0; };   // ENV 2 or 3 on oscN.tablePos, per note: `amount` of the table at full level
 struct TestPatch {
   std::string name, state, fx;       // fx: a chunk's `fx` section (tools/rack/chunk.h), empty for a dry patch
   double glide_s = 0, trim_db = 0;   // trim: taken off the levelled out.level, so an eight-note chord keeps its headroom
   bool glide_always = false;
   std::vector<TableMove> moves;
+  std::string corners[4];            // A to D, or empty: `state` in all four with the morph off
+  std::vector<std::pair<std::string, double>> settings;
 };
 bool read_tests(std::string_view json, std::vector<TestPatch>& out, std::string& error);
 

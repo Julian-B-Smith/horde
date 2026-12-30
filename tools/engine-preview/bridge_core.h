@@ -99,7 +99,7 @@ class TestKeys {
 
 // ---- messages from the page -------------------------------------------------------------------------------------
 struct Want {
-  bool osc[2] = {true, true};   // which oscillators' parts the page draws (want.osc names them 1 and 2)
+  bool osc[horde::kOscillators] = {true, true, false};   // which oscillators' parts the page draws: want.osc names them 1 to 3, and a page that names none knows two
   bool members = false;         // members' phases and levels
   bool cycles = false;          // GN-41's member cycles: the engine has none yet, so this slice never sends them
   bool summed = false;          // GN-4's summed output, the plug-in's own tap (B632): observe.summed
@@ -233,8 +233,8 @@ struct NoteSlot {
 
 // What one `observe` is built from. Section 3 pins its decoded shape:
 //   {sounding, voices: [{level, env: [4 stages], notes: {key, vel, gate}, osc: [{R, psi, frame, phases, levels,
-//    blades: [{pos, width}]}]}], meters: {osc1, osc2, sub, noise, out: {peak, clip}, slots: [..] (B714)},
-//    latches: {clip, nonFinite},
+//    blades: [{pos, width}]}]}], meters: {osc1, osc2, sub, noise, osc3, out: {peak, clip}, slots: [..] (B714)},
+//    latches: {clip, nonFinite},     Osc 3 is the third of `osc`, null until asked for, with no blades
 //    counters: {IF-9's}}
 // plus, only when want.summed asks (B632; section 3 has no shape for it, so this is the simplest): summed: {rate,
 // samples: [..]}, the plug-in's own output, mono ((L + R) / 2), the newest window, every 16th sample.
@@ -242,7 +242,7 @@ struct FrameInputs {
   const horde::GuiFrame* frame = nullptr;   // the engine's latest RC-8 frame, or null before its first
   bool engine_silent = true;                // OU-4, as the audio thread last saw it
   const NoteSlot* notes = nullptr;          // horde::kMaxVoices of them, by engine voice index
-  int unison[2] = {horde::kMaxMembers, horde::kMaxMembers};   // members to send per oscillator
+  int unison[horde::kOscillators] = {horde::kMaxMembers, horde::kMaxMembers, horde::kMaxMembers};   // members to send per oscillator
   bool out_tapped = false;                  // the plug-in's own output peak since the last frame, when it has one
   float out_peak = 0;
   const std::string* slot_meters = nullptr; // the rack's slots (rack/descriptor.h slot_meters_json): meters.slots
@@ -267,7 +267,7 @@ std::string observe_json(const FrameInputs& in, const Want& want);
 //    sets: [{group, voice, settings: [{id, target, heard}]}]   IF-10's heard setting set of every group that holds one,
 //                                        for the lowest sounding voice; every frame while one does (a 1.0 resolver
 //                                        sends no sets, ADR-377, so in 1.0 it stays empty)
-//    levels: [osc1, osc2, sub, noise],   IF-10's heard morph level of each source (MO-26), every frame (B639)
+//    levels: [osc1, osc2, sub, noise, osc3],   IF-10's heard morph level of each source (MO-26), every frame (B639)
 //    counters: {refusedWaypoints, refusedLocks, droppedInputs, droppedEvents},   the resolver's, every frame
 //    waypoints: {key: [[x, y, v], ...]}, waypointLaw: {law, clamp}, locks: {key: [dB, dC, dD]}   only when changed
 //   }
@@ -288,7 +288,7 @@ struct MorphFrame {
   const std::vector<std::pair<std::string, double>>* heard = nullptr;
   const std::string* texts = nullptr;                                 // two heard texts, or null
   const std::vector<HeardGroup>* sets = nullptr;
-  const double* levels = nullptr;                                     // four, or null
+  const double* levels = nullptr;                                     // one a source, or null
   const horde::ResolverCounters* counters = nullptr;
   const std::vector<std::pair<std::string, std::vector<horde::Waypoint>>>* waypoints = nullptr;   // keys holding any
   const horde::WaypointLaw* law = nullptr;                            // with `clamp`, or null: unchanged

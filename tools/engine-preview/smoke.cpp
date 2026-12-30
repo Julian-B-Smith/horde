@@ -1195,6 +1195,7 @@ std::vector<float> fade_offline(int preset) {
           ev.sample = std::uint32_t(m.sample - clock);
           if (m.kind == horde::MorphEvent::Kind::Param) ev.type = horde::EventType::Param, ev.param_id = m.param_id, ev.value = m.value, ev.landing = m.landing;
           else if (m.kind == horde::MorphEvent::Kind::Level) ev.type = horde::EventType::MorphLevel, ev.integer = m.source, ev.value = m.value;
+          else if (m.kind == horde::MorphEvent::Kind::Tables) ev.type = horde::EventType::TableBlend, ev.integer = m.osc, ev.tables = &m.tables, ev.landing = m.landing;
           else if (m.kind == horde::MorphEvent::Kind::Ratios) { e->set_ratios(m.osc, m.text); continue; }   // at the span's start: its boundary
           else continue;
           events.push_back(ev);

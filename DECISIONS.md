@@ -16017,3 +16017,12 @@ ADR-432 (the human's four rulings by poll, 2026-12-16; the lead's PR #1585) hand
 2. **The new plug-in shows as "horde (new)"** in a host's list, in CLAP, VST3 and AU, until the legacy plug-in is gone. Only the shown name changes: the ids, file names and folders stay, so projects saved with it keep opening. The identity check no longer allows any two of the plug-ins to show one name.
 
 **FX device (ADR-254):** none. **CPU:** none; one comparison moved.
+
+**Amendment A2 (the lead's build, 2026-12-30): the third oscillator and a table in each corner are saved.** `osc3.*`, `mix.osc3`, `oscN.tableSpread` and `oscN.tableLaw` are host parameters under the engine's own append-only ids, and members of the saved sound; each corner's `tables` gains an `osc3.table`.
+
+- **Migration: none.** A project saved before holds none of these, so it opens with the third oscillator off, the spread at 0 and the law linear, which is how it played.
+- **A build from before today** that opens a newer project plays it without them and carries them through its own save (ADR-418).
+- **A host's reset now restarts the morph with the engine.** Before, a stopped transport or a sample-rate change took the pad's fades (and now its table blend) away until the pad next moved.
+- **Three more test patches** stand in front of the factory bank, so the Preset parameter's number for a factory preset moves by three. Saved projects name their preset and don't move; automation of Preset itself, in a project made with a test build, does.
+
+**FX device (ADR-254):** none. **CPU:** a rise only where the third oscillator or a blend is on; the third oscillator off costs nothing by the engine's own render.

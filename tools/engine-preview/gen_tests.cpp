@@ -79,11 +79,19 @@ int main(int argc, char** argv) {
     if (std::fabs(bank.presets[std::size_t(i)].loudness_lufs - bank.median_lufs) < 0.01) ++on_target, reference = i;
   if (on_target < 5) { std::fprintf(stderr, "gen_tests: only %d of nine presets on one loudness: no target\n", on_target); return 1; }
   // Enough copies of that preset that it is the median whatever the tests measure.
-  std::vector<horde::BankPreset> levelled(tests.size() + 1, some[std::size_t(reference)]);
-  for (const auto& t : tests) {
+  // Every corner of a pad patch is levelled as a sound of its own, so the pad doesn't travel in loudness.
+  std::vector<std::string*> states;
+  std::vector<std::size_t> of;   // each state's patch
+  for (std::size_t i = 0; i < tests.size(); ++i) {
+    states.push_back(&tests[i].state), of.push_back(i);
+    for (std::string& corner : tests[i].corners)
+      if (!corner.empty()) states.push_back(&corner), of.push_back(i);
+  }
+  std::vector<horde::BankPreset> levelled(states.size() + 1, some[std::size_t(reference)]);
+  for (std::size_t k = 0; k < states.size(); ++k) {
     horde::BankPreset p;
-    p.name = t.name;
-    p.state = t.state;
+    p.name = tests[of[k]].name + (k ? " " + std::to_string(k) : "");
+    p.state = *states[k];
     levelled.push_back(p);
   }
   horde::LevelReport report;
@@ -91,18 +99,28 @@ int main(int argc, char** argv) {
 
   std::ofstream out(argv[2]);
   char number[64];
-  for (std::size_t i = 0; i < tests.size(); ++i) {
-    std::string& state = tests[i].state;
-    const auto& how = report.presets[tests.size() + 1 + i];
-    const double db = level_db(levelled[tests.size() + 1 + i].state, tests[i].trim_db, state);
+  for (std::size_t k = 0; k < states.size(); ++k) {
+    const auto& how = report.presets[states.size() + 1 + k];
+    const double trim = tests[of[k]].trim_db, db = level_db(levelled[states.size() + 1 + k].state, trim, *states[k]);
     if (!std::isfinite(db)) return 1;
-    std::printf("gen_tests: %-28s out.level %.2f dB (trim %.1f%s%s)\n", tests[i].name.c_str(), db, tests[i].trim_db, how.clamped ? ", CLAMPED" : "", how.shortfall_db > 0 ? ", stopped by its peak" : "");
+    std::printf("gen_tests: %-28s out.level %.2f dB (trim %.1f%s%s)\n", tests[of[k]].name.c_str(), db, trim, how.clamped ? ", CLAMPED" : "", how.shortfall_db > 0 ? ", stopped by its peak" : "");
+  }
+  for (std::size_t i = 0; i < tests.size(); ++i) {
     out << "static const TableMove kTestMoves" << i << "[] = {";
     for (const auto& m : tests[i].moves) {
       std::snprintf(number, sizeof number, "%.17g", m.amount);
       out << "{" << m.env << ", " << m.osc << ", " << number << "}, ";
     }
     out << "{0, 0, 0}};\n";
+    if (tests[i].corners[0].empty()) continue;
+    out << "static const DemoSetting kTestSettings" << i << "[] = {";
+    for (const auto& [key, v] : tests[i].settings) {
+      std::snprintf(number, sizeof number, "%.17g", v);
+      out << "{\"" << key << "\", " << number << "}, ";
+    }
+    out << "{nullptr, 0}};\nstatic const char* const kTestCorners" << i << "[4] = {";
+    for (const std::string& corner : tests[i].corners) out << "R\"HORDEBANK(" << corner << ")HORDEBANK\", ";
+    out << "};\nstatic const EmbeddedMorph kTestMorph" << i << " = {\"\", kTestCorners" << i << ", kTestSettings" << i << ", " << tests[i].settings.size() << ", nullptr, 0};\n";
   }
   const choc::value::Value doc = choc::json::parse(text.str());
   const auto patches = doc["patches"];
@@ -120,7 +138,7 @@ int main(int argc, char** argv) {
   for (std::size_t i = 0; i < tests.size(); ++i) {
     std::snprintf(number, sizeof number, "%.17g", tests[i].glide_s);
     out << "{R\"HORDEBANK(" << tests[i].name << ")HORDEBANK\", R\"HORDEBANK(" << tests[i].state << ")HORDEBANK\", nullptr, 0, " << number << ", "
-        << (tests[i].glide_always ? "true" : "false") << ", nullptr, R\"HORDEBANK(" << tests[i].fx << ")HORDEBANK\", kTestMoves" << i << ", " << tests[i].moves.size() << "},\n";
+        << (tests[i].glide_always ? "true" : "false") << ", " << (tests[i].corners[0].empty() ? "nullptr" : "&kTestMorph" + std::to_string(i)) << ", R\"HORDEBANK(" << tests[i].fx << ")HORDEBANK\", kTestMoves" << i << ", " << tests[i].moves.size() << "},\n";
   }
   out << "};\ninline constexpr int kTestSize = " << tests.size() << ";\n";
   return out.good() ? 0 : 1;

@@ -16,8 +16,14 @@
 
 namespace preview::tables {
 
-inline bool is_table_key(std::string_view key) { return key == "osc1.table" || key == "osc2.table"; }
-inline bool is_position_key(std::string_view key) { return key == "osc1.tablePos" || key == "osc2.tablePos"; }
+inline bool is_table_key(std::string_view key) { return key == "osc1.table" || key == "osc2.table" || key == "osc3.table"; }
+// The rows that came with the tables: every one of the third oscillator's, and each oscillator's own.
+inline bool is_new_row(std::string_view key) {
+  if (key.substr(0, 5) == "osc3." || key == "mix.osc3" || is_table_key(key)) return true;
+  if (key.substr(0, 5) != "osc1." && key.substr(0, 5) != "osc2.") return false;
+  key.remove_prefix(5);
+  return key == "tablePos" || key == "tableSpread" || key == "tableLaw";
+}
 #ifdef HORDE_HAS_TABLES
 inline const char* name_of(int i) { return wt::SharedTables::name_of(i); }
 #else
@@ -34,12 +40,13 @@ inline const char* text(int value) { return value <= 0 || count() == 0 ? "None" 
 constexpr int kPageUnison = 9;
 std::string page_script();
 
-// The engine's rows as a page written before the tables knows them. A page whose manifest is exactly this one fits, since
-// the script above speaks for every difference; any other difference is still a mismatch, named in the window.
+// The engine's rows as a page written before the tables knows them. A page whose manifest is exactly this one fits: the
+// script above speaks for Osc 1's and 2's tables, and the rows the page can't show yet are the host's alone until it is
+// written for them. Any other difference is still a mismatch, named in the window.
 inline std::vector<horde::ParamInfo> page_rows(const std::vector<const horde::ParamInfo*>& all) {
   std::vector<horde::ParamInfo> out;
   for (const auto* p : all) {
-    if (is_table_key(p->key) || is_position_key(p->key)) continue;
+    if (is_new_row(p->key)) continue;
     out.push_back(*p);
     if (!std::strcmp(p->key, "osc1.unison") || !std::strcmp(p->key, "osc2.unison")) out.back().steps = kPageUnison, out.back().hi = kPageUnison;
   }

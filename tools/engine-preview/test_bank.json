@@ -1,5 +1,5 @@
 {
-  "_about": "The test patches a wavetable build opens on (gen_tests.cpp, ADR-439), until the factory bank is voiced for tables. Rows are the engine's keys, in their units or option names, over its defaults; blades stay off. glide in seconds, trim in dB off the levelled Level (so an eight-note chord peaks under -6 dBFS). glideSet: glide_voice.h's settings by name, in units or option names, over glide's. moves: an envelope on a table's position, per note, amount 1 the whole table. fx: \"<slot> <module>\", its keys in units.",
+  "_about": "The test patches a wavetable build opens on (gen_tests.cpp, ADR-439), until the factory bank is voiced for tables. Rows are the engine's keys, in their units or option names, over its defaults; blades stay off. glide in seconds, trim in dB off the levelled Level (so an eight-note chord peaks under -6 dBFS). glideSet: glide_voice.h's settings by name, in units or option names, over glide's. moves: an envelope on a table's position, per note, amount 1 the whole table. corners: a pad patch's own rows at A to D over `rows`, and morph: its settings (demo_bank.json's). fx: \"<slot> <module>\", its keys in units.",
   "patches": [
     {"name": "Test 1 Vowel choir",
      "rows": {"voice.polyphony": 8, "osc1.table": "Vowel", "osc1.tablePos": 0.1, "osc1.unison": 6, "osc1.detune": 0.16, "osc1.distribution": "Gaussian", "osc1.coupling": 0.12, "osc1.driftDepth": 7, "osc1.driftRate": 0.35, "osc1.phaseRandom": 100, "osc1.width": 0.9,
@@ -85,6 +85,32 @@
               "env1.attack": 0.004, "env1.decay": 1.4, "env1.sustain": 0.7, "env1.release": 0.5,
               "env2.attack": 0.3, "env2.decay": 1, "env2.sustain": 0.4, "env2.release": 0.5},
      "moves": [{"env": 2, "osc": 1, "amount": 0.4}],
-     "fx": {"2 scape": {"verb.mix": 0.22, "verb.decay": 2.6}}}
+     "fx": {"2 scape": {"verb.mix": 0.22, "verb.decay": 2.6}}},
+
+    {"name": "Test 11 Three oscillators", "trim": -3,
+     "rows": {"voice.polyphony": 8, "osc1.table": "Sine to saw", "osc1.tablePos": 0.45, "osc1.unison": 5, "osc1.detune": 0.13, "osc1.phaseRandom": 100, "osc1.width": 0.9,
+              "osc2.on": "on", "osc2.table": "Pulse width", "osc2.tablePos": 0.2, "osc2.octave": -1, "osc2.unison": 2, "osc2.detune": 0.08, "osc2.phaseRandom": 100, "osc2.width": 0.4, "mix.osc2": -4,
+              "osc3.on": "on", "osc3.table": "Vowel", "osc3.tablePos": 0.15, "osc3.octave": 1, "osc3.unison": 3, "osc3.detune": 0.1, "osc3.phaseRandom": 100, "osc3.width": 1, "osc3.env": "ENV 2", "mix.osc3": -7,
+              "env1.attack": 0.02, "env1.decay": 1.4, "env1.sustain": 0.75, "env1.release": 0.6,
+              "env2.attack": 0.6, "env2.decay": 1.8, "env2.sustain": 0.6, "env2.release": 0.8,
+              "env3.attack": 1.2, "env3.decay": 2, "env3.sustain": 0.4, "env3.release": 0.6},
+     "moves": [{"env": 3, "osc": 1, "amount": 0.35}, {"env": 2, "osc": 3, "amount": 0.7}],
+     "fx": {"2 scape": {"verb.mix": 0.18, "verb.decay": 2.2}}},
+
+    {"name": "Test 12 Four tables on the pad", "trim": -3,
+     "morph": {"morph.law": "Blend", "morph.glide": 0.05},
+     "rows": {"voice.polyphony": 8, "osc1.tablePos": 0.35, "osc1.unison": 5, "osc1.detune": 0.12, "osc1.phaseRandom": 100, "osc1.width": 0.9,
+              "env1.attack": 0.03, "env1.decay": 1.2, "env1.sustain": 0.85, "env1.release": 0.7,
+              "env2.attack": 1.5, "env2.decay": 2.5, "env2.sustain": 0.4, "env2.release": 0.8},
+     "corners": [{"osc1.table": "Vowel", "osc1.tablePos": 0.2}, {"osc1.table": "Hard sync", "osc1.tablePos": 0.35}, {"osc1.table": "Organ", "osc1.tablePos": 0.3}, {"osc1.table": "FM", "osc1.tablePos": 0.25}],
+     "moves": [{"env": 2, "osc": 1, "amount": 0.3}],
+     "fx": {"2 scape": {"verb.mix": 0.2, "verb.decay": 2.4}}},
+
+    {"name": "Test 13 Spread swarm", "trim": -3,
+     "rows": {"voice.polyphony": 8, "osc1.table": "Vowel", "osc1.tablePos": 0.5, "osc1.tableSpread": 0.7, "osc1.unison": 9, "osc1.detune": 0.18, "osc1.distribution": "Gaussian", "osc1.driftDepth": 6, "osc1.driftRate": 0.3, "osc1.phaseRandom": 100, "osc1.width": 1,
+              "env1.attack": 0.2, "env1.decay": 1.5, "env1.sustain": 0.85, "env1.release": 1.1,
+              "env2.attack": 3, "env2.decay": 4, "env2.sustain": 0.3, "env2.release": 2},
+     "moves": [{"env": 2, "osc": 1, "amount": -0.3}],
+     "fx": {"2 scape": {"verb.mix": 0.22, "verb.decay": 2.8}}}
   ]
 }

@@ -105,6 +105,24 @@ bool setting_v(int i, const ValueView& value, double& v, std::string& why) {
   return std::isfinite(v) && v >= 0 && v <= 1;
 }
 
+// A preset's `morph` object: the morph on, and every setting it names.
+bool settings_of(const ValueView& p, const std::string& name, std::vector<std::pair<std::string, double>>& out, std::string& error) {
+  out.emplace_back("morph.on", 1.0);
+  if (!p.hasObjectMember("morph")) return true;
+  const ValueView m = p["morph"];
+  if (!m.isObject()) { error = name + ": morph is not an object"; return false; }
+  for (std::uint32_t i = 0; i < m.size(); ++i) {
+    const auto member = m.getObjectMemberAt(i);
+    const int s = morph::find_setting(member.name);
+    std::string why;
+    double v = 0;
+    if (s < 0) { error = name + ": no morph setting " + std::string(member.name); return false; }
+    if (!setting_v(s, member.value, v, why)) { error = name + ": " + std::string(member.name) + ": " + why; return false; }
+    out.emplace_back(member.name, v);
+  }
+  return true;
+}
+
 std::uint64_t refusals(const horde::Counters& c) {
   return c.refused_nonfinite + c.clamped + c.refused_unknown_option + c.refused_param_id + c.refused_ratios;
 }
@@ -174,20 +192,7 @@ bool read(std::string_view json, const std::vector<horde::BankPreset>& factory, 
     if (p.hasObjectMember("glideAlways") && p["glideAlways"].isBool()) d.glide_always = p["glideAlways"].getBool();
 
     // D.2: the morph on, and every setting the file names; the rest stay at D.2's defaults.
-    d.settings.emplace_back("morph.on", 1.0);
-    if (p.hasObjectMember("morph")) {
-      const ValueView m = p["morph"];
-      if (!m.isObject()) { error = d.name + ": morph is not an object"; return false; }
-      for (std::uint32_t i = 0; i < m.size(); ++i) {
-        const auto member = m.getObjectMemberAt(i);
-        const int s = morph::find_setting(member.name);
-        std::string why;
-        double v = 0;
-        if (s < 0) { error = d.name + ": no morph setting " + std::string(member.name); return false; }
-        if (!setting_v(s, member.value, v, why)) { error = d.name + ": " + std::string(member.name) + ": " + why; return false; }
-        d.settings.emplace_back(member.name, v);
-      }
-    }
+    if (!settings_of(p, d.name, d.settings, error)) return false;
     if (p.hasObjectMember("modes")) {
       const ValueView m = p["modes"];
       for (std::uint32_t i = 0; m.isObject() && i < m.size(); ++i) {
@@ -282,8 +287,8 @@ bool read_tests(std::string_view json, std::vector<TestPatch>& out, std::string&
         TableMove m;
         double env = 0, osc = 0;
         if (!moves[i].isObject() || !number_of(moves[i]["env"], env) || !number_of(moves[i]["osc"], osc) || !number_of(moves[i]["amount"], m.amount) || (env != 2 && env != 3) ||
-            (osc != 1 && osc != 2) || std::fabs(m.amount) > 1) {
-          error = t.name + ": move " + std::to_string(i) + " is not {env 2 or 3, osc 1 or 2, amount -1 to 1}";
+            (osc != 1 && osc != 2 && osc != 3) || std::fabs(m.amount) > 1) {
+          error = t.name + ": move " + std::to_string(i) + " is not {env 2 or 3, osc 1 to 3, amount -1 to 1}";
           return false;
         }
         m.env = int(env);
@@ -316,6 +321,16 @@ bool read_tests(std::string_view json, std::vector<TestPatch>& out, std::string&
     std::string where = t.name;
     if (!apply(*e, p["rows"], false, where, error)) return false;
     t.state = e->save_state();
+    if (p.hasObjectMember("corners")) {
+      if (!p["corners"].isArray() || p["corners"].size() != 4) { error = t.name + ": corners is not four objects"; return false; }
+      if (!settings_of(p, t.name, t.settings, error)) return false;
+      for (std::uint32_t c = 0; c < 4; ++c) {
+        where = t.name + " corner " + "ABCD"[c];
+        if (!e->load_state(t.state).ok || !apply(*e, p["corners"][c], true, where, error)) return false;
+        t.corners[c] = e->save_state();
+      }
+      t.state = t.corners[0];   // what plays with the pad at rest, as a demo's
+    }
     out.push_back(std::move(t));
   }
   return true;

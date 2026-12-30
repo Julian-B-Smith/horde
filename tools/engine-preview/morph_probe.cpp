@@ -180,13 +180,13 @@ struct BlockRow {
   std::uint32_t frames = 0;
   double took = 0, cpu = 0, x = 0, y = 0;
   std::string levels, heard, texts, counters, dropped;
-  int on = 0;   // the sources the engine holds on after this block, from the frame's heard switches (bit 0 osc 1 .. bit 3 noise)
+  int on = 0;   // the sources the engine holds on after this block, from the frame's heard switches (bit 0 osc 1 .. bit 3 noise, bit 4 osc 3)
 };
-const char* const kSwitches[4] = {"osc1.on", "osc2.on", "sub.on", "noise.on"};
+const char* const kSwitches[] = {"osc1.on", "osc2.on", "sub.on", "noise.on", "osc3.on"};
 std::string sources(int on) {
-  static const char* const kName[4] = {"osc1", "osc2", "sub", "noise"};
+  static const char* const kName[] = {"osc1", "osc2", "sub", "noise", "osc3"};
   std::string s;
-  for (int k = 0; k < 4; ++k)
+  for (int k = 0; k < int(std::size(kName)); ++k)
     if (on >> k & 1) s += std::string(s.empty() ? "" : "+") + kName[k];
   return s.empty() ? "NONE" : s;
 }
@@ -230,7 +230,7 @@ struct Instance {
     }
   }
   void read_switches(const std::string& heard) {
-    for (int k = 0; k < 4; ++k) {
+    for (int k = 0; k < int(std::size(kSwitches)); ++k) {
       const std::size_t at = heard.find(std::string("\"") + kSwitches[k] + "\":");
       if (at != std::string::npos) on = std::strtod(heard.c_str() + at + std::strlen(kSwitches[k]) + 3, nullptr) > 0.5 ? on | 1 << k : on & ~(1 << k);
     }

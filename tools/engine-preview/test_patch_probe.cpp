@@ -115,7 +115,7 @@ int main(int argc, char** argv) {
     say("release", end < -90, p.name, fmt("under -80 dBFS %.2f s after release; the last half second %.0f dB", quiet, end));
     if (!write_wav(std::string(argv[2]) + "/" + p.name + ".wav", a)) say("wav", false, p.name, "not written");
 
-    for (int o = 1; o <= 2; ++o) {
+    for (int o = 1; o <= 3; ++o) {
       const std::string osc = "osc" + std::to_string(o);
       Audio at[3];   // the middle too: a table may come round to where it began, as Moving comb does
       double table = 0;
