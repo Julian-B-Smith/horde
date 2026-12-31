@@ -148,7 +148,7 @@
   // Mod: ENV 2 and 3 are there already; the four LFOs join them
   var mod = page('mod');
   mod.note = 'Envelopes, LFOs, and what each one moves'; dash.note = 'One card a source: its switch, its picture and the knobs you reach for first';
-  D.pages.forEach(function (p) { p.cite = null; if (p.id === 'random') p.note = 'New sounds from this one, as far as you let them go'; });
+  D.pages.forEach(function (p) { p.cite = null; if (p.id === 'morph') p.note = 'Four corners, one pad: each corner is a whole sound, and the pad moves between them'; if (p.id === 'random') p.note = 'New sounds from this one, as far as you let them go'; });
   [1, 2, 3, 4].forEach(function (n) {
     var f = 'lfo' + n + '.', when = function (k) { return { key: f + k, is: ['on'] }; };
     mod.groups.push(group('mod', 'lfo-' + n, 'LFO ' + n, R.rows.filter(function (q) { return q.key.indexOf(f) === 0; }).map(function (q) {

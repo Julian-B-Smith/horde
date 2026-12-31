@@ -842,7 +842,11 @@ function morphBench() {
     E.dragBoundary = (s, p, k, m, x, y) => { E.lock(s, p); dev.dragBoundary(p.key, k, m, x, y); };
     E.solveShares = (s, p, target, from) => { E.lock(s, p); dev.solveShares(p.key, target, from); };
     E.ownerAt = (s, p, x, y) => { const m = dev.morph(); return m.on && x === m.x && y === m.y && dev.owner(p.key) !== null ? dev.owner(p.key) : own0(s, p, x, y); };   // at the puck, exactly what the knobs read
-    S.add = function (v) { const r = v.render; if (r) v.render = function () { if (page === 'morph') r.apply(v, arguments); }; return add0.call(S, v); };
+    S.add = function (v) { const r = v.render; if (r) v.render = function () {
+      if (page !== 'morph') return;
+      const was = S.selected, q = was && S.params[was]; if (!q || q.vals) { r.apply(v, arguments); return; }
+      S.selected = null; try { r.apply(v, arguments); } finally { if (S.selected === null) S.selected = was; }   // a row with no corners (an effect's, a macro's) is no row to a morph picture
+    }; return add0.call(S, v); };
     try {
       H.XYPad(pad, S, { size: 320, census: true, relative: true });
       H.QuantumPad(pad, S, { jumps: true });   // GUI-61 r2: a click on the Morph page's pad puts the puck there (a boundary is still dragged)
@@ -2478,7 +2482,7 @@ if (BRIDGE) {
       '. Refused edits ' + r.dropped + ', unknown events ' + r.unknown + ', refused waypoints ' + (c.refusedWaypoints || 0) + ', refused locks ' + (c.refusedLocks || 0) +
       ', dropped inputs ' + (c.droppedInputs || 0) + ', dropped events ' + (c.droppedEvents || 0) + (r.saving ? '. Saving the current sound…' : '') +
       '. Region locks and corner names stay in this page for now.';
-    if (t !== mKey) { mKey = t; mline.textContent = t; mline.classList.toggle('bad', r.dropped > 0 || r.unknown > 0); }
+    if (t !== mKey) { mKey = t; mline.textContent = t; mline.classList.toggle('bad', r.dropped > 0 || r.unknown > 0); mline.hidden = !!PLAY && !mline.classList.contains('bad') && !r.saving; }   // the 1.0 page shows this count only when something was refused
   };
   const paintBridge = () => { paintMismatch(); paintBank(); paintPlugin(); paintMorphBridge(); };
   views.push({ page: '*', update: paintBridge });
