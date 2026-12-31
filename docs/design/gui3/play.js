@@ -126,7 +126,8 @@
   OSCS.forEach(function (o) { page(o).note = PLAIN[o] + ': a swarm of voices reading a wavetable'; page(o).cite = null; });
   var dash = page('dashboard'), d1 = dash.groups.filter(function (g) { return g.source === 'osc1' || /osc-1$/.test(g.id); })[0];
   if (d1) dash.groups.splice(2, 0, toThree(d1));
-  dash.groups.forEach(function (g) { var o = g.source; if (byKey[o + '.tablePos']) g.controls.push(ctl(o + '.tablePos', { size: 'utility' })); });
+  dash.groups.forEach(function (g) { var o = g.source; g.controls = g.controls.filter(function (c) { return c.sub !== 'Stages'; });   // the envelope's picture is the card's stages: its handles drag
+    if (byKey[o + '.tablePos']) g.controls.push(ctl(o + '.tablePos', { size: 'utility' })); });
 
   D.pages.push(newPage('filters', 'Filters', 'Two filters for each voice; every source picks where it goes on its own page', [1, 2].map(function (n) {
     var f = 'filter' + n + '.';
@@ -138,12 +139,12 @@
     group('glide', 'glide', 'Glide', [ctl('glide.law', { widget: 'pills' }), ctl('glide.time', { live: is('time') }), ctl('glide.rate', { live: is('rate') }), ctl('glide.lag', { live: is('lag') }),
       ctl('glide.spring', { live: is('spring') }), ctl('glide.damping', { live: is('spring') }), ctl('glide.distance', { live: moving }), ctl('glide.from', { live: moving }), ctl('glide.chord', { live: moving })]),
     group('glide', 'scale', 'Scale', [ctl('glide.quantize'), ctl('glide.scale', { live: { key: 'glide.quantize', is: ['scale'] } }), ctl('glide.root', { live: { key: 'glide.quantize', is: ['scale'] } }), ctl('glide.hysteresis', { live: grid }), ctl('glide.stepTime', { live: grid })]),
-    group('glide', 'bend', 'Pitch wheel', [ctl('glide.bendRange', { abbr: 'Range' })])], ROOMY));
+    group('glide', 'bend', 'Pitch wheel', [ctl('glide.bendRange', { abbr: 'Range', size: 'utility' })])], ROOMY));
 
   // Mix: one group a source, all of them the plug-in's own rows
   D.pages.push(newPage('mix', 'Mix', 'Every source’s level, and the output', OSCS.concat(['sub', 'noise']).map(function (o, i) {
-    return group('mix', o, ['Osc 1', 'Osc 2', 'Osc 3', 'Sub', 'Noise'][i], [ctl(o + '.on', { role: 'power' }), ctl('mix.' + o, { abbr: 'Level', size: 'primary' }), ctl(o + '.pan', { abbr: 'Pan' }), ctl(o + '.mute', { abbr: 'Mute' }), ctl(o + '.solo', { abbr: 'Solo' })]);
-  }).concat([group('mix', 'out', 'Output', [ctl('out.level', { abbr: 'Level', size: 'primary' })])]), ROOMY));
+    return group('mix', o, ['Osc 1', 'Osc 2', 'Osc 3', 'Sub', 'Noise'][i], [ctl(o + '.on', { role: 'power' }), ctl('mix.' + o, { abbr: 'Level', size: 'utility' }), ctl(o + '.pan', { abbr: 'Pan', size: 'utility' }), ctl(o + '.mute', { abbr: 'Mute' }), ctl(o + '.solo', { abbr: 'Solo' })]);
+  }).concat([group('mix', 'out', 'Output', [ctl('out.level', { abbr: 'Level', size: 'utility' })])]), ROOMY));
 
   // Mod: ENV 2 and 3 are there already; the four LFOs join them
   var mod = page('mod');
@@ -166,7 +167,7 @@
   var slotAt = function (n) { return R.slots.filter(function (s) { return s.slot === n; })[0]; };
   D.pages.push(newPage('fx', 'FX', 'The effects run in this order, left to right and down; the Limiter is always last', [1, 2, 4, 5, 6, 7, 8, 3].map(slotAt).map(function (s) {
     var pre = 'fx/' + s.slot + '/', all = R.rows.filter(function (q) { return q.key.indexOf(pre) === 0; }).map(function (q) { return q.key; }), face = FACE[s.slot].map(function (k) { return pre + k; });
-    return group('fx', s.module, s.name, [ctl('fx/' + s.slot + '.on', { role: 'power' })].concat(face.map(function (k) { return ctl(k, byKey[k].options && byKey[k].options.length > 3 ? { widget: 'select' } : {}); }), all.filter(function (k) { return face.indexOf(k) < 0; }).map(function (k) { return ctl(k, { advanced: true }); })));
+    return group('fx', s.module, s.name, [ctl('fx/' + s.slot + '.on', { role: 'power' })].concat(face.map(function (k) { return ctl(k, byKey[k].options && byKey[k].options.length > 2 ? { widget: 'select' } : {}); }), all.filter(function (k) { return face.indexOf(k) < 0; }).map(function (k) { return ctl(k, { advanced: true }); })));
   }), { grid: false, dense: false, panel: 'effects' }));
 
   // Main's deck: the same rows again, as second faces
