@@ -6,6 +6,8 @@
 //   sound_probe --save <clap> <preset>|<saved file>|everything <file>    that preset, or that sound, with edits a user makes, or a
 //                                                             sound that uses every part at once, as a host saves it
 //   sound_probe --same <clap> <file> <file> <most db>         two saved states play alike, to within that
+//   sound_probe --scope <clap> <scope.json> <host_ids.lock.json>   what the 1.0 scope closed is out of every reach, and a
+//                                                             saved sound keeps what it holds for it (scope.h)
 // The must-fail builds are named in that order; each has to miss its own row.
 #define main short_probe_main
 #include "short_probe.cpp"
@@ -415,6 +417,100 @@ std::string slurp(const char* path) {
 }
 }  // namespace
 
+// Every way a row can be written, tried on one key: the page's set, corner, mode, waypoints, lock and route, and the host's
+// own event by the id it had. True when any of them left a mark on the sound as it would be saved.
+bool reached(Host& h, const std::string& key, clap_id id) {
+  const std::string before = document(h);
+  for (const char* v : {"0.37", "0.81"}) {
+    page(h, "\"type\":\"set\",\"values\":{\"" + key + "\":" + v + "}");
+    for (const char* c : {"0", "1", "2", "3"}) page(h, std::string("\"type\":\"corner\",\"index\":") + c + ",\"values\":{\"" + key + "\":" + v + "}");
+  }
+  page(h, "\"type\":\"waypoints\",\"key\":\"" + key + "\",\"points\":[{\"x\":0.2,\"y\":0.3,\"v\":0.4}]");
+  page(h, "\"type\":\"lock\",\"key\":\"" + key + "\",\"offsets\":[0.1,-0.2,0.3]");
+  page(h, "\"type\":\"modes\",\"modes\":{\"" + key + "\":\"quantum\"}");
+  page(h, "\"type\":\"route\",\"op\":\"set\",\"source\":\"lfo1\",\"target\":\"" + key + "\",\"depth\":0.2");
+  Events e;
+  e.param(id, 0.37);
+  std::vector<float> l(kBlock), r(kBlock);
+  h.process(e, l.data(), r.data(), kBlock);
+  h.bridge->edit(h.plugin, id, 0.81);
+  silence(h, 0);
+  return document(h) != before;
+}
+void check_scope(const char* ruled, const char* ledger) {
+  Json scope, ids;
+  std::string error;
+  if (!preview::sound::parse(slurp(ruled), scope, error, true) || !preview::sound::parse(slurp(ledger), ids, error, true)) return say("scope", false, "the lists", error);
+  std::map<std::string, clap_id> open, closed;
+  for (const auto& [part, out] : {std::pair("open", &open), std::pair("retired", &closed)})
+    for (Json& row : ids.find("engine_rows")->find(part)->items) (*out)[row.find("key")->text] = clap_id(std::strtoul(row.find("id")->text.c_str(), nullptr, 16));
+  Host h;
+  // What the host is given of the engine's rows (its ids are below the plug-in's own blocks) is exactly the kept list.
+  std::string wrong;
+  std::size_t given = 0;
+  clap_param_info_t info{};
+  for (std::uint32_t i = 0; i < h.params->count(h.plugin); ++i) {
+    if (!h.params->get_info(h.plugin, i, &info) || info.id >= 0xA00000) continue;
+    const auto at = open.find(info.name);
+    ++given;
+    if (at == open.end() || at->second != info.id) wrong += std::string(" ") + info.name;
+  }
+  std::size_t kept = 0;
+  for (const Json& key : scope.find("keep")->items) kept += open.contains(key.text);
+  say("scope", wrong.empty() && given == open.size() && kept == given && given == scope.find("keep")->items.size(), "the engine's host parameters", wrong.empty() ? fmt("%zu, the kept rows by their own ids", given) : "not kept, or renumbered:" + wrong);
+
+  Patch p;
+  p.preset = 3;
+  put(h, p);
+  h.activate();
+  work_on(h, true);   // the morph on, which every kind of edit needs
+  std::string got;
+  int values = 0;
+  for (const auto& [key, id] : closed) {
+    double v = 0;
+    char text[64];
+    if (h.params->get_value(h.plugin, id, &v) || h.params->value_to_text(h.plugin, id, 0, text, sizeof text)) ++values;
+    if (reached(h, key, id)) got += " " + key;
+  }
+  say("scope", got.empty() && values == 0 && closed.size() == scope.find("bake")->items.size() + scope.find("blades")->items.size(), "the closed rows, by every message and event", got.empty() ? fmt("%zu tried, the sound unmoved; %d read by the host", closed.size(), values) : "reached:" + got);
+  int moved = 0;
+  for (const char* key : {"osc1.detune", "filter1.cutoff", "osc3.wt.bend", "noise.toFilter2"}) moved += reached(h, key, open[key]);
+  say("scope", moved == 4, "control: four open rows, one of each kind", fmt("%d of 4 moved it", moved));
+
+  // A saved sound that holds something in every closed row: it plays, and it is saved back byte for byte.
+  Json doc, value;
+  preview::sound::parse(document(h), doc, error, true);
+  for (Json& corner : doc.find("corners")->items)
+    for (const auto& [key, id] : closed)
+      if (Json* at = corner.find("params")->find(key); at && at->kind == Json::Number && !key.ends_with(".seed") && !key.ends_with("emitones") && !key.ends_with("Harmonic")) *at = (preview::sound::parse("0.40625", value, error), value);
+      else if (at && key.ends_with(".distribution")) *at = (preview::sound::parse("\"Cauchy\"", value, error), value);
+  Host a, b;
+  const bool in = a.load(document(h)) && b.load(preview::sound::text_of(doc));
+  const std::string first = document(b);
+  const Audio plain = heard(a), old = heard(b);
+  Host c;
+  const bool again = c.load(first) && document(c) == first;
+  int lost = 0, held = 0;
+  Json back;
+  preview::sound::parse(document(b), back, error, true);
+  for (std::size_t n = 0; n < 4; ++n)
+    for (const auto& [key, id] : closed)
+      if (Json* want = doc.find("corners")->items[n].find("params")->find(key)) ++held, lost += preview::sound::text_of(*want) != preview::sound::text_of(*back.find("corners")->items[n].find("params")->find(key));
+  const double pivot = b.bridge->engine_v(b.plugin, closed["osc1.phaseLag"]);
+  say("scope", in && again && lost == 0 && held > 0 && std::fabs(pivot - 0.40625) < 1e-9 && peak_of(old) > 0.001 && !same(plain, old), "a saved sound that holds values for them",
+      fmt("%d of %d values lost, the engine plays its phase lag at %.5f, %.1f dB from the sound without them", lost, held, pivot, difference_db(plain, old)));
+
+  // A sound that names none of them starts at the baked values.
+  for (Json& corner : doc.find("corners")->items)
+    std::erase_if(corner.find("params")->members, [&](const auto& m) { return closed.contains(m.first); });
+  Host n;
+  const bool new_in = n.load(preview::sound::text_of(doc));
+  preview::sound::parse(document(n), back, error, true);
+  std::string spread;
+  for (const char* key : {"osc1.distribution", "osc2.distribution", "osc3.distribution"}) spread += " " + back.find("corners")->items[0].find("params")->find(key)->text;
+  say("scope", new_in && spread == " even even even", "a sound that names none", "distribution" + spread);
+}
+
 int main(int argc, char** argv) {
   const std::string mode = argc > 1 ? argv[1] : "";
   if (argc == 5 && mode == "--save") {
@@ -440,6 +536,12 @@ int main(int argc, char** argv) {
     return failures ? 1 : 0;
   }
   audio_thread = pthread_self();
+  if (argc == 5 && mode == "--scope") {
+    if (!open_factory(argv[2])) return 2;
+    check_scope(argv[3], argv[4]);
+    std::printf(failures ? "sound probe, scope: RED, %d failed\n" : "sound probe, scope: GREEN\n", failures);
+    return failures ? 1 : 0;
+  }
   if ((argc == 3 || argc == 8) && mode == "--tables") {
     if (!open_factory(argv[2])) return 2;
     check_tables(argv[2], argc == 8 ? argv + 3 : nullptr);

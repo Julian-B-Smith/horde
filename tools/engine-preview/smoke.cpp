@@ -41,6 +41,7 @@
 #include "glide_voice.h"
 #include "manifest/manifest.h"
 #include "horde_engine.h"
+#include "scope.h"
 #include "morph_core.h"
 #include "product_identity.h"
 #include "state_dump.h"
@@ -661,7 +662,7 @@ int voices_for_chord(const clap_plugin_t* plugin, const preview_bridge_ext* brid
   return sounding;
 }
 
-// The full-row mapping audit: every non-reserved row set through the bridge to a v unlike its current one must read
+// The full-row mapping audit: every row scope.h leaves open set through the bridge to a v unlike its current one must read
 // back that exact v in the engine and in the next frame's params. A stepped row goes to its last option and its first
 // (first then last when it already sits on the last). Returns the keys that failed.
 std::vector<std::string> audit_rows(const clap_plugin_t* plugin, const preview_bridge_ext* bridge, long long& seq, int& passed) {
@@ -670,7 +671,7 @@ std::vector<std::string> audit_rows(const clap_plugin_t* plugin, const preview_b
   bridge->frame(plugin);   // whatever was pending goes now, so each frame below carries only the row just set
   for (std::size_t i = 0; i < horde::manifest_size(); ++i) {
     const horde::ParamInfo& row = horde::manifest_param(i);
-    if (row.reserved) continue;
+    if (preview::scope::closed(row)) continue;
     const double now = bridge->engine_v(plugin, row.id);
     std::vector<double> targets;
     if (row.law == horde::Law::Step && row.steps > 1) targets = now == 1.0 ? std::vector<double>{0.0, 1.0} : std::vector<double>{1.0, 0.0};
@@ -781,7 +782,7 @@ std::vector<std::string> audit_host(const clap_plugin_t* plugin, const clap_plug
   // The engine rows only: Preset is first, and morph.x and morph.y (B639) reach the resolver, never the engine, so their
   // own check holds them (host_xy). The rack's keys (B714) come after them and have checks of their own.
   int engine_rows = 0;
-  for (std::size_t i = 0; i < horde::manifest_size(); ++i) engine_rows += horde::manifest_param(i).reserved ? 0 : 1;
+  for (std::size_t i = 0; i < horde::manifest_size(); ++i) engine_rows += preview::scope::closed(horde::manifest_param(i)) ? 0 : 1;
   const std::uint32_t n = std::uint32_t(1 + engine_rows);
   for (std::uint32_t i = 1; i < n; ++i) {
     clap_param_info_t info{}, target{};
@@ -866,7 +867,7 @@ void morph_reset(const clap_plugin_t* plugin, const preview_bridge_ext* bridge, 
   post(plugin, bridge, seq, "\"type\":\"position\",\"x\":0,\"y\":0");
   post(plugin, bridge, seq, "\"type\":\"modes\",\"modes\":{},\"counts\":{}");
   post(plugin, bridge, seq, "\"type\":\"waypoints\",\"key\":\"osc1.detune\",\"points\":[]");
-  post(plugin, bridge, seq, "\"type\":\"lock\",\"key\":\"osc1.baseWave\",\"offsets\":null");
+  post(plugin, bridge, seq, "\"type\":\"lock\",\"key\":\"osc1.octave\",\"offsets\":null");
   post(plugin, bridge, seq, "\"type\":\"waypointLaw\",\"law\":\"tps\",\"clamp\":true");
 }
 std::string num17(double v) {
@@ -874,11 +875,10 @@ std::string num17(double v) {
   std::snprintf(b, sizeof b, "%.17g", v);
   return b;
 }
-// The test's corners: osc1.detune (Morphable, lin), out.level (Morphable, dB) and osc1.baseWave (Structural, in
-// osc 1's kernel group) apart in every corner, everything else the preset's.
+// The test's corners: osc1.detune (Morphable, lin), out.level (Morphable, dB) and osc1.octave (Structural) apart in every corner, everything else the preset's.
 struct Corners { double detune[4], level[4], wave[4]; };
 Corners test_corners() {
-  const horde::ParamInfo* wave = horde::find_param("osc1.baseWave");
+  const horde::ParamInfo* wave = horde::find_param("osc1.octave");
   const double n = wave && wave->steps > 1 ? double(wave->steps - 1) : 1;
   Corners c{};
   for (int k = 0; k < 4; ++k) {
@@ -891,7 +891,7 @@ Corners test_corners() {
   return c;
 }
 std::string corner_values(const Corners& c, int k) {
-  return "{\"osc1.detune\":" + num17(c.detune[k]) + ",\"out.level\":" + num17(c.level[k]) + ",\"osc1.baseWave\":" + num17(c.wave[k]) + "}";
+  return "{\"osc1.detune\":" + num17(c.detune[k]) + ",\"out.level\":" + num17(c.level[k]) + ",\"osc1.octave\":" + num17(c.wave[k]) + "}";
 }
 void post_corners(const clap_plugin_t* plugin, const preview_bridge_ext* bridge, long long& seq, const Corners& c) {
   for (int k = 0; k < 4; ++k) post(plugin, bridge, seq, "\"type\":\"corner\",\"index\":" + std::to_string(k) + ",\"values\":" + corner_values(c, k));
@@ -997,16 +997,16 @@ bool load_from(Loaded& p, const std::string& text) {
 // A four-corner patch through the state: set up at (0.25, 0.75) under Blend, saved, another preset played, loaded back.
 // Returns the engine's osc1.detune after the load (the corners, the settings and the position all decide it); `before`
 // is what it read before the save, `chunk` the saved text. With `pins` (B639) osc1.detune also holds a waypoint at the
-// pad's centre and the law is TIN with Clamp off, and osc1.baseWave a region lock: version 4's state.
+// pad's centre and the law is TIN with Clamp off, and osc1.octave a region lock: version 4's state.
 constexpr double kPin = 0.9375;   // dyadic, like the corners
 double through_state(Loaded& p, const preview_bridge_ext* bridge, long long& seq, int preset, int other, double* before, std::string* chunk,
                      bool pins = false) {
   *before = blend_at(p, bridge, seq, preset, 0.25, 0.75);
-  post(p.plugin, bridge, seq, "\"type\":\"modes\",\"modes\":{\"osc1.baseWave\":\"quantum\"},\"counts\":{\"out.level\":2}");
+  post(p.plugin, bridge, seq, "\"type\":\"modes\",\"modes\":{\"osc1.octave\":\"quantum\"},\"counts\":{\"out.level\":2}");
   if (pins) {
     post(p.plugin, bridge, seq, "\"type\":\"waypoints\",\"key\":\"osc1.detune\",\"points\":[{\"x\":0.5,\"y\":0.5,\"v\":" + num17(kPin) + "}]");
     post(p.plugin, bridge, seq, "\"type\":\"waypointLaw\",\"law\":\"tin\",\"clamp\":false");
-    post(p.plugin, bridge, seq, "\"type\":\"lock\",\"key\":\"osc1.baseWave\",\"offsets\":[0.5,-0.25,0.125]");
+    post(p.plugin, bridge, seq, "\"type\":\"lock\",\"key\":\"osc1.octave\",\"offsets\":[0.5,-0.25,0.125]");
   }
   blocks_of(p.plugin, 1, 256);
   if (pins) *before = bridge->engine_v(p.plugin, horde::find_param("osc1.detune")->id);
@@ -3439,7 +3439,7 @@ FrameTexts texts_in(Loaded& p, const preview_bridge_ext* bridge, long long& seq)
 // Restored: a host restore of that save into another instance, built, then the reactivation there (the restored
 // chunk's work survives too). MorphOn (stage A review round 2): Live's edits, then the morph on with a non-default law
 // and glide, the pad between corners (host automation of morph.x and morph.y), a waypoint on osc1.detune, a region
-// lock on osc1.baseWave, a key mode and a count, so the reactivation's fresh resolver has the whole morph system to
+// lock on osc1.octave, a key mode and a count, so the reactivation's fresh resolver has the whole morph system to
 // rebuild. In every mode the frame's corner texts and heard texts after the reactivation must equal those before it
 // (texts_in: state the save comparison cannot see). `rate` and `max`: the reactivation's (and the reference's)
 // activation, 44100 and 512 or a host's other rate and buffer. Controls: the first save holds every edit (so the
@@ -3485,9 +3485,9 @@ int reactivation_keeps_edits_run(const char* path, int preset, Rework mode, doub
   // subject and on the unedited control alike, so the control differs from the subject by the edits alone.
   const auto morph_system = [](Loaded& p, const preview_bridge_ext* b, long long& n) {
     post(p.plugin, b, n, "\"type\":\"morph\",\"settings\":{\"morph.on\":1,\"morph.law\":0.25,\"morph.glide\":0.0625}");
-    post(p.plugin, b, n, "\"type\":\"modes\",\"modes\":{\"osc1.baseWave\":\"quantum\"},\"counts\":{\"out.level\":2}");
+    post(p.plugin, b, n, "\"type\":\"modes\",\"modes\":{\"osc1.octave\":\"quantum\"},\"counts\":{\"out.level\":2}");
     post(p.plugin, b, n, "\"type\":\"waypoints\",\"key\":\"osc1.detune\",\"points\":[{\"x\":0.5,\"y\":0.5,\"v\":0.9375}]");
-    post(p.plugin, b, n, "\"type\":\"lock\",\"key\":\"osc1.baseWave\",\"offsets\":[0.5,-0.25,0.125]");
+    post(p.plugin, b, n, "\"type\":\"lock\",\"key\":\"osc1.octave\",\"offsets\":[0.5,-0.25,0.125]");
     const bool acked = !send_until_acked(p.plugin, b, n, "\"type\":\"waypointLaw\",\"law\":\"tin\",\"clamp\":false").empty();
     pad_to(p, 0.3125, 0.6875);
     return acked;
@@ -5484,8 +5484,8 @@ void host_session_log_checks(const char* clap) {
   std::string at_second_save, at_close;
   bool saved_active = false;
   if (open) {
-    std::size_t first = 0;   // the first host-visible engine row (a reserved one is no host parameter)
-    while (first + 1 < horde::manifest_size() && horde::manifest_param(first).reserved) ++first;
+    std::size_t first = 0;   // the first host-visible engine row (scope.h)
+    while (first + 1 < horde::manifest_size() && preview::scope::closed(horde::manifest_param(first))) ++first;
     const horde::ParamInfo& row = horde::manifest_param(first);
     double v = 0;
     p.params->get_value(p.plugin, row.id, &v);
@@ -5830,7 +5830,7 @@ int rtsan_drive(const char* path) {
       const double plain = bridge->engine_v(p.plugin, detune->id);
       post(p.plugin, bridge, seq, "\"type\":\"waypoints\",\"key\":\"osc1.detune\",\"points\":[{\"x\":0.5,\"y\":0.5,\"v\":0.9375}]");
       post(p.plugin, bridge, seq, "\"type\":\"waypointLaw\",\"law\":\"tin\",\"clamp\":false");
-      post(p.plugin, bridge, seq, "\"type\":\"lock\",\"key\":\"osc1.baseWave\",\"offsets\":[0.5,-0.25,0.125]");
+      post(p.plugin, bridge, seq, "\"type\":\"lock\",\"key\":\"osc1.octave\",\"offsets\":[0.5,-0.25,0.125]");
       const long long lock_seq = seq;
       h.blocks_of(2, 256);
       const double bent = bridge->engine_v(p.plugin, detune->id);
@@ -5929,7 +5929,7 @@ int main(int argc, char** argv) {
     mkdir((std::string(home) + "/Library").c_str(), 0755);
     watch_trips = true;
     int engine_rows = 0;
-    for (std::size_t i = 0; i < horde::manifest_size(); ++i) engine_rows += horde::manifest_param(i).reserved ? 0 : 1;
+    for (std::size_t i = 0; i < horde::manifest_size(); ++i) engine_rows += preview::scope::closed(horde::manifest_param(i)) ? 0 : 1;
     rack_checks(argv[2], argc > 3 ? argv[3] : nullptr, argc > 4 ? argv[4] : nullptr, nullptr, nullptr, "default", engine_rows);
     trip_verdict(argv[2]);
     return verdict("engine-preview rack");
@@ -5980,7 +5980,7 @@ int main(int argc, char** argv) {
   const std::uint32_t n_params = p.params->count(p.plugin);
   std::printf("     %u host parameters\n", n_params);
   int engine_rows = 0;
-  for (std::size_t i = 0; i < horde::manifest_size(); ++i) engine_rows += horde::manifest_param(i).reserved ? 0 : 1;
+  for (std::size_t i = 0; i < horde::manifest_size(); ++i) engine_rows += preview::scope::closed(horde::manifest_param(i)) ? 0 : 1;
   // B632 (ADR-370): every engine row is a host parameter, past Live's 64, whose panel then fills from the window.
   // B639 (IF-11): and the morph's position, morph.x and morph.y, last.
   // B714: and the rack's keys after them, every slot's switch and keys (the rack checks hold them to hello.slots).
@@ -5988,7 +5988,7 @@ int main(int argc, char** argv) {
   // B711, B714: a frame that completes a load carries the rack's keys too, by MO-28's names and the pre-B714 aliases;
   // how many aliases is read from the hello reply below.
   int test_rows = rack_keys;
-  check(rack_keys > 0, "every non-reserved engine row is a host parameter, plus Preset, morph.x and morph.y, then the rack's keys (" + std::to_string(rack_keys) + ")");
+  check(rack_keys > 0, "every engine row the scope leaves open is a host parameter, plus Preset, morph.x and morph.y, then the rack's keys (" + std::to_string(rack_keys) + ")");
   {
     clap_param_info_t xi{}, yi{};
     check(p.params->get_info(p.plugin, std::uint32_t(1 + engine_rows), &xi) && p.params->get_info(p.plugin, std::uint32_t(2 + engine_rows), &yi) &&
@@ -6002,7 +6002,7 @@ int main(int argc, char** argv) {
     std::uint32_t k = 1;
     for (std::size_t i = 0; i < horde::manifest_size(); ++i) {
       const horde::ParamInfo& row = horde::manifest_param(i);
-      if (row.reserved) continue;
+      if (preview::scope::closed(row)) continue;
       same = same && p.params->get_info(p.plugin, k++, &row_info) && row_info.id == row.id && !std::strcmp(row_info.name, row.key);
     }
     check(same, "each host parameter carries its engine row's own id and key, so automation survives the manifest growing");
@@ -6011,7 +6011,7 @@ int main(int argc, char** argv) {
     int stepped = 0, options = 0, wrong = 0;
     for (std::size_t i = 0; i < horde::manifest_size(); ++i) {
       const horde::ParamInfo& row = horde::manifest_param(i);
-      if (row.reserved || row.law != horde::Law::Step || row.steps < 2 || std::strstr(row.key, ".table")) continue;   // a table row is wider than its set, so the last name repeats
+      if (preview::scope::closed(row) || row.law != horde::Law::Step || row.steps < 2 || std::strstr(row.key, ".table")) continue;   // a table row is wider than its set, so the last name repeats
       ++stepped;
       const char* names = horde::param_text(horde::param_index(row.id)).options;
       options += names != nullptr;
@@ -6040,7 +6040,7 @@ int main(int argc, char** argv) {
   const horde::ParamInfo* page_row = nullptr;
   for (std::size_t i = 0; i < horde::manifest_size() && !page_row; ++i) {
     const horde::ParamInfo& row = horde::manifest_param(i);
-    if (!row.reserved && row.law == horde::Law::Lin) page_row = &row;
+    if (!preview::scope::closed(row) && row.law == horde::Law::Lin) page_row = &row;
   }
   check(page_row != nullptr, "the engine has a continuous row to set from the page");
   {
@@ -6430,7 +6430,7 @@ int main(int argc, char** argv) {
     check(has(bridge->frame(p.plugin), "\"sounding\":false"), "and once its tail has ended, no sound again");
   }
   // ---- The morph (B636): GUI 3's Morph page drives the clean room's own resolver, whose events reach the engine ----
-  if (horde::find_param("osc1.detune") && horde::find_param("osc1.baseWave") && horde::find_param("out.level")) {
+  if (horde::find_param("osc1.detune") && horde::find_param("osc1.octave") && horde::find_param("out.level")) {
     long long mseq = 30000;
     const Corners corners = test_corners();
     const int preset = presets[0];
@@ -6561,12 +6561,12 @@ int main(int argc, char** argv) {
       check(!has(morph_of(bridge->frame(p.plugin)), "\"settings\":{"), "the settings ride only when they changed");
 
       const long long modes_seq = mseq + 1;
-      post(p.plugin, bridge, mseq, "\"type\":\"modes\",\"modes\":{\"osc1.baseWave\":\"quantum\"},\"counts\":{\"out.level\":2}");
+      post(p.plugin, bridge, mseq, "\"type\":\"modes\",\"modes\":{\"osc1.octave\":\"quantum\"},\"counts\":{\"out.level\":2}");
       check(ack_of(bridge->frame(p.plugin)) < modes_seq, "control: before a block runs, the modes message isn't acknowledged");
       blocks_of(p.plugin, 1, 256);
       frame = bridge->frame(p.plugin);
       m = morph_of(frame);
-      check(ack_of(frame) >= modes_seq && has(m, "\"modes\":{\"osc1.baseWave\":\"quantum\"}") && has(m, "\"counts\":{\"out.level\":2}"),
+      check(ack_of(frame) >= modes_seq && has(m, "\"modes\":{\"osc1.octave\":\"quantum\"}") && has(m, "\"counts\":{\"out.level\":2}"),
             "modes: acknowledged, and the frame carries each key's mode and count");
 
       const double before = bridge->engine_v(p.plugin, horde::find_param("osc1.detune")->id);
@@ -6620,7 +6620,7 @@ int main(int argc, char** argv) {
       // A frame carries only what changed since the page last heard it; a hello is a LOAD and resends everything.
       post(p.plugin, bridge, mseq, "\"type\":\"want\",\"osc\":[],\"members\":false,\"morph\":true");
       const std::string m = morph_of(send_until_acked(p.plugin, bridge, mseq, "\"type\":\"hello\""));
-      check(number_after(m, "x") == 0.25 && number_after(m, "y") == 0.75 && has(m, "\"modes\":{\"osc1.baseWave\":\"quantum\"}") &&
+      check(number_after(m, "x") == 0.25 && number_after(m, "y") == 0.75 && has(m, "\"modes\":{\"osc1.octave\":\"quantum\"}") &&
                 number_after(corner_in(m, 2), "osc1.detune") == corners.detune[2],
             "and the frame shows the loaded corners, position and modes");
       check(chunk.size() < 8192, "the four-corner chunk stays small");
@@ -6643,7 +6643,7 @@ int main(int argc, char** argv) {
       post(p.plugin, bridge, mseq, "\"type\":\"want\",\"osc\":[],\"members\":false,\"morph\":true");
       const std::string pm = morph_of(send_until_acked(p.plugin, bridge, mseq, "\"type\":\"hello\""));
       check(has(pm, "\"waypoints\":{\"osc1.detune\":[[0.5,0.5,0.9375]]}") && has(pm, "\"waypointLaw\":{\"law\":\"tin\",\"clamp\":false}") &&
-                has(pm, "\"locks\":{\"osc1.baseWave\":[0.5,-0.25,0.125]}"),
+                has(pm, "\"locks\":{\"osc1.octave\":[0.5,-0.25,0.125]}"),
             "and the frame shows them");
       post(p.plugin, bridge, mseq, "\"type\":\"want\",\"osc\":[1,2],\"members\":false");
       post(p.plugin, bridge, mseq, "\"type\":\"want\",\"osc\":[1,2],\"members\":false");
@@ -6651,7 +6651,7 @@ int main(int argc, char** argv) {
       blocks_of(p.plugin, 1, 256);
     }
   } else {
-    check(false, "the engine lacks osc1.detune, osc1.baseWave or out.level: the morph's checks did not run");
+    check(false, "the engine lacks osc1.detune, osc1.octave or out.level: the morph's checks did not run");
   }
 
   // The log the human's Live sessions leave for the lead.

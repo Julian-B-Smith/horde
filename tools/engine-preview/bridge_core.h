@@ -37,14 +37,17 @@ std::string manifest_hash(const std::vector<const horde::ParamInfo*>& rows);
 // than unknown).
 class KeyMap {
  public:
-  explicit KeyMap(std::vector<const horde::ParamInfo*> rows);
+  using Closed = bool (*)(const horde::ParamInfo&);   // rows no message may write, beyond the reserved
+  explicit KeyMap(std::vector<const horde::ParamInfo*> rows, Closed closed = nullptr);
   // The row's index in the list given, or -1.
   int find(std::string_view key) const;
   const horde::ParamInfo& row(int index) const { return *rows_[std::size_t(index)]; }
+  bool closed(int index) const { return row(index).reserved || (closed_ && closed_(row(index))); }
   int size() const { return int(rows_.size()); }
   const std::vector<const horde::ParamInfo*>& rows() const { return rows_; }
 
  private:
+  Closed closed_ = nullptr;
   std::vector<const horde::ParamInfo*> rows_;
   std::vector<int> by_key_;   // indices into rows_, sorted by key, for a binary search
 };
@@ -139,7 +142,7 @@ struct Message {
   std::vector<Value> values;           // Set
   std::vector<Value> test_values;      // Set and Corner, B711: row is a TestKeys index, v as the page sent it
   std::vector<std::string> unknown;    // keys the manifest lacks: reported, never sent
-  std::vector<std::string> reserved;   // reserved rows' keys: reported, never sent
+  std::vector<std::string> reserved;   // closed rows' keys: reported, never sent
   bool unknown_type = false;           // Held because nobody knows the type
   int gesture_row = -1;                // Gesture on an engine row, else -1 (then it reaches neither engine nor host)
   int gesture_test = -1;               // Gesture on a test row (B711): its TestKeys index, else -1

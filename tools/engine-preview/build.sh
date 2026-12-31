@@ -134,6 +134,8 @@ if [ -n "$play" ]; then
     sounds+=("$out/sound-$i.txt")
     "$bins/preview-sound-probe" --save "$(find "$build_dir" -name "$name.clap" -maxdepth 3 | head -1)" "$i" "$out/sound-$i.txt"
   done
+  # A row the 1.0 scope closed stays out of reach, and a saved sound keeps what it holds for one (scope.h).
+  "$bins/preview-sound-probe" --scope "$(find "$build_dir" -name "$name.clap" -maxdepth 3 | head -1)" "$here/scope.json" "$here/host_ids.lock.json"
   "$probe" save "$(find "$build_dir" -name "$name.component" -maxdepth 3 | head -1)" "${sounds[@]}"
   "$bins/vst3_save_bench" --sound "$(find "$build_dir" -name "$name.vst3" -maxdepth 3 | head -1)" "${sounds[@]}"
   if [ -n "$install" ]; then install_bundles; fi

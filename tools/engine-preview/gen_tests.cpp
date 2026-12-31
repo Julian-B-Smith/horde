@@ -16,6 +16,7 @@
 #include "glide_voice.h"
 #include "horde_engine.h"
 #include "mod_patch.h"
+#include "scope.h"
 #include "choc/text/choc_JSON.h"
 #include "manifest/manifest.h"
 
@@ -59,7 +60,7 @@ bool mod_text_of(const choc::value::ValueView& mod, std::string& out, std::strin
     const horde::ParamInfo* p = horde::find_param(key.c_str());
     if (!p) return key.starts_with("fx/");
     t = mapping::engine_target(p->id, p->key);
-    return p->per_voice && !p->reserved && p->law != horde::Law::Step;
+    return p->per_voice && !preview::scope::closed(*p) && p->law != horde::Law::Step;
   };
   preview::mod::Patch patch;
   preview::mod::Kept kept;

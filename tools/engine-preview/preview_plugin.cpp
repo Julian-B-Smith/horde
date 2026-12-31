@@ -9,7 +9,8 @@
 // is the clean room's own resolver (IF-12), hosted here (B636; see "the morph system" below).
 //
 // Six choices worth keeping in mind before changing this file:
-// - Every non-reserved engine row is a host parameter (plus Preset; B632, ADR-370), under the engine's own id.
+// - Every engine row the 1.0 scope leaves open (scope.h) is a host parameter (plus Preset; B632, ADR-370), under the
+//   engine's own id. A closed one keeps its id, and what a saved sound holds for it plays and is saved back.
 //   Live gives a plug-in of more than 64 an empty panel that fills as controls in the plug-in's window are touched,
 //   which the page's gestures do. Polyphony is the one voice control (the human, 2026-11-05).
 // - A preset change builds a whole new engine on the main thread and hands it to the audio thread. load_state and
@@ -71,6 +72,7 @@
 #include "rack/descriptor.h"
 #include "rack/rack.h"
 #include "rack/slot_table.h"
+#include "scope.h"
 #include "sound_rows.h"
 #include "tables.h"
 #include "trip_guard.h"
@@ -153,14 +155,14 @@ constexpr int kSetGroupCount = int(sizeof kSetGroups / sizeof kSetGroups[0]);   
 // Which engine commit and which build this is, so the human can tell test builds apart in Live (window, log, description).
 constexpr const char kBuildLabel[] = HORDE_PREVIEW_BUILD_LABEL;
 
-// Every manifest row (the shadow, the page and the saved state), and the host rows among them: since B632 every
-// non-reserved row, in manifest order, under the engine's own id, so automation written today still finds its row when
+// Every manifest row (the shadow, the page and the saved state), and the host rows among them: every row
+// scope.h leaves open, in manifest order, under the engine's own id, so automation written today still finds its row when
 // the manifest grows (ids are append-only, IF-11). Built once on the main thread at init, read-only after, so the audio
 // thread reads it freely.
 struct Rows {
   std::vector<const horde::ParamInfo*> all;   // the manifest, in its ascending id order
   std::vector<double> default_v;              // per manifest row: the manifest's defaults as v
-  std::vector<int> host_of;                   // per manifest row: its host row, or -1 (reserved)
+  std::vector<int> host_of;                   // per manifest row: its host row, or -1 (closed, scope.h)
   std::vector<const horde::ParamInfo*> row;   // the host rows
   std::vector<int> at;                        // a host row's manifest index
   int count = 0;
@@ -174,13 +176,16 @@ const Rows& rows() {
     for (std::size_t i = 0; i < horde::manifest_size(); ++i) t.all.push_back(&horde::manifest_param(i));
     t.host_of.assign(t.all.size(), -1);
     for (std::size_t m = 0; m < t.all.size(); ++m) {
-      if (t.all[m]->reserved) continue;   // not a host parameter in 1.0 (5.1): the engine refuses a Param to it
+      if (preview::scope::closed(m)) continue;
       t.host_of[m] = t.count++;
       t.at.push_back(int(m));
       t.row.push_back(t.all[m]);
     }
     auto probe = horde::make_engine();   // the manifest's defaults as v, which ParamInfo gives only in units
-    for (const auto* p : t.all) t.default_v.push_back(probe->param_v(p->id));
+    for (const auto* p : t.all) {
+      const double start = preview::scope::start_v(p->key);
+      t.default_v.push_back(start < 0 ? probe->param_v(p->id) : start);
+    }
     t.text = preview::bridge::manifest_text(t.all);
     t.hash = preview::bridge::sha256_hex(t.text);
 #ifdef HORDE_HAS_TABLES
@@ -1246,7 +1251,7 @@ void start_glide(Plugin& s, const Slot& slot) {
 // What a route may move: a continuous row each voice has (MS-12), or a continuous key of an effect.
 bool mod_target(const std::string& key, mapping::Target& out) {
   if (const horde::ParamInfo* p = horde::find_param(key.c_str())) {
-    if (p->reserved || !p->per_voice || p->law == horde::Law::Step) return false;
+    if (preview::scope::closed(*p) || !p->per_voice || p->law == horde::Law::Step) return false;
     out = mapping::engine_target(p->id, p->key);
     return true;
   }
@@ -1726,7 +1731,7 @@ bool set_param(Plugin& s, clap_id id, double value, std::uint32_t sample = 0) {
     return true;
   }
   const int m = manifest_index(id);
-  if (m < 0 || rows().all[std::size_t(m)]->reserved) return false;
+  if (m < 0 || preview::scope::closed(std::size_t(m))) return false;
   const int host = rows().host_of[std::size_t(m)];
   const Slot* slot = s.live;
   if (slot && slot->settings.on && morph_resolves(*rows().all[std::size_t(m)])) {
@@ -4238,7 +4243,7 @@ const clap_plugin_state_t kState = {state_save, state_load};
 
 // ---- GUI 3's bridge (B628) -------------------------------------------------------------------------------------
 const preview::bridge::KeyMap& keymap() {
-  static const preview::bridge::KeyMap map(rows().all);
+  static const preview::bridge::KeyMap map(rows().all, [](const horde::ParamInfo& p) { return preview::scope::closed(p); });
   return map;
 }
 
@@ -4475,7 +4480,10 @@ void bridge_receive(Plugin& s, std::string_view json) {
       break;
     case Kind::Modes: {
       // The whole menu: a key it doesn't name goes back to Follow at As the morph. Only changes reach the resolver.
+      // A closed row's own, from a saved sound, isn't the menu's to name or to clear.
       std::vector<preview::morph::KeyChoice> next(s.modes.size());
+      for (std::size_t k = 0; k < t.all.size(); ++k)
+        if (preview::scope::closed(k)) next[k] = s.modes[k];
       for (const auto& km : m.modes) {
         const std::size_t k = km.key == kRatiosKey[0] ? t.all.size() : km.key == kRatiosKey[1] ? t.all.size() + 1 : std::size_t(km.key);
         if (k < next.size()) next[k] = km.choice;

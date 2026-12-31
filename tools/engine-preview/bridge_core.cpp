@@ -140,7 +140,7 @@ std::string sha256_hex(std::string_view bytes) {
 
 std::string manifest_hash(const std::vector<const horde::ParamInfo*>& rows) { return sha256_hex(manifest_text(rows)); }
 
-KeyMap::KeyMap(std::vector<const horde::ParamInfo*> rows) : rows_(std::move(rows)) {
+KeyMap::KeyMap(std::vector<const horde::ParamInfo*> rows, Closed closed) : closed_(closed), rows_(std::move(rows)) {
   by_key_.resize(rows_.size());
   for (std::size_t i = 0; i < rows_.size(); ++i) by_key_[i] = int(i);
   std::sort(by_key_.begin(), by_key_.end(), [&](int a, int b) { return std::strcmp(rows_[std::size_t(a)]->key, rows_[std::size_t(b)]->key) < 0; });
@@ -302,7 +302,7 @@ Message parse_message(std::string_view json, const KeyMap& keys, const TestKeys*
         }
         const int row = keys.find(member.name);
         if (row < 0) m.unknown.emplace_back(member.name);
-        else if (keys.row(row).reserved) m.reserved.emplace_back(member.name);
+        else if (keys.closed(row)) m.reserved.emplace_back(member.name);
         else if (number_of(member.value, v)) m.values.push_back({row, v});
         else m.unknown.emplace_back(member.name);   // a value that isn't a finite number is as unusable as an unknown key
       }
@@ -320,7 +320,7 @@ Message parse_message(std::string_view json, const KeyMap& keys, const TestKeys*
     }
     const int row = keys.find(m.gesture_key);
     // A gesture on a key the engine lacks (a rack or midi row, or a typo) reaches neither the engine nor the host.
-    if (row >= 0 && !keys.row(row).reserved && phased) m.gesture_row = row;
+    if (row >= 0 && !keys.closed(row) && phased) m.gesture_row = row;
   } else if (m.type == "want") {
     m.kind = Kind::Want;
     if (doc.hasObjectMember("osc") && doc["osc"].isArray()) {
@@ -365,7 +365,7 @@ Message parse_message(std::string_view json, const KeyMap& keys, const TestKeys*
       if (key == "osc1.ratios") return kRatiosKey[0];
       if (key == "osc2.ratios") return kRatiosKey[1];
       const int row = keys.find(key);
-      if (row >= 0 && keys.row(row).reserved) reserved = true;
+      if (row >= 0 && keys.closed(row)) reserved = true;
       return row;
     };
     const auto entry = [&](std::string_view key) -> Message::KeyMode* {
@@ -421,7 +421,7 @@ Message parse_message(std::string_view json, const KeyMap& keys, const TestKeys*
           continue;
         }
         if (row < 0) m.unknown.emplace_back(member.name);
-        else if (keys.row(row).reserved) m.reserved.emplace_back(member.name);
+        else if (keys.closed(row)) m.reserved.emplace_back(member.name);
         else if (number_of(member.value, v)) m.values.push_back({row, std::clamp(v, 0.0, 1.0)});
         else m.unknown.emplace_back(member.name);
       }
@@ -438,7 +438,7 @@ Message parse_message(std::string_view json, const KeyMap& keys, const TestKeys*
       const std::string_view key = doc["key"].getString();
       const int row = key == "osc1.ratios" ? kRatiosKey[0] : key == "osc2.ratios" ? kRatiosKey[1] : keys.find(key);
       if (row == -1) m.unknown.emplace_back(key);
-      else if (row >= 0 && keys.row(row).reserved) m.reserved.emplace_back(key);
+      else if (row >= 0 && keys.closed(row)) m.reserved.emplace_back(key);
       else m.key = row;
     }
     if (m.kind == Kind::Waypoints) {

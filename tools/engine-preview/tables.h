@@ -17,12 +17,14 @@
 namespace preview::tables {
 
 inline bool is_table_key(std::string_view key) { return key == "osc1.table" || key == "osc2.table" || key == "osc3.table"; }
-// The rows that came with the tables: every one of the third oscillator's, and each oscillator's own.
+// The rows a page from before them can't know: the third oscillator's, each oscillator's table and its shaping, the filters
+// and every source's sends to them.
 inline bool is_new_row(std::string_view key) {
+  if (key.substr(0, 6) == "filter" || key.ends_with(".toFilter1") || key.ends_with(".toFilter2") || key.ends_with(".toOut")) return true;
   if (key.substr(0, 5) == "osc3." || key == "mix.osc3" || is_table_key(key)) return true;
   if (key.substr(0, 5) != "osc1." && key.substr(0, 5) != "osc2.") return false;
   key.remove_prefix(5);
-  return key == "tablePos" || key == "tableSpread" || key == "tableLaw";
+  return key == "tablePos" || key == "tableSpread" || key == "tableLaw" || key.starts_with("wt.");
 }
 #ifdef HORDE_HAS_TABLES
 inline const char* name_of(int i) { return wt::SharedTables::name_of(i); }

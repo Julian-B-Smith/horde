@@ -26,8 +26,13 @@ ROWS (each red on its own):
             its switch and, for a module that declares no io pair, the slot's io.inGain and io.outGain. A tree that is
             absent is printed SKIPPED for that module, never green.
 
+  SCOPE     the engine's own rows (the ledger's engine_rows): scope.json's kept keys are exactly the open ones, its baked and
+            blade keys exactly the retired, scope.h's patterns close exactly the retired, and no id or key is there twice.
+            Against the base, an engine row's id keeps its key, in whichever list. That the built plug-in obeys is
+            `sound_probe --scope`, which build.sh runs.
+
 MUST-FAIL CONTROLS, every run, on in-memory copies: a frozen id renumbered, a frozen entry removed, an id at next_free,
-an id taken twice, a base entry changed, next_free lowered. Each must read red, or this check is red.
+an id taken twice, a base entry changed, next_free lowered, a retired key opened, an engine id renumbered. Each must read red, or this check is red.
 """
 import copy
 import json
@@ -128,6 +133,45 @@ def append_only(name, now, base):
     return fails
 
 
+def engine_rows(d):
+    """-> ({key: id} open, {key: id} retired), or None where the ledger has none."""
+    e = d.get("engine_rows")
+    return e and tuple({r["key"]: hexid(r["id"]) for r in e[part]} for part in ("open", "retired"))
+
+
+def scope_closes(key):
+    """What scope.h's table says of a key: '#' one digit, a last '*' the rest."""
+    text = (ROOT / "tools/engine-preview/scope.h").read_text(encoding="utf-8")
+    for table in re.findall(r"kB(?:aked|lades)\[\] = \{(.*?)\};", text, re.S):
+        for p in re.findall(r'"([^"]+)"', table):
+            if re.fullmatch(re.escape(p).replace(r"\#", "[0-9]").replace("#", "[0-9]").replace(r"\*", ".*"), key):
+                return True
+    return False
+
+
+def scope(name, now, base):
+    rows = engine_rows(now)
+    if rows is None:
+        return [f"SCOPE {name}: its engine_rows are gone"] if base and engine_rows(base) else []
+    fails, (live, retired) = [], rows
+    ruled = json.loads((ROOT / "tools/engine-preview/scope.json").read_text(encoding="utf-8"))
+    for what, have, want in (("open", set(live), set(ruled["keep"])), ("retired", set(retired), set(ruled["bake"]) | set(ruled["blades"]))):
+        if have != want:
+            fails.append(f"SCOPE {name}: {what} is not scope.json's: {sorted(have ^ want)[:6]}")
+    for key in list(live) + list(retired):
+        if scope_closes(key) != (key in retired):
+            fails.append(f"SCOPE scope.h {'leaves open' if key in retired else 'closes'} {key}")
+    ids = [hexid(r["id"]) for part in ("open", "retired") for r in now["engine_rows"][part]]
+    if len(set(ids)) != len(ids) or None in ids or set(live) & set(retired) or len({**live, **retired}) != len(ids):
+        fails.append(f"SCOPE {name}: an engine id or key is there twice, or is no id")
+    both = {**live, **retired}
+    for part in (engine_rows(base) if base else None) or ():
+        for key, i in part.items():
+            if both.get(key) != i:
+                fails.append(f"SCOPE {name}: {key} was {i:#x} at the base and is {both.get(key)} now")
+    return fails
+
+
 def git(*args):
     r = subprocess.run(["git", "-C", str(ROOT)] + list(args), capture_output=True, text=True)
     return r.stdout if r.returncode == 0 else None
@@ -188,7 +232,7 @@ def complete(docs):
 def judge(docs, bases):
     fails = shape(docs) + frozen(docs)
     for name in docs:
-        fails += append_only(name, docs[name], bases.get(name))
+        fails += append_only(name, docs[name], bases.get(name)) + scope(name, docs[name], bases.get(name))
     return fails
 
 
@@ -219,6 +263,14 @@ def controls(docs, bases):
     def lowered(d, b):
         b[main] = copy.deepcopy(d[main])
         b[main]["next_free"] = "0xA0FFFF"
+    def opened(d):
+        rows = d[main]["engine_rows"]
+        rows["open"].append(rows["retired"].pop())
+    def engine_renumbered(d, b):
+        b[main] = copy.deepcopy(d[main])
+        b[main]["engine_rows"]["retired"][0]["id"] = "0x7001"
+    plant("a retired key opened", opened)
+    plant("an engine id renumbered", lambda d: None, engine_renumbered)
     plant("a frozen id renumbered", renumber)
     plant("a frozen entry removed", remove)
     plant("an id at next_free", at_next_free)

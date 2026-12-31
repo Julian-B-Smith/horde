@@ -382,8 +382,8 @@ void cpu(const char* path) {
   const std::vector<std::string> rows = [] {
     std::vector<std::string> out;
     for (int o = 1; o <= 3; ++o)
-      for (const char* r : {"tablePos", "tableSpread", "pan", "detune", "width", "fine", "coupling", "driftDepth", "driftRate", "dissolve", "phaseLag", "panMotion", "motionGrain", "onsetLock", "inertia", "spreadDrift"}) out.push_back("osc" + std::to_string(o) + "." + r);
-    for (const char* r : {"mix.osc1", "mix.osc2", "mix.osc3", "env1.decay", "env1.sustain", "env1.release", "env2.decay", "env2.sustain", "env2.release", "env3.decay", "env3.sustain", "env3.release", "env4.decay", "env4.sustain", "env4.release", "env1.attack"}) out.push_back(r);
+      for (const char* r : {"tablePos", "tableSpread", "pan", "detune", "width", "fine", "coupling", "driftDepth", "phaseRandom", "dissolve", "toFilter1", "toFilter2", "toOut", "onsetLock", "pitch", "wt.bend"}) out.push_back("osc" + std::to_string(o) + "." + r);
+    for (const char* r : {"mix.osc1", "mix.osc2", "mix.osc3", "env1.decay", "env1.sustain", "env1.release", "env2.decay", "env2.sustain", "env2.release", "env3.decay", "env3.sustain", "env3.release", "mix.sub", "mix.noise", "sub.tone", "env1.attack"}) out.push_back(r);
     return out;
   }();
   for (int voices : {8, 16}) {
