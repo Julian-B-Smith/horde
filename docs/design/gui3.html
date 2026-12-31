@@ -927,8 +927,8 @@ function randomPlan(ls, kind, p, c) {
 function randomizeCorner() { const c = selectedCorner(); if (c !== null) return c; const w = dev.morph().weights; return w.indexOf(Math.max(...w)); }
 let randPanel = null, randLevels = [];
 function randomizePanel() {
-  const usable = r => !r.reserved && !r.baked && r.class !== 'D' && !RAND_EXEMPT.concat(RAND_NEVER).includes(r.key.split('.').pop());
-  const level = (id, name, keys, more) => { const rows = keys.map(k => ROW[k]).filter(r => r && usable(r)); return Object.assign({ id, name, rows, arch: rows.filter(r => r.class === 'S').length, params: rows.filter(r => r.class === 'M').length }, more); };
+  const usable = r => !r.reserved && r.class !== 'D' && !RAND_EXEMPT.concat(RAND_NEVER).includes(r.key.split('.').pop());
+  const level = (id, name, keys, more) => { const rows = keys.map(k => ROW[k]).filter(r => r && !r.baked && usable(r)); return Object.assign({ id, name, rows, arch: rows.filter(r => r.class === 'S').length, params: rows.filter(r => r.class === 'M').length }, more); };
   const block = pre => DATA.params.filter(r => pre.some(p => r.key.startsWith(p + '.'))).map(r => r.key);
   const monitor = id => host => { [['S', 'solo', 'Solo'], ['M', 'mute', 'Mute']].forEach(([t, row, nm]) => { const k = id + '.' + row, b = h('button', { type: 'button', class: 'hd-focus', text: t, title: nm + ' ' + PG[id].label + ': monitoring, never drawn or stored (ADR-318)' }); b.addEventListener('click', () => { dev.set(k, isOnKey(k) ? 0 : 1); }); views.push({ page: 'random', update() { b.setAttribute('aria-pressed', String(isOnKey(k))); } }); host.append(b); }); };
   const fxScreens = []; PG.fx.groups.forEach(g => { if (g.screen && !fxScreens.some(f => f.screen === g.screen)) fxScreens.push({ screen: g.screen, keys: [] }); const f = fxScreens.find(q => q.screen === g.screen); if (f) f.keys.push(...g.controls.map(c => c.key)); });
@@ -947,7 +947,8 @@ function randomizePanel() {
       S.say('Drew ' + n + ' values into ' + (all ? 'all four corners' : 'corner ' + 'ABCD'[cs[0]]) + (p.all && !on ? ' (morph is off, so only the corner you hear)' : '') + ', seed ' + p.seed + ', draw ' + p.click + (offNote ? '; ' + offNote : '')); },
     copy: (l, kind, from, to) => { if (from === to) { S.say('Those are the same corner'); return; } dev.begin('Copy ' + l.name); let n = 0; if (l.custom && fxModel) { fxModel.copyCorner(from, to); if (fxRouting) fxRouting.redraw(); n = 1; } (l.rows || []).filter(r => kind === 'both' || (kind === 'arch' ? r.class === 'S' : r.class === 'M')).forEach(r => { if (dev.set(r.key, dev.corner(r.key, from), { corner: to }) !== null) n++; }); dev.end(); S.say('Copied ' + n + ' of ' + l.name + ' from ' + 'ABCD'[from] + ' to ' + 'ABCD'[to] + (dev.morph().on ? '' : ' (morph is off: only the corner you hear takes writes)')); } });
   views.push({ page: 'random', update() { randPanel.repaint(); } });
-  const el = card('Randomize', 'MOCK', [host, h('span', { class: 'hd-hint', text: 'A mock-up of the ruled 1.0 panel. Draws write the stub\u2019s corners, and undo takes them back. A profile only sets Chaos, Amount and locks until the role set is authored. Mod rules aren\u2019t drawn yet.' })]);
+  const el = card('Randomize', 'MOCK', [host, h('span', { class: 'hd-hint', text: PLAY ? 'Draws write the corners you pick, and Undo the draw takes them back.' : 'A mock-up of the ruled 1.0 panel. Draws write the stub\u2019s corners, and undo takes them back. A profile only sets Chaos, Amount and locks until the role set is authored. Mod rules aren\u2019t drawn yet.' })]);
+  if (PLAY) el.querySelector('.tag').remove();
   el.classList.add('wide'); el.id = 'randomize';
   return el;
 }
@@ -1041,7 +1042,7 @@ if (PLAY) views.push({ page: '*', update() {
     const m = lfoModel('lfo' + (n + 1)), at = (x, c) => Array.isArray(x) ? x[c] : x || 0;
     m.pts = pts.map(p => ({ id: p.id, c: [0, 1, 2, 3].map(c => ({ t: at(p.t, c), v: at(p.y, c) * 2 - 1, u: at(p.u, c), parked: false })) }));
   });
-  if (lfoView && lfoView.el.isConnected) { lfoView.editor.set({ pts: H.ShapeMorph.corner(lfoView.model, lfoView.selected()) }); lfoView.repaint(); }
+  if (lfoView && lfoView.el.isConnected) { lfoView.editor.set({ pts: H.ShapeMorph.corner(lfoModel(lfoView.lfo), lfoView.selected()) }); lfoView.repaint(); }
 } });
 if (PLAY) views.push({ page: '*', update() { ['lfo1', 'lfo2', 'lfo3', 'lfo4'].forEach(id => { const m = lfoModel(id), r = ROW[PLAY.lfoRate(id)]; if (r) for (let c = 0; c < 4; c++) m.rate[c] = ENG.lawX(r, dev.corner(r.key, c)); }); } });
 function lfoEditor(m, host) {
@@ -1052,7 +1053,7 @@ function lfoEditor(m, host) {
     views.push({ page: 'mod', update() { if (!cv.isConnected || !cv.clientWidth) return; const sig = sizeOf(cv) + '|' + colourKey() + '|' + Object.values(K).map(k => dev.shown(k)).join('|'); if (sig === last) return; last = sig; H.Viz.envelope(cv, envOfKeys(K), null); } });
   }
   lfoView = m.kind === 'lfo' ? H.LfoMorph(host, { model: lfoModel(m.id), name: m.name, keys: () => S.keys, weights: () => dev.morph().weights, mode: () => LAW_NAMES[dev.morphSettings().law], seed: 1, onCommit: l => { if (PLAY) lfoSend(m.id); S.say(l + ' edited'); } }) : null;
-  if (PLAY && lfoView) { const rh = host.querySelector('.lm-rate'); if (rh) rh.hidden = true; }   // the rate is the LFO's own row, below
+  if (PLAY && lfoView) { lfoView.lfo = m.id; const rh = host.querySelector('.lm-rate'); if (rh) rh.hidden = true; }   // the rate is the LFO's own row, below
 }
 function modPageForm(pg, el) {
   const own = Object.create(null);
@@ -1235,7 +1236,7 @@ function oscRing(cv, K, pid, wrap) {
     const d = r => ENG.display(r, dev.shown(r.key));
     const t = live.drag ? 'DRAG · ' + (live.shift ? '⇧↔ Cross-mod ' + d(rows.sx) : '↔ Detune ' + d(rows.x)) + ' · ↕ Coupling ' + d(rows.y)
       : live.hover ? 'Click lands ↔ Detune ↕ Coupling · alt fine' + (rows.sx.baked ? '' : ' · ⇧↔ Cross-mod (relative)')
-      : 'Detune ' + d(rows.x) + ' · Coupling ' + d(rows.y) + (rows.sx.baked ? '' : ' · Cross-mod ' + d(rows.sx)) + (sw.engine ? ' · engine, voice ' + (sw.voice + 1) + (eng ? '' : ' (held)') : ' · SAMPLE swarm');
+      : 'Detune ' + d(rows.x) + ' · Coupling ' + d(rows.y) + (rows.sx.baked ? '' : ' · Cross-mod ' + d(rows.sx)) + (sw.engine ? ' · engine, voice ' + (sw.voice + 1) + (eng ? '' : ' (held)') : PLAY ? ' · play a note to see its voice' : ' · SAMPLE swarm');
     if (cap.textContent !== t) { cap.textContent = t; cap.title = t; }
     cv.setAttribute('aria-valuetext', 'Detune ' + d(rows.x) + ', Coupling ' + d(rows.y) + ', Cross-mod ' + d(rows.sx) + ', Coherence ' + (+coh || 0).toFixed(2));
   }, st, swarm: () => sw };

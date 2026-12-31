@@ -98,6 +98,7 @@
     for (var k in o || {}) p[k] = o[k];
     return p;
   }
+  var ROOMY = { grid: false, dense: false };   // full-size controls on cards: these pages have few enough
   var page = function (id) { return D.pages.filter(function (p) { return p.id === id; })[0]; };
   D.pages = D.pages.filter(function (p) { return ['arp', 'ledger', 'history', 'mix', 'fx', 'filters'].indexOf(p.id) < 0; });
   D.pages.forEach(function (p) {
@@ -115,7 +116,7 @@
   }
   function wavetable(pid, o) {
     var k = function (s, x) { return ctl(o + '.' + s, x); };
-    return group(pid, 'wavetable', 'Wavetable', [k('table', { sub: 'Table' }), k('tablePos', { sub: 'Table' }), k('tableSpread', { sub: 'Table' }), k('tableLaw', { sub: 'Table' }),
+    return group(pid, 'wavetable', 'Wavetable', [k('table', { sub: 'Table' }), k('tablePos', { sub: 'Table', abbr: 'Pos' }), k('tableSpread', { sub: 'Table', abbr: 'Sprd' }), k('tableLaw', { sub: 'Table' }),
       k('wt.sync', { sub: 'Shape' }), k('wt.syncSoft', { sub: 'Shape', abbr: 'Soft' }), k('wt.asym', { sub: 'Shape', abbr: 'Asym' }), k('wt.bend', { sub: 'Shape' })]);
   }
   var toThree = function (o) { return JSON.parse(JSON.stringify(o).split('osc1').join('osc3').split('osc-1').join('osc-3').split('Osc 1').join('Osc 3')); };
@@ -130,22 +131,24 @@
   D.pages.push(newPage('filters', 'Filters', 'Two filters for each voice; every source picks where it goes on its own page', [1, 2].map(function (n) {
     var f = 'filter' + n + '.';
     return group('filters', 'filter-' + n, 'Filter ' + n, [ctl(f + 'type'), ctl(f + 'cutoff'), ctl(f + 'resonance', { abbr: 'Res' }), ctl(f + 'keytrack')]);
-  }).concat([group('filters', 'order', 'Order', [ctl('filter.order')])])));
+  }).concat([group('filters', 'order', 'Order', [ctl('filter.order')])]), ROOMY));
 
   var is = function (k) { return { key: 'glide.law', is: [].slice.call(arguments) }; }, moving = { key: 'glide.law', not: ['off'] }, grid = { key: 'glide.quantize', not: ['off'] };
   D.pages.push(newPage('glide', 'Glide', 'How a note moves to the next one', [
     group('glide', 'glide', 'Glide', [ctl('glide.law', { widget: 'pills' }), ctl('glide.time', { live: is('time') }), ctl('glide.rate', { live: is('rate') }), ctl('glide.lag', { live: is('lag') }),
       ctl('glide.spring', { live: is('spring') }), ctl('glide.damping', { live: is('spring') }), ctl('glide.distance', { live: moving }), ctl('glide.from', { live: moving }), ctl('glide.chord', { live: moving })]),
     group('glide', 'scale', 'Scale', [ctl('glide.quantize'), ctl('glide.scale', { live: { key: 'glide.quantize', is: ['scale'] } }), ctl('glide.root', { live: { key: 'glide.quantize', is: ['scale'] } }), ctl('glide.hysteresis', { live: grid }), ctl('glide.stepTime', { live: grid })]),
-    group('glide', 'bend', 'Pitch wheel', [ctl('glide.bendRange', { abbr: 'Range' })])]));
+    group('glide', 'bend', 'Pitch wheel', [ctl('glide.bendRange', { abbr: 'Range' })])], ROOMY));
 
   // Mix: one group a source, all of them the plug-in's own rows
   D.pages.push(newPage('mix', 'Mix', 'Every source’s level, and the output', OSCS.concat(['sub', 'noise']).map(function (o, i) {
     return group('mix', o, ['Osc 1', 'Osc 2', 'Osc 3', 'Sub', 'Noise'][i], [ctl(o + '.on', { role: 'power' }), ctl('mix.' + o, { abbr: 'Level', size: 'primary' }), ctl(o + '.pan', { abbr: 'Pan' }), ctl(o + '.mute', { abbr: 'Mute' }), ctl(o + '.solo', { abbr: 'Solo' })]);
-  }).concat([group('mix', 'out', 'Output', [ctl('out.level', { abbr: 'Level', size: 'primary' })])])));
+  }).concat([group('mix', 'out', 'Output', [ctl('out.level', { abbr: 'Level', size: 'primary' })])]), ROOMY));
 
   // Mod: ENV 2 and 3 are there already; the four LFOs join them
   var mod = page('mod');
+  mod.note = 'Envelopes, LFOs, and what each one moves'; dash.note = 'One card a source: its switch, its picture and the knobs you reach for first';
+  D.pages.forEach(function (p) { p.cite = null; if (p.id === 'random') p.note = 'New sounds from this one, as far as you let them go'; });
   [1, 2, 3, 4].forEach(function (n) {
     var f = 'lfo' + n + '.', when = function (k) { return { key: f + k, is: ['on'] }; };
     mod.groups.push(group('mod', 'lfo-' + n, 'LFO ' + n, R.rows.filter(function (q) { return q.key.indexOf(f) === 0; }).map(function (q) {

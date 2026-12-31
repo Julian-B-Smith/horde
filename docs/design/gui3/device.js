@@ -389,6 +389,7 @@
       newRoot(); reown(); rev++;
       loaded = true; sentLaw = st.blend.law + '|' + st.blend.clamp;   // the plug-in's own law arrives with the morph member, so the page's isn't pushed over it
       if (HOST && lastSnap && lastSnap.morph) adoptMorph(lastSnap.morph, ack);   // the corners a host's state restored, after the preset that seeded them
+      if (lastSnap && lastSnap.mod) adoptMod(lastSnap.mod, ack);   // the LFO rows' own corners, and the routes, over the rows a preset put in all four
     }
     function everyRow(params) { return rows.every(function (r) { return r.optional || (r.target || 'engine') !== 'engine' || r.reserved || r.key in params; }); }
     function onSnapshot(s) {
@@ -397,7 +398,7 @@
       if (s.params) for (var pk in s.params) if (pk.lastIndexOf('preview.', 0) === 0 && pk !== previewDrag && !(previewSeq[pk] !== undefined && s.ack < previewSeq[pk])) previewV[pk] = s.params[pk];
       if (s.replies) s.replies.forEach(function (r) { presetSaid.push(r); if (r.seq === loadAt && !r.ok) loadAt = null; });   // a refused load has no answer to wait for
       if (s.mod && loadAt === null) adoptMod(s.mod, s.ack);
-      if (loadAt !== null && s.ack >= loadAt && s.params && everyRow(s.params)) { loadAt = null; adopt(s.params, s.ack); if (s.mod) adoptMod(s.mod, s.ack); return; }
+      if (loadAt !== null && s.ack >= loadAt && s.params && everyRow(s.params)) { loadAt = null; adopt(s.params, s.ack); return; }
       if (HOST && s.morph) adoptMorph(s.morph, s.ack);
       if (s.events && s.events.length) events = events.concat(s.events);
       var g = tx && tx.key, moved = false;
