@@ -2421,6 +2421,9 @@ if (PLAY) {
   // a macro's knob, wherever it is drawn, and its value in the plug-in are one: a turn is sent, and a host's move is shown
   const was = {}; views.push({ page: '*', update() { MACROS.filter(m => !m.wheel).forEach(m => { const p = S.params['macro.' + m.id], v = dev.shown(m.id); if (!p || v === null) return;
     if (was[m.id] !== undefined && p.g !== was[m.id]) { dev.set(m.id, p.g); was[m.id] = p.g; } else if (p.g !== v) { p.g = v; was[m.id] = v; } else was[m.id] = v; }); } });
+  // GUI-100: a mapping whose depth differs by corner says so wherever its amount is written, and an edit moves all four by as much
+  const amount0 = S.amount.bind(S), pc = x => Math.round(x * 100);
+  S.amount = m => { const d = m.pol !== 'ctl' && dev.routeDepths(m.src, m.param); return d ? pc(Math.min(...d)) + ' to ' + pc(Math.max(...d)) + '% by corner' : amount0(m); };
   let refusedAt = 0; views.push({ page: '*', update() { const r = dev.modRefused(); if (r && r.count !== refusedAt) { refusedAt = r.count; if (r.count) S.say('That mapping was refused: ' + r.why); } } });
 }
 if (BRIDGE) {

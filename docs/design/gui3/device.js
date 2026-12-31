@@ -327,20 +327,41 @@
        that acknowledges it, and that frame is a LOAD: the values become every corner's (and a Device row's), the history starts
        fresh, and nothing is sent back. Host automation still arrives as ordinary engine-originated values (mirror and confirm). */
     /* THE PLUG-IN'S MODULATION (ADR-439). It owns the routes and the LFOs' shapes; the page holds one depth a route, as MAP edits it,
-       and sends each route that changed for all four corners. A frame's `mod` replaces the page's routes once it has seen our last
+       and an edit moves all four corners' depths by as much, so a difference between them survives (GUI-100). `routeBase` is what the plug-in
+       last said, and every edit until it speaks again is measured from there. A frame's `mod` replaces the page's routes once it has seen our last
        one. A route whose target isn't a row here (another route's depth) stays in the plug-in, untouched and unlisted. */
-    var MODHOST = HOST && !!data.modSources, sentRoutes = {}, routeSeq = 0, shapeSeq = 0, shapes = null, shapesRev = 0, presetSaid = [];
+    var MODHOST = HOST && !!data.modSources, sentRoutes = {}, routeBase = {}, routeSeq = 0, shapeSeq = 0, shapes = null, shapesRev = 0, presetSaid = [];
     var POL_WIRE = { uni: 'unipolar', bi: 'bipolar', inv: 'inverse', ctl: 'control' }, POL_PAGE = { unipolar: 'uni', bipolar: 'bi', inverse: 'inv', control: 'ctl' };
     function wireOf(r) { return { depth: r.depth, polarity: POL_WIRE[r.pol] || 'unipolar', curve: 'linear', lo: r.lo === undefined ? 0 : r.lo, hi: r.hi === undefined ? 1 : r.hi }; }
+    var WIRE_KEYS = ['depth', 'polarity', 'curve', 'lo', 'hi'];
+    function signed(w) { return w.polarity === 'inverse' ? -w.depth : w.depth; }
+    function sign(p) { return p === 'unipolar' || p === 'inverse'; }
+    /* The four corners an edit makes, from the base's four and the page's one value before (b.one) and after (w). A depth dragged through
+       0 turns unipolar into inverse, so those two shift as one signed amount; picking another polarity sets it at every corner. */
+    function cornersOf(b, w) {
+      return b.four.map(function (c) {
+        var o = { depth: c.depth, polarity: c.polarity, curve: c.curve || 'linear', lo: c.lo, hi: c.hi }, flip = w.polarity !== b.one.polarity;
+        if (sign(w.polarity) && sign(b.one.polarity) && sign(c.polarity) && Math.abs(w.depth - b.one.depth) > 1e-9) {
+          var s = Math.max(-1, Math.min(1, signed(c) + signed(w) - signed(b.one))); o.depth = Math.abs(s); if (s !== 0) o.polarity = s < 0 ? 'inverse' : 'unipolar'; else o.polarity = w.polarity;
+        } else { if (flip) o.polarity = w.polarity; o.depth = clamp01(c.depth + w.depth - b.one.depth); }
+        o.lo = clamp01((c.lo === undefined ? 0 : c.lo) + w.lo - b.one.lo); o.hi = clamp01((c.hi === undefined ? 1 : c.hi) + w.hi - b.one.hi);
+        if (flip && w.polarity === 'control') { o.lo = w.lo; o.hi = w.hi; }
+        return o;
+      });
+    }
+    function same(four) { var j = JSON.stringify(four[0]); return four.every(function (c) { return JSON.stringify(c) === j; }); }
     function sendMod() {
       if (!MODHOST || !loaded) return;
       var now = {}, k;
       st.routes.forEach(function (r) { now[r.src + '\n' + r.param] = wireOf(r); });
-      for (k in sentRoutes) if (!(k in now)) { delete sentRoutes[k]; routeSeq = ++seq; say({ type: 'route', seq: seq, op: 'remove', source: k.split('\n')[0], target: k.split('\n')[1] }); }
+      for (k in sentRoutes) if (!(k in now)) { delete sentRoutes[k]; delete routeBase[k]; routeSeq = ++seq; say({ type: 'route', seq: seq, op: 'remove', source: k.split('\n')[0], target: k.split('\n')[1] }); }
       for (k in now) {
         var j = JSON.stringify(now[k]); if (sentRoutes[k] === j) continue;
         sentRoutes[k] = j; routeSeq = ++seq;
-        say(Object.assign({ type: 'route', seq: seq, op: 'set', source: k.split('\n')[0], target: k.split('\n')[1] }, now[k]));
+        var to = { type: 'route', op: 'set', source: k.split('\n')[0], target: k.split('\n')[1] }, four = routeBase[k] && cornersOf(routeBase[k], now[k]);
+        if (!four || same(four)) { say(Object.assign({}, to, { seq: seq }, four ? four[0] : now[k])); continue; }
+        var name = 'Edit route ' + to.source + ' → ' + by[to.target].label + (++txCount % 2 ? ' ' : '');   // four messages, one undo step
+        four.forEach(function (c, i) { if (i) routeSeq = ++seq; say(Object.assign({}, to, { seq: seq, corner: i }, tx ? {} : { step: name }, c)); });   // inside a transaction the step is its own
       }
     }
     /* An edit inside an open transaction with no key of its own (a ring drag, a draw, MAP's depth) carries the step's name, so the plug-in's
@@ -356,12 +377,13 @@
       if (m.routes && ack >= routeSeq && !tx) {
         var ids = {}, next = [];
         st.routes.forEach(function (r) { ids[r.src + '\n' + r.param] = r.id; });
-        sentRoutes = {};
+        sentRoutes = {}; routeBase = {};
         m.routes.forEach(function (r) {
           var c = r.corners || {}, one = c[CORNER_IDS[st.audible]] || c.A || c.B || c.C || c.D; if (!one || !by[r.target]) return;
           var k = r.source + '\n' + r.target, o = { id: ids[k] || 'r' + st.nextRoute++, src: r.source, param: r.target, pol: POL_PAGE[one.polarity] || 'uni', depth: +one.depth || 0 };
           if (o.pol === 'ctl') { o.lo = one.lo; o.hi = one.hi; }
           next.push(o); sentRoutes[k] = JSON.stringify(wireOf(o));
+          routeBase[k] = { one: wireOf(o), four: CORNER_IDS.map(function (id) { var q = c[id] || one, x = {}; WIRE_KEYS.forEach(function (n) { if (q[n] !== undefined) x[n] = q[n]; }); return x; }) };
         });
         st.routes = next;
       }
@@ -567,6 +589,11 @@
       send(morphing.map(function (r) { return r.key; })); changed(); return true;
     };
     D.sources = function () { return SOURCES; };
+    /* A route's depth at each corner when they differ, or null: [A, B, C, D], as an edit has left them. */
+    D.routeDepths = function (src, param) {
+      var k = src + '\n' + param, b = routeBase[k], r = b && st.routes.filter(function (x) { return x.src === src && x.param === param; })[0]; if (!r) return null;
+      var four = cornersOf(b, wireOf(r)); return four.every(function (c) { return c.depth === four[0].depth && c.polarity === four[0].polarity; }) ? null : four.map(signed);
+    };
     D.routes = function () { return st.routes.map(function (r) { return routeOf(r.id, r); }); };
     /* Why a route cannot exist, or null. A destination is a continuous parameter of a manifest (RC-4): an engine row that
        takes per-voice modulation, or a hosted module's or Arp's continuous row. The morph's settings are the resolver's
