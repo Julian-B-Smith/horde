@@ -1,7 +1,7 @@
 {
  "_about": "The test plug-in's host-id ledger for module keys (ROADMAP B714; ADR-411 Q17 (b); ADR-412 r2; RS-5.6). APPEND-ONLY: an id, once here, keeps its number and its (module, key) forever; tools/host_id_ledger_check.py in ./verify fast is red on a renumbered or removed entry, and on an id at or above next_free. Ids are generated from each manifest AS MORPH ROWS (ADR-412 r2): a key's host value is its v in [0, 1] by its law (tools/rack/law/), a stepped key's its option index, as the engine rows' are. `module` is the manifest's own module name, `key` a manifest address (or, with slot_io, the I/O pair a slot supplies to a module that declares none, RS-4.7), and `switch` the slot's on switch (fx/N.on). The seed is the pre-B714 numbering, kept: 0xA00010 Weir's on and 0xA00011-15 its keys in manifest order, leaving out the one-value fxfilter.type (a constant, never a host parameter); 0xA00016 Scape's on and 0xA00017 + k Scape's manifest id k. A new key takes next_free. `aliases` is DATA for the bridge and the host until GUI 3's page moves to hello.slots (critic finding 2, retired in S6): each maps a (module, key) to the pre-B714 page key and the form that row was published in (host: the host value itself, the filter rows; plain: module units, Scape's). `legacy` is the frozen table the chunk reader translates version 5 and 6 lines through (prefix -> an id list or an id base), so no module code reads them. Each alias also freezes the pre-B714 published name, and labels where they differed from the manifest's, so hello.preview and the host's parameter names and option texts read as main's did (filter_core.h param_name and mode_name, reverb_core.h param_name, as they were); the one difference is the cutoff's default, now the manifest's default (ADR-413, the lead's reading), 1000 Hz.",
  "version": 1,
- "next_free": "0xA000C5",
+ "next_free": "0xA000D3",
  "ids": [
   {
    "id": "0xA00010",
@@ -909,6 +909,76 @@
    "id": "0xA000C4",
    "module": "compressor",
    "key": "comp.mb.hi.gain"
+  },
+  {
+   "id": "0xA000C5",
+   "module": "sluice",
+   "switch": true
+  },
+  {
+   "id": "0xA000C6",
+   "module": "sluice",
+   "key": "io.inGain"
+  },
+  {
+   "id": "0xA000C7",
+   "module": "sluice",
+   "key": "io.outGain"
+  },
+  {
+   "id": "0xA000C8",
+   "module": "sluice",
+   "key": "patch"
+  },
+  {
+   "id": "0xA000C9",
+   "module": "sluice",
+   "key": "morph.x"
+  },
+  {
+   "id": "0xA000CA",
+   "module": "sluice",
+   "key": "morph.y"
+  },
+  {
+   "id": "0xA000CB",
+   "module": "sluice",
+   "key": "global.dryWet"
+  },
+  {
+   "id": "0xA000CC",
+   "module": "sluice",
+   "key": "global.width"
+  },
+  {
+   "id": "0xA000CD",
+   "module": "sluice",
+   "key": "global.time"
+  },
+  {
+   "id": "0xA000CE",
+   "module": "sluice",
+   "key": "global.tune"
+  },
+  {
+   "id": "0xA000CF",
+   "module": "sluice",
+   "key": "global.sync"
+  },
+  {
+   "id": "0xA000D0",
+   "module": "sluice",
+   "key": "global.dotted"
+  },
+  {
+   "id": "0xA000D1",
+   "module": "sluice",
+   "key": "global.triplet"
+  },
+  {
+   "id": "0xA000D2",
+   "module": "sluice",
+   "key": "global.mixOverride"
   }
  ],
  "aliases": [

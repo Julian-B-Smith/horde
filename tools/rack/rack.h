@@ -50,6 +50,7 @@
 #include <string>
 #include <vector>
 
+#include "rack/patch_host.h"
 #include "rack/slot_table.h"
 
 namespace admission { class Module; }
@@ -153,6 +154,11 @@ class Rack {
   bool set_host(std::uint32_t id, double host);
   bool get_host(std::uint32_t id, double& host) const;
 
+  // The slots whose module plays whole patches of its own (patch_host.h). prepare() builds each one's; after that the
+  // shell calls service() on the main thread whenever due() says so on the audio thread.
+  PatchSlots& patches() { return patches_; }
+  const PatchSlots& patches() const { return patches_; }
+
   // Audio thread. A key's modulation (rack.h, MODULATION), by its host id, from the next process call on: add 0, keep 1
   // is none. False: not a key a route may move, or a value that is not finite.
   bool set_mod(std::uint32_t id, double add, double keep);
@@ -189,6 +195,7 @@ class Rack {
   const SlotTable* table_ = nullptr;
   std::vector<std::string> errors_;
   std::unique_ptr<Slot[]> slot_;
+  PatchSlots patches_;
   struct IdEntry { std::uint32_t id; std::int16_t slot, key; };
   IdEntry ids_[kMaxIds] = {};
   int n_ids_ = 0;

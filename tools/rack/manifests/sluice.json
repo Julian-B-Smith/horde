@@ -1,0 +1,23 @@
+{
+ "_about": "horde's manifest of the Sluice slot's keys. The patch key's options here are placeholders: Sluice's patch names are its own, so tools/rack/modules/sluice.cmake puts them in from its tree, in the build folder. A fixed knob is 0 to 1 with 0.5 the patch's own setting.",
+ "module": "sluice",
+ "manifest": 1,
+ "params": [
+  {"address": "io.inGain", "class": "device", "rate": "continuous", "min": -24, "max": 24, "default": 0, "unit": "dB", "steps": 0, "transition_s": 0.025},
+  {"address": "io.outGain", "class": "device", "rate": "continuous", "min": -24, "max": 24, "default": 0, "unit": "dB", "steps": 0, "transition_s": 0.025},
+  {"address": "patch", "class": "flip", "rate": "latched", "min": 0, "max": 1, "default": 0, "unit": "", "steps": 2, "transition_s": 0.02, "switch": {"method": "crossfade", "length_s": 0.02, "law": "equal-gain"}, "label": "patch", "values": ["patch 1", "patch 2"]},
+  {"address": "morph.x", "class": "morph", "rate": "continuous", "min": 0, "max": 1, "default": 0, "unit": "", "steps": 0, "transition_s": 0.025, "label": "X"},
+  {"address": "morph.y", "class": "morph", "rate": "continuous", "min": 0, "max": 1, "default": 0, "unit": "", "steps": 0, "transition_s": 0.025, "label": "Y"},
+  {"address": "global.dryWet", "class": "morph", "rate": "continuous", "min": 0, "max": 1, "default": 0.5, "unit": "", "steps": 0, "transition_s": 0.025, "label": "dry/wet"},
+  {"address": "global.width", "class": "morph", "rate": "continuous", "min": 0, "max": 1, "default": 0.5, "unit": "", "steps": 0, "transition_s": 0.025, "label": "width"},
+  {"address": "global.time", "class": "morph", "rate": "continuous", "min": 0, "max": 1, "default": 0.5, "unit": "", "steps": 0, "transition_s": 0.025, "label": "time"},
+  {"address": "global.tune", "class": "morph", "rate": "continuous", "min": 0, "max": 1, "default": 0.5, "unit": "", "steps": 0, "transition_s": 0.025, "label": "tune"},
+  {"address": "global.sync", "class": "flip", "rate": "latched", "min": 0, "max": 1, "default": 0, "unit": "", "steps": 2, "transition_s": 0.025, "switch": {"method": "crossfade", "length_s": 0.025, "law": "equal-gain"}, "label": "sync", "values": ["off", "on"]},
+  {"address": "global.dotted", "class": "flip", "rate": "latched", "min": 0, "max": 1, "default": 0, "unit": "", "steps": 2, "transition_s": 0.025, "switch": {"method": "crossfade", "length_s": 0.025, "law": "equal-gain"}, "label": "dotted", "values": ["off", "on"]},
+  {"address": "global.triplet", "class": "flip", "rate": "latched", "min": 0, "max": 1, "default": 0, "unit": "", "steps": 2, "transition_s": 0.025, "switch": {"method": "crossfade", "length_s": 0.025, "law": "equal-gain"}, "label": "triplet", "values": ["off", "on"]},
+  {"address": "global.mixOverride", "class": "flip", "rate": "latched", "min": 0, "max": 1, "default": 0, "unit": "", "steps": 2, "transition_s": 0.025, "switch": {"method": "crossfade", "length_s": 0.025, "law": "equal-gain"}, "label": "mix override", "values": ["off", "on"]}
+ ],
+ "changes_image": true,
+ "changes_level": true,
+ "fixedControls": [{"label": "Dry/Wet", "key": "global.dryWet"}, {"label": "Width", "key": "global.width"}, {"label": "Time", "key": "global.time"}, {"label": "Tune", "key": "global.tune"}]
+}

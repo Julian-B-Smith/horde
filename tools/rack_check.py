@@ -98,7 +98,7 @@ def trees():
     out = {}
     for m in json.loads((ROOT / "tools/rack/modules.json").read_text(encoding="utf-8"))["modules"]:
         t = m.get("tree")
-        if t:
+        if t and (os.environ.get(t["var"]) or not m.get("optional")):   # an optional module's tree has no default: unset, it is not built
             out[t["var"]] = os.environ.get(t["var"]) or os.path.expanduser(t["default"])
     out["HORDE_FOUNDATIONS_DIR"] = os.environ.get("HORDE_FOUNDATIONS_DIR") or os.path.expanduser("~/Documents/Claude/synthetic-worlds/FOUNDATIONS")
     return out

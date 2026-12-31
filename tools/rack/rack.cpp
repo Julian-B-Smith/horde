@@ -158,7 +158,15 @@ bool Rack::prepare(double sample_rate) {
     sl.was_on = false;
     sl.fade = 0;
     sl.fresh.store(true, std::memory_order_relaxed);
+    if (auto* host = dynamic_cast<PatchHost*>(sl.mod.get())) {
+      int pick = -1;
+      for (int k = 0; k < sl.n_keys; ++k)
+        if (row.keys[std::size_t(k)].address == host->patch_key()) pick = k;
+      if (pick < 0) { fail("its patch key " + std::string(host->patch_key()) + " is not in the table"); continue; }
+      patches_.bind(s, host, pick);
+    }
   }
+  patches_.service(*this, errors_);
   return errors_.empty();
 }
 

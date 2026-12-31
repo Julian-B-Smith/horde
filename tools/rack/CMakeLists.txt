@@ -78,7 +78,7 @@ message(STATUS "FOUNDATIONS pinned at ${HORDE_RACK_FOUNDATIONS_PIN} (fx_operator
 add_library(horde_rack_iface INTERFACE)
 target_include_directories(horde_rack_iface INTERFACE "${HORDE_RACK_ROOT}/tools" "${HORDE_RACK_ROOT}/tools/admission" "${HORDE_RACK_FOUNDATIONS_INCLUDE}")
 
-set(HORDE_RACK_SOURCES ${HORDE_RACK_DIR}/slot_table.cpp ${HORDE_RACK_DIR}/rack.cpp ${HORDE_RACK_DIR}/chunk.cpp ${HORDE_RACK_DIR}/descriptor.cpp)
+set(HORDE_RACK_SOURCES ${HORDE_RACK_DIR}/slot_table.cpp ${HORDE_RACK_DIR}/rack.cpp ${HORDE_RACK_DIR}/chunk.cpp ${HORDE_RACK_DIR}/descriptor.cpp ${HORDE_RACK_DIR}/patch_host.cpp)
 
 function(horde_rack_library NAME)
   cmake_parse_arguments(ARG "" "" "DEFINES" ${ARGN})
@@ -92,6 +92,19 @@ function(horde_rack_library NAME)
   set_target_properties(${NAME} PROPERTIES POSITION_INDEPENDENT_CODE ON)
 endfunction()
 
+# Whether modules.json's entry INDEX is in this build: always, but an `optional` one (a private tree) only when its
+# variable, from -D or the environment, names a tree.
+function(horde_rack_wanted OUT INDEX)
+  set(${OUT} TRUE PARENT_SCOPE)
+  string(JSON optional ERROR_VARIABLE none GET "${HORDE_RACK_MODULES_JSON}" modules ${INDEX} optional)
+  if(none STREQUAL "NOTFOUND" AND optional)
+    string(JSON var GET "${HORDE_RACK_MODULES_JSON}" modules ${INDEX} tree var)
+    if("${${var}}" STREQUAL "" AND "$ENV{${var}}" STREQUAL "")
+      set(${OUT} FALSE PARENT_SCOPE)
+    endif()
+  endif()
+endfunction()
+
 # Every non-test module, in order.
 set(HORDE_RACK_DEFAULT_MODULES "")
 string(JSON rack_count LENGTH "${HORDE_RACK_MODULES_JSON}" modules)
@@ -99,7 +112,8 @@ math(EXPR HORDE_RACK_LAST "${rack_count} - 1")
 foreach(i RANGE ${HORDE_RACK_LAST})
   string(JSON rack_key GET "${HORDE_RACK_MODULES_JSON}" modules ${i} key)
   string(JSON rack_test GET "${HORDE_RACK_MODULES_JSON}" modules ${i} test_only)
-  if(NOT rack_test)
+  horde_rack_wanted(rack_wanted ${i})
+  if(NOT rack_test AND rack_wanted)
     list(APPEND HORDE_RACK_DEFAULT_MODULES ${rack_key})
   endif()
 endforeach()
@@ -200,7 +214,10 @@ function(horde_rack_module KEY)
   # The manifest is the pinned tree's own, or, where the module ships none the rack can read, horde's in-repo copy of it
   # (`manifest_in_repo`), which tools/rack/tests holds to the module compiled in.
   string(JSON in_repo ERROR_VARIABLE no_field GET "${HORDE_RACK_MODULES_JSON}" modules ${found} manifest_in_repo)
-  if(no_field STREQUAL "NOTFOUND" AND in_repo)
+  get_property(generated GLOBAL PROPERTY RACK_MANIFEST_${KEY})   # a recipe that completes the manifest from its tree says where
+  if(generated)
+    file(READ "${generated}" manifest_text)
+  elseif(no_field STREQUAL "NOTFOUND" AND in_repo)
     file(READ "${HORDE_RACK_ROOT}/${manifest}" manifest_text)
   else()
     file(READ "${dir}/${manifest}" manifest_text)

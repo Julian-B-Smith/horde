@@ -68,12 +68,12 @@ FxState capture(const Rack& rack, bool every) {
     r.module = row.module;
     r.version = row.module_version;
     const bool on = rack.on(s);
-    bool differs = on != row.on_def || every;
+    bool moved = on != row.on_def;
     for (bool& c : r.on) c = on;
     for (std::size_t k = 0; k < row.keys.size(); ++k) {
       const double u = rack.units(s, int(k));
-      if (u == row.keys[k].def && !every) continue;   // exact: the same units reload to the same sound
-      differs = true;
+      moved = moved || u != row.keys[k].def;   // exact: the same units reload to the same sound
+      if (u == row.keys[k].def && !every) continue;
       const KeyLaw& law = row.keys[k].law;
       const double host = rack.host(s, int(k));
       const FxKey key{row.keys[k].address, u, stepped(law) ? host / double(law.n - 1) : host};
@@ -81,10 +81,11 @@ FxState capture(const Rack& rack, bool every) {
       else
         for (auto& c : r.keys) c.push_back(key);
     }
+    if (moved) r.patch = rack.patches().text(rack, s);   // never for a dry slot, which `every` writes too: a dry sound stays small
 #ifdef HORDE_RACK_PLANT_DROP_SLOT_STATE   // must-fail: a save forgets the first slot's record
     if (s == 0) continue;
 #endif
-    if (differs) fx.slots.push_back(std::move(r));
+    if (moved || every) fx.slots.push_back(std::move(r));
   }
   return fx;
 }
@@ -108,6 +109,7 @@ void write_fx(const FxState& fx, std::string& text) {
       std::snprintf(line, sizeof line, "fx.device %d %s %.17g %.17g\n", r.n, k.address.c_str(), k.units, k.v);
       text += line;
     }
+    if (!r.patch.empty()) text += "fx.patch " + std::to_string(r.n) + " " + escape_patch(r.patch) + "\n";
   }
   text += "fx.end\nprefs 1\nprefs.end\n";
 }
@@ -116,6 +118,20 @@ bool read_fx_line(std::string_view line_in, FxState& fx) {
   const bool fx_line = line_in.substr(0, 3) == "fx " || line_in.substr(0, 3) == "fx.";
   const bool prefs_line = line_in.substr(0, 6) == "prefs " || line_in.substr(0, 6) == "prefs.";
   if (!fx_line && !prefs_line) return false;
+  if (line_in.substr(0, 9) == "fx.patch ") {
+    std::string_view rest = line_in.substr(9);
+    const std::size_t space = rest.find(' ');
+    FxRecord* r = space == std::string_view::npos ? nullptr : record_of(fx, std::atoi(std::string(rest.substr(0, space)).c_str()));
+    if (!r) return true;
+    rest.remove_prefix(space + 1);
+    std::string text;
+    // A line past every budget is counted, so resolve refuses the record by its size, and never held.
+    if (rest.size() <= 3 * kMaxPatchText && !unescape_patch(rest, text)) return true;
+    const std::size_t size = rest.size() > 3 * kMaxPatchText ? rest.size() : text.size();
+    for (std::size_t& b : r->bytes) b += size;
+    r->patch = std::move(text);
+    return true;
+  }
   const std::string line(line_in);
   char a[160] = "", b[160] = "", c[160] = "";
   int n = 0, corner = 0, on = 0;
@@ -197,7 +213,7 @@ namespace {
 
 // One slot's state as a load leaves it: its switch, and each key's units with the host value read with them (NaN: none,
 // derived from the units).
-struct Final { bool on = false; std::vector<double> units, host; };
+struct Final { bool on = false; std::vector<double> units, host; std::string patch; };
 
 // Every slot as `fx`'s record says, from corner A, or dry where there is none (off, every key at its module's default:
 // MO-31). A record over its slot's budget (RS-6.12) or for a module this build does not host is refused, its slot left
@@ -246,6 +262,7 @@ std::vector<Final> resolve(const Rack& rack, const FxState& fx, std::vector<std:
     for (const FxKey& key : r.keys[0]) take(key, false);
     for (const FxKey& key : r.device) take(key, true);
     f.on = r.on[0];
+    f.patch = r.patch;
   }
   return fin;
 }
@@ -306,11 +323,14 @@ void apply(Rack& rack, const FxState& fx, std::vector<std::string>& report, cons
       rack.set_units(s, int(k), f.units[k], f.host[k]);
       if (between) between();
     }
+    rack.patches().give(s, f.patch);
     if (f.on) {
+      rack.patches().service(rack, report);   // before the switch: a slot the load turns on starts on its own patch
       rack.set_on(s, true);
       if (between) between();
     }
   }
+  rack.patches().service(rack, report);
 }
 
 }  // namespace rack
