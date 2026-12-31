@@ -307,6 +307,10 @@
   html.plugin .col { padding: 0; margin: 0; max-width: none; gap: 0; }
   html.plugin #win { margin: 0; }
   .bridge-banner { margin: 0 0 6px; }
+  /* ADR-439: the 1.0 page */
+  .play-fx { display: grid; grid-template-columns: repeat(auto-fill, minmax(290px, 1fr)); gap: 10px; align-items: start; } .play-fx .hd-card { min-width: 0; } .play-fx .hd-card.open { grid-column: 1 / -1; }
+  .play-fx .head .hd-btn { margin-left: auto; } .play-fx .face { display: flex; flex-wrap: wrap; gap: 8px 10px; } .play-rest { margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--line, #8884); } .play-rest[hidden] { display: none !important; } .play-slot { opacity: .6; }
+  .play-name { position: absolute; right: 0; top: 100%; z-index: 10; background: var(--panel, #222); } .play-list { right: 0; left: auto; width: 380px; max-height: 420px; overflow: auto; display: block !important; } .play-acts, .play-line { display: flex; gap: 6px; } .play-cols { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; } .play-cols .pb-item { text-align: left; } .play-cols > div { display: flex; flex-direction: column; min-width: 0; }
 </style>
 <script>if (window.hordeNativeSend) document.documentElement.classList.add('plugin');   // set before the body draws, so the lab chrome never flashes</script>
 </head><body>
@@ -409,6 +413,8 @@
 </div>
 <script src="arp-face/bundle.js"></script>
 <script src="gui3/shell-data.js"></script>
+<script src="gui3/play-rows.js"></script>
+<script src="gui3/play.js"></script>
 <script src="gui3/engine-stub.js"></script>
 <script src="gui3/device.js"></script>
 <script src="gui3/shell-logic.js"></script>
@@ -458,6 +464,8 @@ const BRIDGE = window.hordeNativeSend ? 'native' : Array.isArray(window.GUI3_REP
 transport = BRIDGE === 'native' ? ENG.NativeTransport(window, rowsOf('engine'))
   : BRIDGE === 'replay' ? ENG.ReplayTransport(window.GUI3_REPLAY, { frozen: !!window.GUI3_REPLAY_FROZEN, rows: rowsOf('engine') })
   : ENG.SyncTransport(engine, resolver, deviceSide);
+/* ADR-439, the 1.0 page: inside the plug-in play.js has already rewritten DATA to the approved scope; PLAY is what it answers by name. */
+const PLAY = window.HORDE_PLAY && window.HORDE_PLAY.on ? window.HORDE_PLAY : null;
 dev = DEV.create(DATA, transport, { seed: SEED, adopt: !!BRIDGE });
 // hello (section 3) is the bridge's first message: the bridge answers with its build, the bank, Voices and every engine row, which
 // the adapter adopts as the sound (it sent nothing before). A later message would reach an engine the page hasn't heard from yet.
@@ -467,6 +475,7 @@ if (BRIDGE) dev.hello(DATA.manifest_hash);
 // No voices, so the engine's sources read 0. The macros and the XY's axes read the GUI's own values, MOCK until the intent bus (GUI-9). The axes rest at the pad's centre.
 let mainXYCtl = null, touchAxis = null;
 function liveSource(id) {
+  const lv = PLAY && dev.modLive(); if (lv && typeof lv[id] === 'number') return lv[id];   // what the plug-in's source reads now
   const p = S.params['macro.' + id]; if (p) return p.g;
   if (id !== 'xyx' && id !== 'xyy') return 0;
   return mainXYCtl ? mainXYCtl.get()[id === 'xyx' ? 0 : 1] : .5;
@@ -917,15 +926,15 @@ function randomPlan(ls, kind, p, c) {
 function randomizeCorner() { const c = selectedCorner(); if (c !== null) return c; const w = dev.morph().weights; return w.indexOf(Math.max(...w)); }
 let randPanel = null, randLevels = [];
 function randomizePanel() {
-  const usable = r => !r.reserved && r.class !== 'D' && !RAND_EXEMPT.concat(RAND_NEVER).includes(r.key.split('.').pop());
+  const usable = r => !r.reserved && !r.baked && r.class !== 'D' && !RAND_EXEMPT.concat(RAND_NEVER).includes(r.key.split('.').pop());
   const level = (id, name, keys, more) => { const rows = keys.map(k => ROW[k]).filter(r => r && usable(r)); return Object.assign({ id, name, rows, arch: rows.filter(r => r.class === 'S').length, params: rows.filter(r => r.class === 'M').length }, more); };
   const block = pre => DATA.params.filter(r => pre.some(p => r.key.startsWith(p + '.'))).map(r => r.key);
   const monitor = id => host => { [['S', 'solo', 'Solo'], ['M', 'mute', 'Mute']].forEach(([t, row, nm]) => { const k = id + '.' + row, b = h('button', { type: 'button', class: 'hd-focus', text: t, title: nm + ' ' + PG[id].label + ': monitoring, never drawn or stored (ADR-318)' }); b.addEventListener('click', () => { dev.set(k, isOnKey(k) ? 0 : 1); }); views.push({ page: 'random', update() { b.setAttribute('aria-pressed', String(isOnKey(k))); } }); host.append(b); }); };
   const fxScreens = []; PG.fx.groups.forEach(g => { if (g.screen && !fxScreens.some(f => f.screen === g.screen)) fxScreens.push({ screen: g.screen, keys: [] }); const f = fxScreens.find(q => q.screen === g.screen); if (f) f.keys.push(...g.controls.map(c => c.key)); });
-  randLevels = ['osc1', 'osc2', 'sub', 'noise'].map(id => level(id, PG[id].label, block([id]), { monitor: monitor(id), source: id })).concat(
-    [level('voice', 'Voice', block(['voice'])), level('env', 'Envelopes', block(['env1', 'env2', 'env3', 'env4'])), level('arp', 'Arp', PG.arp.groups.flatMap(g => g.controls.map(c => c.key))),
-     { id: 'filters', name: 'Filters', mock: 'Waits on Weir\u2019s rows.' }, { id: 'lfos', name: 'LFOs', mock: 'Waits on the LFOs\u2019 rows (RC-4).' },
-     { id: 'fxroute', name: 'FX routing', rows: [], arch: 1, params: 0, custom: true }], fxScreens.map(f => level('fx-' + f.screen, f.screen, f.keys)));
+  randLevels = (PLAY ? PLAY.routed : ['osc1', 'osc2', 'sub', 'noise']).map(id => level(id, PG[id].label, block([id]), { monitor: monitor(id), source: id })).concat(
+    [level('voice', 'Voice', block(['voice'])), level('env', 'Envelopes', block(['env1', 'env2', 'env3', 'env4'])), PLAY ? level('filters', 'Filters', block(['filter1', 'filter2', 'filter'])) : level('arp', 'Arp', PG.arp.groups.flatMap(g => g.controls.map(c => c.key))),
+     PLAY ? level('lfos', 'LFOs', block(['lfo1', 'lfo2', 'lfo3', 'lfo4'])) : null, PLAY ? null : { id: 'filters', name: 'Filters', mock: 'Waits on Weir\u2019s rows.' }, PLAY ? null : { id: 'lfos', name: 'LFOs', mock: 'Waits on the LFOs\u2019 rows (RC-4).' },
+     PLAY ? null : { id: 'fxroute', name: 'FX routing', rows: [], arch: 1, params: 0, custom: true }].filter(Boolean), fxScreens.map(f => level('fx-' + f.screen, f.screen, f.keys)));
   const host = h('div', { style: 'flex: 1 1 100%; min-width: 0' });
   randPanel = H.RandomPanel(host, { levels: randLevels, profiles: RAND_PROFILES, keys: () => S.keys, selected: randomizeCorner, say: t => S.say(t), undo: () => { if (dev.undo()) S.say('The draw is undone'); },
     exemptNames: ['Scale', 'Root', 'Octave', 'Semitone', 'Coarse', 'Fine', 'Master tune'],
@@ -958,7 +967,7 @@ dev.sources().forEach(src => {
     f: src.kind === 'lfo' ? t => { const m = lfoModel(src.id), w = dev.morph().weights; let r = 0; for (let i = 0; i < 4; i++) r += w[i] * Math.log(m.rate[i]); return (1 + H.ModLaw.shapeAt(H.ShapeMorph.at(m, w, LAW_NAMES[dev.morphSettings().law], 1), (t * Math.exp(r)) % 1)) / 2; } : undefined, bipolar: src.kind === 'lfo' || undefined,
     get pending() { return dev.pending().includes(src.id); },
     get ctls() { return bankCtlsOf(src); },
-    note: src.kind === 'lfo' ? 'MOCK: a drawn shape per corner, morphing with the pad (ADR-349). The engine has no LFOs yet (RC-4 deferred), so a route from one is heard by nothing.' : 'No controls of its own: ' + (src.kind === 'engine' ? 'a value the engine publishes (IF-3), with no rows in SPEC-ENGINE 5.' : src.kind === 'macro' ? 'it maps from its card, and it isn’t in the engine yet (B89).' : 'no rows in SPEC-ENGINE 5.') };
+    note: PLAY ? (src.kind === 'macro' ? 'Turn it on Main or in the bank.' : src.kind === 'engine' ? 'No controls of its own: it reads what you play.' : '') : src.kind === 'lfo' ? 'MOCK: a drawn shape per corner, morphing with the pad (ADR-349). The engine has no LFOs yet (RC-4 deferred), so a route from one is heard by nothing.' : 'No controls of its own: ' + (src.kind === 'engine' ? 'a value the engine publishes (IF-3), with no rows in SPEC-ENGINE 5.' : src.kind === 'macro' ? 'it maps from its card, and it isn’t in the engine yet (B89).' : 'no rows in SPEC-ENGINE 5.') };
 });
 
 /* THE MOD PAGE (ADR-338 r8, M5: list + detail) and its ROUTE VIEWS (ADR-340 r10: ML4 the grid, ML3 by source, ML1 the wires; the grid
@@ -1012,10 +1021,28 @@ const LFOS = Object.create(null), LAW_NAMES = ['Blend', 'Quantum', 'Stepped'];  
 function lfoModel(id) {
   if (LFOS[id]) return LFOS[id];
   const P = H.ModLaw.LFO_PRESETS, m = H.ShapeMorph.make(P.SINE()); m.rate = [1, 1, 1, 1];
-  if (id === 'lfo1') { H.ShapeMorph.setCorner(m, 1, P.TRI()); H.ShapeMorph.setCorner(m, 2, P.SQUARE()); H.ShapeMorph.setCorner(m, 3, P.STEPS(1234, 1)); m.rate = [1, 2, .5, 4]; }   // a sample, so the pad moves something the first time
+  if (id === 'lfo1' && !PLAY) { H.ShapeMorph.setCorner(m, 1, P.TRI()); H.ShapeMorph.setCorner(m, 2, P.SQUARE()); H.ShapeMorph.setCorner(m, 3, P.STEPS(1234, 1)); m.rate = [1, 2, .5, 4]; }   // a sample, so the pad moves something the first time
   return LFOS[id] = m;
 }
 let lfoView = null;
+/* ADR-439: the plug-in's LFO shapes. Its points are {id, t, y, u} with y in 0..1 and one number or four; the master's model keeps v in -1..1 and a
+   parked mark a corner, which the plug-in doesn't hold, so a read back shows a parked point where it lies. */
+let lfoSeen = 0;
+function lfoSend(id) {
+  const m = lfoModel(id), four = f => { const a = [0, 1, 2, 3].map(f); return a.every(x => x === a[0]) ? a[0] : a; };
+  let top = Math.max(0, ...m.pts.map(p => p.id || 0)); m.pts.forEach(p => { if (!p.id) p.id = ++top; });
+  dev.sendShape(+id.slice(3), m.pts.map(p => ({ id: p.id, t: four(c => p.c[c].t), y: four(c => (p.c[c].v + 1) / 2), u: four(c => p.c[c].u || 0) })));
+}
+if (PLAY) views.push({ page: '*', update() {
+  const sh = dev.shapes(); if (!sh.lfo || sh.rev === lfoSeen) return; lfoSeen = sh.rev;
+  sh.lfo.forEach((pts, n) => {
+    if (pts.length < 2) return;
+    const m = lfoModel('lfo' + (n + 1)), at = (x, c) => Array.isArray(x) ? x[c] : x || 0;
+    m.pts = pts.map(p => ({ id: p.id, c: [0, 1, 2, 3].map(c => ({ t: at(p.t, c), v: at(p.y, c) * 2 - 1, u: at(p.u, c), parked: false })) }));
+  });
+  if (lfoView && lfoView.el.isConnected) { lfoView.editor.set({ pts: H.ShapeMorph.corner(lfoView.model, lfoView.selected()) }); lfoView.repaint(); }
+} });
+if (PLAY) views.push({ page: '*', update() { ['lfo1', 'lfo2', 'lfo3', 'lfo4'].forEach(id => { const m = lfoModel(id), r = ROW[PLAY.lfoRate(id)]; if (r) for (let c = 0; c < 4; c++) m.rate[c] = ENG.lawX(r, dev.corner(r.key, c)); }); } });
 function lfoEditor(m, host) {
   if (m.kind === 'env') {   // GUI-39: the envelope's own shape, dragged, in place of the page's flat trace. Same rows as its knobs below
     const b = m.id, K = { a: b + '.attack', d: b + '.decay', s: b + '.sustain', r: b + '.release', ac: b + '.attackCurve', dc: b + '.decayCurve', rc: b + '.releaseCurve' }, cv = h('canvas', { class: 'vz-cv', style: 'height:128px', role: 'img', 'aria-label': m.name + ' envelope' });
@@ -1023,7 +1050,8 @@ function lfoEditor(m, host) {
     envDrag(cv, () => K, 'mod'); let last = '';
     views.push({ page: 'mod', update() { if (!cv.isConnected || !cv.clientWidth) return; const sig = sizeOf(cv) + '|' + colourKey() + '|' + Object.values(K).map(k => dev.shown(k)).join('|'); if (sig === last) return; last = sig; H.Viz.envelope(cv, envOfKeys(K), null); } });
   }
-  lfoView = m.kind === 'lfo' ? H.LfoMorph(host, { model: lfoModel(m.id), name: m.name, keys: () => S.keys, weights: () => dev.morph().weights, mode: () => LAW_NAMES[dev.morphSettings().law], seed: 1, onCommit: l => S.say(l + ' edited') }) : null;
+  lfoView = m.kind === 'lfo' ? H.LfoMorph(host, { model: lfoModel(m.id), name: m.name, keys: () => S.keys, weights: () => dev.morph().weights, mode: () => LAW_NAMES[dev.morphSettings().law], seed: 1, onCommit: l => { if (PLAY) lfoSend(m.id); S.say(l + ' edited'); } }) : null;
+  if (PLAY && lfoView) { const rh = host.querySelector('.lm-rate'); if (rh) rh.hidden = true; }   // the rate is the LFO's own row, below
 }
 function modPageForm(pg, el) {
   const own = Object.create(null);
@@ -1037,7 +1065,7 @@ function modPageForm(pg, el) {
     note: { value: own[sr.id] ? '' : sr.id === 'env1' ? 'ENV 1 is the amplitude envelope: its rows are on the Main page.' : MODS[sr.id].note } }));
   const host = h('div');
   modPageCtl = H.ModPage(host, S, { mods, select: 'env2', keys: () => S.keys,
-    kinds: [{ id: 'env', label: 'ENVELOPES' }, { id: 'lfo', label: 'LFOS (MOCK)' }, { id: 'engine', label: 'ENGINE SOURCES' }, { id: 'macro', label: 'MACROS AND XY', noAdd: true }], editor: lfoEditor,
+    kinds: [{ id: 'env', label: 'ENVELOPES' }, { id: 'lfo', label: PLAY ? 'LFOS' : 'LFOS (MOCK)' }, { id: 'engine', label: 'ENGINE SOURCES' }, { id: 'macro', label: PLAY ? 'MACROS' : 'MACROS AND XY', noAdd: true }], editor: lfoEditor,
     onMap: m => { const on = S.map.on && S.map.src === m.id; S.setSrc(m.id); S.setMap(!on); },
     onDrop: (m, key) => dropMap(m, key), onRemove: removeMod,
     // + per kind: activates the first source of that kind that is neither routed nor pending; it then shows PENDING until it is mapped
@@ -1101,7 +1129,7 @@ const sizeOf = cv => cv.clientWidth + 'x' + cv.clientHeight;
 function envOfKeys(K) { const a = xOf(K.a), d = xOf(K.d), r = xOf(K.r); return { a, d, s: xOf(K.s), r, hold: (a + d + r) / 3, ac: xOf(K.ac), dc: xOf(K.dc), rc: xOf(K.rc) }; }
 function envDrag(cv, keysOf, pid) {
   const put = (key, val) => { const p = PROPS[key + '@' + pid], ai = p ? S.editing(p) : dev.morph().audible; if (p && p.locked) { p.g = val; return; } if (ai === null || ai === undefined) return; dev.set(key, val, { corner: ai }); };
-  return H.EnvDrag(cv, { env: () => { const K = keysOf(); return K && envOfKeys(K); }, read: role => dev.shown(keysOf()[role]), write: (role, v) => put(keysOf()[role], v), reset: role => put(keysOf()[role], ROW[keysOf()[role]].default_v), begin: l => dev.begin(l), end: () => dev.end() });
+  return H.EnvDrag(cv, { env: () => { const K = keysOf(); return K && envOfKeys(K); }, read: role => dev.shown(keysOf()[role]), write: (role, v) => { if (!ROW[keysOf()[role]].baked) put(keysOf()[role], v); }, reset: role => put(keysOf()[role], ROW[keysOf()[role]].default_v), begin: l => dev.begin(l), end: () => dev.end() });
 }
 const SUB_BAND = 82;   // GUI-35: the Dial's band across the Sub page, all the page has to spare under ADR-345's fit. The lab's was 176, which scrolled
 function vizView(v, pid, big) {
@@ -1121,7 +1149,7 @@ function vizView(v, pid, big) {
       st.t = S.reduce ? 0 : (st.frames = (st.frames || 0) + 1) * PICTURE_DT; H.Viz.subDial(main, o, st); H.Viz.off(main, !isOnKey(K.on)); return;
     }
     if (ringIO) ringIO.frame();                 // the swarm moves every frame, so the ring is drawn before the change test below
-    const sig = Object.values(K).concat(v.kind === 'osc' ? bladeKeys(K.unison.split('.')[0]).concat(K.unison.split('.')[0] + '.on') : []).map(k => dev.shown(k)).join('|') + '|' + colourKey() + '|' + sizeOf(main);
+    const sig = Object.values(K).concat(PLAY && v.kind === 'osc' ? [PLAY.wtRow(PLAY.oscs.indexOf(K.unison.split('.')[0]), 'frame'), PLAY.table(PLAY.oscs.indexOf(K.unison.split('.')[0]))] : v.kind === 'osc' ? bladeKeys(K.unison.split('.')[0]).concat(K.unison.split('.')[0] + '.on') : []).map(k => dev.shown(k)).join('|') + '|' + colourKey() + '|' + sizeOf(main);
     if (sig === last && v.kind !== 'noise') return;
     if (sig === last && !noiseDue()) return;   // GUI-33: noise's picture animates, so an unchanged one still waits for the pace
     last = sig;
@@ -1141,7 +1169,9 @@ function vizView(v, pid, big) {
       H.Viz.envelope(main, { a, d: dd, s: xOf(K.s), r, hold: (a + dd + r) / 3, ac: xOf(K.ac), dc: xOf(K.dc), rc: xOf(K.rc) }, null);
     } else if (v.kind === 'osc') {
       // GB27: the oscillator's SCALPEL cycle (its base wave cut by its blades, summed over its members at rest), as the Osc page's waveform draws it
-      const src = K.unison.split('.')[0], { cy } = bladeCycle(src, Math.max(1, Math.round(xOf(K.unison)))), l = Array.from(cy.sum);
+      const src = K.unison.split('.')[0];
+      if (PLAY) { const w = WT_VIEWS[src], fr = w ? w.frames() : [], f = fr[Math.round((fr.length - 1) * dev.shown(PLAY.wtRow(w ? w.osc : 0, 'frame')))], l = f ? Array.from(f) : [0, 0]; H.Viz.scope(main, { l, r: l, R: 0 }); H.Viz.off(main, !isOnKey(src + '.on')); if (!f) last = null; return; }
+      const { cy } = bladeCycle(src, Math.max(1, Math.round(xOf(K.unison)))), l = Array.from(cy.sum);
       H.Viz.scope(main, { l, r: l, R: 0 }); H.Viz.off(main, !isOnKey(src + '.on'));
     } else {
       const name = labOf(K.wave), o = { width: K.width && xOf(K.width), softness: K.softness && xOf(K.softness), bump: K.bump && xOf(K.bump) }, l = [];
@@ -1175,8 +1205,9 @@ function oscRing(cv, K, pid, wrap) {
   const KMAX = 4, SPREAD = 1.4, rows = { x: ROW[K.detune], y: ROW[K.coupling], sx: ROW[K.crossMod] };
   const st = { x: 0, y: 0, sx: 0 }, cap = h('span', { class: 'hd-hint vz-cap vz-cap2' });
   let sw = null, n = 0, live = { drag: false, shift: false, hover: false }, held = false, coh = 0;
-  const pull = () => { st.x = dev.shown(K.detune); st.y = dev.shown(K.coupling); st.sx = dev.shown(K.crossMod); };
+  const pull = () => { st.x = dev.shown(K.detune); st.y = dev.shown(K.coupling); st.sx = rows.sx.baked ? 0 : dev.shown(K.crossMod); };
   const put = (ax, v) => {
+    if (rows[ax].baked) return;
     const row = rows[ax], p = PROPS[row.key + '@' + pid], ai = p ? S.editing(p) : null;
     if (Math.abs(dev.shown(row.key) - v) < 1e-9) return;
     if (p && p.locked) { p.g = v; return; }
@@ -1202,8 +1233,8 @@ function oscRing(cv, K, pid, wrap) {
     H.Viz.off(cv, off);
     const d = r => ENG.display(r, dev.shown(r.key));
     const t = live.drag ? 'DRAG · ' + (live.shift ? '⇧↔ Cross-mod ' + d(rows.sx) : '↔ Detune ' + d(rows.x)) + ' · ↕ Coupling ' + d(rows.y)
-      : live.hover ? 'Click lands ↔ Detune ↕ Coupling · alt fine · ⇧↔ Cross-mod (relative)'
-      : 'Detune ' + d(rows.x) + ' · Coupling ' + d(rows.y) + ' · Cross-mod ' + d(rows.sx) + (sw.engine ? ' · engine, voice ' + (sw.voice + 1) + (eng ? '' : ' (held)') : ' · SAMPLE swarm');
+      : live.hover ? 'Click lands ↔ Detune ↕ Coupling · alt fine' + (rows.sx.baked ? '' : ' · ⇧↔ Cross-mod (relative)')
+      : 'Detune ' + d(rows.x) + ' · Coupling ' + d(rows.y) + (rows.sx.baked ? '' : ' · Cross-mod ' + d(rows.sx)) + (sw.engine ? ' · engine, voice ' + (sw.voice + 1) + (eng ? '' : ' (held)') : ' · SAMPLE swarm');
     if (cap.textContent !== t) { cap.textContent = t; cap.title = t; }
     cv.setAttribute('aria-valuetext', 'Detune ' + d(rows.x) + ', Coupling ' + d(rows.y) + ', Cross-mod ' + d(rows.sx) + ', Coherence ' + (+coh || 0).toFixed(2));
   }, st, swarm: () => sw };
@@ -1276,7 +1307,8 @@ function wtPictures(src, pid) {
   const o = (parseInt(src.slice(3), 10) || 1) - 1, B = () => window.GUI3_WT.bound || {}, S0 = () => wtSample(o);
   const tables = () => B().tables ? B().tables() : wtMockTables(), byId = id => tables().find(t => t.id === id) || null;
   const corners = () => B().corners ? B().corners(o) : S0().corners;
-  const read = k => B().read ? B().read(o, k) : S0()[k];
+  const wr = k => PLAY && ROW[PLAY.wtRow(o, k)] ? PLAY.wtRow(o, k) : null, wset = (k, v) => { const m = dev.morph(), c = selectedCorner(); dev.set(k, v, m.on && c !== null ? { corner: c } : {}); };
+  const read = k => wr(k) ? dev.shown(wr(k)) : B().read ? B().read(o, k) : S0()[k];
   const weights = () => { const w = B().weights ? B().weights(o) : dev.weights(); return w && w.length === 4 ? w : [1, 0, 0, 0]; };
   const morph = () => dev.morph();
   const ROWS = [['frame', 'Frame'], ['sync', 'Sync ratio'], ['bend', 'Bend']];
@@ -1285,8 +1317,8 @@ function wtPictures(src, pid) {
   const tag = h('span', { class: 'hd-hint wt-tag' }), head = h('div', { class: 'wt-head' }, h('span', { class: 'hd-sublabel', text: 'Wavetable' }), tag);
   const vh = h('div'), th = h('div'), el = h('div', { class: 'wt-block', 'data-wt': src }, head, vh, th);
   const view = H.WtViewer(vh, { name: PG[src].label + ' wavetable viewer', height: 200, rows: ROWS, keys: () => S.keys, value, home: () => .5, read,
-    write: u => Object.keys(u).forEach(k => { if (B().onParam) B().onParam(o, k, u[k]); else S0()[k] = u[k]; }),
-    begin: l => { if (B().begin) B().begin(l); }, end: () => { if (B().end) B().end(); } });
+    write: u => Object.keys(u).forEach(k => { if (wr(k)) wset(wr(k), u[k]); else if (B().onParam) B().onParam(o, k, u[k]); else S0()[k] = u[k]; }),
+    begin: l => { if (PLAY) dev.begin(l); else if (B().begin) B().begin(l); }, end: () => { if (PLAY) dev.end(); else if (B().end) B().end(); } });
   const ct = H.CornerTables(th, { name: PG[src].label + ' corner tables', height: 52, tables, corners, weights, morph,
     pick: (c, id) => { if (B().onTable) B().onTable(o, c, id); else S0().corners[c] = id; },
     begin: l => { if (B().begin) B().begin(l); }, end: () => { if (B().end) B().end(); } });
@@ -1314,7 +1346,20 @@ function wtPictures(src, pid) {
   const out = { el, view, tiles: ct, frames, rebind, osc: o };
   WT_VIEWS[pid] = out; return out;
 }
+/* ADR-439: an oscillator's pictures on the 1.0 page: the ring, and the wavetable viewer with its corner tables. The blades left 1.0, so their waveform did too. */
+function playPictures(v, pid, full) {
+  const K = v.keys, src = K.unison.split('.')[0], wrap = h('div', { class: 'vz' }), cv = h('canvas', { class: 'vz-cv', style: 'height:150px', 'aria-label': 'Phase ring: Coupling × Detune', role: 'img' });
+  wrap.append(h('div', { class: 'hd-viz vz-well' }, cv));
+  const io = oscRing(cv, K, pid, wrap), due = paced(() => [cv]), wt = full ? wtPictures(src, pid) : null;
+  views.push({ page: pid, update() {
+    if (!cv.clientWidth || !due([K.detune, K.coupling, K.unison, PG[src].power].map(k => dev.shown(k)).join())) return;
+    const sw = io.swarm(); if (sw && !sw.engine) sw.blades.forEach(b => { b.w1 = 0; b.w2 = 0; });
+    io.frame();
+  } });
+  const out = { left: wrap, pin: h('div', { hidden: true }), wt, swarm: io.swarm }; PICS[pid + '/' + src] = out; return out;
+}
 function oscPictures(v, pid, full) {
+  if (PLAY) return playPictures(v, pid, full);
   const K = v.keys, src = K.unison.split('.')[0];
   const bk = (b, s) => src + '.blade' + b + '.' + s, BLADES = [1, 2];
   const wrap = h('div', { class: 'vz' });
@@ -1611,8 +1656,8 @@ function fillMain() {
   // the Specimen and the logo: the bench's own (ADR-333), stepped by this file's frame loop. GUI-9: X and Y are two extra macro knobs on one pad. It writes no parameter; the mappings carry it, MOCK until the bus.
   const stageDue = paced(() => [H.MainStage.specimenCanvas()]);   // off Main, the logo rests with the other pictures
   let stageAt; stageAtReset = () => { stageAt = undefined; };
-  const stage = H.MainStage, xy = mainXYCtl = H.AssignXY($('mainXY'), S, { x: .5, y: .5, rest: true, tag: 'XY · MOCK', underlay: stage.specimenCanvas(), keys: () => S.keys,
-    axes: [['xyy', 'Y', 'tl'], ['xyx', 'X', 'br']].map(([id, label, corner]) => ({ id, label, corner, text: () => { const n = touching(id).length; return n ? 'touches ' + n : 'nothing here'; }, lit: () => touchAxis === id || (S.map.on && S.map.src === id) })),
+  const stage = H.MainStage, xy = mainXYCtl = H.AssignXY($('mainXY'), S, { x: .5, y: .5, rest: true, tag: PLAY ? '' : 'XY · MOCK', underlay: stage.specimenCanvas(), keys: () => S.keys,
+    axes: (PLAY ? [] : [['xyy', 'Y', 'tl'], ['xyx', 'X', 'br']]).map(([id, label, corner]) => ({ id, label, corner, text: () => { const n = touching(id).length; return n ? 'touches ' + n : 'nothing here'; }, lit: () => touchAxis === id || (S.map.on && S.map.src === id) })),
     onAxis: id => mapCard.open(id, $('mainXY'), $('mainXY'), true) });   // above the pad, never on it: you drag the pad to hear what you've mapped
   stage.xy(() => { const q = xy.get(); return [q[0], 1 - q[1]]; });
   const slot = document.querySelector('.logo'); slot.textContent = ''; slot.removeAttribute('title'); slot.classList.remove('hd-hint'); slot.append(stage.logoCanvas());
@@ -1654,8 +1699,40 @@ const mainMock = {
   scale(pn) { const hst = h('div'); pn.append(hst, mainNote('MOCK: the global scale has no parameter rows yet (B260).')); H.ScalePicker(hst, { visual: 'circles', skin: 'global' }); },
 };
 function placePad() { const slot = page === 'main' ? $('mainPad') : $('dock').querySelector('.face'); if (slot && $('padHost').parentElement !== slot) slot.prepend($('padHost')); }
+/* ADR-439: one Route picker a source, over its three sends (the approved scope shows them as one control). A set of levels that is none of
+   the four picks, which a morph between corners or a mapping can make, lights no pill and says so. */
+function routePicker(src) {
+  const keys = PLAY.sends(src), host = h('div'), say = h('span', { class: 'hd-hint' }), path = PG[src].label + ' · Route';
+  const sec = h('section', { class: 'hd-sec', 'aria-label': path }, h('div', { class: 'hd-row' }, h('span', { class: 'hd-label', text: 'Route' }), host, say));
+  const pills = PLAY.PATHS.map((q, i) => { const b = h('button', { class: 'hd-pill hd-focus', type: 'button', role: 'radio', 'aria-checked': 'false', text: q[0] }); b.addEventListener('click', () => {
+    const m = dev.morph(), c = m.on ? selectedCorner() : null; dev.begin(path + ' → ' + q[0]); keys.forEach((k, j) => dev.set(k, q[1][j], c === null ? {} : { corner: c })); dev.end(); S.say(path + ' → ' + q[0]); }); return b; });
+  host.className = 'hd-pills'; host.setAttribute('role', 'radiogroup'); host.setAttribute('aria-label', path); host.append(...pills);
+  views.push({ page: src, update() {
+    const v = keys.map(k => dev.shown(k)), i = PLAY.PATHS.findIndex(q => q[1].every((x, j) => Math.abs(x - v[j]) < 1e-3)), t = i < 0 ? 'Mixed: ' + v.map((x, j) => ['F1', 'F2', 'Out'][j] + ' ' + Math.round(x * 100) + ' %').join(' · ') : '';
+    pills.forEach((b, j) => b.setAttribute('aria-checked', String(i === j))); if (say.textContent !== t) say.textContent = t;
+  } });
+  return sec;
+}
+/* ADR-439: the effects, a card a slot in the order they run. The face is the main knobs; More opens the rest, which stay mounted while closed. */
+function effectsPage(pg, el) {
+  const grid = h('div', { class: 'play-fx' });
+  pg.groups.forEach(g => {
+    const power = g.controls.find(c => c.role === 'power'), mk = c => mountControl(c, pg.id, 'FX · ' + g.title + ' · ' + ROW[c.key].label, isKnobW(c.widget) ? { size: 'compact' } : {});
+    const face = g.controls.filter(c => !c.role && !c.advanced), rest = g.controls.filter(c => c.advanced), more = h('div', { class: 'face play-rest', hidden: true, id: 'more-' + g.id.replace(/\W/g, '-') }, rest.map(mk));
+    const sw = h('button', { class: 'hd-toggle hd-focus ctl', type: 'button', role: 'switch', 'aria-label': 'FX · ' + g.title + ' · On', 'data-key': power.key });
+    sw.addEventListener('click', () => writeStep(ROW[power.key], g.title, onIdx(ROW[power.key], !isOnKey(power.key))));
+    const btn = h('button', { class: 'hd-btn hd-focus', type: 'button', 'aria-expanded': 'false', 'aria-controls': more.id, text: 'More' });
+    const c = h('section', { class: 'hd-card', 'aria-label': 'FX · ' + g.title, 'data-section': g.id }, h('div', { class: 'head' }, sw, h('span', { class: 'hd-cluster', text: g.title }), rest.length ? btn : null), h('div', { class: 'face' }, face.map(mk)), more);
+    btn.addEventListener('click', () => { const open = more.hidden; more.hidden = !open; btn.setAttribute('aria-expanded', String(open)); btn.textContent = open ? 'Less' : 'More'; c.classList.toggle('open', open); });
+    views.push({ page: pg.id, update() { const on = isOnKey(power.key); sw.setAttribute('aria-checked', String(on)); c.classList.toggle('play-off', !on); } });
+    grid.append(c);
+  });
+  grid.insertBefore(h('section', { class: 'hd-card play-slot', 'aria-label': 'FX · Sluice, not in this build' }, h('div', { class: 'head' }, h('span', { class: 'hd-cluster', text: 'Sluice' })), h('span', { class: 'hd-hint', text: 'Joins later' })), grid.lastElementChild);
+  el.append(grid);
+}
 function paramPage(pg, el) {
   const secs = h('div', { class: 'pv-secs' }, pg.groups.filter(g => !g.side).map(g => gridSection(pg, g)));   // a `side` group goes under the Morph page's pad instead (GUI-45 r3)
+  if (PLAY && PLAY.routed.includes(pg.id)) secs.append(routePicker(pg.id));
   const pics = pg.viz && pg.viz.kind === 'osc' && pg.viz.keys.unison ? oscPictures(pg.viz, pg.id, true) : null;   // GUI-30: the SCALPEL lab's Osc page
   const band = pg.viz && pg.viz.band ? vizView(pg.viz, pg.id, true) : null;   // GUI-35: across the page, above the controls, which take the column's width
   const left = h('div', { class: 'pv-left' + (pics ? ' osc' : '') }, pics ? pics.left : pg.viz && !band ? vizView(pg.viz, pg.id, true) : null);   // the Lens left this column for the foot row (GUI-8 r1)
@@ -1973,6 +2050,7 @@ DATA.pages.forEach(pg => {
   el.append(h('div', { class: 'phead' + (compact ? ' compact' : '') }, h('span', { class: 'hd-cluster', text: pg.label }), h('span', { class: 'hd-hint', text: STATUS_TAG[pg.status] }),
     h('span', { class: 'hd-note', text: note, title: compact ? note : null })));
   if (pg.panel === 'dashboard') dashboardPage(pg, el);
+  else if (pg.panel === 'effects') effectsPage(pg, el);
   else if (pg.panel === 'console') { consolePage(pg, el);
     // GUI-21: a strip's own controls obey the same table as any other. The console mounts them itself, so the shell's control builder never sees them.
     const conds = Object.fromEntries(pg.groups.flatMap(g => g.controls).map(c => [c.key, c.live]));
@@ -1993,7 +2071,7 @@ DATA.pages.forEach(pg => {
     pg.groups.filter(g => g.side).forEach(g => side.append(gridSection(pg, g)));   // GUI-45 r3: the pad's X and Y under it, mounted here and nowhere else (layout.json's `side`)
     right.children[0].after(...left.children); left.remove();   // the scale, the lock and the blend note go with the selected row
     const after = [...el.children].slice(1); el.insertBefore(wrap, el.children[1] || null); after.forEach(c => main.append(c)); }
-  if (pg.id === 'fx') el.insertBefore(fxRack(pg), el.children[1] || null);
+  if (pg.id === 'fx' && !PLAY) el.insertBefore(fxRack(pg), el.children[1] || null);
   $('pages').append(el); pageEls[pg.id] = el;
 });
 /* A page opens by its id, whatever its group (an old link's #noise still opens the Noise page, under Osc). */
@@ -2181,7 +2259,7 @@ views.push({ page: '*', update() { if (bankPage !== page) { bankPage = page; ban
 // ADR-341 r6, r7 and ADR-340 r11: Tone, Space, Time, Motion, slots 5 to 8, the bend and the mod wheel, in the ruled order. Slots 5 to 8
 // are named by number, not invented (ADR-192 leaves their phrase list open). No engine side exists (port-tab `macros`, spec-table).
 const MACROS = ['Tone', 'Space', 'Time', 'Motion', 'Macro 5', 'Macro 6', 'Macro 7', 'Macro 8'].map((name, i) => ({ id: 'macro' + (i + 1), name, touches: 0 }))
-  .concat([{ id: 'bend', name: 'Pitch bend', wheel: 'bend', touches: 0 }, { id: 'modwheel', name: 'Mod wheel', wheel: 'mod', touches: 0 }]);
+  .concat([{ id: 'bend', name: 'Pitch bend', wheel: 'bend', touches: 0 }, { id: PLAY ? 'wheel' : 'modwheel', name: 'Mod wheel', wheel: 'mod', touches: 0 }]);
 const MACRO_SAYS = 'Macros and the wheels are not in the engine yet (the intent bus is the device’s, RC-4 deferred): a macro moves its rings here and sends nothing';
 // GUI-9: one card for a macro or an axis. Its mappings are device routes, MOCK until the bus. A list pick, a touch and a right-click each add (r2), and an axis also has List and Touch on its card.
 function touching(id) { return dev.routes().filter(r => r.src === id); }   // a declaration: Main's chips read it when the page is built, above here
@@ -2210,7 +2288,7 @@ function macroOpener(hst, id, rowEl, above) { H.MacroOpener(hst, S, { keys: () =
 S.escapeLayers.unshift({ name: 'axis-touch', active: () => !!touchAxis, cancel: () => { setTouch(null); S.say('Cancelled'); } });
 // In capture, so the touch never reaches the knob under it: it takes the control and doesn't move it. Tabs and everything else still work, so you can go and find one.
 $('win').addEventListener('pointerdown', e => { if (!touchAxis || e.button) return; const t = hostOf(e.target); if (!t) return; e.stopPropagation(); e.preventDefault(); if (ROW[t.dataset.key] && addMapping(touchAxis, t.dataset.key)) setTouch(null); else if (!ROW[t.dataset.key]) S.say('That isn’t a control an axis can move.'); }, true);
-function macroNote() { if (S.message !== MACRO_SAYS) S.say(MACRO_SAYS); }
+function macroNote() { if (PLAY) return; if (S.message !== MACRO_SAYS) S.say(MACRO_SAYS); }
 // M-R2 (ADR-338 r9): × removes the modulator and every route it drives as ONE undo step through the adapter; the line names them and
 // offers Undo, the inverse of that one step, so it goes the moment the history moves on (any other step, or the Undo itself).
 const undoLine = H.UndoLine($('undoLine'), { keys: () => S.keys });
@@ -2272,13 +2350,63 @@ let wanted = '';
 function wantFor(id) {
   if (!BRIDGE) return;
   // morph: on every page whenever the plug-in hosts the morph (GUI-59), so the page hears its state even before you turn it on
-  const osc = id === 'main' || id === 'dashboard' ? [1, 2] : id === 'osc1' ? [1] : id === 'osc2' ? [2] : [], w = { osc, members: osc.length > 0, cycles: false, morph: !!dev.sides().resolver }, k = JSON.stringify(w);
+  const osc = id === 'main' || id === 'dashboard' ? (PLAY ? [1, 2, 3] : [1, 2]) : id === 'osc3' ? [3] : id === 'osc1' ? [1] : id === 'osc2' ? [2] : [], w = { osc, members: osc.length > 0, cycles: false, morph: !!dev.sides().resolver }, k = JSON.stringify(w);
   if (k !== wanted) { wanted = k; dev.want(w); }
+}
+/* ADR-439: the user's own presets (the messages are the plug-in's, out/presets/MESSAGES.md) beside the bank's. The plug-in answers every edit in words,
+   and those words are what's said here. A delete goes to its Trash, so it needs no second question, and Undelete brings it back. */
+function presetStrip(host) {
+  host.innerHTML = ''; host.classList.add('hd-pbar', 'play-presets');
+  const b = (cls, text, label) => { const e = h('button', { class: cls + ' hd-focus', type: 'button', text, 'aria-label': label }); host.append(e); return e; };
+  const prev = b('pb-step', '◀', 'Previous preset'), name = b('pb-name', '…', 'Preset, open the list'), next = b('pb-step', '▶', 'Next preset'), save = b('pb-save', 'Save', 'Save the preset');
+  const nh = h('div', { class: 'play-name' }), field = H.NameField(nh, { max: 100 }); host.append(nh);
+  let list = null, asked = null, key = '';
+  const lib = () => dev.library() || { presets: [], trash: [], current: null }, bankOf = () => dev.presets() || { names: [], index: -1 };
+  const all = () => lib().presets.filter(p => p.readable !== false).map(p => ({ user: true, n: p.name })).concat(bankOf().names.map((n, i) => ({ n, i })));
+  const now = () => { const c = lib().current; return c && c.name ? c : { name: bankOf().names[bankOf().index] || '…', user: false, edited: false }; };
+  const load = p => { close(); if (p.user) dev.libraryDo('load', { name: p.n }); else dev.loadPreset(p.i); S.say('Loading ' + p.n); };
+  const step = d => { const a = all(), c = now(), i = a.findIndex(p => p.n === c.name && !!p.user === !!c.user); if (a.length) load(a[(Math.max(i, d > 0 ? -1 : 0) + d + a.length) % a.length]); };
+  const saveAs = (value, replace) => { close(); field.open({ label: replace ? 'That name is taken. Replace it, or type another' : 'Save as', save: replace ? 'Replace' : 'Save', value, onSave: v => { const same = replace && v === value; asked = { op: 'saveAs', name: v, seq: dev.libraryDo('saveAs', same ? { name: v, replace: true } : { name: v }) }; } }); };
+  const rename = from => { close(); field.open({ label: 'Rename ' + from, save: 'Rename', value: from, onSave: v => { asked = { op: 'rename', seq: dev.libraryDo('rename', { from, to: v }) }; } }); };
+  function close() { if (list) { list.remove(); list = null; name.setAttribute('aria-expanded', 'false'); } }
+  function fill() {
+    const L = lib(), c = now(), it = (text, on, o) => { const e = h('button', Object.assign({ class: 'pb-item hd-focus', type: 'button', text }, o)); e.addEventListener('click', on); return e; };
+    list.innerHTML = '';
+    list.append(h('div', { class: 'play-acts' }, it('Save as…', () => saveAs(c.name)), c.user ? it('Rename…', () => rename(c.name)) : null, c.user ? it('Delete', () => { close(); dev.libraryDo('delete', { name: c.name }); }) : null));
+    const mine = L.presets.slice().sort((x, y) => (y.favourite ? 1 : 0) - (x.favourite ? 1 : 0)), cols = h('div', { class: 'play-cols' });
+    cols.append(h('div', {}, h('span', { class: 'hd-sublabel', text: 'Yours' }), mine.length ? null : h('span', { class: 'hd-hint', text: 'None yet: Save keeps this sound here' }),
+      mine.map(p => h('div', { class: 'play-line' }, it(p.favourite ? '★' : '☆', () => { dev.libraryDo('favourite', { name: p.name, on: !p.favourite }); }, { 'aria-label': (p.favourite ? 'Unfavourite ' : 'Favourite ') + p.name }),
+        it(p.name, () => { if (p.readable === false) S.say(p.why || 'That file can’t be read'); else load({ user: true, n: p.name }); }, { 'aria-current': c.user && c.name === p.name ? 'true' : null, title: p.why || '' }))),
+      L.trash.length ? h('span', { class: 'hd-sublabel', text: 'Deleted' }) : null, L.trash.map(n => it('Undelete ' + n, () => dev.libraryDo('restore', { name: n })))));
+    cols.append(h('div', {}, h('span', { class: 'hd-sublabel', text: 'Factory' }), bankOf().names.map((n, i) => it(n, () => load({ n, i }), { 'aria-current': !c.user && c.name === n ? 'true' : null }))));
+    list.append(cols);
+  }
+  prev.addEventListener('click', () => step(-1)); next.addEventListener('click', () => step(1));
+  save.addEventListener('click', () => { const c = now(); if (c.user) asked = { op: 'save', seq: dev.libraryDo('save') }; else saveAs(c.name === '…' ? '' : c.name); });
+  name.addEventListener('click', () => { if (list) { close(); return; } list = h('div', { class: 'pb-list play-list', role: 'dialog', 'aria-label': 'Presets' }); host.append(list); name.setAttribute('aria-expanded', 'true'); fill(); });
+  S.escapeLayers.unshift({ name: 'presets', active: () => !!list, cancel: close });
+  document.addEventListener('pointerdown', e => { if (list && !host.contains(e.target)) close(); });
+  const DID = { save: 'Saved', saveAs: 'Saved', rename: 'Renamed', delete: 'Deleted: Undelete in the list brings it back', restore: 'Restored', load: 'Loaded', undo: 'Undone', redo: 'Redone' };
+  return { paint() {
+    dev.libraryReplies().forEach(r => {
+      if (!r.ok) { S.say(r.error || 'That didn’t work'); if (r.exists && asked && asked.seq === r.seq && asked.op === 'saveAs') saveAs(asked.name, true); return; }
+      if (DID[r.op]) S.say(DID[r.op] + (r.name && r.op !== 'delete' ? ' ' + r.name : '') + (r.notes && r.notes.length ? '. ' + r.notes.join('; ') : ''));
+    });
+    const c = now(), k = JSON.stringify([c, lib().presets, lib().trash, bankOf().names.length]); if (k === key) return; key = k;
+    name.textContent = c.name + (c.edited ? ' •' : '') + ' ▾'; name.title = c.name + (c.edited ? ', changed since it was loaded' : ''); if (list) fill();
+  } };
+}
+if (PLAY) {
+  // a macro's knob, wherever it is drawn, and its value in the plug-in are one: a turn is sent, and a host's move is shown
+  const was = {}; views.push({ page: '*', update() { MACROS.filter(m => !m.wheel).forEach(m => { const p = S.params['macro.' + m.id], v = dev.shown(m.id); if (!p || v === null) return;
+    if (was[m.id] !== undefined && p.g !== was[m.id]) { dev.set(m.id, p.g); was[m.id] = p.g; } else if (p.g !== v) { p.g = v; was[m.id] = v; } else was[m.id] = v; }); } });
+  let refusedAt = 0; views.push({ page: '*', update() { const r = dev.modRefused(); if (r && r.count !== refusedAt) { refusedAt = r.count; if (r.count) S.say('That mapping was refused: ' + r.why); } } });
 }
 if (BRIDGE) {
   if (transport.tick) views.push({ page: '*', update() { transport.tick(S.now); } });   // a replay plays on the page's own frame time
   if (BRIDGE === 'replay') window.GUI3_BRIDGE = { transport, dev, selectPage, pics: PICS };   // the browser check's hook, as GUI3_FEED is (GUI-34); never set inside the plug-in
   document.querySelectorAll('#pages [data-key]').forEach(e => { const r = ROW[e.dataset.key]; if (r && inertRow(r)) { e.classList.add('inert'); e.title = INERT_SAYS; } });
+  if (!PLAY) {
   const later = (dev.sides().resolver ? [] : ['the morph']).concat(['modulation', 'the FX rack and Arp']);
   // GUI-73: one note in the header's page row, shown on a page that has dimmed controls; the full sentence is its title
   const inertNote = h('span', { class: 'hd-hint inert-note', id: 'inertNote', text: 'Dimmed controls aren’t in this engine yet', title: 'Dimmed controls aren’t in this engine yet: ' + later.join(', ') + ' come later.' });
@@ -2289,10 +2417,11 @@ if (BRIDGE) {
     if (row) inertNote.style.cssText = `left: ${end + 14}px; top: ${row.offsetTop}px; height: ${row.offsetHeight}px`;
   };
   paintInert();
-  views.push({ page: 'fx', update: previewPanel.update });   // GUI-74: built once the bridge publishes its preview keys (B711)
+  }
+  if (!PLAY) views.push({ page: 'fx', update: previewPanel.update });   // GUI-74: built once the bridge publishes its preview keys (B711)
   // MAP makes no sound here: routes reach no engine (RC-4). The morph does once the bridge hosts it (B636, B639; GUI-59).
   if (!dev.sides().resolver) { $('morphOn').disabled = true; $('morphOn').closest('label').classList.add('inert'); $('morphOn').closest('label').title = INERT_SAYS + ': the morph'; }
-  $('mapHost').classList.add('inert'); $('mapHost').title = INERT_SAYS + ': modulation';
+  if (!PLAY) { $('mapHost').classList.add('inert'); $('mapHost').title = INERT_SAYS + ': modulation'; }
   /* A mismatch the bridge reports for hello's hash is a banner in the window, never a silent play: the keys that differ are named.
      The bridge's `expected` is the ENGINE's hash and `got` is the one this page sent (tools/engine-preview/bridge_core.cpp,
      check_hello). The banner printed them the other way round until GUI-46 A3; the browser check now reads which is which. */
@@ -2308,7 +2437,9 @@ if (BRIDGE) {
   };
   // The test plug-in's bank: its names arrive with the first frame that carries them, and a pick loads one by index.
   let bankKey = '', bar = null;
+  const strip = PLAY ? presetStrip($('presetHost')) : null;
   const paintBank = () => {
+    if (strip) { strip.paint(); return; }
     const p = dev.presets(); if (!p || !p.names || !p.names.length) return;
     const k = p.names.join('\n');
     if (k !== bankKey) { bankKey = k; bar = H.PresetBar($('presetHost'), S, { value: p.names[p.index] || p.names[0], note: 'The test plug-in’s bank. A load replaces the engine, so a sounding note stops.',

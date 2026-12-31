@@ -39,7 +39,7 @@
      The LFOs are the device's and aren't in the engine yet (RC-4 deferred): they're listed MOCK, so the Mod page's editor has something to edit (GUI-37). The macros and the XY's axes
      aren't in the engine either (B89): they're here, MOCK, so routes can carry them until the intent bus does (GUI-9). The
      axes are bipolar because they rest at the pad's centre, so a new mapping offsets nothing until the puck moves. */
-  var SOURCES = [
+  var DEFAULT_SOURCES = [
     { id: 'env1', name: 'ENV 1', kind: 'env' }, { id: 'env2', name: 'ENV 2', kind: 'env' },
     { id: 'env3', name: 'ENV 3', kind: 'env' }, { id: 'env4', name: 'ENV 4', kind: 'env' },
     { id: 'lfo1', name: 'LFO 1', kind: 'lfo', pol: 'bi' }, { id: 'lfo2', name: 'LFO 2', kind: 'lfo', pol: 'bi' },
@@ -98,6 +98,7 @@
     var missing = root.GUI3Engine.TRANSPORT.filter(function (m) { return !transport || typeof transport[m] !== 'function'; });
     if (missing.length) throw new Error('the transport lacks the seam’s methods: ' + missing.join(', '));
     var seed = opts.seed === undefined ? 1 : opts.seed >>> 0;
+    var SOURCES = data.modSources || DEFAULT_SOURCES;   // the plug-in's own ids where it has the modulation (ADR-439)
     var rows = data.params.filter(function (r) { return !r.reserved; }), by = Object.create(null);
     rows.forEach(function (r) { by[r.key] = r; });
     var morphing = rows.filter(function (r) { return r.class !== 'D'; });
@@ -232,7 +233,7 @@
         var vals = by_t[t]; if (!vals) return;
         var s = ++seq;
         for (var k in vals) { sentV[k] = vals[k]; sentSeq[k] = s; }
-        transport.send(t === 'morph' ? { type: t, seq: s, settings: vals } : { type: t, seq: s, values: vals });
+        say(t === 'morph' ? { type: t, seq: s, settings: vals } : { type: t, seq: s, values: vals });
       });
       if (HOST && loaded) { syncCorners(); syncPins(); }
     }
@@ -248,7 +249,7 @@
         if (!n) continue;
         var s = ++seq;
         for (var k in vals) { sentCorner[c][k] = vals[k]; cornerSeq[c][k] = s; }
-        transport.send({ type: 'corner', seq: s, index: c, values: vals });
+        say({ type: 'corner', seq: s, index: c, values: vals });
       }
     }
     /* MO-21's waypoints, a key's whole list when it changed (an empty list clears it), and the patch's waypoint law and clamp. */
@@ -325,6 +326,58 @@
        engine's values instead of pushing its own. The bridge answers `hello` and a `preset` load with every engine row in the frame
        that acknowledges it, and that frame is a LOAD: the values become every corner's (and a Device row's), the history starts
        fresh, and nothing is sent back. Host automation still arrives as ordinary engine-originated values (mirror and confirm). */
+    /* THE PLUG-IN'S MODULATION (ADR-439). It owns the routes and the LFOs' shapes; the page holds one depth a route, as MAP edits it,
+       and sends each route that changed for all four corners. A frame's `mod` replaces the page's routes once it has seen our last
+       one. A route whose target isn't a row here (another route's depth) stays in the plug-in, untouched and unlisted. */
+    var MODHOST = HOST && !!data.modSources, sentRoutes = {}, routeSeq = 0, shapeSeq = 0, shapes = null, shapesRev = 0, presetSaid = [];
+    var POL_WIRE = { uni: 'unipolar', bi: 'bipolar', inv: 'inverse', ctl: 'control' }, POL_PAGE = { unipolar: 'uni', bipolar: 'bi', inverse: 'inv', control: 'ctl' };
+    function wireOf(r) { return { depth: r.depth, polarity: POL_WIRE[r.pol] || 'unipolar', curve: 'linear', lo: r.lo === undefined ? 0 : r.lo, hi: r.hi === undefined ? 1 : r.hi }; }
+    function sendMod() {
+      if (!MODHOST || !loaded) return;
+      var now = {}, k;
+      st.routes.forEach(function (r) { now[r.src + '\n' + r.param] = wireOf(r); });
+      for (k in sentRoutes) if (!(k in now)) { delete sentRoutes[k]; routeSeq = ++seq; say({ type: 'route', seq: seq, op: 'remove', source: k.split('\n')[0], target: k.split('\n')[1] }); }
+      for (k in now) {
+        var j = JSON.stringify(now[k]); if (sentRoutes[k] === j) continue;
+        sentRoutes[k] = j; routeSeq = ++seq;
+        say(Object.assign({ type: 'route', seq: seq, op: 'set', source: k.split('\n')[0], target: k.split('\n')[1] }, now[k]));
+      }
+    }
+    /* An edit inside an open transaction with no key of its own (a ring drag, a draw, MAP's depth) carries the step's name, so the plug-in's
+       undo takes it back whole. Two in a row may share a name, so every other one ends in a space. */
+    var txCount = 0;
+    function say(m) { if (MODHOST && tx && !tx.key) m.step = tx.label + (txCount % 2 ? ' ' : ''); transport.send(m); }
+    function unlaw(r, x) {   // a row's own value back to travel
+      if (r.law === 'step') { var i = r.options ? r.options.map(function (t) { return t.toLowerCase(); }).indexOf(String(x).toLowerCase()) : Math.round(+x) - r.lo; return i < 0 ? null : i / (r.n - 1); }
+      return typeof x !== 'number' ? null : clamp01(r.law === 'log' ? Math.log(x / r.lo) / Math.log(r.hi / r.lo) : (x - r.lo) / (r.hi - r.lo));
+    }
+    function adoptMod(m, ack) {
+      if (!MODHOST) return;
+      if (m.routes && ack >= routeSeq && !tx) {
+        var ids = {}, next = [];
+        st.routes.forEach(function (r) { ids[r.src + '\n' + r.param] = r.id; });
+        sentRoutes = {};
+        m.routes.forEach(function (r) {
+          var c = r.corners || {}, one = c[CORNER_IDS[st.audible]] || c.A || c.B || c.C || c.D; if (!one || !by[r.target]) return;
+          var k = r.source + '\n' + r.target, o = { id: ids[k] || 'r' + st.nextRoute++, src: r.source, param: r.target, pol: POL_PAGE[one.polarity] || 'uni', depth: +one.depth || 0 };
+          if (o.pol === 'ctl') { o.lo = one.lo; o.hi = one.hi; }
+          next.push(o); sentRoutes[k] = JSON.stringify(wireOf(o));
+        });
+        st.routes = next;
+      }
+      (m.lfo || []).forEach(function (l, n) {
+        for (var name in l) {
+          var key = 'lfo' + (n + 1) + '.' + name, r = by[key]; if (!r || !Array.isArray(l[name])) continue;
+          for (var c = 0; c < 4; c++) {
+            var v = unlaw(r, l[name][c]);
+            if (v === null || (cornerSeq[c][key] !== undefined && ack < cornerSeq[c][key]) || Math.abs(v - st.corners[c][key]) < 1e-6) continue;
+            st.corners[c][key] = v; sentCorner[c][key] = v;
+          }
+        }
+      });
+      if (m.lfo && ack >= shapeSeq) { shapes = m.lfo.map(function (l) { return l.points || []; }); shapesRev++; }
+      reown(); rev++;
+    }
     var loadAt = null;   // the seq of a hello or preset whose answer is still to come
     function adopt(params, ack) {
       for (var k in params) {
@@ -337,12 +390,14 @@
       loaded = true; sentLaw = st.blend.law + '|' + st.blend.clamp;   // the plug-in's own law arrives with the morph member, so the page's isn't pushed over it
       if (HOST && lastSnap && lastSnap.morph) adoptMorph(lastSnap.morph, ack);   // the corners a host's state restored, after the preset that seeded them
     }
-    function everyRow(params) { return rows.every(function (r) { return (r.target || 'engine') !== 'engine' || r.reserved || r.key in params; }); }
+    function everyRow(params) { return rows.every(function (r) { return r.optional || (r.target || 'engine') !== 'engine' || r.reserved || r.key in params; }); }
     function onSnapshot(s) {
       lastSnap = s;
       // GUI-74: the test plug-in's preview keys, before a load's early return (the frame answering hello carries them all)
       if (s.params) for (var pk in s.params) if (pk.lastIndexOf('preview.', 0) === 0 && pk !== previewDrag && !(previewSeq[pk] !== undefined && s.ack < previewSeq[pk])) previewV[pk] = s.params[pk];
-      if (loadAt !== null && s.ack >= loadAt && s.params && everyRow(s.params)) { loadAt = null; adopt(s.params, s.ack); return; }
+      if (s.replies) s.replies.forEach(function (r) { presetSaid.push(r); if (r.seq === loadAt && !r.ok) loadAt = null; });   // a refused load has no answer to wait for
+      if (s.mod && loadAt === null) adoptMod(s.mod, s.ack);
+      if (loadAt !== null && s.ack >= loadAt && s.params && everyRow(s.params)) { loadAt = null; adopt(s.params, s.ack); if (s.mod) adoptMod(s.mod, s.ack); return; }
       if (HOST && s.morph) adoptMorph(s.morph, s.ack);
       if (s.events && s.events.length) events = events.concat(s.events);
       var g = tx && tx.key, moved = false;
@@ -358,13 +413,13 @@
     }
     function snapshot() { return JSON.stringify(st); }
     function sendModes() { modesSeq = ++seq; transport.send({ type: 'modes', seq: modesSeq, modes: st.modes, counts: st.counts }); }   // IF-12: to the resolver, never the engine
-    function apply(s) { st = JSON.parse(s); reown(); send(); sendModes(); rev++; }
-    function changed() { rev++; }
+    function apply(s) { st = JSON.parse(s); reown(); send(); sendModes(); sendMod(); rev++; }
+    function changed() { sendMod(); rev++; }
 
     /* A transaction: begin/end bracket one undo step. Nested begins join the outer one. */
     D.begin = function (label, gestureKey) {
       if (tx) { tx.depth++; return; }
-      tx = { label: label || 'Edit', before: snapshot(), depth: 1, key: gestureKey || null };
+      txCount++; tx = { label: label || 'Edit', before: snapshot(), depth: 1, key: gestureKey || null };
       if (tx.key) transport.send({ type: 'gesture', seq: ++seq, key: tx.key, phase: 'begin' });
     };
     D.end = function () {
@@ -615,7 +670,7 @@
       s = s >>> 0;
       step('Scatter corners (seed ' + s + ')', function () {
         morphing.forEach(function (r) {
-          if (r.class !== 'M' || st.modes[r.key] === 'exempt') return;
+          if (r.class !== 'M' || r.baked || st.modes[r.key] === 'exempt') return;
           var g = mulberry32(hash32(r.key) ^ (s * 2654435761 >>> 0));
           for (var i = 1; i < 4; i++) st.corners[i][r.key] = clamp01(st.corners[0][r.key] + (g() - 0.5) * 0.6);
         });
@@ -678,6 +733,24 @@
     }
     /* B628, the plug-in's own messages: which parts of RC-8 to send (`want`) and its preset bank (`preset`). (Its Voices, the
        `plugin` message, is gone: Polyphony is the one voice control, GUI-46 A2; `plugin {build}` still arrives in snapshots.) None is a step in the history: a preset load replaces the engine, and the bridge's state answers for it. */
+    // ADR-439: the plug-in's modulation as it plays, and the drawn LFO shapes ({id, t, y, u}, y in 0..1, each member one number or four)
+    D.modHosted = function () { return MODHOST; };
+    D.modLive = function () { return lastSnap && lastSnap.modLive || null; };
+    D.modRefused = function () { return lastSnap && lastSnap.modRefused || null; };
+    D.shapes = function () { return { rev: shapesRev, lfo: shapes }; };
+    D.sendShape = function (n, points) { shapeSeq = ++seq; say({ type: 'shape', seq: seq, lfo: n, points: points }); };
+    // The user's presets (out/presets/MESSAGES.md). A load, an undo and a redo come back as a whole restore, taken as a load is.
+    D.library = function () { return lastSnap && lastSnap.library || null; };
+    D.libraryDo = function (op, o) { var m = Object.assign({ type: 'library', seq: ++seq, op: op }, o || {}); if (op === 'load') loadAt = seq; transport.send(m); return m.seq; };
+    D.libraryReplies = function () { var r = presetSaid; presetSaid = []; return r; };
+    /* The plug-in owns the undo once it says so (`history`); the page's own stack then stands aside, or both would record. */
+    if (MODHOST) {
+      var pageUndo = D.undo, pageRedo = D.redo, pageHistory = D.history, theirs = function () { return lastSnap && lastSnap.history || null; };
+      var ask = function (type, has) { if (tx || !has) return false; loadAt = ++seq; transport.send({ type: type, seq: seq }); return true; };
+      D.undo = function () { var q = theirs(); return q ? ask('undo', q.undo) : pageUndo(); };
+      D.redo = function () { var q = theirs(); return q ? ask('redo', q.redo) : pageRedo(); };
+      D.history = function () { var q = theirs(); return q ? { past: q.undo ? [q.undo] : [], future: q.redo ? [q.redo] : [] } : pageHistory(); };
+    }
     D.sides = function () { return transport.sides || { engine: true, resolver: true, device: true }; };
     D.want = function (w) { transport.send({ type: 'want', seq: ++seq, osc: w.osc || [], members: !!w.members, cycles: !!w.cycles, morph: !!w.morph }); };
     /* GUI-59: whether the morph runs behind the transport, and what its resolver reported: refused edits (`dropped`), events this
@@ -715,5 +788,5 @@
     return D;
   }
 
-  root.GUI3Device = { create: create, SOURCES: SOURCES, QUANTUM: QUANTUM };
+  root.GUI3Device = { create: create, SOURCES: DEFAULT_SOURCES, QUANTUM: QUANTUM };
 })(typeof window !== 'undefined' ? window : globalThis);

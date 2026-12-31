@@ -291,6 +291,8 @@
   var MESSAGES = { set: ['values'], gesture: ['key', 'phase'], morph: ['settings'], position: ['x', 'y'], modes: ['modes', 'counts'],
     rack: ['values'], midi: ['values'], clear: ['id'], want: ['osc', 'members', 'cycles'], preset: ['index'],
     // GUI-59, the plug-in's morph (B636, B639): a corner's values, MO-25's save, MO-21's waypoints and their law, MO-24's lock
+    // ADR-439, the 1.0 page: a mapping, an LFO's drawn shape, the user's own presets, and the plug-in's undo
+    route: ['op', 'source', 'target'], shape: ['lfo', 'points'], library: ['op'], undo: [], redo: [],
     corner: ['index', 'values'], save: ['index'], waypoints: ['key', 'points'], waypointLaw: ['law', 'clamp'], lock: ['key', 'offsets'],
     hello: ['manifest_hash'] };   // hello: once at load, so the bridge answers with everything (presets, plugin, params) and compares the hash
   function checkMessage(m, rows) {
@@ -324,18 +326,21 @@
       latches: o.latches || { clip: false, nonFinite: false }, counters: o.counters || {},
       voices: (o.voices || []).map(function (v) {
         return { level: +v.level || 0, env: v.env || [], notes: v.notes || null,
-          // `osc` is always [Osc 1, Osc 2], null where `want` didn't ask; phases are θ in cycles (SPEC-ENGINE's table), a blade's pos and width too
-          osc: [0, 1].map(function (k) { var c = (v.osc || [])[k]; return c ? { R: +c.R || 0, psi: +c.psi || 0, frame: +c.frame || 0, phases: floats(c.phases), levels: floats(c.levels), blades: c.blades || [] } : null; }) };
+          // `osc` is always [Osc 1, Osc 2, Osc 3], null where `want` didn't ask; phases are θ in cycles (SPEC-ENGINE's table), a blade's pos and width too
+          osc: [0, 1, 2].map(function (k) { var c = (v.osc || [])[k]; return c ? { R: +c.R || 0, psi: +c.psi || 0, frame: +c.frame || 0, phases: floats(c.phases), levels: floats(c.levels), blades: c.blades || [] } : null; }) };
       }) };
   }
   /* Keeps the last of each part a frame may leave out. */
   function Merger() {
-    var last = { ack: 0, params: {}, events: [], observe: null, state: null, presets: null, plugin: null, hello: null, mismatch: null, refused: null, resolver: null, device: null, morph: null };
+    var last = { ack: 0, params: {}, events: [], observe: null, state: null, presets: null, plugin: null, hello: null, mismatch: null, refused: null, resolver: null, device: null, morph: null,
+      mod: null, modLive: null, modRefused: null, library: null, replies: null, history: null };
     return function (f) {
       // hello: the bridge's answer to ours, { build, manifest_hash }; mismatch: { expected, got, keys } or null, so null is kept as said
       last = { ack: f.ack === undefined ? last.ack : f.ack, params: f.params || {}, events: f.events || [], observe: f.observe ? decode(f.observe) : last.observe,
         state: f.state === undefined ? last.state : f.state, presets: f.presets || last.presets, plugin: f.plugin || last.plugin,
         hello: f.hello || last.hello, mismatch: 'mismatch' in f ? f.mismatch : last.mismatch, refused: f.refused || last.refused, resolver: null, device: null,
+        // ADR-439: `mod` and `replies` are each frame's own, applied once; the rest are kept until said again
+        mod: f.mod || null, replies: f.replies || null, modLive: f.modLive || last.modLive, modRefused: f.modRefused || last.modRefused, library: f.library || last.library, history: 'history' in f ? f.history : last.history,
         morph: f.morph || null };   // GUI-59: a frame's morph member is mostly changes, so it isn't kept: the adapter applies each one
       return last;
     };
