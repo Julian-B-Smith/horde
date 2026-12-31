@@ -163,7 +163,7 @@
   var slotAt = function (n) { return R.slots.filter(function (s) { return s.slot === n; })[0]; };
   D.pages.push(newPage('fx', 'FX', 'The effects run in this order, left to right and down; the Limiter is always last', [1, 2, 4, 5, 6, 7, 8, 3].map(slotAt).map(function (s) {
     var pre = 'fx/' + s.slot + '/', all = R.rows.filter(function (q) { return q.key.indexOf(pre) === 0; }).map(function (q) { return q.key; }), face = FACE[s.slot].map(function (k) { return pre + k; });
-    return group('fx', s.module, s.name, [ctl('fx/' + s.slot + '.on', { role: 'power' })].concat(face.map(function (k) { return ctl(k); }), all.filter(function (k) { return face.indexOf(k) < 0; }).map(function (k) { return ctl(k, { advanced: true }); })));
+    return group('fx', s.module, s.name, [ctl('fx/' + s.slot + '.on', { role: 'power' })].concat(face.map(function (k) { return ctl(k, byKey[k].options && byKey[k].options.length > 3 ? { widget: 'select' } : {}); }), all.filter(function (k) { return face.indexOf(k) < 0; }).map(function (k) { return ctl(k, { advanced: true }); })));
   }), { grid: false, dense: false, panel: 'effects' }));
 
   // Main's deck: the same rows again, as second faces

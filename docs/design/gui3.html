@@ -310,6 +310,7 @@
   /* ADR-439: the 1.0 page */
   .play-fx { display: grid; grid-template-columns: repeat(auto-fill, minmax(290px, 1fr)); gap: 10px; align-items: start; } .play-fx .hd-card { min-width: 0; } .play-fx .hd-card.open { grid-column: 1 / -1; }
   .play-fx .head .hd-btn { margin-left: auto; } .play-fx .face { display: flex; flex-wrap: wrap; gap: 8px 10px; } .play-rest { margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--line, #8884); } .play-rest[hidden] { display: none !important; } .play-slot { opacity: .6; }
+  .play .phead .hd-hint, .play .mapsrc .tag, .play .tag.hd-hint, .play .sum { display: none !important; }   /* the page's status word, MOCK, and the two output pictures nothing feeds yet */
   .play-name { position: absolute; right: 0; top: 100%; z-index: 10; background: var(--panel, #222); } .play-list { right: 0; left: auto; width: 380px; max-height: 420px; overflow: auto; display: block !important; } .play-acts, .play-line { display: flex; gap: 6px; } .play-cols { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; } .play-cols .pb-item { text-align: left; } .play-cols > div { display: flex; flex-direction: column; min-width: 0; }
 </style>
 <script>if (window.hordeNativeSend) document.documentElement.classList.add('plugin');   // set before the body draws, so the lab chrome never flashes</script>
@@ -1306,10 +1307,12 @@ window.GUI3_WT = {
 function wtPictures(src, pid) {
   const o = (parseInt(src.slice(3), 10) || 1) - 1, B = () => window.GUI3_WT.bound || {}, S0 = () => wtSample(o);
   const tables = () => B().tables ? B().tables() : wtMockTables(), byId = id => tables().find(t => t.id === id) || null;
-  const corners = () => B().corners ? B().corners(o) : S0().corners;
+  // ADR-439: with the plug-in's tables bound, a corner's table is the row's own value there (the ids are its options, in order)
+  const tk = PLAY && PLAY.table(o), mine = () => tk && ROW[tk] && B().tables;
+  const corners = () => mine() ? [0, 1, 2, 3].map(c => tables()[Math.min(idxOf(ROW[tk], dev.corner(tk, c)), tables().length - 1)].id) : B().corners ? B().corners(o) : S0().corners;
   const wr = k => PLAY && ROW[PLAY.wtRow(o, k)] ? PLAY.wtRow(o, k) : null, wset = (k, v) => { const m = dev.morph(), c = selectedCorner(); dev.set(k, v, m.on && c !== null ? { corner: c } : {}); };
   const read = k => wr(k) ? dev.shown(wr(k)) : B().read ? B().read(o, k) : S0()[k];
-  const weights = () => { const w = B().weights ? B().weights(o) : dev.weights(); return w && w.length === 4 ? w : [1, 0, 0, 0]; };
+  const weights = () => { const w = PLAY ? dev.weights() : B().weights ? B().weights(o) : dev.weights(); return w && w.length === 4 ? w : [1, 0, 0, 0]; };
   const morph = () => dev.morph();
   const ROWS = [['frame', 'Frame'], ['sync', 'Sync ratio'], ['bend', 'Bend']];
   const nOf = () => { const m = morph(), t = byId(corners()[m.on ? 0 : m.audible]) || tables()[0]; return t ? t.frames.length : 1; };
@@ -1320,7 +1323,7 @@ function wtPictures(src, pid) {
     write: u => Object.keys(u).forEach(k => { if (wr(k)) wset(wr(k), u[k]); else if (B().onParam) B().onParam(o, k, u[k]); else S0()[k] = u[k]; }),
     begin: l => { if (PLAY) dev.begin(l); else if (B().begin) B().begin(l); }, end: () => { if (PLAY) dev.end(); else if (B().end) B().end(); } });
   const ct = H.CornerTables(th, { name: PG[src].label + ' corner tables', height: 52, tables, corners, weights, morph,
-    pick: (c, id) => { if (B().onTable) B().onTable(o, c, id); else S0().corners[c] = id; },
+    pick: (c, id) => { if (mine()) { const i = tables().findIndex(t => t.id === id), t = tables()[i]; if (dev.set(tk, vOf(ROW[tk], i), { corner: c, label: PG[src].label + ' corner ' + CID(c) + ' table' }) !== null) S.say('Corner ' + CID(c) + ' plays ' + t.name); } else if (B().onTable) B().onTable(o, c, id); else S0().corners[c] = id; },
     begin: l => { if (B().begin) B().begin(l); }, end: () => { if (B().end) B().end(); } });
   head.append(ct.picker);
   let blendKey = '', blended = null, t = 0;
@@ -1333,11 +1336,11 @@ function wtPictures(src, pid) {
     return blended;
   };
   const due = paced(() => [view.canvas]);
-  const rebind = () => { const b = window.GUI3_WT.bound; tag.textContent = b ? (b.name || 'Bound to a host engine') : 'MOCK tables · SAMPLE state, not saved (GN-68)'; blendKey = ''; };
+  const rebind = () => { const b = window.GUI3_WT.bound; tag.textContent = PLAY && b ? '' : b ? (b.name || 'Bound to a host engine') : 'MOCK tables · SAMPLE state, not saved (GN-68)'; blendKey = ''; };
   rebind();
   views.push({ page: pid, update() {
     if (!view.canvas.clientWidth) return;
-    const m = morph(), sel = read('frame'), mod = B().modulated ? B().modulated(o) : sel, w = weights();
+    const m = morph(), sel = read('frame'), mod = PLAY ? sel : B().modulated ? B().modulated(o) : sel, w = weights();
     if (!due([sel, mod, read('bend'), read('sync'), corners().join(), m.on, m.audible, w.map(x => x.toFixed(3)).join(), S.reduce ? 0 : ++t].join('|'))) return;
     const fr = frames(), n = Math.max(1, fr.length), d = { frames: fr, sel: sel * (n - 1), f: mod * (n - 1), phase: S.reduce ? .3 : (t * .004) % 1, t: S.reduce ? 0 : t };
     view.frame(d); ct.frame(d.f, { phase: d.phase, t: d.t });
@@ -2359,6 +2362,8 @@ function presetStrip(host) {
   host.innerHTML = ''; host.classList.add('hd-pbar', 'play-presets');
   const b = (cls, text, label) => { const e = h('button', { class: cls + ' hd-focus', type: 'button', text, 'aria-label': label }); host.append(e); return e; };
   const prev = b('pb-step', '◀', 'Previous preset'), name = b('pb-name', '…', 'Preset, open the list'), next = b('pb-step', '▶', 'Next preset'), save = b('pb-save', 'Save', 'Save the preset');
+  const un = b('pb-step', '↶', 'Undo'), re = b('pb-step', '↷', 'Redo');
+  un.addEventListener('click', () => { if (!dev.undo()) S.say('Nothing to undo'); }); re.addEventListener('click', () => { if (!dev.redo()) S.say('Nothing to redo'); });
   const nh = h('div', { class: 'play-name' }), field = H.NameField(nh, { max: 100 }); host.append(nh);
   let list = null, asked = null, key = '';
   const lib = () => dev.library() || { presets: [], trash: [], current: null }, bankOf = () => dev.presets() || { names: [], index: -1 };
@@ -2388,6 +2393,8 @@ function presetStrip(host) {
   document.addEventListener('pointerdown', e => { if (list && !host.contains(e.target)) close(); });
   const DID = { save: 'Saved', saveAs: 'Saved', rename: 'Renamed', delete: 'Deleted: Undelete in the list brings it back', restore: 'Restored', load: 'Loaded', undo: 'Undone', redo: 'Redone' };
   return { paint() {
+    const hs = dev.history(), up = hs.past[hs.past.length - 1], dn = hs.future[hs.future.length - 1];
+    un.disabled = !up; re.disabled = !dn; un.title = up ? 'Undo: ' + up : 'Nothing to undo'; re.title = dn ? 'Redo: ' + dn : 'Nothing to redo';
     dev.libraryReplies().forEach(r => {
       if (!r.ok) { S.say(r.error || 'That didn’t work'); if (r.exists && asked && asked.seq === r.seq && asked.op === 'saveAs') saveAs(asked.name, true); return; }
       if (DID[r.op]) S.say(DID[r.op] + (r.name && r.op !== 'delete' ? ' ' + r.name : '') + (r.notes && r.notes.length ? '. ' + r.notes.join('; ') : ''));
@@ -2397,6 +2404,7 @@ function presetStrip(host) {
   } };
 }
 if (PLAY) {
+  document.body.classList.add('play');
   // a macro's knob, wherever it is drawn, and its value in the plug-in are one: a turn is sent, and a host's move is shown
   const was = {}; views.push({ page: '*', update() { MACROS.filter(m => !m.wheel).forEach(m => { const p = S.params['macro.' + m.id], v = dev.shown(m.id); if (!p || v === null) return;
     if (was[m.id] !== undefined && p.g !== was[m.id]) { dev.set(m.id, p.g); was[m.id] = p.g; } else if (p.g !== v) { p.g = v; was[m.id] = v; } else was[m.id] = v; }); } });
@@ -2564,7 +2572,8 @@ views.push({ page: '*', update() {
   if ($('status').textContent !== msg) $('status').textContent = msg;
   if (dev.rev() === seamRev) return;
   seamRev = dev.rev();
-  const o = dev.observe(), keys = DATA.pages.find(p => p.id === page).groups.flatMap(g => g.controls).map(c => c.key).filter(k => k in o.engine.heard);
+  const o = dev.observe(), keys = DATA.pages.find(p => p.id === page).groups.flatMap(g => g.controls).map(c => c.key).filter(k => o.engine && k in o.engine.heard);
+  if (!o.engine || !o.resolver || !o.device) return;   // a bridge has no resolver view, and none that hasn't sent its first view yet
   $('seamNote').textContent = 'Engine: ' + o.engine.source + ', audio ' + o.engine.audio + ', ' + o.engine.voices.length + ' voices, ' + o.engine.refused + ' refused. ' +
     'Resolver: ' + Object.keys(o.resolver.settings).length + ' settings, ' + o.resolver.refused + ' refused. Device side: ' + Object.keys(o.device.values).length + ' module and Arp values, ' + o.device.refused + ' refused. ' +
     'Morph ' + (o.morph.on ? 'on at (' + o.morph.x.toFixed(2) + ', ' + o.morph.y.toFixed(2) + ')' : 'off') + ', ' + o.routes + ' route' + (o.routes === 1 ? '' : 's') + '. ' +
