@@ -1,0 +1,144 @@
+// The user's presets and the undo history through the built plug-in (preset_session.h), which sound_document_check can only
+// hold to a stand-in. Everything goes in as the page sends it and is read back as the page reads it.
+//   preset_probe <clap> <scratch folder>      the folder becomes HOME: nothing touches the user's own presets
+#define SOUND_PROBE_MAIN sound_probe_main
+#include "sound_probe.cpp"
+
+#include <filesystem>
+
+namespace {
+int g_seq = 0;
+std::string g_said;   // every frame's text since clear()
+void send(Host& h, const std::string& body) { h.bridge->receive(h.plugin, ("{\"seq\":" + std::to_string(++g_seq) + "," + body + "}").c_str()); }
+void run(Host& h, int frames = 2) {
+  for (int i = 0; i < frames; ++i) {
+    if (h.active) silence(h, 0);
+    g_said += h.bridge->frame(h.plugin);
+    callback_requested = false, h.plugin->on_main_thread(h.plugin);   // the request is one flag for every instance here
+  }
+}
+std::string ask(Host& h, const std::string& body, int frames = 4) {
+  g_said.clear();
+  send(h, body);
+  run(h, frames);
+  return g_said;
+}
+bool has(const std::string& text, const char* part) { return text.find(part) != std::string::npos; }
+// The saved text without its name, which a preset gives a sound and nothing plays.
+std::string sound_of(Host& h) {
+  Json j;
+  std::string error;
+  const std::string text = document(h);
+  if (!preview::sound::parse(text, j, error, true)) return "unreadable: " + error;
+  std::erase_if(j.members, [](const auto& m) { return m.first == "name"; });
+  return preview::sound::text_of(j);
+}
+void row(const char* what, bool ok, const std::string& figures = "") { say("presets", ok, what, ok ? "" : figures.substr(0, 700)); }
+std::string first_change(const std::string& a, const std::string& b) {
+  const std::size_t n = std::min(a.size(), b.size());
+  std::size_t i = 0;
+  while (i < n && a[i] == b[i]) ++i;
+  const std::size_t from = i > 60 ? i - 60 : 0;
+  return a.substr(from, 160) + "  <->  " + b.substr(from, 160);
+}
+const char* kLoad = "\"type\":\"library\",\"op\":\"load\",\"name\":\"Everything\"";
+}  // namespace
+
+int main(int argc, char** argv) {
+  if (argc != 3) { std::fprintf(stderr, "usage: preset_probe <clap> <scratch folder>\n"); return 2; }
+  const std::filesystem::path home = std::filesystem::absolute(argv[2]) / ("home-" + std::to_string(getpid()));
+  std::filesystem::create_directories(home);
+  setenv("HOME", home.c_str(), 1);
+  if (!open_factory(argv[1])) return 2;
+
+  std::string saved;
+  Audio first;
+  {
+    Host h;
+    everything(h);
+    row("nothing is said before the page asks", !has(ask(h, "\"type\":\"want\",\"osc\":[1]"), "\"library\""));
+    row("the list, empty", has(ask(h, "\"type\":\"library\",\"op\":\"list\""), "\"presets\":[]"), g_said);
+    saved = sound_of(h);
+    row("save as", has(ask(h, "\"type\":\"library\",\"op\":\"saveAs\",\"name\":\"Everything\""), "\"ok\":true"), g_said);
+    row("a save changes nothing", sound_of(h) == saved, first_change(saved, sound_of(h)));
+    first = heard(h);
+  }
+  {
+    Host h, other;   // two instances on one folder, one playing, one not yet activated
+    Patch p;
+    p.preset = 3;
+    put(h, p), put(other, p);
+    h.activate();
+    (void)ask(h, "\"type\":\"library\",\"op\":\"list\""), (void)ask(other, "\"type\":\"library\",\"op\":\"list\"");
+    row("the second instance lists it", has(ask(other, "\"type\":\"library\",\"op\":\"list\""), "\"name\":\"Everything\""), g_said);
+    const std::string before = sound_of(h), before_other = sound_of(other);
+    row("load", has(ask(h, kLoad), "\"ok\":true"), g_said);
+    row("a loaded preset is the saved sound, value for value", sound_of(h) == saved, first_change(saved, sound_of(h)));
+    row("the page is told every value", has(g_said, "\"params\":{\"osc1") || has(g_said, "\"params\""), g_said);
+    const Audio again = heard(h);
+    row("and plays the same samples", again.l == first.l && again.r == first.r, fmt("%.1f dB apart", difference_db(first, again)));
+    row("undo of a load", has(ask(h, "\"type\":\"undo\""), "\"ok\":true") && sound_of(h) == before, g_said + first_change(before, sound_of(h)));
+    row("redo of a load", has(ask(h, "\"type\":\"redo\""), "\"ok\":true") && sound_of(h) == saved, first_change(saved, sound_of(h)));
+    row("load while inactive", has(ask(other, kLoad), "\"ok\":true") && sound_of(other) == saved, g_said + first_change(saved, sound_of(other)));
+    row("undo while inactive", has(ask(other, "\"type\":\"undo\""), "\"ok\":true") && sound_of(other) == before_other, first_change(before_other, sound_of(other)));
+
+    // One of each kind of edit: undone exactly, redone exactly.
+    struct Kind { const char *what, *body; };
+    for (const Kind& k : {Kind{"a control", "\"type\":\"set\",\"values\":{\"filter1.cutoff\":0.31}"},
+                          Kind{"a corner", "\"type\":\"corner\",\"index\":2,\"values\":{\"osc1.level\":0.11}"},
+                          Kind{"a corner's table", "\"type\":\"corner\",\"index\":1,\"values\":{\"osc1.table\":0.142857142857142857}"},
+                          Kind{"an effect's control", "\"type\":\"set\",\"values\":{\"fx/4/mix\":0.77}"},
+                          Kind{"an effect's switch", "\"type\":\"set\",\"values\":{\"fx/2.on\":0}"},
+                          Kind{"an effect of the output", "\"type\":\"set\",\"values\":{\"fx/1/fxfilter.cutoff\":0.22,\"fx/5/drive.amount\":0.5}"},
+                          Kind{"a new route", "\"type\":\"route\",\"op\":\"set\",\"source\":\"lfo4\",\"target\":\"osc2.pan\",\"depth\":0.4"},
+                          Kind{"a route's depth", "\"type\":\"route\",\"op\":\"set\",\"source\":\"env2\",\"target\":\"osc1.tablePos\",\"depth\":0.05"},
+                          Kind{"a removed route", "\"type\":\"route\",\"op\":\"remove\",\"source\":\"lfo2\",\"target\":\"osc3.tablePos\""},
+                          Kind{"an LFO's shape", "\"type\":\"shape\",\"lfo\":2,\"points\":[{\"t\":0,\"y\":0.1},{\"t\":0.4,\"y\":0.9},{\"t\":1,\"y\":0.1}]"},
+                          Kind{"an LFO's rate", "\"type\":\"set\",\"values\":{\"lfo1.rate\":0.12}"},
+                          Kind{"a macro", "\"type\":\"set\",\"values\":{\"macro3\":0.9}"},
+                          Kind{"a glide setting", "\"type\":\"set\",\"values\":{\"glide.time\":0.66}"},
+                          Kind{"the morph's settings", "\"type\":\"morph\",\"settings\":{\"morph.temperature\":0.9}"},
+                          Kind{"the morph switched off", "\"type\":\"morph\",\"settings\":{\"morph.on\":0}"},
+                          Kind{"the morph's modes", "\"type\":\"modes\",\"modes\":{\"osc1.pan\":\"exempt\"},\"counts\":{}"},
+                          Kind{"waypoints", "\"type\":\"waypoints\",\"key\":\"osc2.level\",\"points\":[{\"x\":0.5,\"y\":0.5,\"v\":0.1}]"},
+                          Kind{"a waypoint law", "\"type\":\"waypointLaw\",\"law\":\"tin\",\"clamp\":false"},
+                          Kind{"a lock", "\"type\":\"lock\",\"key\":\"osc1.detune\",\"offsets\":null"},
+                          Kind{"a save into a corner", "\"type\":\"save\",\"index\":3"},
+                          Kind{"a factory preset", "\"type\":\"preset\",\"index\":7"}}) {
+      const std::string was = sound_of(h);
+      g_said.clear();
+      send(h, k.body);
+      run(h, 24);
+      const std::string edited = sound_of(h);
+      row(fmt("%s: the edit lands", k.what).c_str(), edited != was, "nothing changed");
+      (void)ask(h, "\"type\":\"undo\"");
+      row(fmt("%s: undo", k.what).c_str(), sound_of(h) == was, g_said.substr(0, 200) + first_change(was, sound_of(h)));
+      (void)ask(h, "\"type\":\"redo\"");
+      row(fmt("%s: redo", k.what).c_str(), sound_of(h) == edited, first_change(edited, sound_of(h)));
+      (void)ask(h, "\"type\":\"undo\"");
+    }
+    row("the pad is no step", [&] { const std::string label = ask(h, "\"type\":\"library\",\"op\":\"list\""); (void)label; (void)ask(h, "\"type\":\"position\",\"x\":0.9,\"y\":0.1", 24); return !has(g_said, "\"history\""); }(), g_said);
+    // A project saved with a preset, whose file is then gone.
+    (void)ask(h, kLoad);
+    const std::string project = h.save();
+    const std::string was = sound_of(h);
+    row("delete", has(ask(h, "\"type\":\"library\",\"op\":\"delete\",\"name\":\"Everything\""), "\"trash\":[\"Everything\"]"), g_said);
+    row("a delete changes no sound", sound_of(h) == was);
+    Host reopened;
+    row("a project keeps the sound of a deleted preset", reopened.load(project) && sound_of(reopened) == was, first_change(was, sound_of(reopened)));
+    (void)ask(reopened, "\"type\":\"library\",\"op\":\"list\"");
+    row("and opens with an empty history", has(g_said, "\"history\":{\"undo\":null,\"redo\":null}"), g_said);
+    row("a refused load says why and changes nothing", has(ask(h, kLoad), "there is no preset named Everything") && sound_of(h) == was, g_said);
+  }
+  {
+    // What it costs the main thread: one picture of the sound, and one load.
+    Host h;
+    everything(h);
+    const auto t0 = std::chrono::steady_clock::now();
+    for (int i = 0; i < 50; ++i) (void)document(h);
+    const auto t1 = std::chrono::steady_clock::now();
+    std::printf("cost: one picture of the sound %.2f ms, %zu bytes\n", std::chrono::duration<double, std::milli>(t1 - t0).count() / 50, document(h).size());
+  }
+  std::printf(failures ? "preset_probe: %d FAILED\n" : "preset_probe: every row passed\n", failures);
+  return failures ? 1 : 0;
+}

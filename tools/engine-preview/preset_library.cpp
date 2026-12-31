@@ -54,7 +54,8 @@ bool has_entry(const fs::path& folder, const fs::path& file) {
 
 bool PresetLibrary::path_of(const std::string& name, fs::path& out, std::string& error) const {
   const auto bad = [](unsigned char c) { return c < 0x20 || c == 0x7F || std::string_view("/\\:*?\"<>|").find(char(c)) != std::string_view::npos; };
-  if (name.empty()) error = "a preset needs a name";
+  if (root_.empty()) error = "there is no home folder to keep presets in";
+  else if (name.empty()) error = "a preset needs a name";
   else if (name.size() > 200) error = "the name is too long";
   else if (std::any_of(name.begin(), name.end(), bad)) error = "a name can't hold / \\ : * ? \" < > |";
   else if (name.front() == '.' || name.front() == ' ' || name.back() == '.' || name.back() == ' ') error = "a name can't start or end with a dot or a space";
@@ -103,10 +104,11 @@ PresetLibrary::Result PresetLibrary::save(const Sound& sound, const Schema& sche
   return ec == std::errc::file_exists ? Result::Exists : Result::Failed;
 }
 
-std::vector<std::string> PresetLibrary::list() const {
+namespace {
+std::vector<std::string> names_in(const fs::path& folder) {
   std::vector<std::string> names;
   std::error_code ec;
-  for (fs::directory_iterator it(root_, ec), end; !ec && it != end; it.increment(ec)) {
+  for (fs::directory_iterator it(folder, ec), end; !ec && it != end; it.increment(ec)) {
     std::error_code ignored;
     if (!it->is_regular_file(ignored) || it->path().extension() != kSuffix) continue;
     const std::u8string stem = it->path().stem().u8string();
@@ -114,6 +116,101 @@ std::vector<std::string> PresetLibrary::list() const {
   }
   std::sort(names.begin(), names.end());
   return names;
+}
+}  // namespace
+
+std::vector<std::string> PresetLibrary::list() const { return names_in(root_); }
+std::vector<std::string> PresetLibrary::trash() const { return names_in(root_ / "Trash"); }
+
+PresetLibrary::Result PresetLibrary::remove(const std::string& name, std::string& error) {
+  fs::path from;
+  if (!path_of(name, from, error)) return Result::BadName;
+  std::error_code ec;
+  if (!fs::exists(from, ec)) { error = "there is no preset named " + name; return Result::NotFound; }
+  const fs::path bin = root_ / "Trash";
+  fs::create_directories(bin, ec);
+  for (int n = 1; n < 1000; ++n) {
+    fs::path file;
+    // A name at the length cap has no room for " (2)" in the preset rule, but the disk takes it: 255 bytes.
+    if (!path_of(name, file, error)) return Result::BadName;
+    file = n == 1 ? bin / file.filename() : bin / (file.stem().string() + " (" + std::to_string(n) + ")" + kSuffix);
+    ec = put_in_place(from, file, false);
+    if (HORDE_SOUND_PLANTED(kErase)) fs::remove(file, ec);
+    if (!ec) {
+      std::string ignored;
+      (void)set_favourite(name, false, ignored);
+      error.clear();
+      return Result::Ok;
+    }
+    if (ec != std::errc::file_exists) break;
+  }
+  error = "the preset could not be moved to the Trash folder: " + ec.message();
+  return Result::Failed;
+}
+
+PresetLibrary::Result PresetLibrary::restore(const std::string& trashed, std::string& error) {
+  fs::path to;
+  if (!path_of(trashed, to, error)) return Result::BadName;
+  const fs::path from = root_ / "Trash" / to.filename();
+  std::error_code ec;
+  if (!fs::exists(from, ec)) { error = "there is no deleted preset named " + trashed; return Result::NotFound; }
+  ec = put_in_place(from, to, false);
+  if (!ec) return Result::Ok;
+  error = ec == std::errc::file_exists ? "there is already a preset named " + trashed : ec.message();
+  return ec == std::errc::file_exists ? Result::Exists : Result::Failed;
+}
+
+bool PresetLibrary::favourite(const std::string& name) const {
+  fs::path file;
+  std::string error;
+  std::error_code ec;
+  return path_of(name, file, error) && fs::exists(root_ / "Favourites" / file.filename(), ec);
+}
+
+PresetLibrary::Result PresetLibrary::set_favourite(const std::string& name, bool on, std::string& error) {
+  fs::path file;
+  if (!path_of(name, file, error)) return Result::BadName;
+  std::error_code ec;
+  const fs::path mark = root_ / "Favourites" / file.filename();
+  if (!on) { fs::remove(mark, ec); return Result::Ok; }
+  if (!fs::exists(file, ec)) { error = "there is no preset named " + name; return Result::NotFound; }
+  fs::create_directories(mark.parent_path(), ec);
+  if (write_whole(mark, "", "wb")) return Result::Ok;
+  error = "the preset folder can't be written to";
+  return Result::Failed;
+}
+
+std::vector<PresetLibrary::Entry> PresetLibrary::entries(const Schema& schema) {
+  std::vector<Entry> out;
+  std::map<std::string, Seen> now;
+  for (const std::string& name : list()) {
+    fs::path file;
+    std::string error;
+    Seen seen;
+    std::error_code ec;
+    if (!path_of(name, file, error)) {   // a file another program left under a name no preset may have
+      seen.entry = {name, "", error, false, false};
+      out.push_back(seen.entry);
+      continue;
+    }
+    seen.time = fs::last_write_time(file, ec);
+    seen.size = fs::file_size(file, ec);
+    const auto at = seen_.find(name);
+    if (at != seen_.end() && at->second.time == seen.time && at->second.size == seen.size) seen.entry = at->second.entry;
+    else {
+      Sound sound;
+      Report report;
+      seen.entry.name = name;
+      seen.entry.readable = load(name, schema, sound, report) == Result::Ok;
+      seen.entry.why = report.error;
+      seen.entry.author = sound.author;
+    }
+    seen.entry.favourite = favourite(name);
+    out.push_back(seen.entry);
+    now.emplace(name, std::move(seen));
+  }
+  seen_ = std::move(now);
+  return out;
 }
 
 PresetLibrary::Result PresetLibrary::load(const std::string& name, const Schema& schema, Sound& out, Report& report) const {
@@ -147,7 +244,13 @@ PresetLibrary::Result PresetLibrary::rename(const std::string& from, const std::
   // that was cut short), which the system leaves as it is. Told by the folder's own entries: "pad" and "Pad" both
   // `exist` where there is one entry, and removing the old name there would remove the preset.
   if (!ec && has_entry(root_, a) && has_entry(root_, b)) fs::remove(a, ec);
-  if (!ec) return Result::Ok;
+  if (!ec) {
+    std::string ignored;
+    const bool starred = favourite(from);
+    if (starred) (void)set_favourite(from, false, ignored);
+    (void)set_favourite(to, starred, ignored);
+    return Result::Ok;
+  }
   error = ec == std::errc::file_exists ? "there is already a preset named " + to : ec.message();
   return ec == std::errc::file_exists ? Result::Exists : Result::Failed;
 }

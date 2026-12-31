@@ -415,7 +415,10 @@ std::string slurp(const char* path) {
 }
 }  // namespace
 
-int main(int argc, char** argv) {
+#ifndef SOUND_PROBE_MAIN   // preset_probe.cpp includes this file for its host and its sounds
+#define SOUND_PROBE_MAIN main
+#endif
+int SOUND_PROBE_MAIN(int argc, char** argv) {
   const std::string mode = argc > 1 ? argv[1] : "";
   if (argc == 5 && mode == "--save") {
     if (!open_factory(argv[2])) return 2;

@@ -14,7 +14,7 @@ WHAT RUNS. tools/engine-preview/sound_document_test.cpp, built twice from the so
     of a file, wrong types, versions and numbers refused with nothing applied; missing keys, unknown keys, options and
     tables said, by the save as well as the load; an effect this build lacks still in its next save; the migration
     chain; a save against one bank read under another (with the old difference format as the control that must move);
-    20,000 damaged texts; the preset folder; the modulation's own member (mod_patch.h): 200 random tables there and
+    20,000 damaged texts; the preset folder; the page's preset and undo messages (preset_session.h) over a stand-in plug-in; the modulation's own member (mod_patch.h): 200 random tables there and
     back, what this build can't use given back, wrong types refused whole, 4,000 damaged texts.
   - with the plants compiled in: each must-fail plant below must turn the run red under its own tag, and the same build
     with no plant must be green.
@@ -32,7 +32,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from tsan_stress_check import sanitizer_cxx, sysroot_flags  # noqa: E402  (one rule for which compiler can sanitize)
 
 HERE = Path(__file__).resolve().parent / "engine-preview"
-SOURCES = [str(HERE / f) for f in ("sound_document.cpp", "preset_library.cpp", "mod_patch.cpp", "../mapping/mapping.cpp", "sound_document_test.cpp")]
+SOURCES = [str(HERE / f) for f in ("sound_document.cpp", "preset_library.cpp", "preset_session.cpp", "mod_patch.cpp", "../mapping/mapping.cpp", "sound_document_test.cpp")]
 # In the order of sound_document.h's Plant, from 1: what is planted, and the tag that must read red.
 PLANTS = [("a key dropped from one corner", "round-trip"), ("two corners swapped", "round-trip"),
           ("values rounded to six places", "round-trip"), ("the file cut short", "round-trip"),
@@ -40,7 +40,8 @@ PLANTS = [("a key dropped from one corner", "round-trip"), ("two corners swapped
           ("a missing table not said", "tables"), ("a preset replaced without being told", "library"),
           ("a preset written in place", "library"), ("a save that loads differently not said", "honest"),
           ("a leftover temporary file written over", "leftover"), ("an effect this build lacks dropped at a save", "carried"),
-          ("a corner of a route dropped from the save", "mod")]
+          ("a corner of a route dropped from the save", "mod"), ("a deleted preset erased", "library"),
+          ("an undo that takes back what the host moved", "history")]
 
 
 def main(argv):

@@ -16,6 +16,7 @@
 
 #include "mod_patch.h"
 #include "preset_library.h"
+#include "preset_session.h"
 
 using namespace preview::sound;
 namespace fs = std::filesystem;
@@ -512,7 +513,156 @@ void library(const Schema& schema, const fs::path& scratch) {
     check(got == R::Failed, "library", "a save into a folder that can't be written to said it worked");
     check(lib.load("Deep bass", schema, out, rep) == R::Ok && out.author != "someone else", "library", "a failed save changed the old preset");
   }
+  // Deleting moves; two of one name both stay; a star belongs to a preset that is there.
+  check(lib.set_favourite("Mine", true, why) == R::Ok && lib.favourite("Mine") && lib.rename("Mine", "Ours", why) == R::Ok && lib.favourite("Ours") && !lib.favourite("Mine"), "library", "a rename lost its star");
+  check(lib.set_favourite("nobody", true, why) == R::NotFound && lib.set_favourite("../x", true, why) == R::BadName, "library", "a star without a preset");
+  check(lib.remove("Ours", why) == R::Ok && lib.load("Ours", schema, out, rep) == R::NotFound && !lib.favourite("Ours"), "library", "a deleted preset is still there");
+  check(lib.trash() == std::vector<std::string>{"Ours"}, "library", "a deleted preset is not in the Trash folder");
+  other.name = "Ours";
+  check(lib.save(other, schema, false, rep) == R::Ok && lib.restore("Ours", why) == R::Exists, "library", "a restore went over another preset");
+  check(lib.remove("Ours", why) == R::Ok && lib.trash() == std::vector<std::string>{"Ours", "Ours (2)"}, "library", "the second deleted preset of a name");
+  check(lib.restore("Ours", why) == R::Ok && lib.load("Ours", schema, out, rep) == R::Ok && (mine.name = "Ours", diff(mine, out).empty()), "library", "a restored preset changed: " + why);
+  check(lib.restore("nobody", why) == R::NotFound && lib.remove("nobody", why) == R::NotFound && lib.remove("../x", why) == R::BadName, "library", "a missing preset deleted or restored");
+  const std::string longest(200, 'n'), over(201, 'n');
+  other.name = longest;
+  check(lib.save(other, schema, false, rep) == R::Ok && lib.remove(longest, why) == R::Ok && lib.save(other, schema, false, rep) == R::Ok && lib.remove(longest, why) == R::Ok, "library", "the longest name: " + why + rep.error);
+  other.name = over;
+  check(lib.save(other, schema, false, rep) == R::BadName, "library", "a name past the cap");
+  if (std::FILE* f = std::fopen((root / "Newer.horde").c_str(), "wb")) { std::fputs("{\"format\":\"horde-sound\",\"version\":99}", f); std::fclose(f); }
+  if (std::FILE* f = std::fopen((root / "Empty.horde").c_str(), "wb")) std::fclose(f);
+  if (std::FILE* f = std::fopen((root / "Huge.horde").c_str(), "wb")) { const std::string junk(kMaxBytes + 9, '['); std::fwrite(junk.data(), 1, junk.size(), f); std::fclose(f); }
+  for (int pass = 0; pass < 2; ++pass)   // read, then remembered
+    for (const auto& e : lib.entries(schema)) {
+      const bool bad = e.name == "Newer" || e.name == "Empty" || e.name == "Huge" || e.name == "Broken";
+      check(e.readable != bad && e.why.empty() == e.readable, "library", e.name + (e.readable ? " is listed as readable" : " is listed as unreadable: " + e.why));
+      if (e.name == "Newer") check(e.why.find("newer") != std::string::npos, "library", "a newer file is not called one: " + e.why);
+    }
+  PresetLibrary nowhere{fs::path()};
+  other.name = "x";
+  check(nowhere.save(other, schema, false, rep) == R::BadName && nowhere.list().empty(), "library", "presets without a home folder");
   for (const auto& e : fs::directory_iterator(root)) check(e.path().filename().string()[0] != '.', "library", "a temporary file was left behind");
+}
+
+// The page's preset and undo messages over a stand-in plug-in: a Sound that edits change at once.
+void session(const Schema& schema, const fs::path& scratch) {
+  const fs::path root = scratch / "session";
+  fs::remove_all(root);
+  Rng r{11};
+  struct Fake {
+    Sound held;
+    std::string document;   // the name a document gave, "" on a factory preset
+  };
+  Fake one{random_sound(r, schema), ""}, two{random_sound(r, schema), ""};
+  const auto shell_of = [&](Fake& f) {
+    PresetSession::Shell s;
+    s.capture = [&](std::string& text, std::string& error) { Report rep; const bool ok = write(f.held, schema, text, &rep); error = rep.error; return ok; };
+    s.apply = [&](const std::string& text, std::int64_t, std::string& error) { const Report rep = read(text, schema, f.held); error = rep.error; if (rep.ok) f.document = f.held.name; return rep.ok; };
+    s.named = [&](const std::string& name) { f.held.name = f.document = name; };
+    s.current = [&](std::string& name) { name = f.document.empty() ? "Factory" : f.document; return !f.document.empty(); };
+    s.factory = [](int i) { return "Factory " + std::to_string(i); };
+    return s;
+  };
+  PresetSession a(root, schema, shell_of(one)), b(root, schema, shell_of(two));
+  std::int64_t seq = 0;
+  const auto send = [&](PresetSession& s, const std::string& body, bool settled = true) { ++seq; return s.receive("{\"seq\":" + std::to_string(seq) + "," + body + "}", seq, settled); };
+  const auto said = [&](PresetSession& s, int frames = 1) { std::string out; for (int i = 0; i < frames; ++i) s.frame(true), out += s.members(); return out; };
+  const auto has = [](const std::string& text, const char* part) { return text.find(part) != std::string::npos; };
+  const auto text_now = [&](Fake& f) { std::string t; write(f.held, schema, t); return t; };
+  const std::string key = schema.keys[0].per_corner ? "" : schema.keys[0].name;   // a patch key
+  std::string corner_key;
+  for (const Key& k : schema.keys) if (k.per_corner && !k.steps) { corner_key = k.name; break; }
+  const auto edit = [&](PresetSession& s, Fake& f, int c, double v) {
+    send(s, "\"type\":\"corner\",\"index\":" + std::to_string(c) + ",\"values\":{\"" + corner_key + "\":0.5}");
+    f.held.corners[c].params[corner_key] = v;
+  };
+  double lo = 0, hi = 1;
+  for (const Key& k : schema.keys) if (k.name == corner_key) lo = k.lo, hi = k.hi;
+  const auto at = [&](double u) { return lo + u * (hi - lo); };
+
+  check(!send(a, "\"type\":\"set\",\"values\":{\"x\":1}") && said(a, 40).empty(), "history", "it works before the page asks");
+  check(send(a, "\"type\":\"library\",\"op\":\"list\"") && has(said(a), "\"presets\":[]"), "session", "the empty list");
+  send(a, "\"type\":\"undo\"");
+  check(has(said(a), "nothing to undo"), "history", "an undo with no history");
+  // A drag is one step; two controls are two; and a host's own move between stays.
+  const std::string t0 = text_now(one);
+  for (int i = 0; i < 20; ++i) edit(a, one, 0, at(0.01 * i)), said(a);
+  const std::string t1 = text_now(one);
+  said(a, 20);
+  edit(a, one, 1, at(0.77));   // the same key and message, half a second later
+  said(a, 20);
+  const std::string t2 = text_now(one);
+  check(t0 != t1 && t1 != t2, "history", "the edits did nothing");
+  send(a, "\"type\":\"undo\"");
+  check(text_now(one) == t1, "history", "an undo did not go back one step");
+  one.held.corners[2].params[corner_key] = at(0.123);   // automation
+  send(a, "\"type\":\"undo\"");
+  check(one.held.corners[2].params[corner_key] == at(0.123), "history", "an undo took the host's own move back");
+  check(one.held.corners[0].params[corner_key] == [&] { Sound s; read(t0, schema, s); return s.corners[0].params[corner_key]; }(), "history", "the second undo did not go back");
+  send(a, "\"type\":\"redo\"");
+  send(a, "\"type\":\"redo\"");
+  send(a, "\"type\":\"redo\"");
+  check(one.held.corners[1].params[corner_key] == at(0.77) && one.held.corners[2].params[corner_key] == at(0.123), "history", "redo");
+  check(has(said(a), "nothing to redo"), "history", "a redo past the end is not said");
+  // A gesture holds one step together however long it lasts, and the pad alone is none.
+  send(a, "\"type\":\"gesture\",\"key\":\"" + corner_key + "\",\"phase\":\"begin\"");
+  const std::string t3 = text_now(one);
+  edit(a, one, 3, at(0.2)), said(a, 60), edit(a, one, 3, at(0.9));
+  send(a, "\"type\":\"gesture\",\"key\":\"" + corner_key + "\",\"phase\":\"end\""), said(a, 2);
+  send(a, "\"type\":\"undo\"");
+  check(text_now(one) == t3, "history", "a gesture was more than one step");
+  said(a);
+  send(a, "\"type\":\"morph\",\"settings\":{}"), one.held.patch["morph.x"] = 0.4;
+  check(!has(said(a, 20), "\"undo\":{\"kind\":\"morph\""), "history", "the pad's move became a step");
+  one.held.patch.erase("morph.x");   // not in this schema: it would come back as a member nobody knows
+
+  // Presets: two windows on one folder.
+  const std::string mine = text_now(one);
+  send(a, "\"type\":\"library\",\"op\":\"save\"");
+  check(has(said(a), "save it under a name"), "session", "a save with no preset");
+  send(a, "\"type\":\"library\",\"op\":\"saveAs\",\"name\":\"Pan\"");
+  std::string out = said(a);
+  check(has(out, "\"ok\":true") && has(out, "\"name\":\"Pan\",\"user\":true,\"edited\":false"), "session", "save as: " + out);
+  send(b, "\"type\":\"library\",\"op\":\"saveAs\",\"name\":\"Pan\"");
+  out = said(b);
+  check(has(out, "\"exists\":true") && has(out, "\"ok\":false"), "session", "another window's save went over a preset: " + out);
+  const std::string others = text_now(two);
+  send(b, "\"type\":\"library\",\"op\":\"load\",\"name\":\"Pan\"");
+  check(text_now(one) == text_now(two), "session", "a preset did not come across whole: " + diff(one.held, two.held));
+  check(has(said(b), "\"label\":\"Load Pan\""), "session", "a load is not a step");
+  send(b, "\"type\":\"undo\"");
+  check(text_now(two) == others, "history", "undoing a load is not the sound before it");
+  send(b, "\"type\":\"library\",\"op\":\"save\"");
+  check(has(said(b), "save it under a name"), "session", "a save after an undone load");
+  send(b, "\"type\":\"redo\"");
+  check(text_now(one) == text_now(two), "history", "redoing a load");
+  edit(a, one, 0, at(0.5));
+  check(has(said(a, 20), "\"edited\":true"), "session", "an edit does not mark the preset");
+  send(a, "\"type\":\"library\",\"op\":\"save\"");
+  check(has(said(a), "\"edited\":false"), "session", "a save leaves the mark");
+  send(a, "\"type\":\"undo\"");
+  check(has(said(a), "\"edited\":true"), "session", "an undo past the save is not an edit");
+  send(a, "\"type\":\"library\",\"op\":\"favourite\",\"name\":\"Pan\",\"on\":true");
+  check(has(said(a), "\"favourite\":true"), "session", "favourite");
+  send(a, "\"type\":\"library\",\"op\":\"rename\",\"from\":\"Pan\",\"to\":\"Pan 2\"");
+  check(has(said(a), "\"current\":{\"name\":\"Pan 2\",\"user\":true"), "session", "rename");
+  const std::string sounding = text_now(one);
+  send(a, "\"type\":\"library\",\"op\":\"delete\",\"name\":\"Pan 2\"");
+  out = said(a);
+  check(has(out, "\"presets\":[],\"trash\":[\"Pan 2\"]") && text_now(one) == sounding, "session", "delete: " + out);
+  send(a, "\"type\":\"library\",\"op\":\"restore\",\"name\":\"Pan 2\"");
+  check(has(said(a), "\"presets\":[{\"name\":\"Pan 2\""), "session", "restore");
+  for (const char* odd : {"\"op\":\"explode\"", "\"op\":3", "\"op\":\"load\"", "\"op\":\"load\",\"name\":7", "\"op\":\"load\",\"name\":\"../../etc\"", "\"op\":\"rename\",\"from\":\"Pan 2\"", "\"op\":\"delete\",\"name\":\"\""}) {
+    send(a, std::string("\"type\":\"library\",") + odd);
+    check(has(said(a), "\"ok\":false") && text_now(one) == sounding, "session", std::string("took ") + odd);
+  }
+  // An edit the host has not applied yet: the ask waits for it, and says so when it never comes.
+  send(a, "\"type\":\"library\",\"op\":\"list\"", false);
+  a.frame(false);
+  check(!has(a.members(), "\"replies\""), "session", "an ask did not wait for the edits before it");
+  for (int i = 0; i < 100; ++i) a.frame(false);
+  check(has(a.members(), "not running this plug-in"), "session", "an ask that can't be met is not said");
+  a.host_loaded();
+  check(has(said(a), "\"history\":{\"undo\":null,\"redo\":null}"), "history", "a project's history starts with another's steps");
 }
 
 // The modulation's own text (mod_patch.h), whose reader the plug-in runs before it applies anything.
@@ -640,6 +790,7 @@ int main(int argc, char** argv) {
   bank_change(schema);
   fuzz(rounds);
   library(schema, argv[1]);
+  session(schema, argv[1]);
   modulation();
   size(schema);
   std::printf(g_fails ? "sound_document_test: %d FAILED\n" : "sound_document_test: every check passed\n", g_fails);
