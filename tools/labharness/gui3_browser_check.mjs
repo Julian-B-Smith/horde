@@ -349,12 +349,13 @@ const FIT = `(async () => {
     note: nr ? { text: note.textContent, inHeader: !!nav && nr.top >= nav.top - .5 && nr.bottom <= nav.bottom + .5, clash: others.filter(e => meet(R(e), nr)).map(e => (e.id || e.className || e.tagName).toString().slice(0, 24)) } : null,
     onPages: pages.querySelectorAll('.inert-note').length };
 })()`;
-function fitVerdict(f, control, red) {
+function fitVerdict(f, control, red, play) {   // play: the 1.0 page (GUI-100) dims nothing, so its header must carry no note
   if (!f) { red.push('Main fit (GUI-73): the plug-in-mode load never got far enough to measure Main'); return; }
   const bad = [];
   if (f.scroll > 0) bad.push(`its page area scrolls by ${f.scroll} px`);
   [['the morph pad', f.pad], ['the XY', f.xy]].forEach(([n, q]) => { if (!q) bad.push(n + ' is missing'); else if (!q.square || !q.inside) bad.push(`${n} is ${q.w} x ${q.h}${q.inside ? '' : ', not wholly inside the page'}`); });
-  if (!f.note) bad.push('the dimmed-controls note is missing from the header');
+  if (play) { if (f.note) bad.push('the header says some controls are dimmed ("' + f.note.text + '"), and the 1.0 page has none'); }
+  else if (!f.note) bad.push('the dimmed-controls note is missing from the header');
   else { if (!f.note.inHeader) bad.push('the note is outside the header'); if (f.note.clash.length) bad.push('the note meets ' + f.note.clash.join(', ')); }
   if (f.onPages) bad.push(f.onPages + ' note(s) still on a page');
   if (bad.length) red.push('Main fit (GUI-73), in plug-in mode: ' + bad.join('; '));
@@ -405,10 +406,61 @@ const PV_AFTER = mark => `(async () => {
   [...document.querySelectorAll('#pnav .pn-g')].find(b => b.textContent.trim() === 'History')?.click(); await wait(400);
   return { seq, shown: k ? k.getAttribute('aria-valuetext') : null, undo: undo() };
 })()`;
+/* GUI-100: inside the plug-in play.js turns the shell into the 1.0 page. NO_PLAY withholds the row list it needs, so the shell loads as it was
+   before: GUI-73's note and GUI-74's preview card are still asserted there, unchanged, and the 1.0 page's own assertions read red on it (control). */
+const NO_PLAY = "Object.defineProperty(window, 'HORDE_PLAY_ROWS', { value: null, writable: false });";
+const PLAY_LOOK = `(async () => {
+  const wait = ms => new Promise(r => setTimeout(r, ms)); [...document.querySelectorAll('#pnav .pn-g')].find(b => b.textContent.trim() === 'FX')?.click(); await wait(900);
+  const fx = document.getElementById('page-fx'), cards = [...fx.querySelectorAll('.play-fx > section')], scape = cards.find(c => c.getAttribute('aria-label') === 'FX · Scape'), rows = Object.fromEntries(GUI3_DATA.params.map(r => [r.key, r]));
+  const rest = scape && scape.querySelector('.play-rest'), more = scape && [...scape.querySelectorAll('button')].find(b => b.textContent === 'More'), shut = rest ? rest.offsetHeight : -1; if (more) more.click(); await wait(200); const opened = rest ? rest.offsetHeight : -1;
+  const kn = scape && scape.querySelector('[data-key$=".decay"] [role="slider"], [data-key$=".decay"][role="slider"]'); if (kn) kn.scrollIntoView({ block: 'center' }); await wait(200); const r = kn && kn.getBoundingClientRect();
+  const undo = document.querySelector('.play-presets [aria-label="Undo"]');
+  return { cards: cards.map(c => c.getAttribute('aria-label')), preview: document.querySelectorAll('[data-preview]').length, shut, opened, oscs: [1, 2, 3].filter(n => document.getElementById('page-osc' + n)).length,
+    off: [...new Set([...document.querySelectorAll('.page [data-key]')].map(e => e.dataset.key).filter(k => /blade/i.test(k) || (rows[k] && rows[k].baked)))], undo: undo ? !undo.disabled : null,
+    key: kn ? kn.closest('[data-key]').dataset.key : null, knob: r ? { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) } : null, mark: window.__sent.length };
+})()`;
+const PLAY_AFTER = (mark, key) => `(async () => {
+  const wait = ms => new Promise(r => setTimeout(r, ms)), seq = window.__sent.slice(${mark}).filter(m => m.type === 'gesture' || m.type === 'set').map(m => m.type === 'gesture' ? m.phase + ':' + m.key : 'set:' + Object.keys(m.values).join(','));
+  const k = () => { const e = document.querySelector('#page-fx [data-key="${key}"] [role="slider"], #page-fx [data-key="${key}"][role="slider"]'); return e ? e.getAttribute('aria-valuetext') : null; }, was = k(), undo = document.querySelector('.play-presets [aria-label="Undo"]'), can = undo ? !undo.disabled : null;
+  const last = window.__sent[window.__sent.length - 1].seq; window.hordeNativeSnapshot({ ack: last, params: { '${key}': 0.03 } }); await wait(300);
+  return { seq, was, shown: k(), undo: can };
+})()`;
+async function runPlay(chrome, url, frames, off) {
+  const dir = await mkdtemp(join(tmpdir(), 'gui3-play-')), b = await cdp(chrome, dir);
+  try {
+    await b.call('Page.addScriptToEvaluateOnNewDocument', { source: (off ? NO_PLAY : '') + NATIVE_PV(frames, PV_DESC) });
+    await b.call('Page.navigate', { url });
+    let ready = false; for (let i = 0; i < 60 && !ready; i++) { await sleep(500); try { ready = await b.evalIn(`!!(window.__sent || []).length && !!document.querySelector('#presetHost .pb-name')`); } catch {} }
+    if (!ready) return { ready }; await sleep(800);
+    const at = await b.evalIn(PLAY_LOOK); if (!at || !at.knob) return { ready, at };
+    const { x, y } = at.knob, ev = (type, yy, buttons) => b.call('Input.dispatchMouseEvent', { type, x, y: yy, button: buttons || type === 'mouseReleased' ? 'left' : 'none', buttons, clickCount: 1 });
+    await ev('mouseMoved', y, 0); await ev('mousePressed', y, 1); for (let i = 1; i <= 10; i++) await ev('mouseMoved', y - i * 4, 1); await ev('mouseReleased', y - 40, 0); await sleep(300);
+    return { ready, at, after: await b.evalIn(PLAY_AFTER(at.mark, at.key)), thrown: b.events.filter(e => e.method === 'Runtime.exceptionThrown').length };
+  } finally { b.ws.close(); b.proc.kill(); await sleep(200); await rm(dir, { recursive: true, force: true }); }
+}
+function playFaults(r) {
+  if (!r.ready || !r.at) return ['the page never got far enough to look'];
+  const a = r.at, bad = [], want = ['Filter', 'Scape', 'Echo', 'Drive', 'EQ', 'Mangle', 'Compressor', 'Limiter'].map(n => 'FX · ' + n), q = r.after ? r.after.seq : [], sets = q.filter(x => x.startsWith('set:'));
+  if (want.some(n => !a.cards.includes(n))) bad.push('the FX page lacks ' + want.filter(n => !a.cards.includes(n)).join(', '));
+  if (a.preview) bad.push(a.preview + ' preview control(s) drawn beside the effects themselves');
+  if (a.oscs !== 3) bad.push(a.oscs + ' oscillator pages, not 3');
+  if (a.off.length) bad.push('controls the scope baked or removed are on a page: ' + a.off.slice(0, 6).join(', '));
+  if (a.shut !== 0 || !(a.opened > 20)) bad.push(`More took Scape’s other controls from ${a.shut} px to ${a.opened} px`);
+  if (!a.knob) bad.push('no Decay knob on Scape’s card');
+  else if (q[0] !== 'begin:' + a.key || q[q.length - 1] !== 'end:' + a.key || !sets.length || sets.some(x => x !== 'set:' + a.key) || q.filter(x => x.startsWith('begin')).length !== 1) bad.push('a drag on Decay sent ' + JSON.stringify(q) + ', not one begin, its sets, one end');
+  if (r.after && (!r.after.shown || r.after.shown === r.after.was)) bad.push('a frame’s Decay left the knob reading ' + JSON.stringify(r.after.shown));
+  if (a.undo !== false || !r.after || r.after.undo !== true) bad.push('Undo read ' + a.undo + ' before the drag and ' + (r.after && r.after.undo) + ' after it, not false then true');
+  if (r.thrown) bad.push(r.thrown + ' uncaught error(s)');
+  return bad;
+}
+function playVerdict(r, off, red) {
+  const bad = playFaults(r), plant = playFaults(off).join('; '); if (bad.length) red.push('The 1.0 page (GUI-100), on the bridge: ' + bad.join('; '));
+  if (!/lacks/.test(plant) || !/baked or removed/.test(plant) || !/not 3/.test(plant)) red.push('CONTROL: with the 1.0 layer withheld the page still read ' + (plant || 'clean') + ', so its assertions prove nothing');
+}
 async function runPreview(chrome, url, frames, pv, engineDrag) {
   const dir = await mkdtemp(join(tmpdir(), 'gui3-preview-')), b = await cdp(chrome, dir);
   try {
-    await b.call('Page.addScriptToEvaluateOnNewDocument', { source: NATIVE_PV(frames, pv) });
+    await b.call('Page.addScriptToEvaluateOnNewDocument', { source: NO_PLAY + NATIVE_PV(frames, pv) });
     await b.call('Page.navigate', { url });
     let ready = false; for (let i = 0; i < 60 && !ready; i++) { await sleep(500); try { ready = await b.evalIn(`!!(window.__sent || []).length && !!document.querySelector('#presetHost .pb-name')`); } catch {} }
     if (!ready) return { ready };
@@ -446,11 +498,11 @@ function previewVerdict(r, none, eng, red) {
   if (!none.ready || !none.at || none.at.strip.length || none.at.filterCard.length || !none.at.scapeRack || !none.at.scapeInert) red.push('CONTROL: with no hello.preview the FX page still drew ' + JSON.stringify(none.at && { strip: none.at.strip.length, filter: none.at.filterCard.length, rack: none.at.scapeRack, inert: none.at.scapeInert }) + ', so the panel’s reading proves nothing');
   if (!eng.ready || !eng.after || eng.after.undo !== true) red.push('CONTROL: a drag on the engine knob ' + (eng.at && eng.at.key) + ' left Undo ' + (eng.after ? eng.after.undo : 'unread') + ', so "Undo stays off" proves nothing');
 }
-async function runNative(chrome, url, frames, noFrames, plantCss) {
+async function runNative(chrome, url, frames, noFrames, plantCss, off) {
   const dir = await mkdtemp(join(tmpdir(), 'gui3-native-')), b = await cdp(chrome, dir);
   try {
     // noFrames: a window that draws no frames (offscreen, or not yet attached: the lead's first window test). requestAnimationFrame never calls back.
-    await b.call('Page.addScriptToEvaluateOnNewDocument', { source: (noFrames ? 'window.requestAnimationFrame = () => 0;' : '') + NATIVE(frames) + 'window.__csp = []; document.addEventListener("securitypolicyviolation", e => window.__csp.push(e.violatedDirective + " " + (e.blockedURI || "inline")));' +
+    await b.call('Page.addScriptToEvaluateOnNewDocument', { source: (off ? NO_PLAY : '') + (noFrames ? 'window.requestAnimationFrame = () => 0;' : '') + NATIVE(frames) + 'window.__csp = []; document.addEventListener("securitypolicyviolation", e => window.__csp.push(e.violatedDirective + " " + (e.blockedURI || "inline")));' +
       (plantCss ? `document.addEventListener('DOMContentLoaded', () => { const s = document.createElement('style'); s.textContent = ${JSON.stringify(plantCss)}; document.head.append(s); });` : '') });
     await b.call('Page.navigate', { url });
     let ready = false; for (let i = 0; i < 60 && !ready; i++) { await sleep(500); try { ready = await b.evalIn(noFrames ? `!!(window.__sent || []).length && !!document.querySelector('#presetHost .pb-name')` : `/Ready/.test((document.getElementById('status') || {}).textContent || '') && !!(window.__sent || []).length`); } catch {} }
@@ -537,7 +589,9 @@ try {
   const eb = base.replace('/design/gui3.html', EMBEDDED);
   replayVerdict(await runReplay(chrome, eb, frames, false), await runReplay(chrome, eb, frames, true), frames, red);
   const nat = await runNative(chrome, eb, frames); nativeVerdict(nat, red, frames);
-  const fitPlant = await runNative(chrome, eb, frames, false, '#page-main::before { content: ""; display: block; flex: 0 0 30px; height: 30px; }'); fitVerdict(nat.fit, fitPlant, red);
+  const fitPlant = await runNative(chrome, eb, frames, false, '#page-main::before { content: ""; display: block; flex: 0 0 30px; height: 30px; }'); fitVerdict(nat.fit, fitPlant, red, true);
+  const fitOff = await runNative(chrome, eb, frames, false, '', true); fitVerdict(fitOff.fit, fitPlant, red);
+  playVerdict(await runPlay(chrome, eb, frames), await runPlay(chrome, eb, frames, true), red);
   previewVerdict(await runPreview(chrome, eb, frames, PV_DESC), await runPreview(chrome, eb, frames, null), await runPreview(chrome, eb, frames, PV_DESC, true), red);
   nativeVerdict(await runNative(chrome, eb, frames, true), red, frames, true);
   await splashPart(chrome, base, eb, frames, red, 1);
@@ -546,6 +600,6 @@ try {
       `a knob and the Morph pad dragged onto a paragraph make the page unselectable mid-drag and selectable again on release, where a drag across the paragraph sets nothing and selects ${r.sel.control.sel} characters (control; headless Chrome can't show the WebKit bug itself); ` +
       `the Mindlathe splash covers the window painted (under the plug-in's policy too), swallows the first click and fades, fades on its own at 2.5 s, goes at once on a press under reduced motion, and goes when hello says it isn't the first opening (controls: a later click opens Mix, it's still up at 1.2 s, a splash that can't hear the press stays, and first_open true keeps it); ` +
       `the plug-in's one-file page runs under its policy with no violation, its bridge side holds on ${recorded ? 'the recorded' : 'SYNTHETIC'} frames, and a frozen replay reads frozen (control); ` +
-      `in plug-in mode the ${nat.n.w} x ${nat.n.h} device fills the view's top-left with no lab chrome, says hello with its hash, shows and clears a mismatch with the engine's and the page's hashes each named as theirs, and paints its bank and build with no frames drawn; Main fits the window there with no scroll, its pad ${nat.fit.pad.w} px and XY ${nat.fit.xy.w} px square and inside, the dimmed-controls note in the header meeting nothing (control: a 30 px line planted back on Main reads red); on the bridge's preview keys the FX page draws the test strip, the Test filter card before Scape's and Scape's card bound to them, a Decay drag is one gesture of preview sets, a frame repaints it and Undo stays off (controls: no hello.preview draws none of it, and an engine drag turns Undo on)`);
+      `in plug-in mode the ${nat.n.w} x ${nat.n.h} device fills the view's top-left with no lab chrome, says hello with its hash, shows and clears a mismatch with the engine's and the page's hashes each named as theirs, and paints its bank and build with no frames drawn; Main fits the window there with no scroll, its pad ${nat.fit.pad.w} px and XY ${nat.fit.xy.w} px square and inside, no dimmed-controls note on the 1.0 page, and in the header meeting nothing with that layer withheld (control: a 30 px line planted back on Main reads red); on the bridge's preview keys the FX page draws the test strip, the Test filter card before Scape's and Scape's card bound to them, a Decay drag is one gesture of preview sets, a frame repaints it and Undo stays off (controls: no hello.preview draws none of it, and an engine drag turns Undo on); the 1.0 page has its eight effect cards, three oscillators, no baked or blade control, More opens the rest, and an effect drag is one gesture that Undo sees (control: with the layer withheld each reads red)`);
 } finally { srv.close(); }
 process.exit(red.length ? 1 : 0);
