@@ -464,6 +464,11 @@ void check_scope(const char* ruled, const char* ledger) {
   put(h, p);
   h.activate();
   work_on(h, true);   // the morph on, which every kind of edit needs
+  // One round first on a key no build has: what is still on its way from work_on (the morph's glide, the macros') lands, and
+  // the round itself is shown to leave no mark.
+  (void)reached(h, "no.such", 0x7FFF);
+  const std::string settled = document(h);
+  say("scope", !reached(h, "no.such", 0x7FFF) && document(h) == settled, "control: a key no build has", "leaves the sound alone");
   std::string got;
   int values = 0;
   for (const auto& [key, id] : closed) {
