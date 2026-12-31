@@ -8048,6 +8048,21 @@
       "state": "ruled",
       "master_version": null,
       "note": "Demo only (GUI-78). demo-host.js GUI3_MAKE_BLENDABLE; page.py .mb-* CSS; the silent-partner table is GN-69 (ADR-432 (b)), mocked with the Resonator unproven."
+    },
+    {
+      "id": "gui100-play-page",
+      "adr": "GUI-100",
+      "clause": "inside the plug-in the shell is the 1.0 page: the approved scope's controls only, three oscillators, the Route picker, effect cards with More, the preset strip",
+      "port_tab": null,
+      "component": null,
+      "bundle": null,
+      "shell": "docs/design/gui3.html: function effectsPage(pg, el) {",
+      "lab": null,
+      "via": null,
+      "superseded_by": null,
+      "state": "ruled",
+      "master_version": null,
+      "note": "The layer is docs/design/gui3/play.js, on only when window.hordeNativeSend exists; its keys come from play-rows.js (play_rows.py). Checked in headless Chrome on a stand-in host, not yet in the plug-in."
     }
   ],
   "not_design": [
@@ -9605,6 +9620,10 @@
     "GUI-96": "none: demo only; the pictures read the engine as GUI-86 binds it",
     "GUI-95": [
       "GN-69"
+    ],
+    "GUI-100": [
+      "GN-68",
+      "GN-70"
     ]
   },
   "audit_notes": [
@@ -9705,6 +9724,7 @@
     "GUI-98": "not bench: retired lab pages deleted (ADR-436); no page of the bench changes",
     "GUI-98 A1": "not bench: the second group of retired pages deleted; no page of the bench changes",
     "GUI-98 A2": "not bench: the blind listening pass page deleted; no page of the bench changes",
-    "GUI-99": "not bench: the carry records themselves"
+    "GUI-99": "not bench: the carry records themselves",
+    "GUI-100": "not bench: the plug-in's 1.0 page; no page of the bench changes"
   }
 }

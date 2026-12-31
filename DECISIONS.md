@@ -16062,3 +16062,19 @@ ADR-432 (the human's four rulings by poll, 2026-12-16; the lead's PR #1585) hand
 - **Migration: none.** A build before this one keeps a route onto an effect and plays without it.
 
 **FX device (ADR-254):** the routes, the ticks and the refusals are the rack's and the mapping core's, so its shell gets them by the same three calls. **CPU:** in the build's report. **State:** none new.
+
+## GUI-100 — Inside the plug-in, GUI 3 is the 1.0 page: the approved scope's controls only, from a layer over the shell's data (2026-12-31)
+
+The lead asked for this page on 2026-12-31 (ADR-439), from the scope sheet the human approved that day. The layout choices below are this session's readings, for the human to change once they have played it.
+
+1. **One layer, `docs/design/gui3/play.js`,** rewrites the shell's data before it draws, only when the plug-in's bridge is there. The kept keys, names and slots come from `play-rows.js`, which `play_rows.py` generates from the scope and the plug-in's row list. The shell names no parameter.
+2. **A baked row has no control anywhere:** not on a page, in Randomize, as a mapping target or in the ring's gestures. The device keeps its value and never edits it.
+3. **Three oscillators,** each with its table, position, spread, blend, sync, softness, asymmetry and bend, and a table for each corner while Morph is on. The blades' waveform, carpet and voice map are gone; the ring and the wavetable viewer stay.
+4. **Route is one picker over a source's three sends** (Filter 1, Filter 2, Both, Out). Any other mix of levels lights no pill and is written out as "Mixed".
+5. **An effect is a card:** its switch and main knobs on the face, the rest behind More (the human approved More). The cards run in the rack's order, and Sluice has a placeholder.
+6. **The preset strip** holds save, save as, rename, delete to the Trash, undelete, favourites, undo and redo, in the plug-in's own messages. A taken name offers Replace.
+7. **X and Y are no longer sources,** so Main's pad has no axis chips. ENV 4 and the Arp, Ledger and History pages leave with the scope.
+
+**Limit:** a route whose depth differs by corner shows one depth, and editing it sets all four; a route onto another route's depth is kept but not shown (GN-70). gui3.html opened on its own, and the demo, keep the old page.
+
+**FX device (ADR-254):** the effect cards read only the slot list and the row data, so its shell can use them as they are; the preset strip needs the same `library` messages there. **State:** none new; the page stores nothing of its own.
