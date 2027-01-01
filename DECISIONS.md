@@ -16063,6 +16063,32 @@ ADR-432 (the human's four rulings by poll, 2026-12-16; the lead's PR #1585) hand
 
 **FX device (ADR-254):** the routes, the ticks and the refusals are the rack's and the mapping core's, so its shell gets them by the same three calls. **CPU:** in the build's report. **State:** none new.
 
+**Amendment A6 (the human, 2026-12-30): "yes, keep the held bass note".** When every voice is in use, a repeated key takes its own quietest tail before any note still held. VO-2 contradicted itself: a held key is never taken ahead of a tail, and a repeated note never reuses its own sounding voice unless no other exists. The first line wins. **The order now:** faded voices, other keys' tails (quietest first), the key's own tails, held notes (oldest first), the key's own held voices. At a full cap (VO-4) a repeat over its own tails sounds and is not refused. Before, 38 of 109 sounds cut a held bass key under 24 strikes of one higher key. A note held only by the pedal still counts as a tail. **Owed:** `specs/SPEC-ENGINE.md` VO-2's last sentence still says the old rule; it is a protected file.
+
+**FX device (ADR-254):** none, it has no voices. **CPU:** none. **State:** nothing stored changes; an existing project that runs out of voices can keep a held note it used to lose.
+
+**Amendment A7 (the human, 2026-12-31): the 1.0 scope.** "Let's do it" answers this question, in the lead's words: "Do you approve this list with your edits, the deeper effect settings behind a "More" button, a feature freeze once everything is wired, and moving the remaining listed features to the first update?"
+
+- **408 of 551 controls stay.** The engine's part is a file, `tools/engine-preview/scope.json` (146 rows kept, 133 baked, 136 blade rows gone); every effect setting on the page stays. Nothing is added outside the list before 1.0.
+- **Kept against the lead's suggestion:** onset lock and dissolve, gravity, the deeper LFO settings, every deeper effect setting, and Sluice.
+- **Baked:** a control left off the list is hidden in the page, in the host's list and to routes. Its code and its stored value stay, so an older project keeps the value it saved.
+- **To the first update:** FM and self-feedback, noise into an oscillator, effect order and free wiring (ADR-410's placement moves), effect settings per corner, wavetable import and freeze, and Shriek.
+- **Not settled:** Sluice is private and horde is GPL at 1.0 (ADR-219), so shipping both together needs the human's licence decision.
+
+**FX device (ADR-254):** the effects keep their settings, so its list is the rack's own. **CPU:** none by itself. **State:** no stored value is removed by the scope.
+
+**Amendment A8 (the lead's build, 2027-01-01): what the joined plug-in changes for a saved project or a host, on engine cd80a2c.**
+
+- **The blade settings are gone,** and a project that holds some opens without them; the load says how many were left out. Every sound that used blades was re-voiced on tables or dropped, so **the Preset parameter's numbers mean other sounds than before**. Saved projects name their preset and don't move; automation of Preset does.
+- **Sluice is a slot of the rack** when the plug-in is built with its private source. Its patch choice is saved and undone, and is chosen from the page, not automated by a host.
+- **A drag on a pad is one touch to the host** on each axis, begin to end, where each step was a touch of its own (GN-71).
+- **A limiter switched on in silence works from the next sound's first sample.** Before, the first loud attack passed it and the output guard muted the synth.
+- **A host's automation is heard while the morph is on.** Before, on a sound with the morph on, it moved nothing.
+- **Noise switched off while a note sounds is silent within 5 ms.** It took about 45 ms to fall 26 dB, and never stopped.
+- **A spread swarm of 4 to 9 members is as bright on the left as on the right.** With 4, 6 or 8, mirrored pairs read one place in the table.
+
+**FX device (ADR-254):** the pad, the limiter and Sluice's slot are the rack's or the shell's shared part, so it gets them. **CPU:** 18,071 instructions a sample at 8 voices on the median sound, 51,468 on the heaviest. **State:** as above; no migration rewrites a project.
+
 ## GUI-100 — Inside the plug-in, GUI 3 is the 1.0 page: the approved scope's controls only, from a layer over the shell's data (2026-12-31)
 
 The lead asked for this page on 2026-12-31 (ADR-439), from the scope sheet the human approved that day. The layout choices below are this session's readings, for the human to change once they have played it.
