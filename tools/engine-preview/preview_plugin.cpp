@@ -1639,8 +1639,8 @@ int pad_corner(const Plugin& s, const Slot* slot, std::size_t m) {
     if (plays(c) && (held < 0 || score[c] > score[held])) held = c;
   return held < 0 ? best : held;
 }
-// The blend's share of it. Each pass gives what is left to the corners not yet at their end, so a value near an end is
-// reached too; a pass either finishes or puts a corner at its end, so four do. A corner whose source is off counts for none
+// The blend's share of it. Each round gives what is left to the corners not yet at their end, so a value near an end is
+// reached too; a round either finishes or puts a corner at its end, so four do. A corner whose source is off counts for none
 // of that source's rows while another's is on (MO-26). Exact where the corners' sum is what plays: a row with waypoints, or a
 // morph of two corners, lands near.
 void edit_blend(Plugin& s, Slot* slot, std::size_t m, double v) {
@@ -1668,7 +1668,7 @@ void edit_blend(Plugin& s, Slot* slot, std::size_t m, double v) {
   bool moved[4] = {};
   for (int c = 0; c < 4; ++c) now += w[c] * (to[c] = corner_at(s, c, m).load(std::memory_order_relaxed));
   double left = v - now;
-  for (int pass = 0; pass < 4 && std::fabs(left) > 1e-12; ++pass) {
+  for (int round = 0; round < 4 && std::fabs(left) > 1e-12; ++round) {
     double square = 0;
     for (int c = 0; c < 4; ++c) square += (left > 0 ? to[c] < 1 : to[c] > 0) ? w[c] * w[c] : 0;
     if (square <= 0) break;

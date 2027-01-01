@@ -475,13 +475,17 @@ bool Rack::run(const int* order, int count, float* left, float* right, std::uint
 #ifdef HORDE_RACK_PLANT_DEAF   // must-fail: the slot passes its input and never runs its module
       continue;
 #endif
-      if (!sl.was_on || fresh) {
+      // The master stage switched while it holds nothing. A silent shell doesn't run it then, so the switch is first seen here,
+      // on the next sound: its fade would let a loud attack through 20 ms long, which the caller's guard mutes the synth for.
+      const bool at_rest = s == master_ && sl.was_on && (sl.cut || sl.quiet >= kRungOut) && sl.on.load(std::memory_order_acquire) != sl.master_sent;
+      if (at_rest) std::fill(sl.ring.begin(), sl.ring.end(), 0.0);
+      if (!sl.was_on || fresh || at_rest) {
 #ifdef HORDE_RACK_PLANT_HARD_SWITCH
         sl.fade = 2 * fade_n;
 #else
         // Switched on over silence it has nothing to step from, and a note played next keeps its attack.
         const bool silent = converted ? x[0][0] == 0 && x[1][0] == 0 : l[0] == 0 && r[0] == 0;
-        sl.fade = fresh || silent ? 2 * fade_n : 0;
+        sl.fade = fresh || silent || at_rest ? 2 * fade_n : 0;
 #endif
         // Every value, then the reset, which snaps each to its target: the module starts cleared and lands at once.
         send_values(sl, s, true);

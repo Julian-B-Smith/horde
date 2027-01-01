@@ -658,8 +658,8 @@ int voices_for_chord(const clap_plugin_t* plugin, const preview_bridge_ext* brid
 }
 
 // The full-row mapping audit: every row scope.h leaves open set through the bridge to a v unlike its current one must read
-// back that exact v in the engine and in the next frame's params. A stepped row goes to its last option and its first
-// (first then last when it already sits on the last). Returns the keys that failed.
+// back that exact v in the engine and in the next frame's params. A stepped row goes to the last option a player has
+// (scope.h, choices()) and its first (first then last when it already sits on the last). Returns the keys that failed.
 std::vector<std::string> audit_rows(const clap_plugin_t* plugin, const preview_bridge_ext* bridge, long long& seq, int& passed) {
   std::vector<std::string> failed;
   passed = 0;
@@ -669,7 +669,8 @@ std::vector<std::string> audit_rows(const clap_plugin_t* plugin, const preview_b
     if (preview::scope::closed(row)) continue;
     const double now = bridge->engine_v(plugin, row.id);
     std::vector<double> targets;
-    if (row.law == horde::Law::Step && row.steps > 1) targets = now == 1.0 ? std::vector<double>{0.0, 1.0} : std::vector<double>{1.0, 0.0};
+    const double last = row.steps > 1 ? double(preview::scope::choices(row) - 1) / double(row.steps - 1) : 1.0;
+    if (row.law == horde::Law::Step && row.steps > 1) targets = now == last ? std::vector<double>{0.0, last} : std::vector<double>{last, 0.0};
     else targets = {now == 0.375 ? 0.625 : 0.375};
     bool ok = true;
     for (double v : targets) {
@@ -794,7 +795,7 @@ std::vector<std::string> audit_host(const clap_plugin_t* plugin, const clap_plug
       Events e;
       e.param(target.id, host);
       block_of(plugin, e, 256);
-      const double v = stepped ? host / info.max_value : host;
+      const double v = stepped ? host / double(horde::manifest_param(std::size_t(horde::param_index(info.id))).steps - 1) : host;   // not the host's own top: a filter's type stops short of its row's
       double back = -1;
       params->get_value(plugin, info.id, &back);
       ok = ok && bridge->engine_v(plugin, info.id) == v && back == host && param_in(bridge->frame(plugin), info.name) == v;
@@ -3576,11 +3577,11 @@ int reactivation_keeps_edits_run(const char* path, int preset, Rework mode, doub
 // audible (v 1: the setting's last option), and the hand-over (MO-20) gives the engine corner D's sound, that text
 // included. Then deactivate, activate (`rate`, `max`), play the chord. Kept: the frame's heard texts and corner texts
 // after the reactivation equal those before it, and the heard text before it is kOtherText (the control: the sound's
-// text is not the preset's, so a reset is visible). Heard: the render differs from a never-activated instance
-// restoring the save made before the reactivation, which loses the sound's texts (the save skips that corner: r5's
-// later stage), so the texts the reactivation kept are heard, not only read. `preset` is Smoke ratios (the call site's),
-// the one entry whose own osc1 text is another, and whose blades play it: on a preset whose texts nothing plays the
-// render cannot hear a reset (measured: Smoke lead's render was the same either way).
+// text is not the preset's, so a reset is visible). The render is a never-activated instance's
+// that restores the save made before the reactivation, sample for sample, though that save loses the sound's texts (it
+// skips that corner: r5's later stage): the engine carries a text but plays none since the blades left it. Should a text
+// be played again, this goes red, and the render has to tell the two apart as it did. `preset` is Smoke ratios (the call
+// site's), the one entry whose own osc1 text is another.
 // preview-plant-reactivation-resets-texts (the kept build before this round, which gave the audible corner the
 // preset's texts) and preview-plant-reactivation-resets must fail it. 1: so; 0: not; -1: no run.
 constexpr const char* kOtherText = "1, 5/4, 3/2";
@@ -3629,15 +3630,15 @@ int reactivation_keeps_texts_run(const char* path, int preset, double rate = 441
   const bool control = before.read && before.heard.rfind(other, 0) == 0;
   const bool texts_read = before.read && after.read, kept = texts_read && before.corners == after.corners && before.heard == after.heard;
   const bool same_save = ran && first == second;   // blind to the texts (the audible corner is skipped), held anyway
-  const bool texts_heard = ran && !heard.empty() && !textless.empty() && heard != textless && peak(heard) > 0;
-  std::printf("     reactivation (the morph off on a corner whose texts are not the preset's, at %.0f Hz, %u frames) on %s: the sound's heard text is the corner's %d, the frame's corner and heard texts read %d and kept %d, the save after it byte-identical %d, the render apart from a restore of that save, which loses the texts, %d\n",
-              rate, max, path, control, texts_read, kept, same_save, texts_heard);
+  const bool same_sound = ran && !heard.empty() && heard == textless && peak(heard) > 0;
+  std::printf("     reactivation (the morph off on a corner whose texts are not the preset's, at %.0f Hz, %u frames) on %s: the sound's heard text is the corner's %d, the frame's corner and heard texts read %d and kept %d, the save after it byte-identical %d, the render a restore's of that save, which loses the texts nothing plays, %d\n",
+              rate, max, path, control, texts_read, kept, same_save, same_sound);
   if (texts_read && !kept)
     std::printf("       texts before: %s %s\n       texts after:  %s %s\n", before.corners.c_str(), before.heard.c_str(), after.corners.c_str(), after.heard.c_str());
   close_instance(a);
   close_instance(ref);
   if (!ran || !texts_read || !control) return -1;
-  return kept && same_save && texts_heard ? 1 : 0;
+  return kept && same_save && same_sound ? 1 : 0;
 }
 
 // R4 AND H3: AN INSTANCE HOLDS THE DEFAULT PRESET FROM ITS CREATION. A save from an instance never activated and never
@@ -4621,7 +4622,7 @@ void preset_load_checks(const char* clap, const char* norack, const S2Plants& pl
     const std::string at = r.rate == 44100 ? "" : " at 48000 Hz and 128 frames";
     check(clockwork >= 0 && reactivation_keeps_texts_run(clap, clockwork, r.rate, r.max) == 1,
           "S2: a deactivation and activation" + at +
-              " with the morph off on a corner whose ratios text is not the preset's keeps the sound's texts: the frame's corner and heard texts are as before, and the chord is not the one a restore of the save (which skips that corner) plays");
+              " with the morph off on a corner whose ratios text is not the preset's keeps the sound's texts: the frame's corner and heard texts are as before, and the chord is the one a restore of the save plays");
     for (const char* plant : {plants.reactivation_resets_texts, plants.reactivation_resets}) {
       const std::string which = plant == plants.reactivation_resets_texts ? "the build whose kept build gives the audible corner the preset's texts"
                                                                           : "the build whose reactivation loads the preset again";
@@ -6027,9 +6028,8 @@ int main(int argc, char** argv) {
       const char* names = horde::param_text(horde::param_index(row.id)).options;
       options += names != nullptr;
       std::istringstream in(names ? names : "");
-      for (int k = 0; k < int(row.steps); k += names ? 1 : 1 + int(row.steps) / 100) {
+      for (int k = 0; k < preview::scope::choices(row); k += names ? 1 : 1 + int(row.steps) / 100) {   // a filter's type stops at the last one there is
         std::string want;
-        // A row may be wider than its names (filter1.type keeps room for ten more types): past them it reads as its number.
         const bool named = names && std::getline(in, want, '|');
         char text[128] = "";
         double back = -1;
