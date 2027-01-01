@@ -234,7 +234,13 @@ class Fields {
     if (!v) throw Damage{at(name) + " is missing"};
     return want(*v, Json::Number, at(name)).number();
   }
-  std::size_t drop(bool (*gone)(std::string_view)) { return gone ? std::erase_if(left_, [&](const auto& m) { return gone(m.first); }) : 0; }
+  std::size_t drop(bool (*gone)(std::string_view), Unknown* was = nullptr) {
+    return gone ? std::erase_if(left_, [&](const auto& m) {
+      const bool drop = gone(m.first);
+      if (drop && was) was->emplace_back(m.first, text_of(*m.second));
+      return drop;
+    }) : 0;
+  }
   std::string at(const std::string& name) const { return where_.empty() ? name : where_ + "." + name; }
   void rest(Unknown& keep, Notes& said) {
     if (HORDE_SOUND_PLANTED(kForgetUnknown)) return;
@@ -280,7 +286,7 @@ double read_value(const Key& k, const Json& j, const std::string& where, Report&
 }
 
 void read_values(const Json* object, const Schema& schema, bool per_corner, const std::string& where, std::map<std::string, double>& out,
-                 Unknown& unknown, Report& rep) {
+                 Unknown& unknown, Report& rep, std::map<std::string, int>* table_numbers = nullptr, Unknown* removed = nullptr) {
   static const Json kEmpty = [] { Json j; j.kind = Json::Object; return j; }();
   Fields f(object ? *object : kEmpty, where);
   for (const Key& k : schema.keys) {
@@ -289,7 +295,11 @@ void read_values(const Json* object, const Schema& schema, bool per_corner, cons
     if (!v) rep.defaulted.add(f.at(k.name) + " = " + shown(k, k.def));
     out[k.name] = v ? read_value(k, *v, f.at(k.name), rep) : k.def;
   }
-  rep.removed += f.drop(schema.removed);
+  // Oscillator 3's table was a plain row until 2026-12-31, saved as its place in the list, so that is still read.
+  if (table_numbers && !HORDE_SOUND_PLANTED(kNumberedTable))
+    for (const auto& [slot, table] : schema.table_slots)
+      if (const Json* v = f.take(slot)) (*table_numbers)[slot] = int(std::lround(std::clamp(want(*v, Json::Number, f.at(slot)).number(), 0.0, 1e6)));
+  rep.removed += f.drop(schema.removed, removed);
   f.rest(unknown, rep.unknown);
 }
 
@@ -311,7 +321,9 @@ Corner read_corner(const Json& j, int c, const Schema& schema, Report& rep) {
   // The places a report names leave the corner out, so a key missing from all four is said once.
   Corner out;
   Fields f(j, "corners");
-  read_values(f.take("params"), schema, true, "params", out.params, out.unknown_params, rep);
+  std::map<std::string, int> numbers;
+  Unknown removed;
+  read_values(f.take("params"), schema, true, "params", out.params, out.unknown_params, rep, &numbers, &removed);
 
   static const Json kEmpty = [] { Json e; e.kind = Json::Object; return e; }();
   const Json* texts = f.take("texts");
@@ -339,8 +351,12 @@ Corner read_corner(const Json& j, int c, const Schema& schema, Report& rep) {
       check_table(schema, table, std::string("corner ") + kCornerName[c] + " " + slot, rep);
       out.tables[slot] = std::move(table);
     }
+  if (!schema.tables.empty())   // a place past the list plays its last, as the engine reads one
+    for (const auto& [slot, i] : numbers) out.tables.emplace(slot, schema.tables[std::min(std::size_t(i), schema.tables.size() - 1)]);
   for (const auto& [slot, table] : schema.table_slots)
     if (out.tables.emplace(slot, table).second) rep.defaulted.add("tables." + slot + " = " + quoted(table.name));
+
+  rep.missed = rep.missed || (schema.missed && schema.missed(out, removed));
 
   if (const Json* routes = f.take("routes"))
     for (const Json& v : want(*routes, Json::Array, "routes").items) {

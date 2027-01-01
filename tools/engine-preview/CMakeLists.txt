@@ -418,7 +418,7 @@ foreach(plant preview-plant preview-plant-map preview-plant-morph preview-plant-
               preview-plant-save-no-drain preview-plant-edits-before-swap preview-plant-restore-no-resync
               preview-plant-reload-passes-drain preview-plant-bank-velocity preview-plant-bank-routes
               preview-plant-bank-glide preview-plant-drop-unknown-fx preview-plant-drop-tables preview-plant-reset-leaves-morph preview-plant-capped preview-plant-refused-rings
-              preview-plant-mod-block preview-plant-fx-block preview-plant-fx-stays preview-plant-fx-host-early preview-plant-start-glides preview-plant-idle-early preview-plant-one-clock)
+              preview-plant-mod-block preview-plant-fx-block preview-plant-fx-stays preview-plant-fx-host-early preview-plant-start-glides preview-plant-idle-early preview-plant-one-clock preview-plant-host-edit-refused)
   add_library(${plant} MODULE preview_plugin.cpp ${MOD_SRC} glide_voice.cpp sound_document.cpp sound_rows.cpp preset_library.cpp preset_session.cpp bridge_core.cpp morph_core.cpp preview_gui.mm preview_entry.cpp)
   add_dependencies(${plant} bank_embedded)
   target_compile_definitions(${plant} PRIVATE "HORDE_PREVIEW_BUILD_LABEL=\"${HORDE_PREVIEW_BUILD_LABEL}\"")
@@ -500,6 +500,7 @@ target_compile_definitions(preview-plant-reset-leaves-morph PRIVATE HORDE_PREVIE
 target_compile_definitions(preview-plant-start-glides PRIVATE HORDE_PREVIEW_PLANT_START_GLIDES)
 target_compile_definitions(preview-plant-idle-early PRIVATE HORDE_PREVIEW_PLANT_IDLE_EARLY)
 target_compile_definitions(preview-plant-one-clock PRIVATE HORDE_PREVIEW_PLANT_ONE_CLOCK)
+target_compile_definitions(preview-plant-host-edit-refused PRIVATE HORDE_PREVIEW_PLANT_HOST_EDIT_REFUSED)   # sound_probe --host's
 target_compile_definitions(preview-plant-mod-block PRIVATE HORDE_PREVIEW_PLANT_MOD_BLOCK)   # mod_probe.cpp's
 target_compile_definitions(preview-plant-fx-block PRIVATE HORDE_PREVIEW_PLANT_FX_BLOCK)
 target_compile_definitions(preview-plant-fx-stays PRIVATE HORDE_PREVIEW_PLANT_FX_STAYS)

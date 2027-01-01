@@ -279,6 +279,23 @@ void gentle(const Schema& schema) {
         rep.tables.list[1].find("corner C osc3: table \"My Bells\" (h9) is not in this build") == 0, "tables", "a missing table is not named");
   check(diff(s, out).empty(), "tables", "a missing table's reference was not kept");
 
+  // A table saved as its place in the list, as oscillator 3's was until 2026-12-31: the table it named, and past the list
+  // the last. A document that names one holds to it.
+  s = defaults(schema);
+  write(s, schema, text);
+  const auto numbered = [&](const std::string& table, int n) {   // corner A: no `table` member, or the one given, and the number
+    const std::string named = "\"osc3\": {";
+    std::string old = replaced(text, "\"params\": {", "\"params\": {\"osc3\": " + std::to_string(n) + ", ");
+    const std::size_t at = old.find(named), end = old.find('}', at);
+    return at == std::string::npos ? std::string() : table.empty() ? old.replace(at, end + 1 - at, "\"other\": {\"name\": \"Basic\", \"id\": \"t0\"}") : old;
+  };
+  rep = read(numbered("", 2), schema, out);
+  const bool third = rep.ok && out.corners[0].tables["osc3"].id == "t2" && out.corners[1].tables["osc3"].id == "t0" && rep.defaulted.empty() && rep.unknown.empty();
+  rep = read(numbered("", 9), schema, out);
+  check(third && rep.ok && out.corners[0].tables["osc3"].id == "t2", "numbered", "a table saved as its place in the list is not the one it named");
+  rep = read(numbered("kept", 2), schema, out);
+  check(rep.ok && out.corners[0].tables["osc3"].id == "t0", "numbered", "a table's old place overrides its name");
+
   // A stepped value keeps its meaning when the list of options grows; its v would not.
   Schema grown = schema;
   for (Key& k : grown.keys) {

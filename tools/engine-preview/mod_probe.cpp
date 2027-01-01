@@ -307,6 +307,48 @@ bool host_moves(const std::string& module, bool routed, std::string& what) {
   what += fmt("%zu keys, peak %.3f, %ld allocations%s%s", keys.size(), peak_of(x), x.allocations, x.trip.empty() ? "" : ", muted: ", x.trip.c_str());
   return ok;
 }
+// The filter's Mix turned from all to none under a held note: the sound crosses over the 5 ms its manifest gives, and never
+// steps. Judged by how much of the way it has gone 8 samples in; the control is the same turn landed at once.
+bool mix_glides(std::string& what) {
+  Host h;
+  three_effects(h, 0.2);
+  page(h, "\"type\":\"set\",\"values\":{\"fx/4.on\":0,\"fx/5.on\":0}");
+  const std::string text = document(h);
+  constexpr std::size_t kTurn = 40 * kBlock, kFrames = 50 * kBlock;
+  const auto render = [&](double before, double after) {
+    Host g;
+    Audio a;
+    g.load(text), g.activate();
+    a.l.resize(kFrames), a.r.resize(kFrames);
+    for (std::size_t at = 0; at < kFrames; at += kBlock) {
+      Events e;
+      if (at == 0) e.note(true, 0, 45), e.param(g.id("Filter mix"), before);
+      if (at == kTurn) e.param(g.id("Filter mix"), after);
+      g.process(e, &a.l[at], &a.r[at], kBlock);
+    }
+    return a;
+  };
+  const Audio still = render(1, 1), turned = render(1, 0), dry = render(0, 0);
+  const auto early = [&](const Audio& a) {   // the largest change in its first 8 samples, over the largest in the next 2000
+    std::size_t from = kTurn;
+    while (from + 2000 < kFrames && a.l[from] == still.l[from]) ++from;
+    double first = 0, all = 1e-12;
+    for (std::size_t i = from; i < std::min(kFrames, from + 2000); ++i) {
+      const double d = std::fabs(double(a.l[i]) - still.l[i]);
+      all = std::max(all, d);
+      if (i < from + 8) first = std::max(first, d);
+    }
+    return all > 1e-3 ? first / all : 1;
+  };
+  Audio landed = still;   // what it did until 2027-01-01
+  std::size_t from = kTurn;
+  while (from + 2000 < kFrames && turned.l[from] == still.l[from]) ++from;
+  std::copy(dry.l.begin() + long(from), dry.l.end(), landed.l.begin() + long(from));
+  const double glide = early(turned), jump = early(landed);
+  what = fmt("%.3f of the way in 8 samples; landed at once %.3f", glide, jump);
+  return glide < 0.02 && jump > 0.06;
+}
+
 void effects(char** plants) {
   Host h;
   three_effects(h);
@@ -350,6 +392,8 @@ void effects(char** plants) {
   say("effects", ok, "routed effects at every block size, and while they ring on", what);
   ok = effect_let_go(what);
   say("effects", ok, "a sound without the route, loaded over one with it", what);
+  ok = mix_glides(what);
+  say("effects", ok, "the filter's Mix turned under a note", what);
   for (const char* module : {"Filter", "Scape", "Limiter", "Echo", "Drive", "EQ", "Mangle", "Compressor"})
     for (bool routed : {false, true}) {
       what.clear();

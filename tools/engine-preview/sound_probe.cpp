@@ -3,6 +3,7 @@
 //   sound_probe <clap> [<bank-velocity.clap> <bank-routes.clap> <bank-glide.clap> <drop-unknown-fx.clap> <drop-tables.clap> <reset-leaves-morph.clap>
 //                      <start-glides.clap> <idle-early.clap> <one-clock.clap>]
 //   sound_probe --tables <clap> [the last five of them]       the corners' own tables, and where the morph starts and rests, alone
+//   sound_probe --host <clap> [<host-edit-refused.clap>]      a host's knobs in every sound whose morph is on, alone
 //   sound_probe --save <clap> <preset>|<saved file>|everything <file>    that preset, or that sound, with edits a user makes, or a
 //                                                             sound that uses every part at once, as a host saves it
 //   sound_probe --same <clap> <file> <file> <most db>         two saved states play alike, to within that
@@ -11,6 +12,7 @@
 // The must-fail builds are named in that order; each has to miss its own row.
 #define main short_probe_main
 #include <set>
+#include <tuple>
 #include "short_probe.cpp"
 #undef main
 
@@ -581,23 +583,37 @@ void check_start() {
   if (!doc.find("mod")->find("routes")->items.empty()) wrong += " routes";
   say("start", wrong.empty() && peak_of(heard(init)) > 0.01, "Init: one saw member, no effect but the output's limiter, no mapping, no drift", wrong.empty() ? "in all four corners, and it sounds" : "not:" + wrong);
 
-  // A sound from before the blades left: their values are dropped and the load says how many, the rest of it is as it was.
-  const std::string key = "\"osc1.detune\": ";
-  std::string old = text;
-  int put_in = 0;
-  for (std::size_t at = 0; (at = old.find(key, at)) != std::string::npos; ++put_in) {
-    const std::string more = "\"osc1.blade1.cut\": 0.5, \"osc2.blade2.on\": \"on\", \"osc1.baseWave\": \"square\", ";
-    old.insert(at, more), at += more.size() + key.size();
+  // A sound from before the blades left: their values are dropped, and the load says how many where the sound was heard
+  // through one: a blade that was on, or the base wave an oscillator with no table played. At rest they are only logged.
+  const auto with_blades = [&](const char* blade, const char* wave, const char* table, int& put_in) {
+    const std::string key = "\"osc1.detune\": ", named = "\"osc1.table\": {";
+    std::string old = text;
+    put_in = 0;
+    for (std::size_t at = 0; (at = old.find(key, at)) != std::string::npos; ++put_in) {
+      const std::string more = fmt("\"osc1.blade1.cut\": 0.5, \"osc1.blade2.on\": \"%s\", \"osc1.baseWave\": \"%s\", ", blade, wave);
+      old.insert(at, more), at += more.size() + key.size();
+    }
+    for (std::size_t at = 0; table && (at = old.find(named, at)) != std::string::npos; at += named.size()) old.replace(at, old.find('}', at) + 1 - at, table);
+    return old;
+  };
+  const char* none = "\"osc1.table\": {\"name\": \"None\", \"id\": \"none\"}";
+  for (const auto& [blade, wave, table, heard_then, what] : {std::tuple("on", "square", (const char*)nullptr, true, "a sound with a blade on"), std::tuple("off", "square", none, true, "a sound on the old square wave"),
+                                                             std::tuple("off", "square", (const char*)nullptr, false, "a sound whose blades were at rest"), std::tuple("off", "sine", none, false, "a sound on the sine")}) {
+    int put_in = 0;
+    Host h;
+    const bool in = h.load(with_blades(blade, wave, table, put_in));
+    const bool told = load_notes(h).find("12 values of the blade engine were dropped") != std::string::npos;
+    say("start", put_in == 4 && in && told == heard_then && (table || document(h) == text), what, heard_then ? "loads without the 12 values, and says so" : "loads without the 12 values, and the page says nothing of them");
   }
-  Host blades;
-  const bool in = blades.load(old);
-  const std::string said = load_notes(blades);
-  say("start", put_in == 4 && in && said.find("12 values of the blade engine were dropped") != std::string::npos && document(blades) == text, "a sound with blade values", "loads without the 12, and says so");
   // A project from the older text names its entry by number, and 0 to 82 were blade presets.
   Host gone;
   const bool read = gone.load("horde-engine-preview 2\npreset 12\n");
   const std::string told = load_notes(gone);
   say("start", read && told.find("not in this build") != std::string::npos && document(gone) == text, "a project on a preset that left", "opens on Init, and says so");
+  // So did 83 to 98, the demos: 14 of them have a new sound, and such a project plays it under the old name.
+  Host voiced, kept;
+  const bool both = voiced.load("horde-engine-preview 2\npreset 83\n") && kept.load("horde-engine-preview 2\npreset 92\n");
+  say("start", both && load_notes(voiced).find("new sound") != std::string::npos && load_notes(kept).find("new sound") == std::string::npos, "a project of an older build on a re-voiced demo", "says it plays differently; one on Bamboo Flute, which didn't change, doesn't");
 
   // Every step of a host's choice has a name of its own.
   std::string same_name, types;
@@ -629,6 +645,64 @@ void check_start() {
 #ifndef SOUND_PROBE_MAIN   // preset_probe.cpp includes this file for its host and its sounds
 #define SOUND_PROBE_MAIN main
 #endif
+// A host's knobs in a sound whose morph is on (ADR-109): heard, read back as set, a blend landing on the value asked for,
+// and the same samples at every block size. Before 2027-01-01 each such edit was refused and counted, so 17 sounds had
+// dead knobs. The levels are what is moved, because every sound has a source whose level is heard.
+constexpr const char* kLevels[] = {"mix.osc1", "mix.osc2", "mix.osc3", "mix.sub", "mix.noise"};
+Audio turned(Host& h, double x, double y, double level, std::uint32_t block, std::string* wrong = nullptr) {
+  constexpr std::uint32_t kAt[] = {0, 4801, 9613};   // the pad and the notes, a turn of each level, then another: off the block grid
+  Audio a;
+  a.l.resize(20000), a.r.resize(20000);
+  h.deactivate(), h.activate();
+  for (std::uint32_t at = 0; at < a.l.size(); at += block) {
+    const std::uint32_t n = std::min<std::uint32_t>(block, std::uint32_t(a.l.size()) - at);
+    Events e;
+    for (const std::uint32_t t : kAt) {
+      if (t < at || t >= at + n) continue;
+      if (t == 0) {
+        e.param(h.id("morph.x"), x), e.param(h.id("morph.y"), y);
+        for (int k : kChord.keys) e.note(true, 0, k);
+      } else if (level >= 0) {
+        for (const char* key : kLevels) e.param(h.id(key), t == kAt[1] ? 0.9 : level), e.params.back().header.time = t - at;
+      }
+    }
+    h.process(e, &a.l[at], &a.r[at], n);
+  }
+  if (wrong) silence(h, 8);   // the morph's own glide comes to rest
+  for (const char* key : kLevels) {
+    double v = -1;
+    if (wrong && (!h.params->get_value(h.plugin, h.id(key), &v) || std::fabs(v - level) > 1e-9)) *wrong += fmt(" %s reads %.3f", key, v);
+    // The engine's own stored value: what the corners blend to.
+    if (wrong && std::fabs(h.bridge->engine_v(h.plugin, h.id(key)) - level) > 1e-4) *wrong += fmt(" %s plays %.4f", key, h.bridge->engine_v(h.plugin, h.id(key)));
+  }
+  return a;
+}
+bool host_turns(int size, std::string& what) {
+  int morphing = 0;
+  std::string deaf, wrong, blocks;
+  for (int i = 0; i < size; ++i) {
+    Host h;
+    Patch p;
+    p.preset = i;
+    put(h, p);
+    const std::string text = document(h);
+    if (text.find("\"morph.on\": 1") == std::string::npos) continue;
+    ++morphing;
+    for (const auto& [x, y] : {std::pair(0.0, 0.0), std::pair(0.35, 0.62)}) {
+      Host still, moved, again;
+      still.load(text), moved.load(text), again.load(text);
+      std::string here;
+      const Audio a = turned(still, x, y, -1, kBlock), b = turned(moved, x, y, 0.25, kBlock, &here);
+      if (same(a, b)) deaf += fmt(" %d", i);
+      if (!here.empty()) wrong += fmt(" [%d at %.2f:%s]", i, x, here.substr(0, 90).c_str());
+      if (!same(b, turned(again, x, y, 0.25, 97))) blocks += fmt(" %d", i);
+    }
+  }
+  what = fmt("%d sounds with the morph on, at a corner and inside the pad", morphing) + (deaf.empty() ? "" : "; not heard in" + deaf) +
+         (wrong.empty() ? "" : "; not the value asked for:" + wrong.substr(0, 400)) + (blocks.empty() ? "" : "; another sound at blocks of 97:" + blocks);
+  return morphing > 0 && deaf.empty() && wrong.empty() && blocks.empty();
+}
+
 int SOUND_PROBE_MAIN(int argc, char** argv) {
   const std::string mode = argc > 1 ? argv[1] : "";
   if (argc == 5 && mode == "--save") {
@@ -665,6 +739,21 @@ int SOUND_PROBE_MAIN(int argc, char** argv) {
     if (!open_factory(argv[2])) return 2;
     check_tables(argv[2], argc == 8 ? argv + 3 : nullptr);
     std::printf(failures ? "sound probe, tables: RED, %d failed\n" : "sound probe, tables: GREEN\n", failures);
+    return failures ? 1 : 0;
+  }
+  if ((argc == 3 || argc == 4) && mode == "--host") {
+    if (!open_factory(argv[2])) return 2;
+    int size = 0;
+    { Host h; size = bank_size(h); }
+    std::string what;
+    const bool heard_all = host_turns(size, what);
+    say("host", heard_all, "the host's level knobs", what);
+    if (argc == 4) {
+      if (!open_factory(argv[3])) return 2;
+      const bool missed = !host_turns(size, what);
+      say("host", missed, "control: a build that refuses them", what.substr(0, 200));
+    }
+    std::printf(failures ? "sound probe, host: RED, %d failed\n" : "sound probe, host: GREEN\n", failures);
     return failures ? 1 : 0;
   }
   if ((argc != 2 && argc != 11) || !open_factory(argv[1])) { std::fprintf(stderr, "usage: sound_probe <clap> [<9 must-fail builds>]\n"); return 2; }
@@ -713,9 +802,7 @@ int SOUND_PROBE_MAIN(int argc, char** argv) {
       say("work", !same(x, before), what, "control: the work is heard");
       double third = 0;
       b.params->get_value(b.plugin, b.id("osc3.on"), &third);
-      if (!morph && preset == size - 1) {   // a demo: its morph is on, so the host's edits of morphing rows were refused
-        say("work", third == 0, what, "control: a host's edit is refused while the pad owns the row");
-      } else if (!morph) {
+      if (!morph) {   // the last is a demo, whose morph is on: the host's edit is its corner's
         Events off;
         off.param(b.id("osc3.on"), 0);
         std::vector<float> l(kBlock), r(kBlock);
@@ -850,6 +937,11 @@ int SOUND_PROBE_MAIN(int argc, char** argv) {
     say("old text", loads && document(a) == document(b) && same(heard(a), heard(b)), "a build before the document", loads ? "restored: the same sound as that preset with that edit" : "refused");
   }
 
+  {
+    std::string turned_what;
+    const bool heard_all = host_turns(size, turned_what);
+    say("host", heard_all, "the host's level knobs", turned_what);
+  }
   check_tables(argv[1], argc == 11 ? argv + 6 : nullptr);
 
   // One document over three running presets whose own rows, routes and glide all differ.

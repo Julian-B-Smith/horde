@@ -325,6 +325,10 @@ struct Slot {
   horde::Waypoint points[kMaxPoints];               // a Waypoints edit's list, gathered from its Point edits
   std::uint32_t points_id = 0;
   int points_want = -1, points_have = 0;
+  // What a host's edit needs to find its corner (pad_corner), per manifest row, kept as the resolver was told them.
+  struct Lock { bool on = false; double d[3] = {}; };
+  std::vector<Lock> locks;
+  std::vector<std::uint8_t> mode;   // horde::KeyMode
 };
 
 // One preset's cost in this session. Written by the audio thread alone, read by the main thread for the log, so
@@ -596,6 +600,10 @@ struct Plugin {
   std::atomic<void*> test_save_ctx{nullptr};
   // v per manifest row: what the host, the page and the saved state read. Sized once at init.
   std::unique_ptr<std::atomic<double>[]> shadow;
+  // What the host last set of a row the morph resolves, while the morph is on; NaN: nothing since the last load. Its own
+  // panel reads it back. Apart from the shadow, which a frame sends the page as the sound's own row: the page would hold
+  // on to it there while the pad moves on.
+  std::unique_ptr<std::atomic<double>[]> host_word;
 
   Slot* live = nullptr;                   // audio thread while active
   std::atomic<Slot*> incoming{nullptr};   // main to audio
@@ -824,6 +832,9 @@ void set_wanted(Plugin& s, int preset, Count count) {
 // One line for the session log's state-load section (B714), main thread. A session keeps the first kLoadLines; any more
 // are counted in the line that says so, never dropped silently.
 constexpr std::size_t kLoadLines = 256;
+void forget_host_words(Plugin& s) {
+  for (std::size_t m = 0; m < rows().all.size(); ++m) s.host_word[m].store(NAN, std::memory_order_relaxed);
+}
 void note_load(Plugin& s, const std::string& line) {
   if (s.load_log.size() < kLoadLines) s.load_log.push_back(line);
   else if (s.load_log.size() == kLoadLines) s.load_log.push_back("(later lines not kept: the session keeps " + std::to_string(kLoadLines) + ")");
@@ -1158,6 +1169,12 @@ void build_morph(Plugin& s, Slot& slot, int preset, bool keep_shadow) {
     slot.resolver->set_corner(c, slot.by_id.data(), slot.text[c][0], slot.text[c][1], 0);
   }
   slot.resolver->set_settings(slot.settings, 0);
+  slot.locks.assign(t.all.size(), {});
+  slot.mode.assign(t.all.size(), 0);
+  for (std::size_t m = 0; m < t.all.size(); ++m) {
+    slot.mode[m] = std::uint8_t(s.modes[m].mode);
+    if ((slot.locks[m].on = s.locked[m])) std::copy_n(s.lock_offsets[m].data(), 3, slot.locks[m].d);
+  }
   for (std::size_t k = 0; k < s.modes.size(); ++k) {
     if (s.modes[k] == preview::morph::KeyChoice{}) continue;
     const std::uint32_t id = k < t.all.size() ? t.all[k]->id : horde::kRatiosKeyId[k - t.all.size()];
@@ -1543,7 +1560,7 @@ Slot* build_slot(Plugin& s, int preset, bool keep_shadow) {
   // A state the engine refuses (a text it can't take) falls back to the bank entry's, every row sent after it.
   if (!(keep_shadow && slot->engine->load_state(held_state(s, preset, morph.audible)).ok) && !slot->engine->load_state(kBank[preset].state).ok) return nullptr;
   slot->ci = std::uint64_t(std::max(1L, std::lround(s.sample_rate / 1500)));   // PA-3
-  if (!keep_shadow) load_bank_extras(s, preset);
+  if (!keep_shadow) load_bank_extras(s, preset), forget_host_words(s);
 #ifdef HORDE_PREVIEW_PLANT_BANK_ROUTES   // sound_probe's must-fail builds: a restored sound's routes, their velocity, or its
   load_mod(s, preset);                   // glide come from the bank entry it runs over
 #endif
@@ -1585,11 +1602,114 @@ Slot* build_slot(Plugin& s, int preset, bool keep_shadow) {
 bool morph_resolves(const horde::ParamInfo& p) { return !p.reserved && p.cls != horde::ParamClass::Device; }
 std::atomic<double>& corner_at(Plugin& s, int corner, std::size_t m) { return s.corners[std::size_t(corner) * rows().all.size() + m]; }
 
-// One edit of an engine row, from the host, the window or the page. False when it is refused: while the morph is on,
-// the resolver is the only source of the keys it resolves (IF-12), so an edit of one goes nowhere and is counted.
-// IF-12 routes such an edit to the corners (ADR-109), but how it splits across them isn't in the spec yet, so this
-// plug-in doesn't guess (README); corner edits arrive as the page's `corner` message instead. While the morph is off
-// the edit also lands in the audible corner, which is the sound being edited (D.2's morph.audible).
+constexpr const char* kSwitch[] = {"osc1.on", "osc2.on", "sub.on", "noise.on", "osc3.on"};
+constexpr const char* kLevelKey[] = {"mix.osc1", "mix.osc2", "mix.sub", "mix.noise", "mix.osc3"};
+// At least: rack_check builds this on the goldens' engine, which has no osc 3. One too few is a null key and a crash in save_sound.
+static_assert(std::size(kSwitch) >= horde::kSources && std::size(kLevelKey) >= horde::kSources, "a source without its switch or level row");
+
+// Where a host's edit of a row lands while the morph is on (ADR-109, the human's rules). A row that plays one corner at a
+// time: the corner that owns it at the pad, "so it STICKS", by MO-7's pick, as the page's own knob does (device.js, offsets
+// and reown). A row that blends: every corner it reads, by its weight, so the blend lands on the value set and the corners
+// stay as far apart as they were. Without a resolver (inactive) the draws aren't at hand: the nearest corner owns.
+int pad_corner(const Plugin& s, const Slot* slot, std::size_t m) {
+  const horde::ParamInfo& row = *rows().all[m];
+  const double x = s.pos_x.load(std::memory_order_relaxed), y = s.pos_y.load(std::memory_order_relaxed);
+  const double w[4] = {(1 - x) * (1 - y), x * (1 - y), (1 - x) * y, x * y};
+  double d[3] = {}, score[4];
+  if (slot && slot->resolver) {
+    if (slot->locks[m].on) std::copy_n(slot->locks[m].d, 3, d);
+    else if (!slot->resolver->lock_as_is(row.id, d)) std::fill_n(d, 3, 0.0);
+  }
+  int best = 0;
+  for (int c = 0; c < 4; ++c) {
+    score[c] = (w[c] > 1e-9 ? std::log(w[c]) : -1e12) + (c ? d[c - 1] : 0);
+    if (score[c] > score[best]) best = c;
+  }
+  // MO-8: a Structural row holds the corner it plays a little past the line, and the edit belongs to the one heard. Not
+  // while an edit waits for its boundary: what is heard is then the value before it.
+  double heard = 0;
+  if (!slot || !slot->resolver || row.cls != horde::ParamClass::Structural || std::any_of(slot->corner_dirty, slot->corner_dirty + 4, [](bool b) { return b; }) ||
+      !slot->resolver->resolved_value(row.id, heard))
+    return best;
+  const auto plays = [&](int c) { return s.corners[std::size_t(c) * rows().all.size() + m].load(std::memory_order_relaxed) == heard; };
+  if (plays(best)) return best;
+  int held = -1;
+  for (int c = 0; c < 4; ++c)
+    if (plays(c) && (held < 0 || score[c] > score[held])) held = c;
+  return held < 0 ? best : held;
+}
+// The blend's share of it. Each pass gives what is left to the corners not yet at their end, so a value near an end is
+// reached too; a pass either finishes or puts a corner at its end, so four do. A corner whose source is off counts for none
+// of that source's rows while another's is on (MO-26). Exact where the corners' sum is what plays: a row with waypoints, or a
+// morph of two corners, lands near.
+void edit_blend(Plugin& s, Slot* slot, std::size_t m, double v) {
+  double w[4];
+  if (slot && slot->resolver && slot->settings.law == horde::MorphLaw::Stepped) {
+    slot->resolver->corner_weights(w);   // the step the pad stands on, not the pad
+  } else {
+    const double x = s.pos_x.load(std::memory_order_relaxed), y = s.pos_y.load(std::memory_order_relaxed);
+    w[0] = (1 - x) * (1 - y), w[1] = x * (1 - y), w[2] = (1 - x) * y, w[3] = x * y;
+  }
+  const char* key = rows().all[m]->key;
+  for (std::size_t src = 0; src < std::size(kSwitch); ++src) {
+    const std::size_t name = std::strlen(kSwitch[src]) - 2;   // "osc1."
+    if (std::strncmp(key, kSwitch[src], name) && std::strcmp(key, kLevelKey[src])) continue;
+    const horde::ParamInfo* p = horde::find_param(kSwitch[src]);
+    const int sm = p ? manifest_index(p->id) : -1;
+    if (sm < 0) break;
+    bool in[4];
+    double total = 0;
+    for (int c = 0; c < 4; ++c) total += (in[c] = corner_at(s, c, std::size_t(sm)).load(std::memory_order_relaxed) >= 0.5) ? w[c] : 0;
+    for (int c = 0; c < 4 && total > 1e-3; ++c) w[c] = in[c] ? w[c] / total : 0;
+    break;
+  }
+  double to[4], now = 0;
+  bool moved[4] = {};
+  for (int c = 0; c < 4; ++c) now += w[c] * (to[c] = corner_at(s, c, m).load(std::memory_order_relaxed));
+  double left = v - now;
+  for (int pass = 0; pass < 4 && std::fabs(left) > 1e-12; ++pass) {
+    double square = 0;
+    for (int c = 0; c < 4; ++c) square += (left > 0 ? to[c] < 1 : to[c] > 0) ? w[c] * w[c] : 0;
+    if (square <= 0) break;
+    const double give = left / square;
+    for (int c = 0; c < 4; ++c) {
+      if (w[c] <= 0 || !(left > 0 ? to[c] < 1 : to[c] > 0)) continue;
+      to[c] = std::clamp(to[c] + give * w[c], 0.0, 1.0);
+      moved[c] = true;
+    }
+    left = v;
+    for (int c = 0; c < 4; ++c) left -= w[c] * to[c];
+  }
+  for (int c = 0; c < 4; ++c) {
+    if (!moved[c]) continue;
+    corner_at(s, c, m).store(w[c] == 1 ? v : to[c], std::memory_order_relaxed);   // at a corner, the value itself
+    if (slot) slot->corner_dirty[c] = slot->busy = true;
+  }
+}
+// Heard from the first boundary at or after its sample, whatever the host's block: render() hands the corners over there.
+void edit_pad_corner(Plugin& s, Slot* slot, std::size_t m, double v) {
+#ifdef HORDE_PREVIEW_PLANT_HOST_EDIT_REFUSED   // sound_probe.cpp's must-fail build: what the shell did until 2027-01-01
+  s.morph_dropped.fetch_add(1, std::memory_order_relaxed);
+  return;
+#endif
+  if (slot && !slot->resolver) return;   // an engine without a morph
+  const horde::KeyMode mode = slot ? horde::KeyMode(slot->mode[m]) : s.modes[m].mode;
+  const horde::MorphLaw law = slot ? slot->settings.law : held_settings(s).law;
+  s.host_word[m].store(v, std::memory_order_relaxed);
+  if (mode == horde::KeyMode::Follow && law != horde::MorphLaw::Quantum && rows().all[m]->cls == horde::ParamClass::Morphable) return edit_blend(s, slot, m, v);
+  const bool all = mode == horde::KeyMode::Exempt;   // MO-12: one value, whichever corner
+  const int at = all ? 0 : pad_corner(s, slot, m);
+  for (int c = all ? 0 : at; c <= (all ? 3 : at); ++c) {
+    corner_at(s, c, m).store(v, std::memory_order_relaxed);
+    if (slot) slot->corner_dirty[c] = slot->busy = true;
+  }
+}
+
+// One edit of an engine row, from the host, the window or the page. False when it is refused. While the morph is on the
+// resolver is the only source of the keys it resolves (IF-12), so an edit of one goes to a corner: the host's here
+// (`from_host`), to the one that owns it, or shared among those it blends; the page's as its `corner` messages, so its
+// plain set of one is late, and is refused and counted. While the morph is off the edit also lands in the audible corner,
+// which is the sound being edited (D.2's morph.audible).
 void set_position(Plugin& s, double x, double y, std::uint32_t sample);
 
 // The late sets (Plugin::late). Audio thread while active: a rack set, recorded with the count of Preset changes
@@ -1702,7 +1822,7 @@ bool adopt_patch(const Plugin& s, rack::Rack& into, const rack::Staged& load, st
 #endif
 }
 
-bool set_param(Plugin& s, clap_id id, double value, std::uint32_t sample = 0) {
+bool set_param(Plugin& s, clap_id id, double value, std::uint32_t sample = 0, bool from_host = false) {
   if (id == kPresetId) {
     const int preset = std::clamp(int(std::lround(value)), 0, kBankSize - 1);
 #ifdef HORDE_PREVIEW_PLANT_RESEND_COUNTS   // smoke.cpp's must-fail build: a same-value re-send counts as a change
@@ -1753,8 +1873,13 @@ bool set_param(Plugin& s, clap_id id, double value, std::uint32_t sample = 0) {
   const int m = manifest_index(id);
   if (m < 0 || preview::scope::closed(std::size_t(m))) return false;
   const int host = rows().host_of[std::size_t(m)];
-  const Slot* slot = s.live;
-  if (slot && slot->settings.on && morph_resolves(*rows().all[std::size_t(m)])) {
+  Slot* const slot = s.live;
+  if ((slot ? slot->settings.on : from_host && held_settings(s).on) && morph_resolves(*rows().all[std::size_t(m)])) {
+    if (from_host) {
+      if (!std::isfinite(value) || host < 0) return false;
+      edit_pad_corner(s, slot, std::size_t(m), std::clamp(host_to_v(*rows().row[host], value), 0.0, 1.0));
+      return true;
+    }
     s.morph_dropped.fetch_add(1, std::memory_order_relaxed);
     return false;
   }
@@ -1822,10 +1947,6 @@ void copy_text(char* dst, std::size_t size, const char* src) {
   std::memmove(dst, src, n);
   dst[n] = '\0';
 }
-constexpr const char* kSwitch[] = {"osc1.on", "osc2.on", "sub.on", "noise.on", "osc3.on"};
-constexpr const char* kLevelKey[] = {"mix.osc1", "mix.osc2", "mix.sub", "mix.noise", "mix.osc3"};
-// At least: rack_check builds this on the goldens' engine, which has no osc 3. One too few is a null key and a crash in save_sound.
-static_assert(std::size(kSwitch) >= horde::kSources && std::size(kLevelKey) >= horde::kSources, "a source without its switch or level row");
 void save_sound(Plugin& s, Slot& slot, int c) {
   const Rows& t = rows();
   if (!slot.resolver) return;
@@ -1881,6 +2002,7 @@ bool apply_morph_edit(Plugin& s, const Edit& edit) {
   Slot* slot = s.live;
   switch (edit.kind) {
     case Edit::Setting:
+      forget_host_words(s);   // the morph itself changed: the host reads the sound's own rows again
       s.morph_v[edit.id].store(edit.value, std::memory_order_relaxed);
       if (slot) {
         slot->setting_v[edit.id] = edit.value;
@@ -1909,10 +2031,15 @@ bool apply_morph_edit(Plugin& s, const Edit& edit) {
       if (slot && slot->resolver) {
         const double offsets[3] = {edit.value, edit.y, edit.z};
         slot->resolver->set_lock(edit.id, edit.corner ? offsets : nullptr, slot->resolver->clock());
+        if (const int m = manifest_index(edit.id); m >= 0) {
+          slot->locks[std::size_t(m)].on = edit.corner != 0;
+          std::copy_n(offsets, 3, slot->locks[std::size_t(m)].d);
+        }
       }
       return false;
     case Edit::KeyMode:
       if (slot && slot->resolver) slot->resolver->set_key(edit.id, edit.mode, edit.count, slot->resolver->clock());
+      if (const int m = manifest_index(edit.id); slot && slot->resolver && m >= 0) slot->mode[std::size_t(m)] = std::uint8_t(edit.mode);
       return false;
     case Edit::Route: {
       mapping::Target target;
@@ -1955,6 +2082,7 @@ bool apply_morph_edit(Plugin& s, const Edit& edit) {
       if (m < 0) return false;
       if (slot && !slot->settings.on && edit.corner == slot->settings.audible) return true;   // the caller applies it
       corner_at(s, edit.corner, std::size_t(m)).store(edit.value, std::memory_order_relaxed);
+      s.host_word[m].store(NAN, std::memory_order_relaxed);
       if (slot) slot->corner_dirty[edit.corner] = true;
       return false;
     }
@@ -2389,7 +2517,7 @@ void translate(Plugin& s, const clap_event_header_t* h, std::uint32_t sample) {
 #ifndef HORDE_PREVIEW_PLANT_FX_HOST_EARLY   // mod_probe.cpp's must-fail build, here and in render: what the shell did until 2026-12-30
       if (host_moves_rack(s, p->param_id, p->value, sample)) return;
 #endif
-      set_param(s, p->param_id, p->value, sample);
+      set_param(s, p->param_id, p->value, sample, true);
     } else if (h->type == CLAP_EVENT_MIDI) {
       const auto* m = reinterpret_cast<const clap_event_midi_t*>(h);
       const int status = m->data[0] & 0xF0, channel = m->data[0] & 0x0F, d1 = m->data[1], d2 = m->data[2];
@@ -2626,6 +2754,7 @@ void note_moving(Slot& slot, std::uint64_t clock, std::uint32_t span, std::size_
   slot.busy = n > 0;
 #endif
   if (n > 0 || (clock + slot.ci - 1) / slot.ci * slot.ci < clock + span) slot.busy = n > 0;
+  for (bool waiting : slot.corner_dirty) slot.busy = slot.busy || waiting;   // a host's edit, for the next boundary
 }
 
 // `tail`: the outgoing sound's last few ms (keep_tail). It plays on as it was: the edits waiting are the new sound's, and the
@@ -2693,6 +2822,8 @@ void render(Plugin& s, const clap_process_t* proc, float* left, float* right, st
       translate(s, h, 0);
       ++next;
     }
+    // A host's edits of the corners since the last boundary, all at once: the resolver holds few corner edits at a time.
+    if (resolver && resolver->clock() % slot.ci == 0) push_morph_inputs(s, slot);
 #ifdef HORDE_PREVIEW_PLANT_MOD_BLOCK
     if (routed && pos == 0) tick_mod(s, slot, clock);
 #else
@@ -3286,6 +3417,8 @@ bool plugin_init(const clap_plugin_t* p) {
   const Rows& t = rows();
   s.shadow = std::make_unique<std::atomic<double>[]>(t.all.size());
   for (std::size_t m = 0; m < t.all.size(); ++m) s.shadow[m].store(t.default_v[m], std::memory_order_relaxed);
+  s.host_word = std::make_unique<std::atomic<double>[]>(t.all.size());
+  forget_host_words(s);
   s.preset_v.resize(std::size_t(kBankSize));
   s.preset_text.resize(std::size_t(kBankSize));
   s.demo_v.resize(std::size_t(kBankSize));
@@ -3479,7 +3612,8 @@ bool params_get_value(const clap_plugin_t* p, clap_id id, double* out) {
   }
   const int m = manifest_index(id);
   if (m < 0 || rows().host_of[std::size_t(m)] < 0) return false;
-  *out = v_to_host(*rows().all[std::size_t(m)], s.shadow[m].load(std::memory_order_relaxed));
+  const double word = s.host_word[m].load(std::memory_order_relaxed);
+  *out = v_to_host(*rows().all[std::size_t(m)], std::isnan(word) ? s.shadow[m].load(std::memory_order_relaxed) : word);
   return true;
 }
 
@@ -3599,6 +3733,7 @@ void params_flush(const clap_plugin_t* p, const clap_input_events_t* in, const c
     translate(s, in->get(in, i), 0);
     flushed_preset(s, before);   // B714 S2 round 3: inactive, the host's Preset change is a patch load in its place
   }
+  if (s.live) push_morph_inputs(s, *s.live);
   if (s.live) finish_pitch(s, 0);   // no samples: a bend it carried is simply the bend from now on
   s.n_early = 0;
   if (s.live) s.live->engine->flush(s.events.data(), s.events.size());
@@ -3667,6 +3802,7 @@ const std::vector<double>& preset_values(Plugin& s, int preset) {
 void inactive_load(Plugin& s, int preset, bool tell_host) {
   const std::vector<double>& loaded = preset_values(s, preset);
   for (std::size_t m = 0; m < loaded.size(); ++m) s.shadow[m].store(loaded[m], std::memory_order_relaxed);
+  forget_host_words(s);
   load_bank_extras(s, preset);
   // smoke.cpp's must-fail builds: the inactive load of the shadow and the FX alone (S2 round 13's), which keeps the
   // previous corners, texts and demo morph; the retired first-flush plant (params_flush) needs that old load too.
@@ -3979,6 +4115,7 @@ void apply_sound(Plugin& s, const preview::sound::Sound& in, const HeldMod* mod,
     std::snprintf(texts.t[c][1], kTextBytes, "%s", text("osc2.ratios"));
   }
   for (std::size_t m = 0; m < t.all.size(); ++m) s.shadow[m].store(corner_at(s, set.audible, m).load(std::memory_order_relaxed), std::memory_order_relaxed);
+  forget_host_words(s);
   s.corner_texts.write(texts);
   // The modulation, which state_load has read already; or, in a document from before it, each corner's routes. Such a one
   // played the corner that leads and that corner's velocity amounts, and its saves gave all four the same routes.
@@ -4173,6 +4310,7 @@ bool restore_text(Plugin& s, const std::string& text) {
   const std::size_t first = text.find_first_not_of(" \t\r\n");
   const bool document = first != std::string::npos && text[first] == '{';
   preview::sound::Sound sound;
+  std::vector<std::string> quiet;   // for the log alone, where `said` is for the page too
   preview::sound::Report read;
   std::unique_ptr<HeldMod> mod;
   std::vector<std::string> said;
@@ -4201,6 +4339,7 @@ bool restore_text(Plugin& s, const std::string& text) {
     preset = default_preset();
     said.push_back("its preset (" + std::to_string(saved.preset) + ") is not in this build, so this is " + kBank[preset].name + " with the sound's own changes");
   }
+  if (!document && revoiced_chunk(saved.preset)) said.push_back(std::string(kBank[preset].name) + " has a new sound in this build, so it plays differently");
   if (document) {   // the menu shows the entry of that name, else the one it was on, and the sound is the document's either way
     preset = wanted_preset(s);
     for (int i = 0; i < kBankSize; ++i)
@@ -4240,8 +4379,13 @@ bool restore_text(Plugin& s, const std::string& text) {
     s.applied = sound;
     (void)preset_values(s, preset);
     apply_sound(s, sound, mod.get(), said);
-    if (read.removed) said.push_back(std::to_string(read.removed) + " values of the blade engine were dropped: this build has no blades, so it can sound different");
-    for (const preview::sound::Notes* notes : {&read.tables, &read.defaulted, &read.adjusted, &read.unknown}) said.insert(said.end(), notes->list.begin(), notes->list.end());
+    // What is lost first; the log alone hears what changes nothing: blade rows at rest, and rows this build added, at their
+    // defaults. A player who saw all of it (47 lines over an unchanged sound) would look past the line that matters.
+    if (read.missed) said.insert(said.begin(), std::to_string(read.removed) + " values of the blade engine were dropped: this build has no blades, so it can sound different");
+    else if (read.removed) quiet.push_back(std::to_string(read.removed) + " values of the blade engine, which this sound did not use, were dropped");
+    said.insert(said.begin(), read.tables.list.begin(), read.tables.list.end());
+    for (const preview::sound::Notes* notes : {&read.adjusted, &read.unknown}) said.insert(said.end(), notes->list.begin(), notes->list.end());
+    quiet.insert(quiet.end(), read.defaulted.list.begin(), read.defaulted.list.end());
     std::snprintf(line, sizeof line, "state loaded: sound document %d", read.version);
   } else {
     // The preset's own values first, then the rows the state says differ: a row it doesn't name is the preset's.
@@ -4254,6 +4398,7 @@ bool restore_text(Plugin& s, const std::string& text) {
       if (on && !bank_uses(preset, start)) loaded[std::size_t(start.row)] = start.engine;   // what that sound played; a newer chunk names its own over it
     }
     for (std::size_t m = 0; m < t.all.size(); ++m) s.shadow[m].store(loaded[m], std::memory_order_relaxed);
+    forget_host_words(s);
     std::size_t gone = 0;
     for (const auto& [id, v] : saved.values) {
       const int m = manifest_index(id);
@@ -4273,7 +4418,8 @@ bool restore_text(Plugin& s, const std::string& text) {
     std::snprintf(line, sizeof line, "state loaded: version %d, %s", report.version, report.migrated ? "its module lines migrated into fx" : "nothing migrated");
   }
   note_load(s, line);
-  for (const std::string& l : said) note_load(s, "state load: " + l);
+  for (const auto* lines : {&said, &quiet})
+    for (const std::string& l : *lines) note_load(s, "state load: " + l);
   report.notes = said;
   s.load_report = report;
   s.load_due = true;

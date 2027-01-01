@@ -41,3 +41,6 @@ inline int preset_of_chunk(int n) {
   const int i = n >= kInitChunk ? n - kInitChunk : n >= kDemoChunk ? n - kDemoChunk + kTestSize : -1;
   return i < kBankSize && (n < kInitChunk || i < kTestSize) ? i : -1;
 }
+// A demo's number in a chunk of the older text, which names an entry and holds only what differs from it. All but two were
+// given a new sound when the blades left (8c5d2d7e), and what they were can't be played: such a project sounds different.
+inline bool revoiced_chunk(int n) { return n >= kDemoChunk && n < kDemoChunk + 16 && n != kDemoChunk + 9 && n != kDemoChunk + 11; }   // not Bamboo Flute and Rainglass

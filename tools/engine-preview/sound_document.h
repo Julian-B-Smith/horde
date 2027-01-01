@@ -82,6 +82,7 @@ struct Table {
   std::string recipe;                 // JSON text (WT-42); "" when there is none
   Unknown unknown;
 };
+struct Corner;
 struct Schema {
   std::vector<Key> keys;
   std::vector<TextKey> texts;
@@ -89,6 +90,7 @@ struct Schema {
   std::vector<Table> tables;                                // every table this build and library can play
   int max_points = 8;                                       // MO-21: a longer list loads as none, and is said
   bool (*removed)(std::string_view key) = nullptr;          // a key builds before this one wrote and none will read again
+  bool (*missed)(const Corner&, const Unknown& removed) = nullptr;   // whether a corner, as read, was heard through one of those it had
 };
 
 // ---- the sound -----------------------------------------------------------------------------------------------------
@@ -158,6 +160,7 @@ struct Report {
   Notes adjusted;                // clamped, or an option, mode or list this build can't take
   Notes unknown;                 // kept, and written back
   std::size_t removed = 0;       // values of keys that are gone for good (Schema::removed): dropped, and not written back
+  bool missed = false;           // and some of them were heard (Schema::missed)
   Notes tables;                  // LOUD: "corner B osc1: table "Glass Choir" (id) is not in this build or library"
 };
 // Version n's document -> version n + 1's, in place. False refuses the load, `error` saying why. The default list is
@@ -179,7 +182,7 @@ bool write(const Sound& sound, const Schema& schema, std::string& out, Report* r
 extern int g_plant;
 enum Plant { kNoPlant, kDropKey, kSwapCorner, kRound, kTruncate, kHalfApply, kForgetUnknown, kQuietTable, kOverwrite, kInPlace,
              kQuietSave, kReuseTemp, kDropModule, kDropRouteCorner, kErase, kUndoAll,
-             kRenameNames, kAnyBytes, kLeaveBehind, kStepLeftOpen };
+             kRenameNames, kAnyBytes, kLeaveBehind, kStepLeftOpen, kNumberedTable };
 #define HORDE_SOUND_PLANTED(name) (preview::sound::g_plant == preview::sound::name)
 #else
 #define HORDE_SOUND_PLANTED(name) false

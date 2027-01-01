@@ -24,6 +24,22 @@ Key key_of(const horde::ParamInfo& row, double def, bool per_corner) {
   return k;
 }
 
+// The blade engine's rows, most of them at rest in a sound that never used them. One was heard where its oscillator is on and
+// a blade was, or where no table is chosen, which played the base wave then and plays a sine now.
+bool blades_heard(const Corner& c, const Unknown& removed) {
+  for (const char* osc : {"osc1.", "osc2."}) {
+    const auto on = c.params.find(std::string(osc) + "on");
+    if (on == c.params.end() || on->second < 0.5) continue;
+    const auto table = c.tables.find(std::string(osc) + "table");
+    for (const auto& [key, text] : removed) {
+      if (key.compare(0, 5, osc)) continue;
+      if (key.ends_with(".on") && text != "\"off\"") return true;
+      if (key.ends_with(".baseWave") && text != "\"sine\"" && table != c.tables.end() && table->second.id == "none") return true;
+    }
+  }
+  return false;
+}
+
 Schema build(const std::vector<const horde::ParamInfo*>& rows, const std::vector<double>& defaults) {
   Schema s;
   for (std::size_t m = 0; m < rows.size(); ++m) {
@@ -60,6 +76,7 @@ Schema build(const std::vector<const horde::ParamInfo*>& rows, const std::vector
   if (auto engine = horde::make_engine())   // its texts before any state: what a document that names none gets
     for (int o = 0; o < 2; ++o) s.texts.push_back({o == 0 ? "osc1.ratios" : "osc2.ratios", engine->ratios(o), horde::kRatiosMaxBytes});
   s.removed = horde::removed_row;
+  s.missed = blades_heard;
   for (int i = 0; i <= tables::count(); ++i) {
     Table t;
     t.name = tables::text(i);

@@ -43,7 +43,8 @@ PLANTS = [("a key dropped from one corner", "round-trip"), ("two corners swapped
           ("a corner of a route dropped from the save", "mod"), ("a deleted preset erased", "library"),
           ("an undo that takes back what the host moved", "history"),
           ("a rename that names whatever sound is playing", "session"), ("a file that is not UTF-8 taken", "library"),
-          ("a delete that leaves the preset and says it worked", "library"), ("a closed window's last step left open", "history")]
+          ("a delete that leaves the preset and says it worked", "library"), ("a closed window's last step left open", "history"),
+          ("a table saved as its place in the list not read", "numbered")]
 
 
 def main(argv):

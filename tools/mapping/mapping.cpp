@@ -160,7 +160,9 @@ namespace {
 Target make_target(Kind kind, std::uint32_t id, const char* key, int group) {
   Target t;
   t.kind = kind, t.id = id, t.group = std::int8_t(group);
-  std::snprintf(t.key, sizeof t.key, "%s", key ? key : "");
+  std::size_t n = 0;   // a route edited on the page arrives here on the audio thread, and snprintf takes the locale's lock
+  for (; key && key[n] && n + 1 < sizeof t.key; ++n) t.key[n] = key[n];
+  t.key[n] = '\0';
   return t;
 }
 }  // namespace

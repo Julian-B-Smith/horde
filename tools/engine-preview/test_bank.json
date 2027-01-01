@@ -163,7 +163,7 @@
              "lfo": [{"rate": [0.2, 0.2, 0.2, 0.2]}, {"rate": [0.13, 0.13, 0.13, 0.13]}, {}, {}]},
      "fx": {"2 scape": {"verb.mix": 0.22, "verb.decay": 2.8}}},
 
-    {"name": "Test 18 Limiter hits", "trim": -12,
+    {"name": "Test 18 Limiter hits", "trim": -5,
      "rows": {"voice.polyphony": 8, "osc1.table": "Sine to saw", "osc1.tablePos": 0.8, "osc1.unison": 5, "osc1.detune": 0.12, "osc1.phaseRandom": 0, "osc1.width": 0.6,
               "env1.attack": 0.001, "env1.decay": 0.25, "env1.sustain": 0.25, "env1.release": 0.2,
               "env2.attack": 0.001, "env2.decay": 0.15, "env2.sustain": 0.1, "env2.release": 0.2},
