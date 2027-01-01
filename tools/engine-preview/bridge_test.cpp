@@ -472,10 +472,12 @@ int main() {
     for (const TestRow& r : tests) published += r.published ? 1 : 0;
     check(same && published == table.aliases.size(), "one row per switch and key by MO-28's name, and one per ledger alias, each at its own host id (" + std::to_string(tests.size()) +
                                                           " rows, " + std::to_string(published) + " of them the pre-B714 keys)");
-    bool shaped = true;
+    // A count too long to name option by option (Echo's mod.seed, 0 to 65535) reads as its number.
+    const auto counts = [](const TestRow& r) { return r.labels.empty() && r.max - r.min > 255 && !r.published; };
+    std::string misshaped;
     for (const TestRow& r : tests)
-      shaped = shaped && (r.stepped ? int(r.labels.size()) == int(std::lround(r.max - r.min)) + 1 || r.units : r.labels.empty()) && r.min <= r.def && r.def <= r.max;
-    check(shaped, "each row carries its range and default, and a stepped one a label per option");
+      if (!((r.stepped ? int(r.labels.size()) == int(std::lround(r.max - r.min)) + 1 || r.units || counts(r) : r.labels.empty()) && r.min <= r.def && r.def <= r.max)) misshaped += " " + r.key + " (" + std::to_string(r.labels.size()) + " labels, " + std::to_string(r.min) + " to " + std::to_string(r.max) + ", default " + std::to_string(r.def) + ")";
+    check(misshaped.empty(), "each row carries its range and default, and a stepped one a label per option or a long count none" + misshaped);
     // The pre-B714 forms, data from the ledger: a host-form row (the old filter's) is the host value itself; a plain row
     // (the old Scape's) is lin in module units, reaching the host through the key's law.
     const int decay_at = tk.find("preview.scape.decay"), cutoff_at = tk.find("preview.filter.cutoff");
