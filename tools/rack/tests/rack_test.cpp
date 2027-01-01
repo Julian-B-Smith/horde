@@ -886,7 +886,11 @@ int main() {
       check(residue < kIdleResidueBound, name + " idle: what the cut drops is under -140 dB (ADR-413)");
       check(!rings || nonzero_after(yc, after), name + " idle: it runs on the idle path while its tail rings above -140 dB");
       // At its defaults only: a stress setting may declare a tail past the render (Scape's longest decay rings minutes).
-      if (!stress) check(!cut_ran, name + " idle: 40 s after its input stopped it is skipped (its declared tail has passed)");
+      // A module that declares no end to its tail (a feedback patch) is never cut, and has to be running still.
+      const auto alone = row.make();
+      const bool endless = alone->prepare(kRate, kBlock) && alone->properties().tail && alone->properties().tail->samples == foundations::kInfiniteTail;
+      if (!stress && endless) check(cut_ran, name + " idle: it declares no end to its tail, and 40 s after its input stopped it still runs");
+      if (!stress && !endless) check(!cut_ran, name + " idle: 40 s after its input stopped it is skipped (its declared tail has passed)");
       }
   }
   // ---- (5) state round trip, on a non-default fixture (critic finding 20) ----
@@ -900,6 +904,9 @@ int main() {
         a->set_units(s, int(k), key.law.law == rack::Law::Io ? -1.5 : other_units(key));
       }
     }
+    std::vector<std::string> told;
+    a->patches().service(*a, told);   // as the shell does before a save: a picked patch is built on the main thread
+    check(told.empty(), "round trip: every module's picked patch is built");
     std::string text;
     rack::write_fx(rack::capture(*a), text);
     bool every_slot = !text.empty();

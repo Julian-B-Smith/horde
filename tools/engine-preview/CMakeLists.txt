@@ -582,6 +582,11 @@ add_executable(preview-sound-probe EXCLUDE_FROM_ALL sound_probe.cpp sound_docume
 target_include_directories(preview-sound-probe PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(preview-sound-probe PRIVATE clap)
 
+# A slot that keeps its module's own patch, with and without that module (patch_probe.cpp), run by hand.
+add_executable(preview-patch-probe EXCLUDE_FROM_ALL patch_probe.cpp sound_document.cpp)
+target_include_directories(preview-patch-probe PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+target_link_libraries(preview-patch-probe PRIVATE clap)
+
 # The modulation through the built plug-in (mod_probe.cpp), run by hand with preview-plant-bank-routes, -mod-block,
 # -fx-block, -fx-stays and -fx-host-early after a change to its wiring, its save or the mapping core.
 add_executable(preview-mod-probe EXCLUDE_FROM_ALL mod_probe.cpp sound_document.cpp)
