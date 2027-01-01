@@ -172,7 +172,7 @@ bool blocks_alike(int at, bool morph, std::string& what) {
 
 // ---- routes onto effects ----
 // Three effects on, the filter's cutoff in the middle of its range: Test 5, which is dry of its own.
-constexpr int kDry = 4;
+constexpr int kDry = 5;
 void three_effects(Host& h, double cutoff = 0.5) {
   put(h, preset(kDry));
   h.activate();
