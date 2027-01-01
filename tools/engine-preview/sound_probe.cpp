@@ -110,6 +110,8 @@ void everything(Host& h) {
   page(h, "\"type\":\"set\",\"values\":{\"fx/1.on\":1,\"fx/2.on\":1,\"fx/4.on\":1,\"fx/5.on\":1,\"fx/6.on\":1,\"fx/7.on\":1,\"fx/8.on\":1,\"fx/3.on\":1,"
           "\"fx/1/fxfilter.cutoff\":0.6,\"fx/3/io.inGain\":0.65,\"fx/4/mix\":0.3,\"fx/5/drive.amount\":0.2,\"fx/7/mangle.mix\":0.3,"
           "\"macro1\":0.6,\"macro2\":0.3,\"lfo1.rate\":0.6,\"lfo2.voice\":1,\"lfo3.sync\":1}");
+  page(h, "\"type\":\"set\",\"values\":{\"fx/9.on\":1,\"fx/9/sluice.patch\":0.5,\"fx/9/sluice.x\":0.3,\"fx/9/sluice.y\":0.7,\"fx/9/sluice.dryWet\":0.4}");   // in a build that hosts it: its patch is kept whole
+  h.main_thread();
   const auto route = [&](const char* source, const char* target, const char* more) { page(h, fmt("\"type\":\"route\",\"op\":\"set\",\"source\":\"%s\",\"target\":\"%s\",%s", source, target, more)); };
   route("lfo1", "fx/1/fxfilter.cutoff", "\"depth\":0.2,\"polarity\":\"bipolar\"");
   route("macro1", "fx/5/drive.amount", "\"depth\":0.4");
