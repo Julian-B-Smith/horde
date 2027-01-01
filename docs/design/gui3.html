@@ -804,7 +804,8 @@ function fieldRow(r) {
   // Only a row with named options is a structural cell. A numeric stepped row (a seed: 2^32 values) reads as a value, and the device snaps it.
   const stepped = r.law === 'step' && !!r.options, sec = FIELD_SECTIONS.find(s => s[0].test(r.block)), base = {
     key: r.key, name: r.label, path: r.key, section: sec ? sec[1] : r.block.toUpperCase(), group: r.block, kind: stepped ? 's' : 'c',
-    def: stepped ? idxOf(r, r.default_v) : r.default_v, labels: stepped ? r.options : undefined, fmt: stepped ? undefined : v => ENG.display(r, v), locked: dev.mode(r.key) === 'exempt' };
+    def: stepped ? idxOf(r, r.default_v) : r.default_v, labels: stepped ? r.options : undefined, fmt: stepped ? i => String(r.options[Math.max(0, Math.min(r.options.length - 1, Math.round(i)))]) : v => ENG.display(r, v),   // the lens and the inspector call it on every row
+     locked: dev.mode(r.key) === 'exempt' };
   Object.defineProperty(base, 'g', { get: () => { const v = dev.shown(r.key); return stepped ? idxOf(r, v) : v; }, set: v => { write(r, stepped ? vOf(r, v) : v, null); }, enumerable: true });
   base.vals = new Proxy([0, 0, 0, 0], {   // the master's rows hold an option's index; the device holds its 0..1 value
     get(t, k, rc) { if (typeof k === 'string' && /^[0-3]$/.test(k)) { const v = dev.corner(r.key, +k); return stepped ? idxOf(r, v) : v; } return Reflect.get(t, k, rc); },
@@ -829,7 +830,9 @@ function morphBench() {
     M.mode = LAWS[dev.morphSettings().law];   // the master's state starts in 'blend'; D.2's law (Quantum by default) is the truth, before anything is drawn from it
     // A page's own control registered its key first, without the field's section. A continuous one is the same row with the same corners,
     // so it takes the section and the views share it. A stepped one holds 0..1 where the field's cells hold an option's index, so the field's row replaces it.
-    const rows = dev.params().filter(r => r.class !== 'D').map(fieldRow).map(f => { const o = S.params[f.key]; if (o && f.kind === 'c') { o.section = f.section; o.group = f.group; o.path = o.path || f.path; return o; } if (o) { S.params[f.key] = f; S.saved[f.key] = f.vals.slice(); } return f; });
+    const rows = dev.params().filter(r => r.class !== 'D' && !r.baked).map(fieldRow).map(f => { const o = S.params[f.key]; if (o && f.kind === 'c') { o.section = f.section; o.group = f.group; o.path = o.path || f.path; return o; } if (o) { S.params[f.key] = f; S.saved[f.key] = f.vals.slice(); } return f; });
+    // a stepped row holds an option's index, which the session's own reading clamps to 0..1 (the lens said Unison 2 over corners of 7): what's heard is the row's own
+    const output0 = S.output.bind(S); S.output = p => p && p.kind === 's' && p.labels ? p.g : output0(p);
     M.solo = () => { const m = dev.morph(); return m.on ? null : m.audible; };
     M.history = { canUndo: () => dev.history().past.length > 0, canRedo: () => dev.history().future.length > 0,
       undo() { S.say(dev.undo() ? 'Undone' : 'Nothing to undo'); }, redo() { S.say(dev.redo() ? 'Redone' : 'Nothing to redo'); },
