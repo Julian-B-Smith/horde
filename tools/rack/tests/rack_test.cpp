@@ -728,6 +728,18 @@ void master_rules(const rack::SlotTable& whole) {
     }
     check(std::fabs(heard - 0.25 * std::min(d, 64u)) < 1e-6 && blocks < 1000, "master: with its input over it is due until its delay has played out (" + std::to_string(blocks) + " blocks of 64), then idle");
   }
+  {  // switched while it holds nothing, which a shell never runs it for: the next sound is played at the new switch whole
+    auto a = make_rack(table), fresh = make_rack(table);
+    const std::vector<float> rest(2 * std::size_t(kRate), 0.0f), held = play(*fresh, loud);
+    (void)play(*a, loud), (void)play(*a, rest);
+    const bool idle = !a->master_due();
+    a->set_on(0, false);
+    const bool off = play(*a, loud) == delayed(loud, d);
+    (void)play(*a, rest);
+    a->set_on(0, true);
+    const bool on = play(*a, loud) == held;
+    check(idle && off && on, std::string("master: switched in silence it is as switched from the next sound's first sample (off ") + (off ? "so" : "not") + ", on " + (on ? "so" : "not") + ")");
+  }
 }
 
 }  // namespace
