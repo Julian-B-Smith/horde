@@ -70,9 +70,11 @@
    "bank-preset": {
     "lock": [
      "file:tools/engine-preview/demo_bank.json",
+     "file:tools/engine-preview/test_bank.json",
+     "file:tools/engine-preview/smoke_bank.json",
      "json:tools/engine-preview/fixtures/migration-goldens.json#engine"
     ],
-    "about": "the preview's bank: the pinned clean-room engine's data/bank/presets.json (through gen_bank) plus demo_bank.json"
+    "about": "the plug-in's own bank: test_bank.json (smoke_bank.json in the preview's builds) through gen_tests, and demo_bank.json through gen_bank"
    },
    "d2-default": {
     "lock": [
@@ -164,6 +166,7 @@
    "tools/engine-preview/smoke.cpp": "a test, render or probe executable, not linked into a plug-in",
    "tools/engine-preview/short_probe.cpp": "a test, render or probe executable, not linked into a plug-in",
     "tools/engine-preview/sound_probe.cpp": "a test, render or probe executable, not linked into a plug-in",
+    "tools/engine-preview/preset_probe.cpp": "a test, render or probe executable, not linked into a plug-in",
     "tools/engine-preview/glide_probe.cpp": "a test, render or probe executable, not linked into a plug-in",
    "tools/engine-preview/sound_document_test.cpp": "a test, render or probe executable, not linked into a plug-in",
    "tools/engine-preview/demo_render.cpp": "a test, render or probe executable, not linked into a plug-in",
@@ -223,7 +226,7 @@
   "F3 (known-hole): the preview drops reserved rows from its save; IF-4 and 5.1 say a state carries their value",
   "F4: chunk.h reserves prefs for the slot pick, but IF-12 says the slot pick is never saved [X103, unruled]",
   "inner grammars are opaque here: a `morph ratios` line's escaped text and a version 5 or 6 module line (reader-only, migrated by the rack)",
-  "the preview's diff base is the pinned clean-room engine's bank (migration-goldens.json's engine) through gen_bank, plus demo_bank.json; horde's own engine2/data/bank/presets.json is not read by the preview (a correction to the B745 design)"
+  "the preview's diff base is its own bank, test_bank.json or smoke_bank.json and demo_bank.json, on the pinned engine's defaults (migration-goldens.json's engine); horde's own engine2/data/bank/presets.json is not read by it (a correction to the B745 design)"
  ],
  "writers": [
   {
@@ -263,6 +266,10 @@
     {
      "file": "tools/engine-preview/preview_plugin.cpp",
      "has": "if (!std::strcmp(id, CLAP_EXT_STATE)) return &kState;"
+    },
+    {
+     "file": "tools/engine-preview/preview_plugin.cpp",
+     "has": "s.host->get_extension(s.host, CLAP_EXT_STATE)"
     }
    ],
    "about": "the plug-in's state_save, whose `text` is what the host receives: its only write is the delegation to write_state or, in horde (HORDE_PRODUCT), to the sound document, so any other write to `text` here is unattributed (structure) or undeclared"
@@ -397,7 +404,7 @@
      "has": "std::FILE* f = std::fopen(path.string().c_str(), mode)"
     }
    ],
-   "about": "the saved sound (tools/engine-preview/sound_document.h), what horde (HORDE_PRODUCT) saves: absolute values by name, B719's stage B. The preview still writes preview.chunk. Its members are written through a Block, which the lines extractor does not read: tools/sound_document_check.py holds every member through a write and a read, and sound_probe.cpp holds them through the built plug-in. Its preset folder has no caller yet"
+   "about": "the saved sound (tools/engine-preview/sound_document.h), what horde (HORDE_PRODUCT) saves: absolute values by name, B719's stage B. The preview still writes preview.chunk. Its members are written through a Block, which the lines extractor does not read: tools/sound_document_check.py holds every member through a write and a read, and sound_probe.cpp holds them through the built plug-in. Its preset folder is the window's own list (preset_session.cpp)"
   },
   {
    "id": "fxdevice.document",

@@ -546,6 +546,8 @@
   "module:sluice:sluice.sync": 0,
   "module:sluice:sluice.dotted": 0,
   "module:sluice:sluice.triplet": 0,
-  "module:sluice:sluice.mixOverride": 0
+  "module:sluice:sluice.mixOverride": 0,
+  "base:tools/engine-preview/test_bank.json": "45a1057b9146d01bcc86b80000f3d4f5ff3157de1e8cf5a25f013dae6250a3fc",
+  "base:tools/engine-preview/smoke_bank.json": "22cc73ea8806df226ba84d1c95c2173ee3bd584f62e0782ee7353455cd592fdc"
  }
 }
