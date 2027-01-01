@@ -697,7 +697,7 @@
     D.previewValue = function (k) { return k in previewV ? previewV[k] : null; };
     D.previewSet = function (k, v) { v = v < 0 ? 0 : v > 1 ? 1 : v; previewV[k] = v; previewSeq[k] = ++seq; var vals = {}; vals[k] = v; transport.send({ type: 'set', seq: seq, values: vals }); };
     D.previewGesture = function (k, phase) { if (phase === 'end' && previewDrag !== k) return; previewDrag = phase === 'begin' ? k : null; transport.send({ type: 'gesture', seq: ++seq, key: k, phase: phase }); };
-    D.bridge = function () { return lastSnap ? { hello: lastSnap.hello || null, mismatch: lastSnap.mismatch || null, refused: lastSnap.refused || null } : { hello: null, mismatch: null, refused: null }; };
+    D.bridge = function () { return lastSnap ? { hello: lastSnap.hello || null, mismatch: lastSnap.mismatch || null, refused: lastSnap.refused || null, load: lastSnap.load || null } : { hello: null, mismatch: null, refused: null, load: null }; };
     /* GUI-33: is any voice sounding? The pictures rest while none is. A voice alive, or a peak at or over B365's -90 dBFS, so a release tail counts (GN-45). */
     D.sounding = function () { var f = D.feed(); return !!f && (f.act > 0 || f.peak >= 3.2e-5); };
     D.summed = function () { return lastSnap && lastSnap.observe && lastSnap.observe.sum || null; };
