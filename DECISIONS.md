@@ -16068,13 +16068,16 @@ ADR-432 (the human's four rulings by poll, 2026-12-16; the lead's PR #1585) hand
 The lead asked for this page on 2026-12-31 (ADR-439), from the scope sheet the human approved that day. The layout choices below are this session's readings, for the human to change once they have played it.
 
 1. **One layer, `docs/design/gui3/play.js`,** rewrites the shell's data before it draws, only when the plug-in's bridge is there. The kept keys, names and slots come from `play-rows.js`, which `play_rows.py` generates from the scope and the plug-in's row list. The shell names no parameter.
-2. **A baked row has no control anywhere:** not on a page, in Randomize, as a mapping target or in the ring's gestures. The device keeps its value and never edits it.
+2. **A baked row has no control anywhere:** not on a page, in the Morph field, in Randomize, as a mapping target or in the ring's gestures. The device keeps its value and never edits it.
 3. **Three oscillators,** each with its table, position, spread, blend, sync, softness, asymmetry and bend, and a table for each corner while Morph is on. The blades' waveform, carpet and voice map are gone; the ring and the wavetable viewer stay.
 4. **Route is one picker over a source's three sends** (Filter 1, Filter 2, Both, Out). Any other mix of levels lights no pill and is written out as "Mixed".
 5. **An effect is a card:** its switch and main knobs on the face, the rest behind More (the human approved More). The cards run in the rack's order, and Sluice has a placeholder.
 6. **The preset strip** holds save, save as, rename, delete to the Trash, undelete, favourites, undo and redo, in the plug-in's own messages. A taken name offers Replace.
 7. **X and Y are no longer sources,** so Main's pad has no axis chips. ENV 4 and the Arp, Ledger and History pages leave with the scope.
 
-**Limit:** a route whose depth differs by corner shows one depth, and editing it sets all four; a route onto another route's depth is kept but not shown (GN-70). gui3.html opened on its own, and the demo, keep the old page.
+8. **Every page's main knobs are in the first view** at the plug-in's 980 x 720, Morph on and off. An oscillator's pictures stand beside its knobs in one column; an LFO's main controls stand over its drawn shape and its travel controls under it; a source's card on the Dashboard shows its envelope as the picture alone.
+9. **An edit to a mapping whose depth differs by corner moves all four corners by as much,** each stopping at its limit, as one undo step, and the amount reads as a range "by corner". Picking another polarity sets it at every corner.
+
+**Limit:** the page can't edit one corner's depth alone, and a route onto another route's depth is kept but not shown (GN-70). gui3.html opened on its own, and the demo, keep the old page.
 
 **FX device (ADR-254):** the effect cards read only the slot list and the row data, so its shell can use them as they are; the preset strip needs the same `library` messages there. **State:** none new; the page stores nothing of its own.
