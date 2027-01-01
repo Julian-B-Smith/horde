@@ -662,13 +662,13 @@ function tcFace(ctl, row, path, host) {
     tc: true, keys, say: m => S.say(m), onInput: v => put(v - lo) });
   return i => f.set(lo + i);
 }
-/* RC-7.4: an LFO's Triplets and Dotted add those rows to its Division menu and change nothing else, so the chosen row stays listed
+/* RC-7.4: an LFO's Triplets and Dotted, and the morph step's, add those rows to their Division menu and change nothing else, so the chosen row stays listed
    when its switch is off. Returns the rows to list, by index, for the row chosen now; null for a menu no switch filters. Options are
    rebuilt, not hidden: WebKit's own menu shows a hidden option. */
 function offered(row) {
   const quiet = PLAY && PLAY.onlyInUse[row.key]; if (quiet) return now => row.options.map((o, i) => i).filter(i => i === now || row.options[i] !== quiet);
-  const m = PLAY && /^(lfo\d)\.division$/.exec(row.key); if (!m) return null;
-  const on = k => { const r = ROW[m[1] + '.' + k]; return !!r && idxOf(r, dev.shown(r.key)) === 1; };
+  const m = PLAY && PLAY.lengths[row.key]; if (!m) return null;
+  const on = k => { const r = ROW[m[k]]; return !!r && idxOf(r, dev.shown(r.key)) === 1; };
   return now => { const t = on('triplet'), d = on('dotted'); return row.options.map((o, i) => i).filter(i => i === now || (/T$/.test(row.options[i]) ? t : /D$/.test(row.options[i]) ? d : true)); };
 }
 /* Keeps a row's menu, or its row of buttons, to what `offered` lists. Each choice keeps its index in the whole list, so a filtered one writes the same value. */
@@ -2557,7 +2557,7 @@ if (BRIDGE) {
   // Voices limit and its `plugin {voices}` message are gone; `plugin` now carries only the build.
   const vh = h('div', { id: 'buildHost', class: 'hd-row hd-label' }, PLAY ? 'This version' : 'The test plug-in', h('span', { class: 'hd-hint', id: 'buildLabel' }));
   pageEls.settings.insertBefore(vh, pageEls.settings.children[1] || null);
-  if (PLAY) { const q = pageEls.settings.querySelector('[data-section="settings/engine"]'); if (q) q.append(h('p', { class: 'hd-hint', id: 'qualityCost', text: 'High quality costs about 1.5 to 1.7 times the CPU.' })); }   // GUI-100 A3: the cost stands beside the switch
+  if (PLAY) { const q = pageEls.settings.querySelector('[data-section="settings/engine"]'); if (q) q.append(h('p', { class: 'hd-hint', id: 'qualityCost', text: 'High quality uses more CPU.' })); }   // GUI-100 A3: the cost stands beside the switch
   const paintPlugin = () => {
     const pl = dev.plugin();
     const b = (pl && pl.build) || (dev.bridge().hello || {}).build || '', t = b ? 'Build ' + b : '';

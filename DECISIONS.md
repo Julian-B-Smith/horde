@@ -16109,7 +16109,7 @@ The lead asked for this page on 2026-12-31 (ADR-439), from the scope sheet the h
 2. **An effect the build lacks says "Not in this build"** and its card holds nothing to press. `hello`'s slot list decides, for every effect.
 3. **The page sends `library/list` after `hello`** and when the preset list opens: until a first library message the plug-in's presets and undo are off.
 
-**A2 (2027-01-01, the lead's review of the joined build).** **A drag is one touch to the host on every row it writes:** one begin and one end a row, with every value between them. An effect's pad and the Morph pad touch both axes from the press. The envelope, the phase ring and the wavetable viewer touch a row when it first moves. A press on the Morph pad that may be a pin, a waypoint or a boundary touches nothing until the puck moves. Until the plug-in acts on the Morph pad's touch (GN-71), a host still records that pad a step at a time.
+**A2 (2027-01-01, the lead's review of the joined build).** **A drag is one touch to the host on every row it writes:** one begin and one end a row, with every value between them. An effect's pad and the Morph pad touch both axes from the press. The envelope, the phase ring and the wavetable viewer touch a row when it first moves. A press on the Morph pad that may be a pin, a waypoint or a boundary touches nothing until the puck moves. The plug-in acts on the Morph pad's touch since 4212990b (GN-71).
 
 **A3 (2027-01-01, the lead's review of the joined build; page text only, no behaviour).** **The 1.0 page speaks to a player.** The lab page keeps the spec's text.
 - **The info box** says what a control does in one or two plain sentences, its value and default, and when it does nothing. It shows no row key, class, law or clause. The sentences are in `docs/design/gui3/play-words.js`, one for every control and section on every page.
@@ -16120,6 +16120,14 @@ The lead asked for this page on 2026-12-31 (ADR-439), from the scope sheet the h
 - **Random, Set and the notices** use plain words. The shared components' own wording is swapped by the page, because their file is a vendored copy.
 - **Rows the 1.0 engine hasn't got** (the blades') are no longer sent: the page's first corner messages named them, and the plug-in listed them as refused.
 - **Left as it was:** the banner for a page and an engine from different builds, which still names hashes and rows. Only a broken build shows it.
+
+**A4 (2027-01-01, the lead's check of every A3 sentence against the code).** 28 entries were wrong or incomplete and are corrected in `play-words.js`. Where A3 differs, this stands.
+- **An envelope's Velocity (ENV 1, 2 and 3)** says it doesn't change a mapping of that envelope. A3's "set when the sound loads" was wrong: a mapping made on the page never takes this knob's value.
+- **High quality** says only that it uses more CPU. A3's figure was measured on the old blade engine.
+- **The Set page** says that choosing a factory sound sets Polyphony and Quality. Whether it should is the human's open question.
+- **The morph step's Triplets and Dotted** filter its Division menu as an LFO's do, keeping the chosen row and every index.
+- **Idle states:** Spread isn't drawn while Blend is spectral log, nor Distance unless Glide is on spring (GUI-21: hidden, not greyed). Temperature, Cohesion and Seed always are: they pick the corner for switches and menus in Blend and Stepped too.
+- **The limiter's Volume** follows the rack: 0 dB at the top and −24 dB at the bottom. The page had 0 dB at the middle, so resetting the knob would have turned the output down 12 dB while it read 0 dB.
 
 **Limit:** the page can't edit one corner's depth alone, and a route onto another route's depth is kept but not shown (GN-70). gui3.html opened on its own, and the demo, keep the old page.
 

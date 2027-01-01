@@ -16,7 +16,7 @@
     'voice.mode': 'Poly plays every note you hold. Mono plays one at a time and restarts its envelopes on each note. Legato plays one and restarts them only when no key is held.',
     'voice.gravity': 'Pulls held notes toward pure intervals with one another, so chords settle and stop beating. At 0 they keep the keyboard’s tuning.',
     'voice.polyphony': 'How many notes can sound at once. Past that, a new note takes over an old one.',
-    'quality': 'High runs the oscillators at twice the rate, which cleans up harsh aliasing on bright and high notes. It costs about 1.5 to 1.7 times the CPU.',
+    'quality': 'High runs the oscillators at twice the rate, which mostly cleans up Sync on bright, high notes. It uses more CPU.',
     'out.level': 'The instrument’s level, before the effects.',
 
     // Envelopes
@@ -30,7 +30,7 @@
     'osc#.octave': 'Moves the oscillator up or down in octaves.', 'osc#.semitone': 'Moves the oscillator up or down in semitones.',
     'osc#.pitch': 'Slides the pitch smoothly over several octaves, for sweeps and automation. It adds to Octave and Semitone.', 'osc#.fine': 'Fine tuning, in hundredths of a semitone.',
     'osc#.detune': 'How far apart in pitch the stacked voices sit. With Unison at 1 there is nothing to spread.',
-    'osc#.coupling': 'Up, the stacked voices pull one another toward a single locked pitch. Down, they push apart into an even, hollow spread. At 0 they ignore each other.',
+    'osc#.coupling': 'Up, the stacked voices pull together until they lock as one. Down, they lock too, but spaced evenly around the wave, which sounds hollow. At 0 they ignore each other.',
     'osc#.pan': 'Moves the whole oscillator left or right.', 'osc#.width': 'How far the stacked voices spread between left and right. At 0 they are all in the middle.',
     'osc#.onsetLock': 'A burst at the start of each note that pulls the voices together, or pushes them apart when negative, before they loosen.',
     'osc#.dissolve': 'How long the Onset lock burst takes to fade.', 'osc#.driftDepth': 'How far each voice wanders in pitch by itself.',
@@ -38,7 +38,7 @@
     'osc#.mute': MUTE, 'osc#.solo': SOLO,
     'osc#.table': 'The wavetable this oscillator plays: a set of waveforms you move through with Position.',
     'osc#.tablePos': 'Where in the wavetable the oscillator reads. Move it to change the waveform.',
-    'osc#.tableSpread': 'Makes the stacked voices read different places in the table, around Position. At 0 they all read the same one.',
+    'osc#.tableSpread': 'Makes the stacked voices read different places in the table, around Position. At 0 they all read the same one. It works only when Blend is linear.',
     'osc#.tableLaw': 'How waveforms mix in between: linear crossfades them, and spectral log slides each harmonic’s level from one to the next.',
     'osc#.wt.sync': 'Restarts the waveform more than once in each cycle, for the tearing sound of hard sync. At 1 it does nothing.',
     'osc#.wt.syncSoft': 'Rounds off the jump at each Sync restart, from a hard edge to a smooth one. It needs Sync above 1.',
@@ -68,36 +68,36 @@
     'lfo#.travel': 'How a random value is reached: at once, in a set time, at a set speed, or on a spring that can overshoot.',
     'lfo#.travelTime': 'How long each move takes when Travel is Time.', 'lfo#.travelRate': 'How fast each move goes when Travel is Rate.',
     'lfo#.springHz': 'How tight the spring is when Travel is Spring. Higher gets there faster.', 'lfo#.springZeta': 'How quickly the spring settles. Low values overshoot and wobble.',
-    'lfo#.strike': 'What a new note does to the random values: move on to the next, keep the current one, or go back to the first.',
+    'lfo#.strike': 'What a new note does to the random values: move on to the next, keep the current one, or go back to the first. In Global it needs Retrigger or Envelope mode on. In Per note, only Rewind makes a difference.',
     'lfo#.rate': 'How fast the LFO runs when Sync is off.', 'lfo#.sync': 'Locks the LFO to the song’s tempo, at the length set by Division.',
     'lfo#.division': 'The length of one LFO cycle in the song, when Sync is on.', 'lfo#.triplet': MENU('triplet'), 'lfo#.dotted': MENU('dotted'),
-    'lfo#.retrig': 'Starts the LFO again on each new note.', 'lfo#.phase': 'Where in its shape the LFO starts.',
-    'lfo#.envMode': 'Plays the shape once for each note and then holds, so the LFO works like an envelope you draw.',
+    'lfo#.retrig': 'Starts the LFO again on each new note.', 'lfo#.phase': 'Where in its shape the LFO starts on each note, with Retrigger or Envelope mode on. With only Sync on, it shifts the LFO against the song. With all three off, it changes nothing.',
+    'lfo#.envMode': 'Plays the shape once for each note and holds its end while the key is down. Letting go drops it to the bottom over ENV 1’s Release.',
 
     // Morph
     'morph.on': 'Turns the morph pad on. Off, you hear one corner, and the other three stay as they are.',
     'morph.audible': 'Which corner you hear while the morph is off.',
     'morph.law': 'Blend mixes the corners’ settings. Quantum flips each setting to one corner at a time. Stepped moves the blend in steps.',
-    'morph.count': 'How many corners a setting can blend at once: the two nearest, or all four.',
+    'morph.count': 'How many corners a knob can blend at once: the two nearest, or all four. Blend and Stepped only.',
     'morph.glide': 'How long the sound takes to follow the pad.', 'morph.x': 'The pad’s left and right position.', 'morph.y': 'The pad’s up and down position.',
-    'morph.temperature': 'Low, each corner owns a clear area of the pad. High, settings from every corner turn up all over it. Quantum only.',
-    'morph.cohesion': 'How much the settings change corner together rather than one by one. Quantum only.',
-    'morph.seed': 'Picks a different pattern of which setting goes to which corner. Quantum only.',
+    'morph.temperature': 'Low, each corner owns a clear area of the pad. High, settings from every corner turn up all over it. In Blend and Stepped it affects only switches and menus.',
+    'morph.cohesion': 'How much the settings change corner together rather than one by one. In Blend and Stepped it affects only switches and menus.',
+    'morph.seed': 'Picks a different pattern of which setting goes to which corner. In Blend and Stepped it affects only switches and menus.',
     'morph.stepSync': 'Times the steps to the song’s tempo, at the length set by Division. Stepped only.', 'morph.stepRate': 'How many steps a second while Sync is off. Stepped only.',
     'morph.stepDivision': 'The length of each step in the song while Sync is on. Stepped only.', 'morph.stepTriplet': MENU('triplet'), 'morph.stepDotted': MENU('dotted'),
 
     // Voice filters
     'filter#.type': 'What the filter lets through: lows (LP), a band (BP), highs (HP), all but a notch, or a boosted peak. Off passes everything.',
-    'filter#.cutoff': 'The frequency the filter works at.', 'filter#.resonance': 'Emphasis at the cutoff. High settings whistle and ring.',
+    'filter#.cutoff': 'The frequency the filter works at.', 'filter#.resonance': 'Emphasis at the cutoff; high settings whistle and ring. On Notch it narrows the cut instead.',
     'filter#.keytrack': 'How much the cutoff follows the note you play, so high notes stay as bright as low ones.',
-    'filter.order': 'Whether the sound goes through Filter 1 and then 2, through both side by side, or through 2 and then 1.',
+    'filter.order': 'How the filters join: 1 feeds 2, side by side, or 2 feeds 1. Each source enters at the filter its Route picks, so set Route to Both for side by side, or to Filter 2 for 2 into 1.',
 
     // Glide
     'glide.law': 'How a note slides to the next: in a set time, at a set speed, easing in, or on a spring that can overshoot.',
     'glide.time': 'How long a slide takes, near or far.', 'glide.rate': 'How fast a slide goes, so a bigger leap takes longer.',
     'glide.lag': 'How slowly the pitch eases into the new note.', 'glide.spring': 'How tight the spring is. Higher gets there faster.',
     'glide.damping': 'How quickly the spring settles. Low values overshoot and wobble around the note.',
-    'glide.distance': 'How much more a big leap overshoots than a small one. At 1 the overshoot grows in step with the leap.',
+    'glide.distance': 'How much more a big leap overshoots than a small one, when Glide is on spring and Damping is below 1. At 1 the overshoot grows in step with the leap.',
     'glide.from': 'When a note slides: only while another key is held, while an earlier note still rings, or always.',
     'glide.chord': 'Where a chord’s notes slide from: the nearest notes of the chord before, or one another.',
     'glide.quantize': 'Makes the slide move in steps, through every semitone or only the notes of a scale. The note you play keeps its pitch.',
@@ -115,7 +115,7 @@
 
     // Mangle
     'fx/7.on': FX('Mangle'), 'fx/7/mangle.mode': 'The way the sound is broken down, each like a different kind of old or faulty digital gear.',
-    'fx/7/mangle.poverty': 'How little of the original survives. At 0 it is nearly clean; at the top it is as crude as it gets.',
+    'fx/7/mangle.poverty': 'How crude the sound gets. At 0 some modes are nearly clean, but others still change the sound.',
     'fx/7/mangle.character': 'The flavour of the damage. What it changes depends on Mode.', 'fx/7/mangle.mix': 'Blends the clean sound with the damaged one.',
     'fx/7/mangle.residue': 'Turns from the damaged sound to only what the damage took away. Halfway, you hear the clean sound.', 'fx/7/io.inGain': IN, 'fx/7/io.outGain': OUT,
 
@@ -129,7 +129,7 @@
     // EQ
     'fx/6.on': FX('the EQ'), 'fx/6/eq.b#.on': 'Switches this band on.', 'fx/6/eq.b#.type': 'What the band does: cuts the lows or highs away, lifts or lowers everything beyond a point (shelf), or works around one spot (peak).',
     'fx/6/eq.b#.freq': 'The frequency this band works at.', 'fx/6/eq.b#.gain': 'How much the band boosts or cuts. The two cut types don’t use it.',
-    'fx/6/eq.b#.q': 'How narrow the band is. Higher touches less around it; on a cut it adds a bump at the edge.', 'fx/6/eq.b#.slope': 'How steeply a cut falls away. Only the two cut types use it.',
+    'fx/6/eq.b#.q': 'How narrow a peak is. On a shelf or a cut, higher adds a bump at the edge.', 'fx/6/eq.b#.slope': 'How steeply a cut falls away. Only the two cut types use it.',
     'fx/6/io.inGain': IN, 'fx/6/io.outGain': OUT,
 
     // Compressor
@@ -151,7 +151,7 @@
     'fx/8/comp.mb.~.atk': 'How quickly the compressor reacts in the ~.', 'fx/8/comp.mb.~.rel': 'How quickly the compressor lets go in the ~.', 'fx/8/comp.mb.~.gain': 'The level of the ~ afterwards.',
 
     // Echo
-    'fx/4.on': FX('the echo'), 'fx/4/time.mode': 'Sets the echo time in milliseconds, as a rate, or locked to the song’s tempo.', 'fx/4/time.ms': 'The time between echoes.',
+    'fx/4.on': FX('the echo'), 'fx/4/time.mode': 'Sets the echo time in milliseconds, as a rate, or locked to the song’s tempo.', 'fx/4/time.ms': 'The time between echoes, when Time Mode is sec or hz.',
     'fx/4/time.div': 'The time between echoes in the song, when Time Mode is sync.', 'fx/4/fb.amount': 'How much of each echo is repeated. Higher goes on longer.', 'fx/4/mix': 'Blends the clean sound with the echoes.',
     'fx/4/io.inGain': IN, 'fx/4/io.outGain': OUT, 'fx/4/time.offL': 'Makes the left side’s echoes earlier or later than the set time.', 'fx/4/time.offR': 'Makes the right side’s echoes earlier or later than the set time.',
     'fx/4/time.change': 'What you hear when the time changes: the echoes bend in pitch, fade across to the new time, or jump.', 'fx/4/time.law': 'How the pitch bends with repitch: like tape changing speed, or an even slide.',
@@ -165,7 +165,7 @@
     'fx/4/mod.spread': 'How differently left and right waver, which widens the echoes.', 'fx/4/mod.seed': 'Picks a different random pattern for drift.',
 
     // Sluice
-    'fx/9.on': FX('Sluice'), 'fx/9/sluice.patch': 'Which of Sluice’s patches is playing. Each has four corners of its own.', 'fx/9/sluice.x': 'Moves left and right between the patch’s four corners.', 'fx/9/sluice.y': 'Moves up and down between the patch’s four corners.',
+    'fx/9.on': FX('Sluice'), 'fx/9/sluice.patch': 'Which of Sluice’s patches is playing. Some have different sounds in the pad’s corners; many have just one.', 'fx/9/sluice.x': 'Moves left and right between the patch’s corners. It does nothing on a patch with just one sound.', 'fx/9/sluice.y': 'Moves up and down between the patch’s corners. It does nothing on a patch with just one sound.',
     'fx/9/sluice.dryWet': 'More clean sound or more effect than the patch has. In the middle it is the patch’s own balance.', 'fx/9/sluice.width': 'Narrower or wider than the patch. In the middle it is the patch’s own width.',
     'fx/9/sluice.time': 'Shortens or stretches every delay in the patch, up to four times. In the middle it is the patch’s own.', 'fx/9/sluice.tune': 'Tunes the patch up or down by as much as two octaves. In the middle it is the patch’s own.',
     'fx/9/sluice.sync': 'Locks the patch’s times to the song’s tempo.', 'fx/9/sluice.dotted': 'Lets Sync use dotted lengths too.', 'fx/9/sluice.triplet': 'Lets Sync use triplet lengths too.',
@@ -174,10 +174,10 @@
     // Scape
     'fx/2.on': FX('the reverb'), 'fx/2/verb.size': 'How big the space is. It doesn’t change how long it rings.', 'fx/2/verb.decay': 'How long the reverb takes to die away.', 'fx/2/verb.damp': 'How quickly the highs fade in the tail. Higher is darker.',
     'fx/2/verb.mix': 'Blends the clean sound with the reverb.', 'fx/2/verb.preDelay': 'The gap between the sound and its reverb.', 'fx/2/verb.erSend': 'The level of the first reflections, which place the sound in a room and widen it.',
-    'fx/2/verb.erSize': 'How spread out in time the first reflections are.', 'fx/2/verb.erDecay': 'How strongly the first reflections carry on.', 'fx/2/verb.envelop': 'How much the tail surrounds you from the sides.',
+    'fx/2/verb.erSize': 'How spread out in time the first reflections are.', 'fx/2/verb.erDecay': 'How strongly the first reflections carry on.', 'fx/2/verb.envelop': 'The level of the tail. At 0 the reverb is only its first reflections.',
     'fx/2/verb.tailDecorr': 'How different the tail is on the left and right. At 0 it is mono.', 'fx/2/verb.mixTimeMs': 'How soon separate echoes melt into a smooth tail. At 0 the reverb uses its own setting.',
     'fx/2/verb.diffuse': 'How smeared the sound is as it enters the tail. Low values let you hear separate echoes.', 'fx/2/verb.lowCut': 'Thins the lows of the tail below this.',
-    'fx/2/verb.modDepth': 'How much the tail shimmers and moves.', 'fx/2/verb.modRate': 'How fast the tail moves.', 'fx/2/verb.width': 'How wide the first reflections spread.',
+    'fx/2/verb.modDepth': 'How much the tail shimmers and moves.', 'fx/2/verb.modRate': 'How fast the tail moves.', 'fx/2/verb.width': 'How wide the reverb spreads, both the first reflections and the tail.',
     'fx/2/verb.bassMono': 'Keeps the reverb in the middle below this frequency, for a solid low end. At 0 it is off.', 'fx/2/verb.inHP': 'Keeps the lows below this out of the reverb. The clean sound isn’t touched.',
     'fx/2/verb.inLP': 'Keeps the highs above this out of the reverb. The clean sound isn’t touched.', 'fx/2/verb.spinDepth': 'How far the first reflections wander, which softens their metallic edge.', 'fx/2/verb.spinRate': 'How fast the first reflections wander.',
     'fx/2/verb.preGain': 'Level sent into the reverb.', 'fx/2/verb.postGain': 'Level of the reverb by itself, before Mix.', 'fx/2/io.outGain': OUT, 'fx/2/io.inGain': IN,
@@ -185,18 +185,18 @@
     'fx/2/verb.glideTime': 'How long that slide takes, when Delay motion is glide.', 'fx/2/verb.image': 'How much the reverb follows where the sound sits between left and right. At 0 it stays in the middle.',
 
     // Limiter
-    'fx/3.on': FX('the limiter'), 'fx/3/lim.ceiling': 'The loudest level the output can reach.', 'fx/3/io.inGain': 'Pushes the sound into the limiter. More is louder and denser.', 'fx/3/lim.autoRel': 'Sets the release from the music: quick after short hits, slow after long loud parts.',
+    'fx/3.on': 'Switches the limiter on. Off, peaks are no longer held down, but Input and Volume still work.', 'fx/3/lim.ceiling': 'The loudest level the output can reach.', 'fx/3/io.inGain': 'Pushes the sound into the limiter. More is louder and denser.', 'fx/3/lim.autoRel': 'Sets the release from the music: quick after short hits, slow after long loud parts.',
     'fx/3/lim.rel': 'How quickly it lets go after a peak. Auto Release takes this over when it is on.', 'fx/3/lim.relShort': 'The quick release that Auto Release uses after short hits.', 'fx/3/lim.relLong': 'The slow release that Auto Release uses after long loud parts.',
-    'fx/3/io.outGain': 'The final volume. It only turns down, and the bottom is silent.'
+    'fx/3/io.outGain': 'The final volume. It only turns down, by up to 24 dB.'
   };
-  /* A mapped envelope's depth from velocity is read when the sound loads, so this knob can't change it: said here, and the behaviour is left alone. */
-  var MAPPED = ' Where this envelope is mapped to a control, its depth from velocity is set when the sound loads, and this knob doesn’t change it.';
+  /* A mapping reads the envelope before its velocity, so this knob can't change one: said here, and the behaviour is left alone. */
+  var MAPPED = ' Where this envelope is mapped to a control, this knob doesn’t change the mapping.';
   var BAND = { lo: 'lows', mid: 'mids', hi: 'highs' };
 
   P.words = function (key) {
     var band = /\.mb\.(lo|mid|hi)\./.exec(key), k = key.replace(/^(osc|env|lfo|filter)\d/, '$1#').replace(/^mix\.osc\d/, 'mix.osc#').replace(/eq\.b\d/, 'eq.b#').replace(/\.mb\.(lo|mid|hi)\./, '.mb.~.');
     var t = Object.prototype.hasOwnProperty.call(WORDS, k) ? WORDS[k] : null;
-    return t && (band ? t.replace('~', BAND[band[1]]) : t) + (/^env[23]\.velocity$/.test(key) ? MAPPED : '');
+    return t && (band ? t.replace('~', BAND[band[1]]) : t) + (/^env\d\.velocity$/.test(key) ? MAPPED : '');
   };
 
   /* The sections' headers. A section not named here is one of its page's controls under a heading that says it already. */
@@ -204,14 +204,14 @@
     'main/voice': 'How many notes play at once, and how loud the instrument is.', 'main/env-1': 'The envelope the sources follow unless you pick another: how a note starts, holds and ends.',
     'sub/shape': 'The sub’s waveform.', 'sub/pitch': 'How far below the note the sub plays.', 'sub/voice': 'One sub for each note, or one for the whole chord.', 'sub/colour': 'Drive and tone for the sub.',
     'noise/source': 'The colour of the noise.', 'noise/resonator': 'A tuned ring on the noise.', 'noise/whisper': 'Whispered vowels from the noise.', 'noise/wind': 'A wandering band, like wind.', 'noise/stereo': 'Where the noise sits between left and right.',
-    'morph/morph': 'Whether the pad is on, and how it moves between the corners.', 'morph/position': 'Where the pad is. Your host can automate both.', 'morph/quantum': 'How settings are shared out between the corners. These act in Quantum.', 'morph/stepped': 'When the steps fall. These act in Stepped.',
+    'morph/morph': 'Whether the pad is on, and how it moves between the corners.', 'morph/position': 'Where the pad is. Your host can automate both.', 'morph/quantum': 'How settings are shared out between the corners. In Blend and Stepped these act on switches and menus only.', 'morph/stepped': 'When the steps fall. These act in Stepped.',
     'settings/engine': 'How many notes can sound, and how much CPU the sound quality may use.', 'filters/order': 'How the two filters are joined.', 'glide/glide': 'How a note slides to the next.', 'glide/scale': 'Makes a slide move in steps, through a scale if you like.', 'glide/bend': 'How far the pitch wheel bends.',
     'mix/out': 'The instrument’s level, before the effects.',
     'fx/drive': 'Distortion, from warm to hard.', 'fx/mangle': 'Breaks the sound down like old or faulty digital gear.', 'fx/fxfilter': 'One filter over the whole sound.', 'fx/eq': 'Six bands to shape the tone.', 'fx/compressor': 'Evens out loud and quiet, over the whole sound or in three bands.',
-    'fx/echo': 'Repeats the sound.', 'fx/sluice': 'Delays and filters feeding one another, with a pad that moves between four corners.', 'fx/scape': 'A reverb, from a small room to a long tail.', 'fx/limiter': 'Stops the output from going over its ceiling. It is always last.'
+    'fx/echo': 'Repeats the sound.', 'fx/sluice': 'Delays and filters feeding one another, with a pad for the patches that have different sounds in its corners.', 'fx/scape': 'A reverb, from a small room to a long tail.', 'fx/limiter': 'Stops the output from going over its ceiling. It is always last.'
   };
   var KINDS = [[/\/wavetable$/, 'The waveforms this oscillator reads, and how it bends them.'], [/^osc\d\/osc-\d$/, 'The stack of voices: how many, how far apart, and how they pull on one another.'], [/\/envelope$/, 'Which envelope shapes this source’s level.'],
-    [/^mod\/env-/, 'An envelope you can map to any control, or pick as a source’s own.'], [/^mod\/lfo-/, 'A repeating or random movement you can map to any control.'], [/^filters\/filter-/, 'One of the two filters each note passes through. Each source picks its route on its own page.'],
+    [/^mod\/env-/, 'An envelope you can map to most knobs, or pick as a source’s own.'], [/^mod\/lfo-/, 'A repeating or random movement you can map to most knobs.'], [/^filters\/filter-/, 'One of the two filters each note passes through. Each source picks its route on its own page.'],
     [/^(dashboard|mix)\//, 'The controls you reach for first. The rest are on its own page.'], [/^sub\/sub$/, 'One plain low note under the rest.'], [/^noise\/noise$/, 'Noise, from a rumble to a hiss.']];
   P.sectionWords = function (id) { var k = KINDS.find(function (q) { return q[0].test(id); }); return SECTIONS[id] || (k ? k[1] : null); };
 
@@ -219,7 +219,7 @@
   var DRAWN = 'A drawing of the settings, not the sound itself', SWAP = {
     'Exempt by default': 'Left alone', 'So a random patch stays in the song’s key (ADR-321).': 'A draw never changes these, so the sound stays in the song’s key.',
     'Architecture and parameters at every unlocked level': 'Changes switches, menus and knobs in every part that isn’t locked', 'Numbers only: every unlocked level’s parameters': 'Changes only the knobs in every part that isn’t locked',
-    'One step back: a draw is one undo step': 'Takes back the last draw', 'Copies this level’s settings between two corners (ADR-322 r1)': 'Copies this part’s settings from one corner to another',
+    'One step back: a draw is one undo step': 'Undoes your last change; a whole draw counts as one', 'Copies this level’s settings between two corners (ADR-322 r1)': 'Copies this part’s settings from one corner to another',
     'Chaos and Amount bound the next draw. Moving them never changes the sound.': 'Chaos is how far the next draw may go, and Amount is how many controls it moves. Moving them changes no sound.',
     'Nothing structural here': 'No switches or menus here', 'No continuous rows here': 'No knobs here', 'Architecture': 'Switches and menus', 'Parameters': 'Knobs', 'Level': 'Part', 'ARCH': 'MENUS', 'PARAMS': 'KNOBS', 'Randomize parameters': 'Randomize knobs',
     'SAMPLE, not the engine’s output': DRAWN, 'SAMPLE: a drawing of the settings, not the engine’s output': DRAWN, 'A drawing of the settings the layout names, never the engine’s output': DRAWN,
@@ -244,7 +244,7 @@
   var COUNTS = [[/^(\d+) structural rows$/, 'switch or menu', 'switches and menus'], [/^(\d+) continuous rows$/, 'knob', 'knobs']];
   var plain = P.plain = function (t) {
     if (Object.prototype.hasOwnProperty.call(SWAP, t)) return SWAP[t];
-    for (var i = 0; i < COUNTS.length; i++) { var m = COUNTS[i][0].exec(t); if (m) return 'Changes ' + m[1] + ' ' + (m[1] === '1' ? COUNTS[i][1] : COUNTS[i][2]) + ' here'; }
+    for (var i = 0; i < COUNTS.length; i++) { var m = COUNTS[i][0].exec(t); if (m) return 'Changes up to ' + m[1] + ' ' + (m[1] === '1' ? COUNTS[i][1] : COUNTS[i][2]) + ' here'; }
     return t;
   };
   P.plainly = function (el) {

@@ -63,7 +63,8 @@
   R.rows.forEach(function (q) {
     var fx = /^fx\/(\d+)\//.exec(q.key), lfo = /^lfo(\d)\./.exec(q.key), slot = fx && R.slots.filter(function (s) { return s.slot === +fx[1]; })[0];
     var opts = q.options && q.options.length === 2 && q.options.join().toLowerCase() === 'off,on' ? ['off', 'on'] : q.options;
-    var r = row(q.key, slot ? nice(q.label, slot.name) : lfo ? nice(q.label, 'LFO ' + lfo[1]) : q.label, { law: q.law, lo: q.lo, hi: q.hi, n: q.n, d: q.d, x: q.x, unit: q.unit, options: opts, route: q.route, 'class': lfo ? undefined : 'D' });
+    var cut = q.law === 'io-cut';   // the rack plays a cut-only gain straight across its range, 0 dB at the top; the shell's law has 0 dB at the middle, so a reset would have turned it down 12 dB
+    var r = row(q.key, slot ? nice(q.label, slot.name) : lfo ? nice(q.label, 'LFO ' + lfo[1]) : q.label, { law: cut ? 'lin' : q.law, lo: q.lo, hi: q.hi, n: q.n, d: cut ? (q.x - q.lo) / (q.hi - q.lo) : q.d, x: q.x, unit: q.unit, options: opts, route: q.route, 'class': lfo ? undefined : 'D' });
     r.block = slot ? slot.name : lfo ? 'lfo' + lfo[1] : r.block;
   });
   R.slots.forEach(function (s) { var r = row('fx/' + s.slot + '.on', s.name + ' on', { n: 2, d: s.on ? 1 : 0, options: ['off', 'on'], 'class': 'D' }); r.block = s.name; });
@@ -117,7 +118,7 @@
   }
   function wavetable(pid, o) {
     var k = function (s, x) { return ctl(o + '.' + s, x); };
-    return group(pid, 'wavetable', 'Wavetable', [k('table', { sub: 'Table' }), k('tablePos', { sub: 'Table', abbr: 'Pos' }), k('tableSpread', { sub: 'Table', abbr: 'Sprd' }), k('tableLaw', { sub: 'Table' }),
+    return group(pid, 'wavetable', 'Wavetable', [k('table', { sub: 'Table' }), k('tablePos', { sub: 'Table', abbr: 'Pos' }), k('tableSpread', { sub: 'Table', abbr: 'Sprd', live: { key: o + '.tableLaw', is: ['linear'] } }), k('tableLaw', { sub: 'Table' }),
       k('wt.sync', { sub: 'Shape' }), k('wt.syncSoft', { sub: 'Shape', abbr: 'Soft' }), k('wt.asym', { sub: 'Shape', abbr: 'Asym' }), k('wt.bend', { sub: 'Shape' })]);
   }
   var toThree = function (o) { return JSON.parse(JSON.stringify(o).split('osc1').join('osc3').split('osc-1').join('osc-3').split('Osc 1').join('Osc 3')); };
@@ -138,7 +139,7 @@
   var is = function (k) { return { key: 'glide.law', is: [].slice.call(arguments) }; }, moving = { key: 'glide.law', not: ['off'] }, grid = { key: 'glide.quantize', not: ['off'] };
   D.pages.push(newPage('glide', 'Glide', 'How a note moves to the next one', [
     group('glide', 'glide', 'Glide', [ctl('glide.law', { widget: 'pills' }), ctl('glide.time', { live: is('time') }), ctl('glide.rate', { live: is('rate') }), ctl('glide.lag', { live: is('lag') }),
-      ctl('glide.spring', { live: is('spring') }), ctl('glide.damping', { live: is('spring') }), ctl('glide.distance', { live: moving }), ctl('glide.from', { live: moving }), ctl('glide.chord', { live: moving })]),
+      ctl('glide.spring', { live: is('spring') }), ctl('glide.damping', { live: is('spring') }), ctl('glide.distance', { live: is('spring') }), ctl('glide.from', { live: moving }), ctl('glide.chord', { live: moving })]),
     group('glide', 'scale', 'Scale', [ctl('glide.quantize'), ctl('glide.scale', { live: { key: 'glide.quantize', is: ['scale'] } }), ctl('glide.root', { live: { key: 'glide.quantize', is: ['scale'] } }), ctl('glide.hysteresis', { live: grid }), ctl('glide.stepTime', { live: grid })]),
     group('glide', 'bend', 'Pitch wheel', [ctl('glide.bendRange', { abbr: 'Range', size: 'utility' })])], ROOMY));
 
@@ -147,12 +148,14 @@
     return group('mix', o, ['Osc 1', 'Osc 2', 'Osc 3', 'Sub', 'Noise'][i], [ctl(o + '.on', { role: 'power' }), ctl('mix.' + o, { abbr: 'Level', size: 'utility' }), ctl(o + '.pan', { abbr: 'Pan', size: 'utility' }), ctl(o + '.mute', { abbr: 'Mute' }), ctl(o + '.solo', { abbr: 'Solo' })]);
   }).concat([group('mix', 'out', 'Output', [ctl('out.level', { abbr: 'Level', size: 'utility' })])]), ROOMY));
 
+  // The corner that switches and menus take is Quantum's pick under every law, so these three are never idle
+  page('morph').groups.forEach(function (g) { g.controls.forEach(function (c) { if (/^morph\.(temperature|cohesion|seed)$/.test(c.key)) c.live = null; }); });
   // Mod: ENV 2 and 3 are there already; the four LFOs join them
   var mod = page('mod');
   mod.note = 'Envelopes, LFOs, and what each one moves'; dash.note = 'One card a source: its switch, its picture and the knobs you reach for first';
   D.pages.forEach(function (p) { p.cite = null; p.groups.forEach(function (g) { if (/[A-Z]-?\d|D\.2/.test(g.tag || '')) g.tag = null; });   // a section's tag named its spec clause
      if (p.id === 'morph') p.note = 'Four corners, one pad: each corner is a whole sound, and the pad moves between them'; if (p.id === 'random') p.note = 'New sounds from this one, as far as you let them go';
-    var said = { main: 'The morph pad, the macros, and the controls you reach for first', sub: 'One plain low note under the rest', noise: 'Noise, from a rumble to a hiss, with three ways to shape it', settings: 'How the instrument runs; not part of a sound' }[p.id]; if (said) p.note = said; });
+    var said = { main: 'The morph pad, the macros, and the controls you reach for first', sub: 'One plain low note under the rest', noise: 'Noise, from a rumble to a hiss, with three ways to shape it', settings: 'How the instrument runs. Choosing a factory sound sets Polyphony and Quality to that sound’s values' }[p.id]; if (said) p.note = said; });
   [1, 2, 3, 4].forEach(function (n) {
     var f = 'lfo' + n + '.', when = function (k) { return { key: f + k, is: ['on'] }; };
     mod.groups.push(group('mod', 'lfo-' + n, 'LFO ' + n, R.rows.filter(function (q) { return q.key.indexOf(f) === 0; }).map(function (q) {
@@ -202,6 +205,9 @@
   P.slots = R.slots;
   /* GUI-100 A3: the sub's Pulse plays at the width a square has unless a saved sound set another, so it is offered only where a sound uses it. Every index stays. */
   P.onlyInUse = { 'sub.wave': 'pulse' };
+  /* RC-7.4: each Division menu, and the two switches that add their lengths to it */
+  P.lengths = { 'morph.stepDivision': { triplet: 'morph.stepTriplet', dotted: 'morph.stepDotted' } };
+  [1, 2, 3, 4].forEach(function (n) { P.lengths['lfo' + n + '.division'] = { triplet: 'lfo' + n + '.triplet', dotted: 'lfo' + n + '.dotted' }; });
   /* What the plug-in's hello says of its rack: why each effect can't be used in this build, by module ('' when it can). A late module's option
      names and their number arrive here, and only here. Until the hello, and on a build that describes no rack, a late module is absent. */
   P.meet = function (said) {

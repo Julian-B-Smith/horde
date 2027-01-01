@@ -471,7 +471,17 @@ const PLAY_MENUS = `(async () => {
     await press('triplet'); const kept = sel.selectedOptions[0] && sel.selectedOptions[0].text, left = rows();
     lfos.push({ n, none, t, d, both, back, moved, sent, kept, left });
   }
-  return { menu, lfos };
+  // the morph step's own Division menu, under Stepped and Sync, set by its own controls and put back after
+  [...document.querySelectorAll('#pnav .pn-g')].find(b => b.textContent.trim() === 'Morph')?.click(); await wait(500);
+  const g = s => document.querySelector('#page-morph [data-key="morph.' + s + '"]'), radios = () => [...g('law').querySelectorAll('[role="radio"]')], law = async i => { radios()[i].click(); await wait(200); }, flip = async s => { g(s).querySelector('button').click(); await wait(200); };
+  const ms = g('stepDivision') && g('stepDivision').querySelector('select'); let step = { missing: true };
+  if (ms && g('stepTriplet') && g('stepDotted')) { const was = radios().findIndex(b => b.getAttribute('aria-checked') === 'true'), rows = () => [...ms.options].map(o => o.text).join(), D = 'morph.stepDivision';
+    await law(window.GUI3_DATA.params.find(r => r.key === 'morph.law').options.indexOf('Stepped')); await flip('stepSync'); const at = window.__sent.length, none = rows(); await flip('stepTriplet'); const t = rows(); await flip('stepDotted'); const both = rows(); await flip('stepTriplet'); const d = rows(); await flip('stepDotted'); const back = rows();
+    const moved = window.__sent.slice(at).some(m => m.type === 'morph' && D in m.settings), idle = g('stepDivision').classList.contains('idle');
+    await flip('stepTriplet'); const one = [...ms.options].find(o => o.text === '1/8T'); if (one) { ms.value = one.value; ms.dispatchEvent(new Event('change', { bubbles: true })); await wait(200); }
+    const sets = window.__sent.filter(m => m.type === 'morph' && D in m.settings), sent = sets.length ? sets[sets.length - 1].settings[D] : null; await flip('stepTriplet'); const kept = ms.selectedOptions[0] && ms.selectedOptions[0].text, left = rows();
+    step = { none, t, d, both, back, moved, sent, kept, left, idle }; await flip('stepSync'); await law(was); }
+  return { menu, lfos, step };
 })()`;
 const DIVS = ['1/32', '1/16T', '1/32D', '1/16', '1/8T', '1/16D', '1/8', '1/4T', '1/8D', '1/4', '1/2T', '1/4D', '1/2', '1 bar T', '1/2D', '1 bar', '2 bars T', '1 bar D', '2 bars', '4 bars T', '2 bars D', '4 bars'];   // RC-7.4's table, in its order
 function menuFaults(m) {
@@ -479,11 +489,12 @@ function menuFaults(m) {
   const bad = [], list = (t, d, now) => DIVS.filter(x => x === now || (/T$/.test(x) ? t : /D$/.test(x) ? d : true)).join(), p = m.menu;
   if (!p) bad.push('the preset bar opened no menu');
   else if (p.left < 0 || p.right < 0 || p.down < 0 || p.side > 0 || p.cut.length || p.names !== BANK_NAMES.length) bad.push(`the preset menu is not whole inside the window: ${p.left} px from its left, ${p.right} from its right, ${p.down} from its foot, ${p.names} factory names, ${p.cut.length} cut short (${p.cut.slice(0, 3).join(', ')})`);
-  m.lfos.forEach(l => {
-    if (l.missing) { bad.push(`LFO ${l.n} shows no Division, Triplets and Dotted together`); return; }
-    if (l.none !== list(0, 0) || l.t !== list(1, 0) || l.d !== list(0, 1) || l.both !== list(1, 1) || l.back !== l.none) bad.push(`LFO ${l.n}'s Triplets and Dotted don't filter its Division menu: ${[l.none, l.t, l.d, l.both].map(x => x.split(',').length).join('/')} rows, not 8/15/15/22, or the wrong ones`);
-    if (l.moved) bad.push(`LFO ${l.n}: a menu switch sent a division`);
-    if (l.sent === null || Math.abs(l.sent - 4 / 21) > 1e-9 || l.kept !== '1/8T' || l.left !== list(0, 0, '1/8T')) bad.push(`LFO ${l.n}: 1/8T sent ${l.sent} and reads ${l.kept} with Triplets off again`);
+  m.lfos.map(l => ({ ...l, who: 'LFO ' + l.n })).concat({ ...m.step, who: 'the morph step' }).forEach(l => {
+    if (l.missing) { bad.push(`${l.who} shows no Division, Triplets and Dotted together`); return; }
+    if (l.none !== list(0, 0) || l.t !== list(1, 0) || l.d !== list(0, 1) || l.both !== list(1, 1) || l.back !== l.none) bad.push(`${l.who}'s Triplets and Dotted don't filter its Division menu: ${[l.none, l.t, l.d, l.both].map(x => x.split(',').length).join('/')} rows, not 8/15/15/22, or the wrong ones`);
+    if (l.idle) bad.push(`${l.who}: its Division stayed idle with Sync on, so nothing here was heard`);
+    if (l.moved) bad.push(`${l.who}: a menu switch sent a division`);
+    if (l.sent === null || Math.abs(l.sent - 4 / 21) > 1e-9 || l.kept !== '1/8T' || l.left !== list(0, 0, '1/8T')) bad.push(`${l.who}: 1/8T sent ${l.sent} and reads ${l.kept} with Triplets off again`);
   });
   return bad;
 }
@@ -537,8 +548,9 @@ const PLAY_WORDS = `(async () => {
   const waves = () => [...document.querySelectorAll('#page-sub .pv-grid [data-key="sub.wave"] [role="radio"]')].filter(b => b.getClientRects().length).map(b => b.title).join();
   await say({ params: { 'sub.wave': 3 / 6 } }); const without = waves(), at = window.__sent.length, sq = [...document.querySelectorAll('#page-sub .pv-grid [data-key="sub.wave"] [role="radio"]')].find(b => b.title === 'bump'); if (sq) sq.click(); await wait(200);
   const wrote = (window.__sent.slice(at).find(m => (m.type === 'set' || m.type === 'corner') && 'sub.wave' in m.values) || { values: {} }).values['sub.wave']; await say({ params: { 'sub.wave': 4 / 6 } }); const used = waves();
-  await go(window.GUI3_DATA.pages.find(p => p.id === 'settings')); const cost = /times the CPU/.test(document.getElementById('page-settings').textContent);
-  return { n: seen.size, silent, coded: [...coded], lost, unseen, without, wrote, used, cost };
+  await go(window.GUI3_DATA.pages.find(p => p.id === 'settings')); const cost = /uses more CPU/.test(document.getElementById('page-settings').textContent);
+  const vol = window.GUI3_DATA.params.find(r => r.key === 'fx/3/io.outGain'), volume = [0, .5, vol.default_v].map(v => window.GUI3Engine.display(vol, v)).join();
+  return { n: seen.size, silent, coded: [...coded], lost, unseen, without, wrote, used, cost, volume };
 })()`;
 function wordFaults(w) {
   if (!w) return ['the page’s words were never read'];
@@ -548,19 +560,20 @@ function wordFaults(w) {
   if (w.silent.length) bad.push('no words for ' + few(w.silent));
   if (w.coded.length) bad.push('developer text: ' + few(w.coded));
   if (w.without !== 'sine,triangle,square,saw,bump,smooth square' || w.used !== 'sine,triangle,square,saw,pulse,bump,smooth square' || !(Math.abs(w.wrote - 5 / 6) < 1e-6)) bad.push(`the Wave buttons read ${w.without}, with Pulse in use ${w.used}, and Bump wrote ${w.wrote}`);
+  if (w.volume !== '\u221224.00 dB,\u221212.00 dB,0.00 dB') bad.push('the limiter\u2019s Volume reads ' + w.volume + ' at the bottom, the middle and its default, not what the rack plays there');
   if (!w.cost) bad.push('nothing beside Quality says what High costs');
   return bad;
 }
-const WORD_PLANT = [["'env#.attack': 'Time from the start of a note to full level.', ", ''], ["'Time from full level down to Sustain.'", "'Time from full level down to Sustain (VO-8).'"], ["text: 'High quality costs about 1.5 to 1.7 times the CPU.'", "text: ''"]];
+const WORD_PLANT = [["'env#.attack': 'Time from the start of a note to full level.', ", ''], ["'Time from full level down to Sustain.'", "'Time from full level down to Sustain (VO-8).'"], ["text: 'High quality uses more CPU.'", "text: ''"], ["cut = q.law === 'io-cut';", 'cut = false;']];
 const PAD_PLANT = [["dev.begin(path + ' (drag)', keys)", "dev.begin(path + ' (drag)')"], ['if (!HOST || on === padHeld', 'if (HOST || on === padHeld']];
 const MENU_PLANT = [...PAD_PLANT, ...WORD_PLANT, ['.play-presets .play-list {', '.play-list {'], ['const offer = offered(row), sel', 'const offer = null, sel']];
 function menuVerdict(r, plant, red) {
   const pads = padFaults(r.pads), padSeen = padFaults(plant.pads); if (pads.length) red.push('The 1.0 page\u2019s pads: ' + pads.join('; '));
   if (padSeen.filter(x => /0\+0 begins/.test(x)).length !== 3) red.push('CONTROL: with the pads\u2019 touches withheld the page read ' + (padSeen.join('; ') || 'clean') + ', so the count of touches proves nothing');
   const words = wordFaults(r.words), wordSeen = wordFaults(plant.words).join('; '); if (words.length) red.push('The 1.0 page\u2019s words: ' + words.join('; '));
-  if (!/developer text/.test(wordSeen) || !/Wave buttons/.test(wordSeen) || !/what High costs/.test(wordSeen) || !/no words for/.test(wordSeen)) red.push('CONTROL: with a sentence gone, a clause number in another, and the Wave filter and the cost withheld, the page read ' + (wordSeen || 'clean') + ', so the reading of its words proves nothing');
+  if (!/developer text/.test(wordSeen) || !/Wave buttons/.test(wordSeen) || !/what High costs/.test(wordSeen) || !/limiter\u2019s Volume/.test(wordSeen) || !/no words for/.test(wordSeen)) red.push('CONTROL: with a sentence gone, a clause number in another, and the Wave filter, the cost and the limiter’s gain law withheld, the page read ' + (wordSeen || 'clean') + ', so the reading of its words proves nothing');
   const bad = menuFaults(r.menus), seen = menuFaults(plant.menus).join('; '); if (bad.length) red.push('The 1.0 page\u2019s menus: ' + bad.join('; '));
-  if (!/not whole inside/.test(seen) || (seen.match(/don't filter/g) || []).length !== 4) red.push('CONTROL: with both menu fixes withheld the page read ' + (seen || 'clean') + ', so these assertions prove nothing');
+  if (!/not whole inside/.test(seen) || (seen.match(/don't filter/g) || []).length !== 5) red.push('CONTROL: with both menu fixes withheld the page read ' + (seen || 'clean') + ', so these assertions prove nothing');
 }
 async function runPlay(chrome, url, frames, off) {
   const dir = await mkdtemp(join(tmpdir(), 'gui3-play-')), b = await cdp(chrome, dir);
