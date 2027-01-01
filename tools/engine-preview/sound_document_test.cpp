@@ -672,10 +672,9 @@ void session(const Schema& schema, const fs::path& scratch) {
   check(has(said(a), "\"favourite\":true"), "session", "favourite");
   send(a, "\"type\":\"library\",\"op\":\"rename\",\"from\":\"Pan\",\"to\":\"Pan 2\"");
   check(has(said(a), "\"current\":{\"name\":\"Pan 2\",\"user\":true"), "session", "rename");
-  // Renamed while a factory sound plays: that sound is not the preset, and a save must not write it over the preset.
+  // Renamed while a factory sound plays, picked by the host and so by no message: that sound is not the preset, and a save must not write it over the preset.
   send(a, "\"type\":\"library\",\"op\":\"save\""), said(a);
   const std::string kept = text_now(one);
-  send(a, "\"type\":\"preset\",\"index\":7");
   one.held = random_sound(r, schema), one.document = "";
   const std::string factory = text_now(one);
   said(a, 2);
