@@ -92,6 +92,13 @@ int main(int argc, char** argv) {
     const bool took = h.load(made);
     const Audio got = heard(h);
     say("absent", took && top(got) > 0.001, "a build without the module loads it and plays", fmt("peak %.3f", top(got)));
+    silence(h, 0.1);
+    std::string frames;
+    for (int i = 0; i < 4; ++i) {   // a page's first frames
+      if (const char* f = h.bridge->frame(h.plugin)) frames += f;
+      silence(h, 0.05);
+    }
+    say("absent", frames.find("fx[" + module + "]: this build hosts no such module") != std::string::npos, "and tells the page which effect is missing", "the load's notes");
     back = h.save();
     say("absent", !slot.empty() && slot_text(back, module) == slot, "and saves its slot back", "unchanged");
   }
