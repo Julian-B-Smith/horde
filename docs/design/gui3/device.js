@@ -439,15 +439,20 @@
     function apply(s) { st = JSON.parse(s); reown(); send(); sendModes(); sendMod(); rev++; }
     function changed() { sendMod(); rev++; }
 
-    /* A transaction: begin/end bracket one undo step. Nested begins join the outer one. */
+    /* A transaction: begin/end bracket one undo step. Nested begins join the outer one. `gestureKey` is a knob's own key, or for a drag
+       that writes several rows (GUI-100 A2) a list: each is one touch to the host, from the press if the list names it, else from the
+       first time it moves, and all of them end with the drag. */
     D.begin = function (label, gestureKey) {
-      if (tx) { tx.depth++; return; }
-      txCount++; tx = { label: label || 'Edit', before: snapshot(), depth: 1, key: gestureKey || null };
+      var list = Array.isArray(gestureKey) ? gestureKey : null;
+      if (tx) { tx.depth++; if (list) { tx.held = tx.held || []; list.forEach(touch); } return; }
+      txCount++; tx = { label: label || 'Edit', before: snapshot(), depth: 1, key: list ? null : gestureKey || null, held: list && [] };
+      if (list) list.forEach(touch);
       if (tx.key) transport.send({ type: 'gesture', seq: ++seq, key: tx.key, phase: 'begin' });
     };
     D.end = function () {
       if (!tx) return false;
       if (--tx.depth > 0) return false;
+      (tx.held || []).forEach(function (k) { say({ type: 'gesture', seq: ++seq, key: k, phase: 'end' }); });
       var t = tx; tx = null;
       if (t.key) transport.send({ type: 'gesture', seq: ++seq, key: t.key, phase: 'end' });
       var after = snapshot();
@@ -456,6 +461,17 @@
       var n = { i: nextNode++, parent: cur.i, tick: cur.tick + 1, label: t.label, before: t.before === cur.after ? cur.after : t.before, after: after, last: null };   // the same string, not a copy, when nothing moved between gestures
       nodes.forEach(function (q) { if (q.tick >= n.tick) n.tick = q.tick + 1; });   // ticks only go up, so newest first holds across branches
       nodes.push(n); cur = n; evict(); return true;
+    };
+    function touch(key) {
+      if (!tx || !tx.held || tx.key === key || tx.held.indexOf(key) >= 0) return;
+      tx.held.push(key); say({ type: 'gesture', seq: ++seq, key: key, phase: 'begin' });
+    }
+    /* The Morph pad's touch: both axes, from the press to the release. Apart from begin/end, since the position is no undo step. */
+    var padHeld = false;
+    D.padTouch = function (on) {
+      if (!HOST || on === padHeld || (on && !st.morphOn)) return;
+      padHeld = on; if (!on) flushPosition();   // the last position first, or the host would get it after the touch ended
+      ['morph.x', 'morph.y'].forEach(function (k) { transport.send({ type: 'gesture', seq: ++seq, key: k, phase: on ? 'begin' : 'end' }); });
     };
     D.inTx = function () { return !!tx; };
     D.gestureKey = function () { return tx && tx.key; };
@@ -491,6 +507,7 @@
       v = snap(r, v);
       if (key === 'morph.on') { D.setMorph({ on: v >= 0.5 }); return v; }
       if (key === 'morph.audible') { D.setAudible(Math.round(v * 3)); return v; }
+      touch(key);
       // An Exempt key has one value, whichever corner a face addresses, so the four never part (MO-12). Morph off's freeze has no corner to protect here.
       if (st.modes[key] === 'exempt') {
         if (st.corners[0][key] === v) { if (key in fromEngine && fromEngine[key] !== v) { send([key]); changed(); } return v; }
