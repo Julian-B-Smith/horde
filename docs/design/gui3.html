@@ -713,12 +713,12 @@ function mountControl(ctl, pageId, path, opts) {
       };
     } else if (ctl.widget === 'select') {
       const sel = h('select', { class: 'hd-select hd-focus', 'aria-label': path });
-      const offer = offered(row); let had = null;
-      if (!offer) row.options.forEach((t, i) => sel.append(h('option', { value: String(i), text: t })));
+      const offer = offered(row), list = is => sel.replaceChildren(...is.map(n => h('option', { value: String(n), text: row.options[n] }))); let had = null;
+      list(row.options.map((t, i) => i));   // whole until the first draw filters it, so a window not drawn yet never holds an empty menu
       sel.addEventListener('change', () => writeStep(row, path, +sel.value));
       host.append(h('div', { class: 'hd-col' }, lab, sel));
       set = i => {
-        if (offer) { const is = offer(i), k = is.join(); if (k !== had) { had = k; sel.replaceChildren(...is.map(n => h('option', { value: String(n), text: row.options[n] }))); } }
+        if (offer) { const is = offer(i), k = is.join(); if (k !== had) { had = k; list(is); } }
         if (sel.value !== String(i)) sel.value = String(i); sel.title = row.options[i] || '';
       };
     } else {                                      // stepper: a range too long to list (an oscillator's seed)

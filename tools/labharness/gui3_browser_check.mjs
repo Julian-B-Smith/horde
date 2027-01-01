@@ -488,7 +488,7 @@ function menuFaults(m) {
   return bad;
 }
 /* The control's page: the kit's own left edge back on the menu, and a Division menu no switch filters. */
-const MENU_PLANT = [['.play-presets .play-list {', '.play-list {'], ['const offer = offered(row);', 'const offer = null;']];
+const MENU_PLANT = [['.play-presets .play-list {', '.play-list {'], ['const offer = offered(row),', 'const offer = null,']];
 function menuVerdict(r, plant, red) {
   const bad = menuFaults(r.menus), seen = menuFaults(plant.menus).join('; '); if (bad.length) red.push('The 1.0 page\u2019s menus: ' + bad.join('; '));
   if (!/not whole inside/.test(seen) || (seen.match(/don't filter/g) || []).length !== 4) red.push('CONTROL: with both menu fixes withheld the page read ' + (seen || 'clean') + ', so these assertions prove nothing');
