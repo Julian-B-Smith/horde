@@ -518,7 +518,7 @@ void check_scope(const char* ruled, const char* ledger) {
 
   // The entries a player starts from: an oscillator one leaves off in every corner starts there too, and stays there when it
   // is switched on, saved and opened again. One that an entry uses keeps what it was made with.
-  const auto table_at = [](Json& d, int corner, const std::string& slot) { const Json* at = d.find("corners")->items[std::size_t(corner)].find("tables")->find(slot); return at ? at->find("name")->text : std::string(); };
+  const auto table_at = [](Json& d, int corner, const std::string& slot) { Json* at = d.find("corners")->items[std::size_t(corner)].find("tables")->find(slot); return at ? at->find("name")->text : std::string(); };
   const auto text_at = [](Json& d, int corner, const std::string& key) { const Json* at = d.find("corners")->items[std::size_t(corner)].find("params")->find(key); return at ? at->text : std::string(); };
   int idle = 0, used = 0, size = 0;
   std::string off_even;
@@ -610,7 +610,7 @@ void check_start() {
     if (int(names.size()) != int(info.max_value) + 1) same_name += std::string(" ") + info.name;
     if (std::string(info.name).starts_with("filter") && std::string(info.name).ends_with(".type")) types += fmt(" %d", int(info.max_value) + 1);
   }
-  say("start", same_name.empty() && types == " 6 6", "a host's choices", same_name.empty() ? fmt("%d rows, each step its own name; filter types:%s", choices, types) : "one name twice:" + same_name);
+  say("start", same_name.empty() && types == " 6 6", "a host's choices", same_name.empty() ? fmt("%d rows, each step its own name; filter types:%s", choices, types.c_str()) : "one name twice:" + same_name);
 }
 
 #ifndef SOUND_PROBE_MAIN   // preset_probe.cpp includes this file for its host and its sounds
