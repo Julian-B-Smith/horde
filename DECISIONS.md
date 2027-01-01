@@ -16083,6 +16083,8 @@ The lead asked for this page on 2026-12-31 (ADR-439), from the scope sheet the h
 2. **An effect the build lacks says "Not in this build"** and its card holds nothing to press. `hello`'s slot list decides, for every effect.
 3. **The page sends `library/list` after `hello`** and when the preset list opens: until a first library message the plug-in's presets and undo are off.
 
+**A2 (2027-01-01, the lead's review of the joined build).** **A drag is one touch to the host on every row it writes:** one begin and one end a row, with every value between them. An effect's pad and the Morph pad touch both axes from the press. The envelope, the phase ring and the wavetable viewer touch a row when it first moves. A press on the Morph pad that may be a pin, a waypoint or a boundary touches nothing until the puck moves. Until the plug-in acts on the Morph pad's touch (GN-71), a host still records that pad a step at a time.
+
 **Limit:** the page can't edit one corner's depth alone, and a route onto another route's depth is kept but not shown (GN-70). gui3.html opened on its own, and the demo, keep the old page.
 
 **FX device (ADR-254):** the effect cards read only the slot list and the row data, so its shell can use them as they are; the preset strip needs the same `library` messages there. **State:** none new; the page stores nothing of its own.

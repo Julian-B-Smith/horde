@@ -146,6 +146,7 @@ struct Message {
   bool unknown_type = false;           // Held because nobody knows the type
   int gesture_row = -1;                // Gesture on an engine row, else -1 (then it reaches neither engine nor host)
   int gesture_test = -1;               // Gesture on a test row (B711): its TestKeys index, else -1
+  int gesture_pad = -1;                // Gesture on the morph pad's axis: 0 morph.x, 1 morph.y (GN-71), else -1
   bool gesture_begin = false;
   std::string gesture_key;
   Want want;                           // Want

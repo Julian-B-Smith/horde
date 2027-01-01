@@ -655,6 +655,14 @@ void session(const Schema& schema, const fs::path& scratch) {
   send(a, "\"type\":\"undo\"");
   check(text_now(one) == t3, "history", "a gesture was more than one step");
   said(a);
+  send(a, "\"type\":\"gesture\",\"key\":\"morph.x\",\"phase\":\"begin\""), send(a, "\"type\":\"gesture\",\"key\":\"morph.y\",\"phase\":\"begin\"");
+  edit(a, one, 3, at(0.6));
+  const std::string held_pad = said(a, 60);   // the pad still down: the edit under it is a step of its own, by its own name
+  check(has(held_pad, corner_key.c_str()) && !has(held_pad, "morph.x") && has(held_pad, "\"undo\":{"), "history", "an edit made while the pad is held waits for it, or takes its name");
+  send(a, "\"type\":\"gesture\",\"key\":\"morph.x\",\"phase\":\"end\""), send(a, "\"type\":\"gesture\",\"key\":\"morph.y\",\"phase\":\"end\"");
+  send(a, "\"type\":\"undo\"");
+  check(text_now(one) == t3, "history", "an edit made while the pad is held was not one step");
+  said(a);
   send(a, "\"type\":\"morph\",\"settings\":{}"), one.held.patch["morph.x"] = 0.4;
   check(!has(said(a, 20), "\"undo\":{\"kind\":\"morph\""), "history", "the pad's move became a step");
   one.held.patch.erase("morph.x");   // not in this schema: it would come back as a member nobody knows

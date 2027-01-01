@@ -257,9 +257,9 @@ async function splashPart(chrome, base, eb, frames, red, slow) {
    names reach the preset bar and its next button sends `preset`; and the feed's gates change as frames
    play. The control: the same load with the replay frozen must show ONE set of gates, or the detector can't see frames advance. */
 /* The plug-in build's two steps (B628): gui3_inline.py, then embed_file.py's policy. Python, as the build is; a failure is red. */
-function embedPage() {
+function embedPage(swaps = []) {   // swaps: [text, text] pairs changed before the policy is written, for a page broken on purpose
   const tools = resolve(dirname(fileURLToPath(import.meta.url)), '..');
-  const r = spawnSync('python3', ['-c', 'import sys; sys.path.insert(0, sys.argv[1]); import gui3_inline, embed_file; sys.stdout.write(embed_file.with_csp(gui3_inline.inline()))', tools], { encoding: 'utf8', maxBuffer: 1 << 26 });
+  const r = spawnSync('python3', ['-c', 'import sys; sys.path.insert(0, sys.argv[1]); import json, gui3_inline, embed_file\nt = gui3_inline.inline()\nfor a, b in json.loads(sys.argv[2]):\n    assert t.count(a) == 1, "a plant no longer matches the page: " + a\n    t = t.replace(a, b)\nsys.stdout.write(embed_file.with_csp(t))', tools, JSON.stringify(swaps)], { encoding: 'utf8', maxBuffer: 1 << 26 });
   if (r.status !== 0) throw new Error('building the embedded page failed: ' + (r.stderr || '').trim().split('\n').slice(-1)[0]);
   return r.stdout;
 }
@@ -446,6 +446,85 @@ const PLAY_SAID = `(async () => {
   const list = (document.querySelector('.play-list') || {}).innerText || ''; return { unsaid, here, gone, sent, asks, order: [...document.querySelectorAll('#page-fx .play-fx > section')].map(c => c.getAttribute('aria-label').slice(5)).join(), rack: HORDE_PLAY_ROWS.slots.slice().sort((a, b) => a.chain - b.chain).map(s => s.name).join(),
     listed: /Glass/.test(list), undo: document.querySelector('.play-presets [aria-label="Undo"]').title };
 })()`;
+/* The preset menu stands inside the device with no name cut short, and an LFO's Triplets and Dotted filter its Division menu (RC-7.4) in all
+   four combinations: real clicks on the switches, the chosen row kept when its switch goes off, and no division sent by a switch. */
+const BANK_NAMES = ((t, d) => t.patches.map(x => x.name).concat(d.presets.map(x => 'Demo (morph): ' + x.name)))(...['test_bank', 'demo_bank'].map(f => JSON.parse(readFileSync(join(ROOT, '../tools/engine-preview/' + f + '.json'), 'utf8'))));   // the names the plug-in sends
+const PLAY_MENUS = `(async () => {
+  const wait = ms => new Promise(r => setTimeout(r, ms)), say = async f => { window.hordeNativeSnapshot(Object.assign({ ack: window.__sent[window.__sent.length - 1].seq }, f)); await wait(250); };
+  await say({ presets: { names: ${JSON.stringify(BANK_NAMES)}, index: 0 } });
+  const bar = document.querySelector('#presetHost .pb-name'); if (!document.querySelector('.play-list')) { bar.click(); await wait(200); }
+  const list = document.querySelector('.play-list'), L = list && list.getBoundingClientRect(), W = document.getElementById('win').getBoundingClientRect();
+  const menu = list && { left: Math.round(L.left - W.left), right: Math.round(W.right - L.right), down: Math.round(W.bottom - L.bottom), names: list.querySelectorAll('.play-cols > :last-child .pb-item').length, side: list.scrollWidth - list.clientWidth,
+    cut: [...list.querySelectorAll('.pb-item')].filter(e => e.scrollWidth > e.clientWidth || e.getBoundingClientRect().right > W.right).map(e => e.textContent) };
+  if (list) bar.click();
+  [...document.querySelectorAll('#pnav .pn-g')].find(b => b.textContent.trim() === 'Mod')?.click(); await wait(500);
+  const lfos = []; for (const n of [1, 2, 3, 4]) {
+    const q = s => document.querySelector('#page-mod [data-key="lfo' + n + '.' + s + '"]'), src = [...document.querySelectorAll('#page-mod button, #page-mod [role="option"], #page-mod [role="tab"], #page-mod [tabindex]')].find(e => e.textContent.trim().startsWith('LFO ' + n));
+    if (!q('division') && src) { src.click(); await wait(300); }
+    const sel = q('division') && q('division').querySelector('select'), press = async s => { q(s).querySelector('button').click(); await wait(200); }, rows = () => [...sel.options].map(o => o.text).join();
+    if (!sel || !q('triplet') || !q('dotted')) { lfos.push({ n, missing: true }); continue; }
+    await say({ params: { ['lfo' + n + '.sync']: 1 } });
+    const at = window.__sent.length, none = rows(); await press('triplet'); const t = rows(); await press('dotted'); const both = rows(); await press('triplet'); const d = rows(); await press('dotted'); const back = rows();
+    const moved = window.__sent.slice(at).some(m => m.type === 'set' && ('lfo' + n + '.division') in m.values);
+    await press('triplet'); const one = [...sel.options].find(o => o.text === '1/8T'); if (one) { sel.value = one.value; sel.dispatchEvent(new Event('change', { bubbles: true })); await wait(200); }
+    const sets = window.__sent.filter(m => m.type === 'set' && ('lfo' + n + '.division') in m.values), sent = sets.length ? sets[sets.length - 1].values['lfo' + n + '.division'] : null;
+    await press('triplet'); const kept = sel.selectedOptions[0] && sel.selectedOptions[0].text, left = rows();
+    lfos.push({ n, none, t, d, both, back, moved, sent, kept, left });
+  }
+  return { menu, lfos };
+})()`;
+const DIVS = ['1/32', '1/16T', '1/32D', '1/16', '1/8T', '1/16D', '1/8', '1/4T', '1/8D', '1/4', '1/2T', '1/4D', '1/2', '1 bar T', '1/2D', '1 bar', '2 bars T', '1 bar D', '2 bars', '4 bars T', '2 bars D', '4 bars'];   // RC-7.4's table, in its order
+function menuFaults(m) {
+  if (!m) return ['the page never got far enough to open its menus'];
+  const bad = [], list = (t, d, now) => DIVS.filter(x => x === now || (/T$/.test(x) ? t : /D$/.test(x) ? d : true)).join(), p = m.menu;
+  if (!p) bad.push('the preset bar opened no menu');
+  else if (p.left < 0 || p.right < 0 || p.down < 0 || p.side > 0 || p.cut.length || p.names !== BANK_NAMES.length) bad.push(`the preset menu is not whole inside the window: ${p.left} px from its left, ${p.right} from its right, ${p.down} from its foot, ${p.names} factory names, ${p.cut.length} cut short (${p.cut.slice(0, 3).join(', ')})`);
+  m.lfos.forEach(l => {
+    if (l.missing) { bad.push(`LFO ${l.n} shows no Division, Triplets and Dotted together`); return; }
+    if (l.none !== list(0, 0) || l.t !== list(1, 0) || l.d !== list(0, 1) || l.both !== list(1, 1) || l.back !== l.none) bad.push(`LFO ${l.n}'s Triplets and Dotted don't filter its Division menu: ${[l.none, l.t, l.d, l.both].map(x => x.split(',').length).join('/')} rows, not 8/15/15/22, or the wrong ones`);
+    if (l.moved) bad.push(`LFO ${l.n}: a menu switch sent a division`);
+    if (l.sent === null || Math.abs(l.sent - 4 / 21) > 1e-9 || l.kept !== '1/8T' || l.left !== list(0, 0, '1/8T')) bad.push(`LFO ${l.n}: 1/8T sent ${l.sent} and reads ${l.kept} with Triplets off again`);
+  });
+  return bad;
+}
+/* GUI-100 A2: a pad drag is one touch to the host on both axes, begun before the first value and ended after the last. Real drags on a hosted
+   effect's pad, on Main's Morph pad and on the Morph page's (pressed off the puck), then a click on a corner's pin, which touches nothing. */
+const PAD_AT = {
+  effect: `(async () => { const wait = ms => new Promise(r => setTimeout(r, ms)), late = HORDE_PLAY_ROWS.slots.find(s => s.late), patch = HORDE_PLAY_ROWS.rows.find(r => r.key.startsWith('fx/' + late.slot + '/') && /patch$/.test(r.key)).key;
+    window.hordeNativeSnapshot({ ack: window.__sent[window.__sent.length - 1].seq, hello: { build: 'stand-in', manifest_hash: GUI3_DATA.manifest_hash, slots: { refused: [], slots: [{ slot: late.slot, module: late.module, usable: true, keys: [{ key: patch, labels: ['One', 'Two', 'Three', 'Four', 'Five'] }] }] } } });
+    [...document.querySelectorAll('#pnav .pn-g')].find(b => b.textContent.trim() === 'FX').click(); await wait(600); const el = document.querySelector('#page-fx .play-xy'); el.scrollIntoView({ block: 'center' }); await wait(200); const r = el.getBoundingClientRect(); return { x: r.left, y: r.top, w: r.width, h: r.height, keys: HORDE_PLAY.pads[late.module] }; })()`,
+  ...Object.fromEntries([['main', 'Main', '#mainPad #padHost'], ['morph', 'Morph', '#morphPad']].map(([id, nav, sel]) => [id, `(async () => { const wait = ms => new Promise(r => setTimeout(r, ms)); if (document.getElementById('morphOn').getAttribute('aria-checked') !== 'true') document.getElementById('morphOn').click();
+    [...document.querySelectorAll('#pnav .pn-g')].find(b => b.textContent.trim() === '${nav}').click(); await wait(900); const el = document.querySelector('${sel}'), r = el.getBoundingClientRect(), c = el.querySelector('.corner').getBoundingClientRect(); return { x: r.left, y: r.top, w: r.width, h: r.height, keys: ['morph.x', 'morph.y'], pin: [c.left + c.width / 2, c.top + c.height / 2] }; })()`])) };
+async function padDrags(b) {
+  const out = {}, mark = () => b.evalIn('window.__sent.length'), ev = (type, x, y, buttons) => b.call('Input.dispatchMouseEvent', { type, x, y, button: buttons || type === 'mouseReleased' ? 'left' : 'none', buttons, clickCount: 1 });
+  const since = (n, keys) => b.evalIn(`window.__sent.slice(${n}).map(m => m.type === 'gesture' ? m.phase + ':' + m.key : m.type === 'position' ? 'at:' + m.x.toFixed(3) + ',' + m.y.toFixed(3) : m.type === 'set' && Object.keys(m.values).some(k => ${JSON.stringify(keys)}.includes(k)) ? 'at:' + Object.entries(m.values).map(([k, v]) => k + '=' + v.toFixed(3)).join() : null).filter(Boolean)`);
+  for (const id of ['effect', 'main', 'morph']) {
+    const p = await b.evalIn(PAD_AT[id]), n = await mark(), X = i => p.x + p.w * (.3 + i * .05), Y = i => p.y + p.h * (.35 + i * .03);
+    await ev('mouseMoved', X(0), Y(0), 0); await ev('mousePressed', X(0), Y(0), 1); await sleep(60); for (let i = 1; i <= 8; i++) { await ev('mouseMoved', X(i), Y(i), 1); await sleep(30); } await ev('mouseReleased', X(8), Y(8), 0); await sleep(300);
+    out[id] = { keys: p.keys, seq: await since(n, p.keys) };
+    if (p.pin) { const q = await mark(); await ev('mouseMoved', p.pin[0], p.pin[1], 0); await ev('mousePressed', p.pin[0], p.pin[1], 1); await ev('mouseReleased', p.pin[0], p.pin[1], 0); await sleep(200); out[id].pin = (await since(q, p.keys)).filter(x => !x.startsWith('at:'));
+      await ev('mousePressed', p.pin[0], p.pin[1], 1); await ev('mouseReleased', p.pin[0], p.pin[1], 0); await sleep(100); }   // the pin off again
+  }
+  return out;
+}
+function padFaults(d) {
+  if (!d) return ['the page never got far enough to drag a pad'];
+  const bad = []; Object.entries(d).forEach(([id, { keys, seq, pin }]) => {
+    const n = w => keys.map(k => seq.filter(x => x === w + ':' + k).length), ats = seq.filter(x => x.startsWith('at:')).length, mid = seq.slice(2, -2);
+    if (n('begin').join() !== '1,1' || n('end').join() !== '1,1' || ats < 4 || mid.some(x => !x.startsWith('at:'))) bad.push(`a drag on the ${id} pad sent ${n('begin').join('+')} begins and ${n('end').join('+')} ends around ${ats} values, not one of each per axis with every value between them: ${seq.slice(0, 3).join(' ')} \u2026 ${seq.slice(-3).join(' ')}`);
+    if (pin && pin.length) bad.push(`a click on a corner\u2019s pin on the ${id} pad sent ${pin.join(' ')}`);
+  });
+  return bad;
+}
+/* The control's page: the kit's own left edge back on the menu, a Division menu no switch filters, and pads that hold no touch. */
+const PAD_PLANT = [["dev.begin(path + ' (drag)', keys)", "dev.begin(path + ' (drag)')"], ['if (!HOST || on === padHeld', 'if (HOST || on === padHeld']];
+const MENU_PLANT = [...PAD_PLANT, ['.play-presets .play-list {', '.play-list {'], ['const offer = offered(row),', 'const offer = null,']];
+function menuVerdict(r, plant, red) {
+  const pads = padFaults(r.pads), padSeen = padFaults(plant.pads); if (pads.length) red.push('The 1.0 page\u2019s pads: ' + pads.join('; '));
+  if (padSeen.filter(x => /0\+0 begins/.test(x)).length !== 3) red.push('CONTROL: with the pads\u2019 touches withheld the page read ' + (padSeen.join('; ') || 'clean') + ', so the count of touches proves nothing');
+  const bad = menuFaults(r.menus), seen = menuFaults(plant.menus).join('; '); if (bad.length) red.push('The 1.0 page\u2019s menus: ' + bad.join('; '));
+  if (!/not whole inside/.test(seen) || (seen.match(/don't filter/g) || []).length !== 4) red.push('CONTROL: with both menu fixes withheld the page read ' + (seen || 'clean') + ', so these assertions prove nothing');
+}
 async function runPlay(chrome, url, frames, off) {
   const dir = await mkdtemp(join(tmpdir(), 'gui3-play-')), b = await cdp(chrome, dir);
   try {
@@ -456,7 +535,7 @@ async function runPlay(chrome, url, frames, off) {
     const at = await b.evalIn(PLAY_LOOK); if (!at || !at.knob) return { ready, at };
     const { x, y } = at.knob, ev = (type, yy, buttons) => b.call('Input.dispatchMouseEvent', { type, x, y: yy, button: buttons || type === 'mouseReleased' ? 'left' : 'none', buttons, clickCount: 1 });
     await ev('mouseMoved', y, 0); await ev('mousePressed', y, 1); for (let i = 1; i <= 10; i++) await ev('mouseMoved', y - i * 4, 1); await ev('mouseReleased', y - 40, 0); await sleep(300);
-    return { ready, at, after: await b.evalIn(PLAY_AFTER(at.mark, at.key)), said: await b.evalIn(PLAY_SAID), thrown: b.events.filter(e => e.method === 'Runtime.exceptionThrown').length };
+    return { ready, at, after: await b.evalIn(PLAY_AFTER(at.mark, at.key)), said: await b.evalIn(PLAY_SAID), menus: off ? null : await b.evalIn(PLAY_MENUS), pads: off ? null : await padDrags(b), thrown: b.events.filter(e => e.method === 'Runtime.exceptionThrown').length };
   } finally { b.ws.close(); b.proc.kill(); await sleep(200); await rm(dir, { recursive: true, force: true }); }
 }
 function playFaults(r) {
@@ -622,7 +701,8 @@ try {
   const nat = await runNative(chrome, eb, frames); nativeVerdict(nat, red, frames);
   const fitPlant = await runNative(chrome, eb, frames, false, '#page-main::before { content: ""; display: block; flex: 0 0 30px; height: 30px; }'); fitVerdict(nat.fit, fitPlant, red, true);
   const fitOff = await runNative(chrome, eb, frames, false, '', true); fitVerdict(fitOff.fit, fitPlant, red);
-  playVerdict(await runPlay(chrome, eb, frames), await runPlay(chrome, eb, frames, true), red);
+  const play = await runPlay(chrome, eb, frames); playVerdict(play, await runPlay(chrome, eb, frames, true), red);
+  { const whole = embedded; embedded = embedPage(MENU_PLANT); let plant; try { plant = await runPlay(chrome, eb, frames); } finally { embedded = whole; } menuVerdict(play, plant, red); }
   previewVerdict(await runPreview(chrome, eb, frames, PV_DESC), await runPreview(chrome, eb, frames, null), await runPreview(chrome, eb, frames, PV_DESC, true), red);
   nativeVerdict(await runNative(chrome, eb, frames, true), red, frames, true);
   await splashPart(chrome, base, eb, frames, red, 1);

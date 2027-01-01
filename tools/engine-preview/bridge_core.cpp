@@ -320,6 +320,10 @@ Message parse_message(std::string_view json, const KeyMap& keys, const TestKeys*
       if (test >= 0 && phased) m.gesture_test = test;   // an unknown one goes nowhere, as on an unknown engine key
       return m;
     }
+    if (m.gesture_key == "morph.x" || m.gesture_key == "morph.y") {   // host parameters of the morph's, no engine row (B639)
+      if (phased) m.gesture_pad = m.gesture_key == "morph.y";
+      return m;
+    }
     const int row = keys.find(m.gesture_key);
     // A gesture on a key the engine lacks (a rack or midi row, or a typo) reaches neither the engine nor the host.
     if (row >= 0 && !keys.closed(row) && phased) m.gesture_row = row;

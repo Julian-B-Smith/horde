@@ -319,7 +319,8 @@
   .play-front { display: flex; gap: 8px; align-items: flex-start; } .play-front > .face { flex: 1; min-width: 0; } .play-front .play-xy + .face { padding-left: 0; gap: 2px 6px; }
   .play-xy { position: relative; flex: none; width: 84px; height: 84px; margin: 0 0 0 8px; cursor: crosshair; touch-action: none; } .play-xy .puck { position: absolute; width: 12px; height: 12px; margin: -6px; border-radius: 50%; background: var(--scr-value); box-shadow: 0 0 0 1.5px var(--scr-ground); }
   .play .phead .hd-hint, .play .mapsrc .tag, .play .tag.hd-hint, .play .sum { display: none !important; }   /* the page's status word, MOCK, and the two output pictures nothing feeds yet */
-  .play-name { position: absolute; right: 0; top: 100%; z-index: 10; background: var(--panel, #222); } .play-list { right: 0; left: auto; width: 380px; max-height: 420px; overflow: auto; display: block !important; } .play-acts, .play-line { display: flex; gap: 6px; } .play-cols { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; } .play-cols .pb-item { text-align: left; } .play-cols > div { display: flex; flex-direction: column; min-width: 0; }
+  .play-name { position: absolute; right: 0; top: 100%; z-index: 10; background: var(--panel, #222); } .play-presets .play-list { right: 0; left: auto; width: 420px; max-height: 420px; overflow: auto; display: block !important; }   /* two classes, to outrank the kit's own left: 0 */
+  .play-acts, .play-line { display: flex; gap: 6px; } .play-cols { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); gap: 10px; } .play-cols .pb-item { text-align: left; } .play-cols > div { display: flex; flex-direction: column; min-width: 0; }
 </style>
 <script>if (window.hordeNativeSend) document.documentElement.classList.add('plugin');   // set before the body draws, so the lab chrome never flashes</script>
 </head><body>
@@ -539,8 +540,15 @@ S.ownerOf = function (p) {
 // FIRST view: the device follows the pad, a gesture ends when the bundle's drag does, and the routes are mirrored.
 // On the plug-in (GUI-59) the device can move by itself, when the host automates morph.x and morph.y: then the pad follows it.
 let devSeen = null;
+/* GUI-100 A2: a pad drag is one touch to the host, on both axes. It starts at the press on the puck, and anywhere else once the puck moves,
+   since a press there may be a pin, a waypoint or a boundary. */
+let padPress = null;
+addEventListener('pointerdown', e => { if (e.button || !e.target.closest || !e.target.closest('#padHost, #morphPad')) return; padPress = { x: S.pad.x, y: S.pad.y }; if (e.target.closest('.puck')) dev.padTouch(true); }, true);
+const padMoved = () => { if (padPress && dev.morph().on && (S.pad.x !== padPress.x || S.pad.y !== padPress.y)) { dev.padTouch(true); return true; } };
+const padLift = () => { if (!padPress) return; if (padMoved()) dev.setMorph({ x: S.pad.x, y: S.pad.y }); padPress = null; dev.padTouch(false); };
+addEventListener('pointerup', padLift); addEventListener('pointercancel', padLift); addEventListener('blur', padLift);
 S.add({ render() {
-  const m = dev.morph();
+  padMoved(); const m = dev.morph();
   if (dev.hosted() && m.on && devSeen && (m.x !== devSeen.x || m.y !== devSeen.y)) { S.pad.x = m.x; S.pad.y = m.y; }
   else if (m.on && (S.pad.x !== m.x || S.pad.y !== m.y)) dev.setMorph({ x: S.pad.x, y: S.pad.y });
   devSeen = { x: dev.morph().x, y: dev.morph().y };
@@ -653,6 +661,14 @@ function tcFace(ctl, row, path, host) {
     tc: true, keys, say: m => S.say(m), onInput: v => put(v - lo) });
   return i => f.set(lo + i);
 }
+/* RC-7.4: an LFO's Triplets and Dotted add those rows to its Division menu and change nothing else, so the chosen row stays listed
+   when its switch is off. Returns the rows to list, by index, for the row chosen now; null for a menu no switch filters. Options are
+   rebuilt, not hidden: WebKit's own menu shows a hidden option. */
+function offered(row) {
+  const m = PLAY && /^(lfo\d)\.division$/.exec(row.key); if (!m) return null;
+  const on = k => { const r = ROW[m[1] + '.' + k]; return !!r && idxOf(r, dev.shown(r.key)) === 1; };
+  return now => { const t = on('triplet'), d = on('dotted'); return row.options.map((o, i) => i).filter(i => i === now || (/T$/.test(row.options[i]) ? t : /D$/.test(row.options[i]) ? d : true)); };
+}
 /* opts: { size } a sized knob (the dashboard, the bank); { tiny } P1's face (ADR-338 r1): a tiny knob under its abbreviation, a companion
    or a TC1 stepper under it; { noLabel } the face alone (a header's mode segments, a matrix cell, whose labels are the header's). */
 function mountControl(ctl, pageId, path, opts) {
@@ -704,10 +720,14 @@ function mountControl(ctl, pageId, path, opts) {
       };
     } else if (ctl.widget === 'select') {
       const sel = h('select', { class: 'hd-select hd-focus', 'aria-label': path });
-      row.options.forEach((t, i) => sel.append(h('option', { value: String(i), text: t })));
+      const offer = offered(row), list = is => sel.replaceChildren(...is.map(n => h('option', { value: String(n), text: row.options[n] }))); let had = null;
+      list(row.options.map((t, i) => i));   // whole until the first draw filters it, so a window not drawn yet never holds an empty menu
       sel.addEventListener('change', () => writeStep(row, path, +sel.value));
       host.append(h('div', { class: 'hd-col' }, lab, sel));
-      set = i => { if (sel.value !== String(i)) sel.value = String(i); sel.title = row.options[i] || ''; };
+      set = i => {
+        if (offer) { const is = offer(i), k = is.join(); if (k !== had) { had = k; list(is); } }
+        if (sel.value !== String(i)) sel.value = String(i); sel.title = row.options[i] || '';
+      };
     } else {                                      // stepper: a range too long to list (an oscillator's seed)
       const out = h('output', { class: 'hd-value' }), dn = h('button', { type: 'button', 'aria-label': path + ' down', text: '−' }), up = h('button', { type: 'button', 'aria-label': path + ' up', text: '+' });
       const box = h('div', { class: 'hd-stepper hd-focus', role: 'spinbutton', 'aria-label': path }, dn, out, up);
@@ -1149,7 +1169,7 @@ const sizeOf = cv => cv.clientWidth + 'x' + cv.clientHeight;
 function envOfKeys(K) { const a = xOf(K.a), d = xOf(K.d), r = xOf(K.r); return { a, d, s: xOf(K.s), r, hold: (a + d + r) / 3, ac: xOf(K.ac), dc: xOf(K.dc), rc: xOf(K.rc) }; }
 function envDrag(cv, keysOf, pid) {
   const put = (key, val) => { const p = PROPS[key + '@' + pid], ai = p ? S.editing(p) : dev.morph().audible; if (p && p.locked) { p.g = val; return; } if (ai === null || ai === undefined) return; dev.set(key, val, { corner: ai }); };
-  return H.EnvDrag(cv, { env: () => { const K = keysOf(); return K && envOfKeys(K); }, read: role => dev.shown(keysOf()[role]), write: (role, v) => { if (!ROW[keysOf()[role]].baked) put(keysOf()[role], v); }, reset: role => put(keysOf()[role], ROW[keysOf()[role]].default_v), begin: l => dev.begin(l), end: () => dev.end() });
+  return H.EnvDrag(cv, { env: () => { const K = keysOf(); return K && envOfKeys(K); }, read: role => dev.shown(keysOf()[role]), write: (role, v) => { if (!ROW[keysOf()[role]].baked) put(keysOf()[role], v); }, reset: role => put(keysOf()[role], ROW[keysOf()[role]].default_v), begin: l => dev.begin(l, []), end: () => dev.end() });
 }
 const SUB_BAND = 82;   // GUI-35: the Dial's band across the Sub page, all the page has to spare under ADR-345's fit. The lab's was 176, which scrolled
 function vizView(v, pid, big) {
@@ -1236,7 +1256,7 @@ function oscRing(cv, K, pid, wrap) {
   };
   H.RingXY(cv, st, (s, info) => {
     live = info;
-    if (info.drag && !held) { held = true; dev.begin(PG[pid].label + ' · ring (drag)'); }
+    if (info.drag && !held) { held = true; dev.begin(PG[pid].label + ' · ring (drag)', []); }
     if (info.drag || info.shift || !info.hover) { put('x', s.x); put('y', s.y); put('sx', s.sx); }
     if (!info.drag && held) { held = false; dev.end(); }
   });
@@ -1340,7 +1360,7 @@ function wtPictures(src, pid) {
   const vh = h('div'), th = h('div'), el = h('div', { class: 'wt-block', 'data-wt': src }, head, vh, th);
   const view = H.WtViewer(vh, { name: PG[src].label + ' wavetable viewer', height: PLAY ? 110 : 200, rows: ROWS, keys: () => S.keys, value, home: () => .5, read,
     write: u => Object.keys(u).forEach(k => { if (wr(k)) wset(wr(k), u[k]); else if (B().onParam) B().onParam(o, k, u[k]); else S0()[k] = u[k]; }),
-    begin: l => { if (PLAY) dev.begin(l); else if (B().begin) B().begin(l); }, end: () => { if (PLAY) dev.end(); else if (B().end) B().end(); } });
+    begin: l => { if (PLAY) dev.begin(l, []); else if (B().begin) B().begin(l); }, end: () => { if (PLAY) dev.end(); else if (B().end) B().end(); } });
   const ct = H.CornerTables(th, { name: PG[src].label + ' corner tables', height: 52, tables, corners, weights, morph,
     pick: (c, id) => { if (mine()) { const i = tables().findIndex(t => t.id === id), t = tables()[i]; if (dev.set(tk, vOf(ROW[tk], i), { corner: c, label: PG[src].label + ' corner ' + CID(c) + ' table' }) !== null) S.say('Corner ' + CID(c) + ' plays ' + t.name); } else if (B().onTable) B().onTable(o, c, id); else S0().corners[c] = id; },
     begin: l => { if (B().begin) B().begin(l); }, end: () => { if (B().end) B().end(); } });
@@ -1403,7 +1423,7 @@ function oscPictures(v, pid, full) {
       return ROW[k] ? k : null;
     },
     read: k => dev.shown(k), circ: k => /wraps/.test(ROW[k].law), label: k => ROW[k].label, value: k => ENG.display(ROW[k], dev.shown(k)),
-    write: upd => Object.keys(upd).forEach(k => put(k, upd[k])), begin: () => dev.begin(PG[pid].label + ' · waveform (drag)'), end: () => dev.end() });
+    write: upd => Object.keys(upd).forEach(k => put(k, upd[k])), begin: () => dev.begin(PG[pid].label + ' · waveform (drag)', []), end: () => dev.end() });
   let spec = null, carpet = null, vmap = null, note = null, twinCap = null, beam = null;
   /* GUI-49, the beam (the human: "add the summed waveform below the scalpel on the osc page, like in the scalpel lab"): the master's
      Waveform painter (Viz.scope, gui2's scope) directly under the cycle, the same width, one cycle across on the same x axis, its hue
@@ -1741,10 +1761,10 @@ function slotPad(pageId, keys, path) {
   const put = v => keys.forEach((k, i) => { const x = Math.min(1, Math.max(0, v[i])); if (Math.abs(dev.shown(k) - x) > 1e-9) dev.set(k, x); });
   const from = e => { const r = el.getBoundingClientRect(); put([(e.clientX - r.left) / r.width, (e.clientY - r.top) / r.height]); };
   let held = false; const end = () => { if (held) { held = false; dev.end(); } };
-  el.addEventListener('pointerdown', e => { if (e.button) return; e.preventDefault(); held = true; dev.begin(path + ' (drag)'); el.setPointerCapture(e.pointerId); dot.focus({ preventScroll: true }); from(e); });
+  el.addEventListener('pointerdown', e => { if (e.button) return; e.preventDefault(); held = true; dev.begin(path + ' (drag)', keys); el.setPointerCapture(e.pointerId); dot.focus({ preventScroll: true }); from(e); });
   el.addEventListener('pointermove', e => { if (held) from(e); }); ['pointerup', 'pointercancel', 'lostpointercapture'].forEach(n => el.addEventListener(n, end));
   dot.addEventListener('keydown', e => { const s = e.shiftKey ? .0025 : .01, d = { ArrowLeft: [-s, 0], ArrowRight: [s, 0], ArrowUp: [0, -s], ArrowDown: [0, s] }[e.key]; if (!d || !S.keys) return;
-    e.preventDefault(); const v = at(); dev.begin(path); put([v[0] + d[0], v[1] + d[1]]); dev.end(); });
+    e.preventDefault(); const v = at(); dev.begin(path, []); put([v[0] + d[0], v[1] + d[1]]); dev.end(); });
   let last = ''; views.push({ page: pageId, update() { const v = at(), k = v.join(); if (k === last) return; last = k; dot.style.left = v[0] * 100 + '%'; dot.style.top = v[1] * 100 + '%';
     dot.setAttribute('aria-valuenow', String(Math.round(v[0] * 100))); dot.setAttribute('aria-valuetext', 'X ' + Math.round(v[0] * 100) + ' %, Y ' + Math.round(v[1] * 100) + ' %'); } });
   return el;
