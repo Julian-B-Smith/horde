@@ -888,7 +888,14 @@ int main() {
       // At its defaults only: a stress setting may declare a tail past the render (Scape's longest decay rings minutes).
       // A module that declares no end to its tail (a feedback patch) is never cut, and has to be running still.
       const auto alone = row.make();
-      const bool endless = alone->prepare(kRate, kBlock) && alone->properties().tail && alone->properties().tail->samples == foundations::kInfiniteTail;
+      bool endless = alone->prepare(kRate, kBlock);
+      if (auto* whole = dynamic_cast<rack::PatchHost*>(alone.get())) {   // its tail is its patch's, which the audio thread takes
+        std::string why;
+        std::vector<admission::Sample> none(kBlock), l(kBlock), r(kBlock);
+        endless = endless && whole->select(0, why);
+        for (int b = 0; b < 8; ++b) alone->process(none.data(), none.data(), l.data(), r.data(), kBlock);
+      }
+      endless = endless && alone->properties().tail && alone->properties().tail->samples == foundations::kInfiniteTail;
       if (!stress && endless) check(cut_ran, name + " idle: it declares no end to its tail, and 40 s after its input stopped it still runs");
       if (!stress && !endless) check(!cut_ran, name + " idle: 40 s after its input stopped it is skipped (its declared tail has passed)");
       }
@@ -1130,6 +1137,11 @@ int main() {
     {
       auto src = make_rack(table);
       set_up(*src, -1.5);
+      // A module that plays a whole patch of its own builds the loaded pick on the main thread after the load, so its
+      // slot fades from the patch before and is not a fresh one's bit for bit: the patch here has it off, which still
+      // holds that nothing of it rings on. patch_test holds what it plays after a pick.
+      for (int s = 0; s < src->slots(); ++s)
+        if (const auto m = table.slots[std::size_t(s)].make(); dynamic_cast<rack::PatchHost*>(m.get())) src->set_on(s, false);
       const rack::FxState patch = rack::capture(*src);
       auto r = make_rack(table);
       for (int s = 0; s < r->slots(); ++s) {
@@ -1162,7 +1174,7 @@ int main() {
           if (table.slots[std::size_t(s)].keys[k].cls == rack::Cls::Device) ref->set_units(s, int(k), r->units(s, int(k)), r->host(s, int(k)));
       const std::vector<float> after = render(*r, in), fresh = render(*ref, in);
       bool restarted = true;
-      for (int s = 0; s < r->slots(); ++s) restarted = restarted && r->meters(s).starts == starts[std::size_t(s)] + 1;
+      for (int s = 0; s < r->slots(); ++s) restarted = restarted && r->meters(s).starts == starts[std::size_t(s)] + (r->on(s) ? 1 : 0);
       check(restarted, "patch load with FX: every slot on after it starts cleared once, at the load's boundary");
       check(after == fresh, "patch load with FX: the rack then plays what a fresh rack given the same state plays, bit for bit (nothing of before rings on, no gain glides in)");
     }
