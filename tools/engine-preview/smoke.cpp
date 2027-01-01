@@ -1260,6 +1260,12 @@ std::vector<std::pair<std::string, double>> pairs_of(const std::string& object) 
 // A demo loaded through the page's preset message, read in the frame that completes the load, where the page adopts
 // every corner (device.js, adopt): corner A's row count, how many rows of each other corner differ from A's, whether
 // the morph is on, and the four corner objects as sent.
+// The rows a frame carries: every row the engine plays, the closed ones too, since a page's copy of a sound holds the sound.
+int frame_rows() {
+  int n = 0;
+  for (std::size_t i = 0; i < horde::manifest_size(); ++i) n += horde::manifest_param(i).reserved ? 0 : 1;
+  return n;
+}
 struct DemoLoad { int rows_a = 0, apart[4] = {}; bool on = false; std::string corner[4]; };
 DemoLoad demo_load(Loaded& p, const preview_bridge_ext* bridge, long long& seq, int demo) {
   post(p.plugin, bridge, seq, "\"type\":\"want\",\"osc\":[],\"members\":false,\"morph\":true");
@@ -1295,7 +1301,7 @@ std::vector<float> factory_after_demo(Loaded& p, const preview_bridge_ext* bridg
 // loads corners B to D reads every corner as A), its morph comes back through a saved chunk, and a factory preset loaded
 // after it still plays bit for bit as the engine's offline render (the control: a load that fills corner A only keeps
 // the demo's other corners, and the pad between them is heard).
-void demo_checks(const char* clap, const char* plant, const char* plant_map, int factory, int engine_rows) {
+void demo_checks(const char* clap, const char* plant, const char* plant_map, int factory) {
   int first = -1, demos = 0;
   bool placed = true;
   for (int i = kTestSize; i < kBankSize; ++i) {   // a test patch may have corners of its own
@@ -1320,7 +1326,7 @@ void demo_checks(const char* clap, const char* plant, const char* plant_map, int
     if (!kBank[d].morph) continue;
     const DemoLoad l = demo_load(p, bridge, seq, d);
     if (d == first) first_load = l;
-    const bool ok = l.rows_a == engine_rows && l.apart[1] > 0 && l.apart[2] > 0 && l.apart[3] > 0 && l.on;
+    const bool ok = l.rows_a == frame_rows() && l.apart[1] > 0 && l.apart[2] > 0 && l.apart[3] > 0 && l.on;
     all = all && ok;
     detail += std::string(detail.empty() ? "" : ", ") + std::to_string(l.apart[1]) + "/" + std::to_string(l.apart[2]) + "/" + std::to_string(l.apart[3]) + (ok ? "" : " (!)");
   }
@@ -1356,7 +1362,7 @@ void demo_checks(const char* clap, const char* plant, const char* plant_map, int
       long long qs = 0;
       (void)send_until_acked(q.plugin, qb, qs, "\"type\":\"hello\"");
       const DemoLoad l = demo_load(q, qb, qs, first);
-      check(l.rows_a == engine_rows && l.apart[1] == 0 && l.apart[2] == 0 && l.apart[3] == 0,
+      check(l.rows_a == frame_rows() && l.apart[1] == 0 && l.apart[2] == 0 && l.apart[3] == 0,
             "control: a loader that fills all four corners with A reads every corner as A");
     }
     q.plugin->stop_processing(q.plugin);
@@ -6020,11 +6026,12 @@ int main(int argc, char** argv) {
       std::istringstream in(names ? names : "");
       for (int k = 0; k < int(row.steps); k += names ? 1 : 1 + int(row.steps) / 100) {
         std::string want;
-        if (names) std::getline(in, want, '|');
+        // A row may be wider than its names (filter1.type keeps room for ten more types): past them it reads as its number.
+        const bool named = names && std::getline(in, want, '|');
         char text[128] = "";
         double back = -1;
         const bool ok = p.params->value_to_text(p.plugin, row.id, k, text, sizeof text) && p.params->text_to_value(p.plugin, row.id, text, &back) && back == k &&
-                        (names ? want == text : std::fabs(std::strtod(text, nullptr) - (row.lo + k * (row.hi - row.lo) / double(row.steps - 1))) < 1e-4);
+                        (named ? want == text : std::fabs(std::strtod(text, nullptr) - (row.lo + k * (row.hi - row.lo) / double(row.steps - 1))) < 1e-4);
         if (!ok && !wrong++) std::printf("     %s at index %d reads '%s'\n", row.key, k, text);
       }
     }
@@ -6064,8 +6071,8 @@ int main(int argc, char** argv) {
         test_rows += !mod || !p.params->get_value(p.plugin, clap_id(row["id"].getWithDefault<std::int64_t>(0)), &value);
       }
     } catch (const std::exception&) {}
-    check(ack_of(frame) == 1 && params_rows(frame) == engine_rows + test_rows,
-          "the frame that acknowledges hello carries every engine row (" + std::to_string(engine_rows) + ") and every test row (" + std::to_string(test_rows) + ")");
+    check(ack_of(frame) == 1 && params_rows(frame) == frame_rows() + test_rows,
+          "the frame that acknowledges hello carries every engine row (" + std::to_string(frame_rows()) + ") and every test row (" + std::to_string(test_rows) + ")");
     check(has(frame, "\"hello\":{\"build\":\"engine ") && has(frame, "\"presets\":{\"names\":[") && has(frame, "\"params\":{") &&
               has(frame, "\"plugin\":{\"build\":\"engine ") && !has(frame, "\"voices\":4"),
           "after hello the snapshot carries the build label, the presets and every engine row, and no Voices");
@@ -6141,7 +6148,7 @@ int main(int argc, char** argv) {
           "control: the message applied but its engine not yet live, no frame acknowledges the load or carries rows");
     one_block(p.plugin);   // the swap
     const std::string loaded = bridge->frame(p.plugin);
-    check(ack_of(loaded) == 1000 && params_rows(loaded) == engine_rows + test_rows && has(loaded, "\"index\":" + std::to_string(other) + "}"),
+    check(ack_of(loaded) == 1000 && params_rows(loaded) == frame_rows() + test_rows && has(loaded, "\"index\":" + std::to_string(other) + "}"),
           "once the new engine plays, one frame acknowledges the preset with every row and its index");
     check(param_in(loaded, page_row->key) == bridge->engine_v(p.plugin, page_row->id), "and its rows are the new engine's own values");
     check(params_rows(bridge->frame(p.plugin)) == 0, "the next frame carries no rows: nothing changed");
@@ -6160,7 +6167,7 @@ int main(int argc, char** argv) {
       one_block(p.plugin);
       reload = bridge->frame(p.plugin);
     }
-    check(ack_of(reload) == 1002 && params_rows(reload) == engine_rows + test_rows && param_in(reload, page_row->key) == preset_v &&
+    check(ack_of(reload) == 1002 && params_rows(reload) == frame_rows() + test_rows && param_in(reload, page_row->key) == preset_v &&
               bridge->engine_v(p.plugin, page_row->id) == preset_v,
           "reloading the playing preset brings back its own values, in the engine and in the frame");
   }
@@ -6682,7 +6689,7 @@ int main(int argc, char** argv) {
               std::to_string(o.still) + " still) and both unison counts as the engine holds them");
   }
 
-  demo_checks(argv[1], argc > 2 ? argv[2] : nullptr, argc > 3 ? argv[3] : nullptr, presets[1], engine_rows);
+  demo_checks(argv[1], argc > 2 ? argv[2] : nullptr, argc > 3 ? argv[3] : nullptr, presets[1]);
 
   if (argc > 2) {
     const OverrunLines dropped = overrun_lines(argv[2], presets[0]);
