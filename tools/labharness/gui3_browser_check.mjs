@@ -326,10 +326,16 @@ const NPROBE = `(async () => {
      which is which: the engine's beside "engine", the page's beside "page" (GUI-46 A3; it printed them swapped before). */
   const eng = 'e0e0e0e0e0e0beef', mine = window.GUI3_DATA.manifest_hash;
   window.hordeNativeSnapshot({ mismatch: { expected: eng, got: mine, keys: ['osc1.octave'] } }); await wait(150);
-  const b = document.querySelector('.bridge-banner'), bt = b ? b.textContent : '', shown = vis(b) && /osc1\\.octave/.test(bt);
+  const b = [...document.querySelectorAll('.bridge-banner')].find(x => !x.classList.contains('load-note')), bt = b ? b.textContent : '', shown = vis(b) && /osc1\\.octave/.test(bt);
   const sides = /engine\u2019s manifest hash e0e0e0e0e0e0/.test(bt) && bt.indexOf('page\u2019s ' + String(mine).slice(0, 12)) >= 0;
   window.hordeNativeSnapshot({ mismatch: null }); await wait(150);
-  return { plugin, chrome, top: win && Math.round(win.top), left: win && Math.round(win.left), w: win && Math.round(win.width), h: win && Math.round(win.height),
+  /* A project that asked for an effect this build lacks says so, a changed manifest doesn't, and the next clean load takes it away. */
+  const ln = document.querySelector('.load-note'), loads = async l => { window.hordeNativeSnapshot({ load: l }); await wait(150); return vis(ln) ? ln.textContent : ''; };
+  const lacks = await loads({ version: 7, migrated: false, notes: ['fx[gone]: this build hosts no such module; the sound plays without it', 'fx[a]: saved by manifest 1, loaded by 2; its keys load by address'] });
+  if (ln) ln.click(); const closed = !vis(ln);
+  const quiet = await loads({ version: 7, migrated: false, notes: ['fx[a]: saved by manifest 1, loaded by 2; its keys load by address'] }), refusal = await loads({ version: 9, migrated: false, refused: { reason: 'a newer version' } }), clean = await loads({ version: 7, migrated: false });
+  const load = lacks.includes('fx[gone]') && !lacks.includes('manifest') && closed && !quiet && refusal.includes('a newer version') && !clean;
+  return { plugin, chrome, load, top: win && Math.round(win.top), left: win && Math.round(win.left), w: win && Math.round(win.width), h: win && Math.round(win.height),
     first, hash: window.GUI3_DATA.manifest_hash, build, bar, shown, sides, bannerText: bt.slice(0, 160), gone: !vis(b) };
 })()`;
 /* GUI-73 (the human, build 13: "the main page having to scroll for the XYs"). In the plug-in the bridge dims what this engine can't act
@@ -475,6 +481,7 @@ function nativeVerdict(r, red, frames, noFrames) {
   if (n.top > 1 || n.left > 1) red.push(`plug-in mode: the device starts at ${n.left}, ${n.top}, not the view's top-left`);
   if (!n.first || n.first.type !== 'hello' || n.first.manifest_hash !== n.hash) red.push('plug-in mode: the first message was ' + JSON.stringify(n.first) + ', not hello with shell-data\\u2019s hash');
   if (n.build !== 'Build stand-in') red.push('plug-in mode: the build label reads "' + n.build + '"');
+  if (!n.load) red.push('plug-in mode: what a project asked for and this build lacks is not said in the window, or stays after a clean load');
   if (!n.shown || !n.gone) red.push(`plug-in mode: a reported mismatch ${n.shown ? '' : 'never showed a banner naming its row'}${!n.shown || n.gone ? '' : ' stayed after it was cleared'}`);
   if (n.shown && !n.sides) red.push(`plug-in mode: the mismatch banner doesn't put the engine's hash (the bridge's expected) beside "engine" and the page's (got) beside "page": "${n.bannerText}"`);
 }

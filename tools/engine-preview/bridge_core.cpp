@@ -599,7 +599,8 @@ bool read_state(std::string_view text, SavedState& out, const rack::SlotTable* t
 std::string load_json(const LoadReport& r) {
   std::string out = "{\"version\":" + std::to_string(r.version) + ",\"migrated\":" + (r.migrated ? "true" : "false");
   if (!r.refused.empty()) out += ",\"refused\":{\"reason\":" + quoted(r.refused) + "}";
-  return out + "}";
+  for (std::size_t i = 0; i < r.notes.size(); ++i) out += (i ? "," : ",\"notes\":[") + quoted(r.notes[i]);
+  return out + (r.notes.empty() ? "}" : "]}");
 }
 
 std::vector<std::pair<std::uint32_t, double>> differences(const std::vector<std::uint32_t>& ids, const std::vector<double>& current,

@@ -533,6 +533,19 @@
   "module:compressor:comp.mb.hi.upRatio": 4,
   "module:compressor:comp.mb.hi.atk": 9.7,
   "module:compressor:comp.mb.hi.rel": 10.4,
-  "module:compressor:comp.mb.hi.gain": 0
+  "module:compressor:comp.mb.hi.gain": 0,
+  "module:sluice:io.inGain": 0,
+  "module:sluice:io.outGain": 0,
+  "module:sluice:sluice.patch": 0,
+  "module:sluice:sluice.x": 0,
+  "module:sluice:sluice.y": 0,
+  "module:sluice:sluice.dryWet": 0.5,
+  "module:sluice:sluice.width": 0.5,
+  "module:sluice:sluice.time": 0.5,
+  "module:sluice:sluice.tune": 0.5,
+  "module:sluice:sluice.sync": 0,
+  "module:sluice:sluice.dotted": 0,
+  "module:sluice:sluice.triplet": 0,
+  "module:sluice:sluice.mixOverride": 0
  }
 }

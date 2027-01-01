@@ -2300,6 +2300,18 @@ if (BRIDGE) {
   $('win').prepend(banner);
   /* These three paint on every snapshot as well as every frame: a window that isn't drawing frames yet (offscreen, or not yet
      attached) still gets its bank, Voices, build and mismatch, which the lead's first window test showed it didn't (B628). */
+  /* What a project the host opened asked for and this build could not give (an effect it lacks, a saved patch it can't read, a
+     project it refused): said until it's clicked away or another project loads. The note of a module's changed manifest is left to the
+     session log: every key still loads by its address. */
+  const loadNote = h('p', { class: 'hd-note bad bridge-banner load-note', role: 'alert', hidden: true, title: 'Click to close' });
+  loadNote.addEventListener('click', () => { loadNote.hidden = true; });
+  $('win').prepend(loadNote);
+  let loadSeen = null;
+  const paintLoad = () => {
+    const l = dev.bridge().load; if (l === loadSeen) return; loadSeen = l;
+    const says = (l.refused ? [l.refused.reason] : []).concat((l.notes || []).filter(n => !/its keys load by address$/.test(n)));
+    loadNote.hidden = !says.length; loadNote.textContent = 'This project: ' + says.join('. ') + '.';
+  };
   let mmKey = '';
   const paintMismatch = () => {
     const mm = dev.bridge().mismatch, k = JSON.stringify(mm);
@@ -2340,7 +2352,7 @@ if (BRIDGE) {
       '. Region locks and corner names stay in this page for now.';
     if (t !== mKey) { mKey = t; mline.textContent = t; mline.classList.toggle('bad', r.dropped > 0 || r.unknown > 0); }
   };
-  const paintBridge = () => { paintMismatch(); paintBank(); paintPlugin(); paintMorphBridge(); };
+  const paintBridge = () => { paintMismatch(); paintLoad(); paintBank(); paintPlugin(); paintMorphBridge(); };
   views.push({ page: '*', update: paintBridge });
   transport.onSnapshot(paintBridge);   // after the adapter's own subscriber, so dev.presets() and the rest already read this snapshot
   wantFor(page);

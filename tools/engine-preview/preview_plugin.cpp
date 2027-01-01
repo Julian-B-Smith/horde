@@ -1588,6 +1588,11 @@ Slot* build_slot(Plugin& s, int preset, bool keep_shadow) {
   slot->mod.prepare(s.sample_rate);
   start_mod(s, *slot);
   if (!keep_shadow) slot->fx = preset_fx(s, preset);   // a preset's own load: its FX replace the rack's (RS-6.15)
+  if (slot->fx) {
+    std::vector<std::string> said;
+    s.rack.build_patches(*slot->fx, said);
+    for (const std::string& l : said) note_load(s, std::string("preset ") + kBank[preset].name + ": " + l);
+  }
   return slot.release();
 }
 
@@ -3058,7 +3063,7 @@ clap_process_status plugin_process(const clap_plugin_t* p, const clap_process_t*
     s.idle_blocks.fetch_add(1, std::memory_order_relaxed);
     s.frames_total += frames;
     s.frames_since_callback += frames;
-    if (want_callback || s.frames_since_callback >= std::uint64_t(2 * s.sample_rate)) {
+    if (want_callback || s.rack.patches().due(s.rack) || s.frames_since_callback >= std::uint64_t(2 * s.sample_rate)) {
       s.frames_since_callback = 0;
       s.host->request_callback(s.host);
     }
@@ -3111,6 +3116,7 @@ clap_process_status plugin_process(const clap_plugin_t* p, const clap_process_t*
   s.frames_since_callback += frames;
   if (wanted_preset(s) != preset || s.frames_since_callback >= std::uint64_t(2 * s.sample_rate)) want_callback = true;
   if (s.rescan_pending.load(std::memory_order_relaxed)) want_callback = true;   // the morph's hand-over moved values
+  if (s.rack.patches().due(s.rack)) want_callback = true;
   if (load_on_its_way(s)) want_callback = true;   // a page reload has no preset change for the test above to see
   if (want_callback) {
     s.frames_since_callback = 0;
@@ -3150,11 +3156,21 @@ bool build_wanted(Plugin& s) {
 }
 
 void presets_closing(Plugin& s);
+// The slots whose module plays whole patches of its own (rack/patch_host.h): the one picked is built here.
+void serve_patches(Plugin& s) {
+  std::vector<std::string> said;
+  s.rack.patches().service(s.rack, said);
+  for (const std::string& l : said) note_load(s, l);
+  // The module the last load's own replaced: its buffers are megabytes, and nothing plays it.
+  if (s.newest && s.newest->fx && s.newest->fx_done.load(std::memory_order_acquire)) s.newest->fx->drop_modules();
+}
+
 void plugin_on_main_thread(const clap_plugin_t* p) {
   Plugin& s = *self(p);
   presets_closing(s);
   bool rescan = s.rescan_pending.exchange(false);
   if (build_wanted(s)) rescan = true;
+  serve_patches(s);
   if (rescan && s.host_params && s.host_params->rescan) s.host_params->rescan(s.host, CLAP_PARAM_RESCAN_VALUES);
   write_stats(s);
 }
@@ -3184,6 +3200,11 @@ bool plugin_activate(const clap_plugin_t* p, double sample_rate, std::uint32_t, 
     s.trip_on.store(false, std::memory_order_release);
   }
   for (const std::string& e : s.rack.errors()) note_load(s, "rack: " + e);
+  for (const std::string& e : s.rack.notes()) {   // a project loaded before this is first read by its modules here
+    note_load(s, "rack: " + e);
+    std::vector<std::string>& told = s.load_report.notes;
+    if (std::find(told.begin(), told.end(), e) == told.end()) told.push_back(e), s.load_due = true;
+  }
   s.events.reserve(kMaxEvents + 1);
   s.morph_events.reserve(kMorphEvents);
   s.merged.reserve(kMaxEvents + 1 + kMorphEvents);
@@ -3744,6 +3765,7 @@ rack::FxState saved_fx(Plugin& s, Wanted now, bool every = false) {
 #ifdef HORDE_PREVIEW_PLANT_SAVE_READS_TWICE   // smoke.cpp's must-fail build: the FX read the wanted preset again (round 8's)
   now = read_wanted(s);
 #endif
+  serve_patches(s);   // a pick made since the last callback saves its own patch
 #ifndef HORDE_PREVIEW_PLANT_SAVE_READS_RACK   // smoke.cpp's must-fail build: the save reads the rack as it is, always
   const Slot* w = s.newest;
   const rack::SlotTable* table = s.rack.table();
@@ -3761,6 +3783,7 @@ rack::FxState saved_fx(Plugin& s, Wanted now, bool every = false) {
       for (int k = 0; k < int(table->slots[std::size_t(sl)].keys.size()); ++k) after.set_units(sl, k, s.rack.units(sl, k), s.rack.host(sl, k));
       after.set_on(sl, s.rack.on(sl));
     }
+    after.patches().copy_texts(s.rack.patches());
     // Each load as its adoption makes it: the copy has seen no restore, so the staged epoch is the copy's, and the real
     // rack's count (checked above, or current where `due` was staged) picks the late sets.
     if (waits) {
@@ -4257,6 +4280,7 @@ bool restore_text(Plugin& s, const std::string& text) {
   }
   note_load(s, line);
   for (const std::string& l : said) note_load(s, "state load: " + l);
+  report.notes = said;
   s.load_report = report;
   s.load_due = true;
   s.apply_shadow = true;

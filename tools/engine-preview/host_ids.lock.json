@@ -423,7 +423,7 @@
    {"id": "0x9203", "key": "filter2.ring"}
   ]
  },
- "next_free": "0xA000C5",
+ "next_free": "0xA000D3",
  "ids": [
   {
    "id": "0xA00010",
@@ -1331,6 +1331,76 @@
    "id": "0xA000C4",
    "module": "compressor",
    "key": "comp.mb.hi.gain"
+  },
+  {
+   "id": "0xA000C5",
+   "module": "sluice",
+   "switch": true
+  },
+  {
+   "id": "0xA000C6",
+   "module": "sluice",
+   "key": "io.inGain"
+  },
+  {
+   "id": "0xA000C7",
+   "module": "sluice",
+   "key": "io.outGain"
+  },
+  {
+   "id": "0xA000C8",
+   "module": "sluice",
+   "key": "sluice.patch"
+  },
+  {
+   "id": "0xA000C9",
+   "module": "sluice",
+   "key": "sluice.x"
+  },
+  {
+   "id": "0xA000CA",
+   "module": "sluice",
+   "key": "sluice.y"
+  },
+  {
+   "id": "0xA000CB",
+   "module": "sluice",
+   "key": "sluice.dryWet"
+  },
+  {
+   "id": "0xA000CC",
+   "module": "sluice",
+   "key": "sluice.width"
+  },
+  {
+   "id": "0xA000CD",
+   "module": "sluice",
+   "key": "sluice.time"
+  },
+  {
+   "id": "0xA000CE",
+   "module": "sluice",
+   "key": "sluice.tune"
+  },
+  {
+   "id": "0xA000CF",
+   "module": "sluice",
+   "key": "sluice.sync"
+  },
+  {
+   "id": "0xA000D0",
+   "module": "sluice",
+   "key": "sluice.dotted"
+  },
+  {
+   "id": "0xA000D1",
+   "module": "sluice",
+   "key": "sluice.triplet"
+  },
+  {
+   "id": "0xA000D2",
+   "module": "sluice",
+   "key": "sluice.mixOverride"
   }
  ],
  "aliases": [

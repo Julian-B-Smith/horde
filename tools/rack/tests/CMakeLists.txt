@@ -23,7 +23,10 @@ if(NOT HORDE_RACK_TEST_MODULES)
   math(EXPR last "${n} - 1")
   foreach(i RANGE ${last})
     string(JSON k GET "${HORDE_RACK_MODULES_JSON}" modules ${i} key)
-    list(APPEND HORDE_RACK_TEST_MODULES ${k})
+    horde_rack_wanted(wanted ${i})
+    if(wanted)
+      list(APPEND HORDE_RACK_TEST_MODULES ${k})
+    endif()
   endforeach()
 endif()
 
@@ -50,6 +53,10 @@ horde_rack_registry(reg_clean RACK rack_clean MODULES ${HORDE_RACK_TEST_MODULES}
 add_executable(rack_test rack_test.cpp)
 target_link_libraries(rack_test PRIVATE reg_clean)
 target_include_directories(rack_test PRIVATE ${HORDE_RACK_ROOT}/shared)
+# A slot that keeps its module's own whole patch (patch_host.h).
+add_executable(patch_test patch_test.cpp)
+target_link_libraries(patch_test PRIVATE reg_clean)
+target_include_directories(patch_test PRIVATE ${HORDE_RACK_ROOT}/shared)
 
 # The must-fail builds, one fault each (rack.cpp, chunk.cpp):
 #   off-keeps-gains  an off slot keeps its I/O gains in the path (RS-4.8 as it stood; the +-6 dB checks)
@@ -83,3 +90,9 @@ foreach(plant OFF_KEEPS_GAINS DEAF NO_VALUES IDLE_CUT LEVEL_CUT NEVER_CUT DROP_S
   target_link_libraries(rack_test_${name} PRIVATE reg_${name})
   target_include_directories(rack_test_${name} PRIVATE ${HORDE_RACK_ROOT}/shared)
 endforeach()
+# patch_test's: a patch load leaves a slot the module and the text of the patch before. Its toy sees it in every build.
+horde_rack_library(rack_patch-stays DEFINES HORDE_RACK_PLANT_PATCH_STAYS)
+horde_rack_registry(reg_patch-stays RACK rack_patch-stays MODULES ${HORDE_RACK_TEST_MODULES} LEDGERS ${HORDE_RACK_LEDGERS})
+add_executable(patch_test_patch-stays patch_test.cpp)
+target_link_libraries(patch_test_patch-stays PRIVATE reg_patch-stays)
+target_include_directories(patch_test_patch-stays PRIVATE ${HORDE_RACK_ROOT}/shared)

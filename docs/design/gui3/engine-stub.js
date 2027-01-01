@@ -330,12 +330,12 @@
   }
   /* Keeps the last of each part a frame may leave out. */
   function Merger() {
-    var last = { ack: 0, params: {}, events: [], observe: null, state: null, presets: null, plugin: null, hello: null, mismatch: null, refused: null, resolver: null, device: null, morph: null };
+    var last = { ack: 0, params: {}, events: [], observe: null, state: null, presets: null, plugin: null, hello: null, mismatch: null, refused: null, load: null, resolver: null, device: null, morph: null };
     return function (f) {
       // hello: the bridge's answer to ours, { build, manifest_hash }; mismatch: { expected, got, keys } or null, so null is kept as said
       last = { ack: f.ack === undefined ? last.ack : f.ack, params: f.params || {}, events: f.events || [], observe: f.observe ? decode(f.observe) : last.observe,
         state: f.state === undefined ? last.state : f.state, presets: f.presets || last.presets, plugin: f.plugin || last.plugin,
-        hello: f.hello || last.hello, mismatch: 'mismatch' in f ? f.mismatch : last.mismatch, refused: f.refused || last.refused, resolver: null, device: null,
+        hello: f.hello || last.hello, mismatch: 'mismatch' in f ? f.mismatch : last.mismatch, refused: f.refused || last.refused, load: f.load || last.load, resolver: null, device: null,   // load: what the last project the host opened could not have here
         morph: f.morph || null };   // GUI-59: a frame's morph member is mostly changes, so it isn't kept: the adapter applies each one
       return last;
     };

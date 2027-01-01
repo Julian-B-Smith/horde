@@ -539,7 +539,10 @@ math(EXPR preview_last "${preview_n} - 1")
 foreach(i RANGE ${preview_last})
   string(JSON k GET "${HORDE_RACK_MODULES_JSON}" modules ${i} key)
   string(JSON only GET "${HORDE_RACK_MODULES_JSON}" modules ${i} test_only)
-  list(APPEND PREVIEW_ALL_MODULES ${k})
+  horde_rack_wanted(wanted ${i})   # an optional module whose tree was not named is absent here too
+  if(wanted)
+    list(APPEND PREVIEW_ALL_MODULES ${k})
+  endif()
   if(only AND PREVIEW_BRANCH_MODULE STREQUAL "")
     string(JSON PREVIEW_BRANCH_MODULE GET "${HORDE_RACK_MODULES_JSON}" modules ${i} module)
   endif()
@@ -586,6 +589,11 @@ target_link_libraries(preview-sound-probe PRIVATE clap)
 add_executable(preview-preset-probe EXCLUDE_FROM_ALL preset_probe.cpp sound_document.cpp)
 target_include_directories(preview-preset-probe PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(preview-preset-probe PRIVATE clap)
+
+# A slot that keeps its module's own patch, with and without that module (patch_probe.cpp), run by hand.
+add_executable(preview-patch-probe EXCLUDE_FROM_ALL patch_probe.cpp sound_document.cpp)
+target_include_directories(preview-patch-probe PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+target_link_libraries(preview-patch-probe PRIVATE clap)
 
 # The modulation through the built plug-in (mod_probe.cpp), run by hand with preview-plant-bank-routes, -mod-block,
 # -fx-block, -fx-stays and -fx-host-early after a change to its wiring, its save or the mapping core.
