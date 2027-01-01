@@ -1202,6 +1202,7 @@ std::unique_ptr<rack::Staged> preset_fx(Plugin& s, int preset) {
   }
   std::vector<std::string> said;
   auto staged = std::make_unique<rack::Staged>(rack::stage(s.rack, fx, said));
+  s.rack.build_patches(*staged, said);   // here, so no caller can stage a preset and leave its whole patch unbuilt
   for (const std::string& l : said) note_load(s, std::string("preset ") + kBank[preset].name + ": " + l);
   return staged;
 #endif
@@ -1577,11 +1578,6 @@ Slot* build_slot(Plugin& s, int preset, bool keep_shadow) {
   slot->mod.prepare(s.sample_rate);
   start_mod(s, *slot);
   if (!keep_shadow) slot->fx = preset_fx(s, preset);   // a preset's own load: its FX replace the rack's (RS-6.15)
-  if (slot->fx) {
-    std::vector<std::string> said;
-    s.rack.build_patches(*slot->fx, said);
-    for (const std::string& l : said) note_load(s, std::string("preset ") + kBank[preset].name + ": " + l);
-  }
   return slot.release();
 }
 
