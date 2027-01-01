@@ -48,6 +48,7 @@ void trip_set_clear_on_preset(void* plugin, bool on);
 void bridge_receive(void* plugin, const char* json);
 const char* bridge_frame(void* plugin);
 void bridge_resend(void* plugin);   // the page knows nothing yet: the next frame carries everything again (no-op after a hello)
+void bridge_close(void* plugin);    // the window goes: no more frames until the next bridge_open
 void bridge_open(void* plugin);     // a new window, a new page: the session starts over
 
 }  // namespace preview

@@ -176,7 +176,8 @@ bool write(const Sound& sound, const Schema& schema, std::string& out, Report* r
 #ifdef HORDE_SOUND_PLANTS   // the test build only: one binary holds every must-fail plant
 extern int g_plant;
 enum Plant { kNoPlant, kDropKey, kSwapCorner, kRound, kTruncate, kHalfApply, kForgetUnknown, kQuietTable, kOverwrite, kInPlace,
-             kQuietSave, kReuseTemp, kDropModule, kDropRouteCorner, kErase, kUndoAll };
+             kQuietSave, kReuseTemp, kDropModule, kDropRouteCorner, kErase, kUndoAll,
+             kRenameNames, kAnyBytes, kLeaveBehind, kStepLeftOpen };
 #define HORDE_SOUND_PLANTED(name) (preview::sound::g_plant == preview::sound::name)
 #else
 #define HORDE_SOUND_PLANTED(name) false

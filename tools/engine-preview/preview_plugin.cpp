@@ -3116,8 +3116,10 @@ bool build_wanted(Plugin& s) {
   return true;
 }
 
+void presets_closing(Plugin& s);
 void plugin_on_main_thread(const clap_plugin_t* p) {
   Plugin& s = *self(p);
+  presets_closing(s);
   bool rescan = s.rescan_pending.exchange(false);
   if (build_wanted(s)) rescan = true;
   if (rescan && s.host_params && s.host_params->rescan) s.host_params->rescan(s.host, CLAP_PARAM_RESCAN_VALUES);
@@ -4229,6 +4231,7 @@ bool restore_text(Plugin& s, const std::string& text) {
   return true;
 }
 
+void presets_release(Plugin& s, const char* why);
 bool state_load(const clap_plugin_t* p, const clap_istream_t* stream) {
   Plugin& s = *self(p);
   std::string text;
@@ -4240,6 +4243,7 @@ bool state_load(const clap_plugin_t* p, const clap_istream_t* stream) {
     text.append(buffer, std::size_t(got));
     if (text.size() > 1 << 20) return false;
   }
+  presets_release(s, "a project was opened before this could run");   // edits from before it: queued now, it outranks them
   if (!restore_text(s, text)) return false;
   if (s.presets) s.presets->host_loaded();
   return true;
@@ -4305,6 +4309,7 @@ void resend_all(Plugin& s) {
 // A new page in a new window: it knows nothing, and hasn't said hello.
 void open_session(Plugin& s) {
   Session& ss = s.session;
+  presets_release(s, "the window was closed");
   if (s.presets) s.presets->reopen();
   ss.want = preview::bridge::Want{};
   s.want_morph.store(false, std::memory_order_relaxed);
@@ -4376,15 +4381,43 @@ preview::sound::PresetSession& presets(Plugin& s) {
   s.presets = std::make_unique<preview::sound::PresetSession>(preview::identity::preset_dir(), sound_schema(), std::move(shell));
   return *s.presets;
 }
-// The members of the frame, after what the last frames asked. Inactive, nobody else drains the queue (state_save's flush).
-std::string presets_frame(Plugin& s) {
-  preview::sound::PresetSession& ps = presets(s);
-  if (!s.active && ps.wants_settled() && !edits_settled(s)) {
+void bridge_receive(Plugin& s, std::string_view json);
+// Whether the edits have landed. Inactive, nobody else drains the queue (state_save's flush).
+bool settle_for_presets(Plugin& s) {
+  if (!s.active && s.presets->wants_settled() && !edits_settled(s)) {
     params_flush(&s.plugin, nullptr, nullptr);
     if (s.host_params && s.host_params->rescan) s.host_params->rescan(s.host, CLAP_PARAM_RESCAN_VALUES);
   }
-  ps.frame(edits_settled(s));
+  return edits_settled(s);
+}
+// The members of the frame, after what the last frames asked.
+std::string presets_frame(Plugin& s) {
+  preview::sound::PresetSession& ps = presets(s);
+  ps.frame(settle_for_presets(s));
+  std::string held;
+  while (ps.next_held(held)) bridge_receive(s, held);
   return ps.members();
+}
+// Every message held behind an ask goes its way now, and no ask runs.
+void presets_release(Plugin& s, const char* why) {
+  if (!s.presets) return;
+  std::string held;
+  s.presets->refuse(why);
+  while (s.presets->next_held(held)) bridge_receive(s, held);
+  s.presets->refuse("");
+}
+// After the window went, until PresetSession has what it waits for.
+void presets_closing(Plugin& s) {
+  if (!s.presets) return;
+  const bool more = s.presets->closing(settle_for_presets(s));
+  std::string held;
+  while (s.presets->next_held(held)) bridge_receive(s, held);
+  if (more) s.host->request_callback(s.host);
+}
+void window_closed(Plugin& s) {
+  if (!s.presets) return;
+  s.presets->window_closed();
+  presets_closing(s);
 }
 
 void bridge_receive(Plugin& s, std::string_view json) {
@@ -4395,6 +4428,7 @@ void bridge_receive(Plugin& s, std::string_view json) {
     note_refused(ss.types, "(unreadable: " + m.error + ")", ss.refused_due);
     return;   // no seq to acknowledge
   }
+  if (m.kind != Kind::Hello && presets(s).holds(std::string(json))) return;   // behind an ask; the frame gives it back
   const bool ours = presets(s).receive(std::string(json), m.seq, edits_settled(s));   // before the edits below are queued
   for (const auto& key : m.unknown) note_refused(ss.unknown, key, ss.refused_due);
   for (const auto& key : m.reserved) note_refused(ss.reserved, key, ss.refused_due);
@@ -4986,10 +5020,11 @@ void ext_plant_output(const clap_plugin_t* p, float level, std::uint32_t frames)
   self(p)->test_plant_frames.store(frames, std::memory_order_relaxed);
 }
 int ext_page_load_waits(const clap_plugin_t* p) { return self(p)->restores_waiting_page.load(std::memory_order_seq_cst); }
+void ext_window_closed(const clap_plugin_t* p) { window_closed(*self(p)); }
 void ext_master_in(const clap_plugin_t* p, bool in) { self(p)->master_in.store(in, std::memory_order_relaxed); }
 const preview_bridge_ext kBridgeExt = {ext_receive, ext_frame, ext_engine_v, ext_note_pitch, ext_overrun_at, ext_rack_never_cut, ext_edit, ext_late_lost,
                                        ext_replay_seam, ext_restores_waiting, ext_build_seam, ext_save_seam, ext_page_load_seam, ext_page_load_waits,
-                                       ext_trip, ext_trip_clear, ext_trip_clear_on_preset, ext_nonfinite, ext_plant_output, ext_sound, ext_master_in};
+                                       ext_trip, ext_trip_clear, ext_trip_clear_on_preset, ext_nonfinite, ext_plant_output, ext_sound, ext_master_in, ext_window_closed};
 const clap_plugin_latency_t kLatency = {[](const clap_plugin_t* p) { return self(p)->rack.latency(); }};
 
 const void* plugin_get_extension(const clap_plugin_t*, const char* id) {
@@ -5109,6 +5144,7 @@ void bridge_resend(void* plugin) {
   Plugin& s = *static_cast<Plugin*>(plugin);
   if (!s.session.saw_hello) resend_all(s);
 }
+void bridge_close(void* plugin) { window_closed(*static_cast<Plugin*>(plugin)); }
 void bridge_open(void* plugin) { open_session(*static_cast<Plugin*>(plugin)); }
 const char* build_label() { return kBuildLabel; }
 const char* trip_text(void* plugin) {

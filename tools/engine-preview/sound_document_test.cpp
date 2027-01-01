@@ -17,6 +17,7 @@
 #include "mod_patch.h"
 #include "preset_library.h"
 #include "preset_session.h"
+#include "utf8.h"
 
 using namespace preview::sound;
 namespace fs = std::filesystem;
@@ -537,6 +538,32 @@ void library(const Schema& schema, const fs::path& scratch) {
       check(e.readable != bad && e.why.empty() == e.readable, "library", e.name + (e.readable ? " is listed as readable" : " is listed as unreadable: " + e.why));
       if (e.name == "Newer") check(e.why.find("newer") != std::string::npos, "library", "a newer file is not called one: " + e.why);
     }
+  // Names our own rule refuses: a preset somebody else named, and a second deleted one of the longest name.
+  check(lib.restore(longest + " (2)", why) == R::Ok && lib.load(longest + " (2)", schema, out, rep) == R::Ok, "library", "the second deleted preset of the longest name can't be restored: " + why);
+  fs::copy_file(root / "Deep bass.horde", root / "What?.horde");
+  check(lib.load("What?", schema, out, rep) == R::Ok && lib.set_favourite("What?", true, why) == R::Ok && lib.favourite("What?"), "library", "a preset somebody else named: " + rep.error + why);
+  check(lib.remove("What?", why) == R::Ok && lib.restore("What?", why) == R::Ok && lib.rename("What?", "What", why) == R::Ok && lib.load("What", schema, out, rep) == R::Ok, "library", "deleting and renaming a preset somebody else named: " + why);
+  other.name = "Who?";
+  check(lib.save(other, schema, true, rep) == R::BadName && lib.remove("Trash/Ours", why) == R::BadName, "library", "a name by no rule was taken");
+  // One byte that is no text: WebKit would drop the whole list.
+  if (std::FILE* f = std::fopen((root / "Latin.horde").c_str(), "wb")) {
+    other.name = "Latin", other.author = "Jos\xE9";
+    std::string text;
+    write(other, schema, text);
+    std::fwrite(text.data(), 1, text.size(), f), std::fclose(f);
+    check(lib.load("Latin", schema, out, rep) == R::Failed && rep.error.find("UTF-8") != std::string::npos, "library", "a file that is not text was loaded");
+    other.name = "Cleaned";
+    check(lib.save(other, schema, false, rep) == R::Ok && lib.load("Cleaned", schema, out, rep) == R::Ok && out.author == "Jos\xEF\xBF\xBD", "library", "a sound holding such a byte saved as a file nobody can load: " + rep.error);
+  }
+  for (const char* good : {"", "a", "\xC3\xA9", "\xE9\x9F\xB3", "\xF0\x9F\x8E\xB5", "\xF4\x8F\xBF\xBF"}) check(preview::valid_utf8(good) && preview::clean_utf8(good) == good, "library", "good text refused");
+  for (const char* bad : {"\xE9", "\xC3", "\x80", "\xC0\x80", "\xED\xA0\x80", "\xE0\x80\x80", "\xF5\x80\x80\x80", "\xF4\x90\x80\x80", "\xE9\x9F"}) check(!preview::valid_utf8(bad) && preview::valid_utf8(preview::clean_utf8(bad)), "library", "bad text taken");
+  if (geteuid() != 0) {   // the folder can't be changed, its Trash can: the delete could link and not remove
+    fs::permissions(root, fs::perms::owner_read | fs::perms::owner_exec);
+    const R got = lib.remove("Deep bass", why);
+    fs::permissions(root, fs::perms::owner_all);
+    const auto gone = lib.trash();
+    check(got == R::Failed && !why.empty() && lib.load("Deep bass", schema, out, rep) == R::Ok && std::find(gone.begin(), gone.end(), "Deep bass") == gone.end(), "library", "a delete that could not remove the preset said it worked");
+  }
   PresetLibrary nowhere{fs::path()};
   other.name = "x";
   check(nowhere.save(other, schema, false, rep) == R::BadName && nowhere.list().empty(), "library", "presets without a home folder");
@@ -645,6 +672,20 @@ void session(const Schema& schema, const fs::path& scratch) {
   check(has(said(a), "\"favourite\":true"), "session", "favourite");
   send(a, "\"type\":\"library\",\"op\":\"rename\",\"from\":\"Pan\",\"to\":\"Pan 2\"");
   check(has(said(a), "\"current\":{\"name\":\"Pan 2\",\"user\":true"), "session", "rename");
+  // Renamed while a factory sound plays: that sound is not the preset, and a save must not write it over the preset.
+  send(a, "\"type\":\"library\",\"op\":\"save\""), said(a);
+  const std::string kept = text_now(one);
+  send(a, "\"type\":\"preset\",\"index\":7");
+  one.held = random_sound(r, schema), one.document = "";
+  const std::string factory = text_now(one);
+  said(a, 2);
+  send(a, "\"type\":\"library\",\"op\":\"rename\",\"from\":\"Pan 2\",\"to\":\"Pan 3\"");
+  check(has(said(a), "\"name\":\"Factory\",\"user\":false"), "session", "a renamed preset gave its name to a factory sound");
+  send(a, "\"type\":\"library\",\"op\":\"save\"");
+  check(has(said(a), "save it under a name") && text_now(one) == factory, "session", "a save after that rename");
+  send(a, "\"type\":\"library\",\"op\":\"rename\",\"from\":\"Pan 3\",\"to\":\"Pan 2\"");
+  send(a, "\"type\":\"library\",\"op\":\"load\",\"name\":\"Pan 2\""), said(a);
+  check(text_now(one) == kept, "session", "the renamed preset is not the sound it was");
   const std::string sounding = text_now(one);
   send(a, "\"type\":\"library\",\"op\":\"delete\",\"name\":\"Pan 2\"");
   out = said(a);
@@ -661,6 +702,26 @@ void session(const Schema& schema, const fs::path& scratch) {
   check(!has(a.members(), "\"replies\""), "session", "an ask did not wait for the edits before it");
   for (int i = 0; i < 100; ++i) a.frame(false);
   check(has(a.members(), "not running this plug-in"), "session", "an ask that can't be met is not said");
+  // Behind an ask that waits, what comes after it waits too; a project opened meanwhile sends the ask away and not the edits.
+  const std::string later = "{\"seq\":9001,\"type\":\"position\",\"x\":0.5,\"y\":0.5}";
+  std::string back;
+  check(!a.holds(later), "history", "an edit held with no ask waiting");
+  send(a, "\"type\":\"undo\"", false);
+  check(a.holds(later) && !a.next_held(back), "history", "an edit went ahead of the undo before it");
+  a.refuse("gone");
+  check(a.next_held(back) && back == later && !a.next_held(back) && has(a.members(), "\"error\":\"gone\""), "history", "a refused ask kept what was behind it");
+  a.refuse("");
+  // The window closes right after an edit that hasn't landed: what the host moves after it landed is not part of the step.
+  a.host_loaded(), said(a);
+  send(a, "\"type\":\"corner\",\"index\":0,\"values\":{\"" + corner_key + "\":0.5}");
+  a.window_closed();
+  check(a.closing(false), "history", "a closed window didn't wait for its last edit");
+  one.held.corners[0].params[corner_key] = at(0.31);
+  check(!a.closing(true), "history", "a closed window waits on");
+  one.held.corners[2].params[corner_key] = at(0.456);
+  a.reopen(), said(a, 20);
+  send(a, "\"type\":\"undo\"");
+  check(one.held.corners[2].params[corner_key] == at(0.456) && one.held.corners[0].params[corner_key] != at(0.31), "history", "an undo took back what the host moved while the window was shut");
   a.host_loaded();
   check(has(said(a), "\"history\":{\"undo\":null,\"redo\":null}"), "history", "a project's history starts with another's steps");
 }

@@ -1,6 +1,8 @@
 // A window's user presets and undo history. See preset_session.h.
 #include "preset_session.h"
 
+#include "utf8.h"
+
 namespace preview::sound {
 
 namespace {
@@ -9,7 +11,7 @@ constexpr std::size_t kMostBytes = std::size_t(16) << 20;   // the history's own
 constexpr std::int64_t kIdle = 15;       // frames without another edit of a run before its step closes: half a second
 constexpr std::int64_t kPatience = 90;   // frames an ask waits for edits a host that isn't running us will never apply
 
-std::string json_string(const std::string& s) { Json j; j.kind = Json::String; j.text = s; return text_of(j); }
+std::string json_string(const std::string& s) { Json j; j.kind = Json::String; j.text = clean_utf8(s); return text_of(j); }
 std::string text_at(Json& j, const char* key) {
   const Json* v = j.find(key);
   return v && v->kind == Json::String ? v->text : std::string();
@@ -74,6 +76,37 @@ void PresetSession::host_loaded() {
   history_due_ = on_;
 }
 
+bool PresetSession::holds(const std::string& json) {
+  if (waiting_.empty()) return false;
+  held_.push_back(json);
+  return true;
+}
+
+bool PresetSession::next_held(std::string& json) {
+  if (held_.empty() || !waiting_.empty()) return false;
+  json = std::move(held_.front());
+  held_.pop_front();
+  return true;
+}
+
+void PresetSession::refuse(const std::string& why) {
+  refuse_ = why;
+  while (!why.empty() && !waiting_.empty()) reply(waiting_.front(), why, waiting_.front().name), waiting_.pop_front();
+}
+
+bool PresetSession::closing(bool settled) {
+  if (closing_ <= 0) return false;
+  if (settled) {
+    frame(true);                         // an ask the window left waiting
+    if (held_.empty()) {
+      if (!HORDE_SOUND_PLANTED(kStepLeftOpen)) (void)close();
+      closing_ = 0;
+      return false;
+    }
+  }
+  return --closing_ > 0;
+}
+
 bool PresetSession::close() {
   if (!step_) return true;
   std::string error;
@@ -134,6 +167,7 @@ bool PresetSession::receive(const std::string& json, std::int64_t seq, bool sett
     ask.type = type, ask.op = text_at(m, "op"), ask.seq = seq, ask.since = frames_;
     ask.name = text_at(m, ask.op == "rename" ? "from" : "name"), ask.to = text_at(m, "to");
     if (const Json* on = m.find(ask.op == "favourite" ? "on" : "replace")) ask.on = on->kind == Json::Bool && on->text == "true";
+    if (!refuse_.empty()) { reply(ask, refuse_, ask.name); return true; }
     waiting_.push_back(std::move(ask));
     // At once where it can be: an edit the page sends next must land after it, not under it.
     while (settled && !waiting_.empty()) {
@@ -184,6 +218,7 @@ bool PresetSession::receive(const std::string& json, std::int64_t seq, bool sett
     const Json* index = m.find("index");
     if (!index) return false;
     s.label = "Load " + shell_.factory(int(index->number())), s.whole = true;
+    user_.clear();                    // the sound is no longer that preset's
     next.run = std::to_string(seq);   // the same preset twice is two loads
   } else {
     return false;   // the pad, what the page draws, a hello
@@ -277,7 +312,13 @@ void PresetSession::run(const Ask& ask) {
   } else if (ask.op == "rename") {
     result = library_.rename(name, ask.to, error);
     if (result == Result::Ok) {
-      if (user_ == name) user_ = ask.to, shell_.named(ask.to);
+      if (user_ == name) {
+        // The sound takes the new name only while it still has the old one: named over any other sound, the next save
+        // would write that over this preset.
+        std::string held;
+        if ((shell_.current(held) && held == name) || HORDE_SOUND_PLANTED(kRenameNames)) user_ = ask.to, shell_.named(ask.to);
+        else user_.clear();
+      }
       name = ask.to;
     }
   } else if (ask.op == "delete") {

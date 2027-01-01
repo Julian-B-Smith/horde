@@ -41,7 +41,9 @@ PLANTS = [("a key dropped from one corner", "round-trip"), ("two corners swapped
           ("a preset written in place", "library"), ("a save that loads differently not said", "honest"),
           ("a leftover temporary file written over", "leftover"), ("an effect this build lacks dropped at a save", "carried"),
           ("a corner of a route dropped from the save", "mod"), ("a deleted preset erased", "library"),
-          ("an undo that takes back what the host moved", "history")]
+          ("an undo that takes back what the host moved", "history"),
+          ("a rename that names whatever sound is playing", "session"), ("a file that is not UTF-8 taken", "library"),
+          ("a delete that leaves the preset and says it worked", "library"), ("a closed window's last step left open", "history")]
 
 
 def main(argv):

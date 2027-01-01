@@ -38,8 +38,11 @@ class PresetLibrary {
   std::vector<Entry> entries(const Schema& schema);
 
  private:
-  // False, with `error`, for a name no folder could hold or that would leave the root.
+  // False, with `error`, for a name no folder could hold or that would leave the root: the rule for a name being given.
   bool path_of(const std::string& name, std::filesystem::path& out, std::string& error) const;
+  // The same for a preset that is there. One somebody else named ("What?"), or a second deleted one of the longest name,
+  // breaks the rule above, and must still load, rename and delete: `name` is then one `folder` lists, so it can't leave it.
+  bool find(const std::filesystem::path& folder, const std::string& name, std::filesystem::path& out, std::string& error) const;
   std::filesystem::path root_;
 };
 

@@ -6,6 +6,8 @@
 
 #include <filesystem>
 
+#include "utf8.h"
+
 namespace {
 int g_seq = 0;
 std::string g_said;   // every frame's text since clear()
@@ -149,6 +151,76 @@ int main(int argc, char** argv) {
     (void)ask(reopened, "\"type\":\"library\",\"op\":\"list\"");
     row("and opens with an empty history", has(g_said, "\"history\":{\"undo\":null,\"redo\":null}"), g_said);
     row("a refused load says why and changes nothing", has(ask(h, kLoad), "there is no preset named Everything") && sound_of(h) == was, g_said);
+  }
+  {
+    // Messages inside one audio block: what the user did last stays, whatever waits for the sound in between.
+    Host h;
+    everything(h);
+    (void)ask(h, "\"type\":\"library\",\"op\":\"saveAs\",\"name\":\"Glass\"");
+    const auto macro = [&](int i) {
+      Json j;
+      std::string error;
+      preview::sound::parse(sound_of(h), j, error, true);
+      Json* mod = j.find("mod");
+      Json* macros = mod ? mod->find("macros") : nullptr;
+      return macros && i <= int(macros->items.size()) ? macros->items[std::size_t(i - 1)].number() : -1.0;
+    };
+    const double five = macro(5);
+    g_said.clear();
+    send(h, "\"type\":\"set\",\"values\":{\"macro5\":0.11}"), send(h, "\"type\":\"undo\""), send(h, "\"type\":\"set\",\"values\":{\"macro6\":0.22}");
+    run(h, 24);
+    row("an edit, an undo and an edit in one block: the undo takes the first alone", macro(5) == five && macro(6) == 0.22, fmt("macro5 %g macro6 %g", macro(5), macro(6)));
+    row("and the edit after the undo is its own step", has(g_said, "\"undo\":{\"kind\":\"set\",\"key\":\"macro6\""), g_said.substr(g_said.rfind("\"history\"") == std::string::npos ? 0 : g_said.rfind("\"history\"")));
+    g_said.clear();
+    send(h, "\"type\":\"set\",\"values\":{\"macro5\":0.11}"), send(h, "\"type\":\"library\",\"op\":\"load\",\"name\":\"Glass\""), send(h, "\"type\":\"set\",\"values\":{\"macro6\":0.44}");
+    send(h, "\"type\":\"library\",\"op\":\"list\"");
+    run(h, 24);
+    row("an edit, a load and an edit in one block: the last edit stays", macro(5) == five && macro(6) == 0.44, fmt("macro5 %g macro6 %g", macro(5), macro(6)));
+    row("and every request is answered", has(g_said, "\"op\":\"load\",\"ok\":true") && has(g_said, "\"op\":\"list\",\"ok\":true"), g_said);
+
+    // The window goes a few frames after an edit, then the host moves a control: that move is not part of the edit.
+    (void)ask(h, "\"type\":\"library\",\"op\":\"load\",\"name\":\"Glass\"");
+    for (const bool landed : {true, false}) {
+      send(h, "\"type\":\"set\",\"values\":{\"macro5\":0.77}");
+      if (landed) run(h, 4);
+      h.bridge->window_closed(h.plugin);
+      for (int i = 0; i < 4; ++i) silence(h, 0), callback_requested = false, h.plugin->on_main_thread(h.plugin);
+      Events move;
+      move.param(h.id("macro2"), landed ? 0.875 : 0.125);
+      std::vector<float> l(kBlock), r(kBlock);
+      h.process(move, l.data(), r.data(), kBlock);
+      run(h, 24);
+      (void)ask(h, "\"type\":\"undo\"");
+      row(landed ? "the host's move after the window closed stays" : "and where the edit had not landed yet", macro(5) == five && macro(2) == (landed ? 0.875 : 0.125), fmt("macro5 %g macro2 %g", macro(5), macro(2)));
+    }
+
+    // Renamed while a factory sound plays: the next save must not write that sound over the preset.
+    const auto folder = [&] { for (const auto& e : std::filesystem::recursive_directory_iterator(home)) if (e.path().filename() == "Glass.horde") return e.path().parent_path(); return home; }();
+    const auto bytes = [&](const char* name) { std::string t; if (std::FILE* f = std::fopen((folder / name).c_str(), "rb")) { char b[4096]; for (std::size_t n; (n = std::fread(b, 1, sizeof b, f)) > 0;) t.append(b, n); std::fclose(f); } return t; };
+    (void)ask(h, "\"type\":\"library\",\"op\":\"load\",\"name\":\"Glass\"");
+    const std::string mine = bytes("Glass.horde");
+    (void)ask(h, "\"type\":\"preset\",\"index\":7", 24);
+    (void)ask(h, "\"type\":\"library\",\"op\":\"rename\",\"from\":\"Glass\",\"to\":\"Glass two\"");
+    (void)ask(h, "\"type\":\"library\",\"op\":\"save\"");
+    row("a save after a factory load and a rename is refused", has(g_said, "save it under a name") && !mine.empty() && bytes("Glass two.horde") == mine, g_said);
+
+    // One byte of a file that isn't text must not cost the page the frame.
+    std::string bad = mine;
+    bad.insert(bad.find('{') + 1, "\"author\":\"Jos\xE9\",");
+    if (std::FILE* f = std::fopen((folder / "Latin.horde").c_str(), "wb")) std::fwrite(bad.data(), 1, bad.size(), f), std::fclose(f);
+    (void)ask(h, "\"type\":\"library\",\"op\":\"list\"");
+    row("a file that is not text is listed as unreadable", has(g_said, "\"name\":\"Latin\"") && has(g_said, "isn't UTF-8") && preview::valid_utf8(g_said), g_said);
+    (void)ask(h, "\"type\":\"library\",\"op\":\"load\",\"name\":\"Jos\xE9\"");
+    row("and no frame carries a byte that is not text", preview::valid_utf8(g_said), g_said);
+
+    // A project opened while an undo waits: the project is what is there, and the undo is answered.
+    (void)ask(h, "\"type\":\"library\",\"op\":\"load\",\"name\":\"Glass two\"");
+    const std::string project = h.save(), was = sound_of(h);
+    g_said.clear();
+    send(h, "\"type\":\"set\",\"values\":{\"macro5\":0.9}"), send(h, "\"type\":\"undo\""), send(h, "\"type\":\"set\",\"values\":{\"macro6\":0.9}");
+    const bool opened = h.load(project);
+    run(h, 24);
+    row("a project opened while an undo waits", opened && sound_of(h) == was && has(g_said, "a project was opened"), first_change(was, sound_of(h)) + g_said.substr(0, 300));
   }
   {
     // What it costs the main thread: one picture of the sound, and one load.

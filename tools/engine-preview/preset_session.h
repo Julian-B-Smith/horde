@@ -39,13 +39,25 @@ class PresetSession {
   // Every page message, before its edits are queued. True when it is this class's own. `settled`: every edit sent before it
   // has been applied and no load is on its way.
   bool receive(const std::string& json, std::int64_t seq, bool settled);
+  // While an ask waits for the edits before it, the messages after it wait too, whole and in order: an edit that ran first
+  // would be taken back by the undo the user made before it. True: `json` is kept, and next_held() gives it back once the
+  // ask has run; ask until it says false, then again after the next frame().
+  bool holds(const std::string& json);
+  bool next_held(std::string& json);
+  void refuse(const std::string& why);   // not "": an ask, waiting or coming, is answered with this and not run
   void frame(bool settled);              // once a frame, before the members below are read
+  // The window went, and its frames with it: whatever the host moves from here on is not the user's last edit. closing()
+  // is then asked from the main thread until it says false: it finishes once the edits have landed, or gives up.
+  void window_closed() { closing_ = on_ ? 200 : 0; }
+  bool closing(bool settled);
   bool wants_settled() const { return !waiting_.empty() || (step_ && !step_->held); }
   void host_loaded();                    // a project was opened: its history starts here
   std::string members();                 // `"library":..,"history":..,"replies":..` with a comma before each, only what changed
   void reopen() {                        // a new page knows nothing, and the gesture an old one left open has no end
     library_due_ = history_due_ = on_;
     if (step_) step_->held = 0;
+    closing_ = 0;
+    waiting_.clear(), held_.clear(), replies_.clear();   // the old page's, under its own seqs
   }
 
  private:
@@ -68,6 +80,9 @@ class PresetSession {
   std::ptrdiff_t clean_ = 0;             // at_ when the sound was last loaded or saved; -1: no longer in the history
   std::unique_ptr<Open> step_;
   std::deque<Ask> waiting_;
+  std::deque<std::string> held_;         // messages behind waiting_ (holds)
+  std::string refuse_;
+  int closing_ = 0;                      // closing() calls left
   std::int64_t frames_ = 0;
   std::string user_;                     // the preset this window loaded or saved last
   std::string sent_current_, sent_history_, replies_;

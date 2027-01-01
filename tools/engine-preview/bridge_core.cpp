@@ -12,6 +12,7 @@
 
 #include "choc/text/choc_JSON.h"
 #include "rack/descriptor.h"
+#include "utf8.h"
 
 namespace preview::bridge {
 
@@ -93,7 +94,8 @@ bool number_of(const choc::value::ValueView& v, double& out) {
 
 }  // namespace
 
-std::string quoted(std::string_view s) {
+std::string quoted(std::string_view text) {
+  const std::string s = clean_utf8(text);   // or the window drops the frame (utf8.h)
   std::string out = "\"";
   for (unsigned char c : s) {
     if (c == '"' || c == '\\') { out += '\\'; out += char(c); }
