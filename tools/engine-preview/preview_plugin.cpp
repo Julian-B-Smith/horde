@@ -161,7 +161,9 @@ constexpr const char kBuildLabel[] = HORDE_PREVIEW_BUILD_LABEL;
 // thread reads it freely.
 struct Rows {
   std::vector<const horde::ParamInfo*> all;   // the manifest, in its ascending id order
-  std::vector<double> default_v;              // per manifest row: the manifest's defaults as v
+  std::vector<double> default_v;              // per manifest row: where a new sound starts it, as v (scope.h's start_v, else the manifest's default)
+  struct Start { int on, row; double engine; };
+  std::vector<Start> starts;                  // the rows scope.h starts elsewhere: their oscillator's switch, the row, the engine's own default
   std::vector<int> host_of;                   // per manifest row: its host row, or -1 (closed, scope.h)
   std::vector<const horde::ParamInfo*> row;   // the host rows
   std::vector<int> at;                        // a host row's manifest index
@@ -183,8 +185,13 @@ const Rows& rows() {
     }
     auto probe = horde::make_engine();   // the manifest's defaults as v, which ParamInfo gives only in units
     for (const auto* p : t.all) {
-      const double start = preview::scope::start_v(p->key);
-      t.default_v.push_back(start < 0 ? probe->param_v(p->id) : start);
+      const double start = preview::scope::start_v(p->key), own = probe->param_v(p->id);
+      if (start >= 0) {
+        const std::string on = std::string(p->key).substr(0, std::string_view(p->key).find('.')) + ".on";
+        const auto at = std::find_if(t.all.begin(), t.all.end(), [&](const auto* q) { return on == q->key; });
+        if (at != t.all.end()) t.starts.push_back({int(at - t.all.begin()), int(t.default_v.size()), own});
+      }
+      t.default_v.push_back(start < 0 ? own : start);
     }
     t.text = preview::bridge::manifest_text(t.all);
     t.hash = preview::bridge::sha256_hex(t.text);
@@ -968,6 +975,26 @@ void cap_polyphony(std::vector<double>& values) {
 std::atomic<double>& corner_at(Plugin& s, int corner, std::size_t m);
 void fill_corner(Plugin& s, Slot& slot, int c);
 
+// A bank entry names the engine's default for every row it doesn't use, and a player who then switches its oscillator 2 or 3
+// on starts a new sound there: so an oscillator no corner of the entry has on starts where a new sound does (scope.h). One
+// that is on keeps what it was made with. A bank state is the engine's own save, which names every row as `"key":v`.
+bool bank_uses(int preset, const Rows::Start& start) {
+  const std::string name = std::string("\"") + rows().all[std::size_t(start.on)]->key + "\":";
+  const auto on = [&](const char* state) {
+    const char* at = std::strstr(state, name.c_str());
+    return !at || std::atof(at + name.size()) > 0;
+  };
+  if (on(kBank[preset].state)) return true;
+  if (const EmbeddedMorph* m = kBank[preset].morph)
+    for (int c = 0; c < 4; ++c)
+      if (on(m->corners[c])) return true;
+  return false;
+}
+void start_unused(int preset, std::vector<double>& v) {
+  for (const Rows::Start& start : rows().starts)
+    if (!bank_uses(preset, start)) v[std::size_t(start.row)] = rows().default_v[std::size_t(start.row)];
+}
+
 // A demo's corner c as it loads (B645), read once, off the audio thread (load_state isn't real-time, RT-1), with the
 // plug-in's polyphony cap as build_slot applies it. Corner A is the preset's own state, so it equals preset_values.
 const std::vector<double>& demo_corner(Plugin& s, int preset, int c) {
@@ -977,6 +1004,7 @@ const std::vector<double>& demo_corner(Plugin& s, int preset, int c) {
   auto engine = horde::make_engine();
   if (engine && engine->prepare(44100, 64) && engine->load_state(kBank[preset].morph->corners[c]).ok) {
     for (const auto* row : t.all) v.push_back(engine->param_v(row->id));
+    start_unused(preset, v);
     s.demo_text[std::size_t(preset)][std::size_t(c)] = {engine->ratios(0), engine->ratios(1)};
   } else {
     v = t.default_v;   // gen_bank refuses a corner that won't load, so this is never heard
@@ -3607,6 +3635,7 @@ const std::vector<double>& preset_values(Plugin& s, int preset) {
   if (engine && engine->prepare(44100, 64) && engine->load_state(kBank[preset].state).ok) {
     for (const auto* row : t.all) loaded.push_back(engine->param_v(row->id));
     cap_polyphony(loaded);   // as build_slot loads it
+    start_unused(preset, loaded);
     s.preset_text[std::size_t(preset)] = {engine->ratios(0), engine->ratios(1)};
   } else {
     loaded = t.default_v;   // a preset that won't load is never built either; its defaults stand in
@@ -4016,7 +4045,14 @@ bool state_save(const clap_plugin_t* p, const clap_ostream_t* stream) {
     ids.push_back(t.all[m]->id);
     current.push_back(s.shadow[m].load(std::memory_order_relaxed));
   }
-  const std::vector<double>& all_loaded = preset_values(s, saved.preset);
+  // An oscillator the sound has on and its bank entry doesn't names its start row even where it is the entry's: a chunk from
+  // before start_unused didn't, and is read as the engine's default (state_load).
+  std::vector<double> all_loaded = preset_values(s, saved.preset);
+  for (const Rows::Start& start : t.starts) {
+    bool on = s.shadow[std::size_t(start.on)].load(std::memory_order_relaxed) > 0;
+    for (int c = 0; c < 4; ++c) on = on || corner_at(s, c, std::size_t(start.on)).load(std::memory_order_relaxed) > 0;
+    if (on && !bank_uses(saved.preset, start)) all_loaded[std::size_t(start.row)] = -1;   // no row's v, so it always differs
+  }
   std::vector<double> loaded;
   for (std::size_t m = 0; m < t.all.size(); ++m)
     if (!t.all[m]->reserved) loaded.push_back(all_loaded[m]);
@@ -4200,7 +4236,13 @@ bool state_load(const clap_plugin_t* p, const clap_istream_t* stream) {
   } else {
     // The preset's own values first, then the rows the state says differ: a row it doesn't name is the preset's.
     const Rows& t = rows();
-    const std::vector<double>& loaded = preset_values(s, preset);
+    std::vector<double> loaded = preset_values(s, preset);
+    for (const Rows::Start& start : t.starts) {
+      const std::uint32_t id = t.all[std::size_t(start.on)]->id;
+      bool on = std::any_of(saved.values.begin(), saved.values.end(), [&](const auto& v) { return v.first == id && v.second > 0; });
+      for (const auto& v : saved.morph.corners) on = on || (v.id == id && v.v > 0);
+      if (on && !bank_uses(preset, start)) loaded[std::size_t(start.row)] = start.engine;   // what that sound played; a newer chunk names its own over it
+    }
     for (std::size_t m = 0; m < t.all.size(); ++m) s.shadow[m].store(loaded[m], std::memory_order_relaxed);
     for (const auto& [id, v] : saved.values) {
       const int m = manifest_index(id);

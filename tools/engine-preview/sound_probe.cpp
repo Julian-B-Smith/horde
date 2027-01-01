@@ -514,6 +514,43 @@ void check_scope(const char* ruled, const char* ledger) {
   std::string spread;
   for (const char* key : {"osc1.distribution", "osc2.distribution", "osc3.distribution"}) spread += " " + back.find("corners")->items[0].find("params")->find(key)->text;
   say("scope", new_in && spread == " even even even", "a sound that names none", "distribution" + spread);
+
+  // The entries a player starts from: an oscillator one leaves off in every corner starts there too, and stays there when it
+  // is switched on, saved and opened again. One that an entry uses keeps what it was made with.
+  const auto text_at = [](Json& d, int corner, const std::string& key) { const Json* at = d.find("corners")->items[std::size_t(corner)].find("params")->find(key); return at ? at->text : std::string(); };
+  int idle = 0, used = 0, size = 0;
+  std::string off_even;
+  { Host all; size = bank_size(all); }
+  for (int i = 0; i < size; ++i) {
+    Host entry;
+    Patch q;
+    q.preset = i;
+    put(entry, q);
+    preview::sound::parse(document(entry), back, error, true);
+    for (const char* osc : {"osc1", "osc2", "osc3"}) {
+      bool on = false, even = true;
+      for (int k = 0; k < 4; ++k) on = on || text_at(back, k, std::string(osc) + ".on") != "off", even = even && text_at(back, k, std::string(osc) + ".distribution") == "even";
+      if (on) ++used;
+      else if (++idle; !even) off_even += fmt(" %d/%s", i, osc);
+    }
+  }
+  say("scope", idle > size && used >= size - 1 && off_even.empty(), "every bank entry's unused oscillators start at even", off_even.empty() ? fmt("%d of them, in %d entries; %d in use are left alone", idle, size, used) : "not:" + off_even.substr(0, 200));
+  const auto third = [&](Host& x) { return x.bridge->engine_v(x.plugin, closed["osc3.distribution"]); };
+  Host on, reopened, chunk;
+  Patch q;
+  q.preset = 3;
+  put(on, q);
+  Events e;
+  e.param(open["osc3.on"], 1);
+  std::vector<float> l(kBlock), r(kBlock);
+  on.activate();
+  on.process(e, l.data(), r.data(), kBlock);
+  reopened.load(on.save()), reopened.activate();
+  // The text builds before the document wrote names what differs from the entry, which was the engine's default there: a third
+  // oscillator it has on was heard at JP-8000, and still is.
+  const bool read = chunk.load(fmt("horde-engine-preview 2\npreset 3\n%u 1\n", unsigned(open["osc3.on"])));
+  chunk.activate();
+  say("scope", third(on) == 0 && third(reopened) == 0 && read && third(chunk) == 0.25, "osc 3 switched on in one", fmt("plays %.2f, saved and reopened %.2f; in a project from the older text %.2f", third(on), third(reopened), third(chunk)));
 }
 
 int main(int argc, char** argv) {

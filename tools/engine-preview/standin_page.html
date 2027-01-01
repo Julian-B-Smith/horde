@@ -57,12 +57,12 @@
 <script>
 (function () {
   'use strict';
-  // Rows by key. The first is a host parameter; osc1.phaseLag isn't (only the page can set it); fx1.mix is a rack key
+  // Rows by key. All but the last are host parameters the 1.0 scope keeps (scope.h); fx1.mix is a rack key
   // the engine lacks, so it goes out as `rack` and is held, never reaching the engine.
   var ROWS = [
     { key: 'out.level' }, { key: 'mix.osc1' }, { key: 'osc1.detune' }, { key: 'osc1.coupling' }, { key: 'osc1.width' },
-    { key: 'osc1.blade1.cut' }, { key: 'env1.attack' }, { key: 'env1.release' },
-    { key: 'osc1.phaseLag', note: 'page only' }, { key: 'fx1.mix', target: 'rack' }
+    { key: 'osc1.wt.bend' }, { key: 'env1.attack' }, { key: 'env1.release' },
+    { key: 'filter1.cutoff' }, { key: 'fx1.mix', target: 'rack' }
   ];
   var seq = 0, sentSeq = {}, dragging = null, frames = 0, last = null;
   var $ = function (id) { return document.getElementById(id); };
