@@ -1553,6 +1553,11 @@ Slot* build_slot(Plugin& s, int preset, bool keep_shadow) {
   slot->mod.prepare(s.sample_rate);
   start_mod(s, *slot);
   if (!keep_shadow) slot->fx = preset_fx(s, preset);   // a preset's own load: its FX replace the rack's (RS-6.15)
+  if (slot->fx) {
+    std::vector<std::string> said;
+    s.rack.build_patches(*slot->fx, said);
+    for (const std::string& l : said) note_load(s, std::string("preset ") + kBank[preset].name + ": " + l);
+  }
   return slot.release();
 }
 
@@ -3120,6 +3125,8 @@ void serve_patches(Plugin& s) {
   std::vector<std::string> said;
   s.rack.patches().service(s.rack, said);
   for (const std::string& l : said) note_load(s, l);
+  // The module the last load's own replaced: its buffers are megabytes, and nothing plays it.
+  if (s.newest && s.newest->fx && s.newest->fx_done.load(std::memory_order_acquire)) s.newest->fx->drop_modules();
 }
 
 void plugin_on_main_thread(const clap_plugin_t* p) {
@@ -3156,6 +3163,11 @@ bool plugin_activate(const clap_plugin_t* p, double sample_rate, std::uint32_t, 
     s.trip_on.store(false, std::memory_order_release);
   }
   for (const std::string& e : s.rack.errors()) note_load(s, "rack: " + e);
+  for (const std::string& e : s.rack.notes()) {   // a project loaded before this is first read by its modules here
+    note_load(s, "rack: " + e);
+    std::vector<std::string>& told = s.load_report.notes;
+    if (std::find(told.begin(), told.end(), e) == told.end()) told.push_back(e), s.load_due = true;
+  }
   s.events.reserve(kMaxEvents + 1);
   s.morph_events.reserve(kMorphEvents);
   s.merged.reserve(kMaxEvents + 1 + kMorphEvents);

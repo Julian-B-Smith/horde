@@ -279,6 +279,8 @@ Staged stage(const Rack& rack, const FxState& fx, std::vector<std::string>& repo
   for (int s = 0; s < rack.slots(); ++s) {
     const SlotRow& row = t->slots[std::size_t(s)];
     out.on[s] = fin[std::size_t(s)].on;
+    out.patch[s].seat = std::make_unique<PatchSeat>();
+    out.patch[s].seat->text = fin[std::size_t(s)].patch;
     for (std::size_t k = 0; k < row.keys.size(); ++k) {
       const KeyLaw& law = row.keys[k].law;
       // Every Device key survives a patch load: left as it runs when the load is adopted (RS-4.5, until S4).

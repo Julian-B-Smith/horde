@@ -11,6 +11,9 @@
 //   can't read it (a later module's): the pick plays, the load says so, and the next build that can read it still has it.
 // - DECODING is the main thread's (service): the module builds the patch there and hands it to its own audio side, which
 //   swaps it in over a short fade. The audio thread only asks whether there is anything to do (due).
+// - A PRESET LOAD brings a whole module, its patch already built (Rack::build_patches), and the slot changes to it at the
+//   load's own boundary. Built into the module that plays, the preset would start on the patch before, and what that one
+//   echoed would ring on for as long as its feedback lasts.
 #include <atomic>
 #include <cstddef>
 #include <string>
@@ -46,8 +49,18 @@ bool read_patch_frame(std::string_view text, int& pick, std::string_view& bytes)
 std::string escape_patch(std::string_view text);
 bool unescape_patch(std::string_view line, std::string& text);
 
+// A slot's module and the text it plays, changed as one by a preset load, so a save never pairs one patch with another's.
+struct PatchSeat {
+  PatchHost* host = nullptr;
+  std::string text;
+  int unread = -1;              // the pick that was playing when its text could not be read: the text is kept for it alone
+  std::atomic<int> built{-1};   // the pick the module was last handed; -1: none, or a text waits
+};
+
 class PatchSlots {
  public:
+  PatchSlots();
+  ~PatchSlots();
   // At the rack's prepare: the slot's module, and its pick's key index. A text given before it waits for it here.
   void bind(int slot, PatchHost* host, int key);
   // A load's text for the slot ("": none, so its pick loads). The next service builds it, unless it already plays.
@@ -55,6 +68,12 @@ class PatchSlots {
   // The slot's text as a save writes it: "" when it has none, or when another patch was picked since it was built.
   std::string text(const Rack& rack, int slot) const;
   void copy_texts(const PatchSlots& from);   // for a save that works on a copy of the rack
+  // Main thread: `pick` built into a seat no audio runs yet. False: refused, and nothing is said (the slot's own service
+  // says it).
+  static bool build(const Rack& rack, int slot, int pick, PatchSeat& seat, std::vector<std::string>& report);
+  int key(int slot) const { return slot_[slot].key; }   // its pick's key index; -1: no patches of its own
+  // The audio thread, or the main one while nothing processes: the seat a preset load brings. Returns the one before.
+  PatchSeat* take(int slot, PatchSeat* seat);
   // Main thread: builds every slot's picked patch where it isn't the one built, and frees what the audio side returned.
   void service(const Rack& rack, std::vector<std::string>& report);
   // Audio thread: a service is due. Two atomic reads a slot.
@@ -62,12 +81,12 @@ class PatchSlots {
 
  private:
   struct Slot {
-    PatchHost* host = nullptr;
     int key = -1;
-    std::string text;
-    int unread = -1;              // the pick that was playing when its text could not be read: the text is kept for it alone
-    std::atomic<int> built{-1};   // the pick the module was last handed; -1: none, or a text waits
+    // Owned. The main thread reads it once per call and works on that seat to the end: one a load takes away meanwhile
+    // lives on in the load (Staged), which the main thread deletes.
+    std::atomic<PatchSeat*> seat{nullptr};
   };
+  static bool hand(const Rack& rack, int slot, int want, PatchSeat& seat, std::vector<std::string>& report);
   Slot slot_[kMaxSlots];
 };
 

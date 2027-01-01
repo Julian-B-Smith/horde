@@ -90,3 +90,9 @@ foreach(plant OFF_KEEPS_GAINS DEAF NO_VALUES IDLE_CUT LEVEL_CUT NEVER_CUT DROP_S
   target_link_libraries(rack_test_${name} PRIVATE reg_${name})
   target_include_directories(rack_test_${name} PRIVATE ${HORDE_RACK_ROOT}/shared)
 endforeach()
+# patch_test's: a patch load leaves a slot the module and the text of the patch before. Its toy sees it in every build.
+horde_rack_library(rack_patch-stays DEFINES HORDE_RACK_PLANT_PATCH_STAYS)
+horde_rack_registry(reg_patch-stays RACK rack_patch-stays MODULES ${HORDE_RACK_TEST_MODULES} LEDGERS ${HORDE_RACK_LEDGERS})
+add_executable(patch_test_patch-stays patch_test.cpp)
+target_link_libraries(patch_test_patch-stays PRIVATE reg_patch-stays)
+target_include_directories(patch_test_patch-stays PRIVATE ${HORDE_RACK_ROOT}/shared)

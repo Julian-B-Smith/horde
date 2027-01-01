@@ -65,7 +65,21 @@ constexpr double kSwitchFadeS = 0.020;             // each of RC-5.2's two fades
 // names them, already clamped, or `keep`: left at whatever it holds when the load is adopted (a Device key, RS-4.5), so
 // a host's automation of it between the staging and the boundary is not undone. Plain data of a fixed size, built on
 // the main thread, so the audio thread adopts it whole with no allocation. Slots and keys are the table's indices.
+// But for `patch`: a slot whose module plays a whole patch of its own changes to another module, already playing the
+// load's (patch_host.h). The adoption leaves the one before here, and the main thread deletes it with the load, or
+// sooner by drop_modules. A copy has the texts alone: it is for a save. Adopted once; a second time moves the values only.
 struct Staged {
+  struct Patch {
+    std::unique_ptr<admission::Module> module;   // null: not built (build_patches), the slot's own plays it after a service
+    double rate = 0;
+    std::unique_ptr<PatchSeat> seat;             // null once adopted
+    Patch();
+    Patch(const Patch& from);
+    Patch(Patch&&) noexcept;
+    ~Patch();
+  };
+  mutable Patch patch[kMaxSlots];
+  void drop_modules();   // main thread, once the audio thread has adopted it or never will
   bool on[kMaxSlots] = {};
   double units[kMaxSlots][kMaxKeys] = {};
   double host[kMaxSlots][kMaxKeys] = {};
@@ -103,6 +117,8 @@ class Rack {
   // 0). A slot that fails is unusable and stays out of the chain; errors() says why. Allocates. Values survive.
   bool prepare(double sample_rate);
   const std::vector<std::string>& errors() const { return errors_; }
+  // What the last prepare had to say of slots that play all the same (a saved patch this build can't read).
+  const std::vector<std::string>& notes() const { return notes_; }
   const SlotTable* table() const { return table_; }
   int slots() const { return table_ ? int(table_->slots.size()) : 0; }
   bool usable(int slot) const;
@@ -130,6 +146,9 @@ class Rack {
   // the test plug-in sets its late sets again there (a value set after a preset change survives its load), and a
   // restore that races it waits for it, as for the stores (rack.h, the one-writer rule). Called only when adopted.
   bool adopt(const Staged& load, void (*between)(void*) = nullptr, void* ctx = nullptr, void (*after)(void*) = nullptr, void* after_ctx = nullptr);
+  // Main thread, after stage: builds the whole patch of every slot the load leaves on that plays one, each in a module of
+  // its own. Without it an adopted load is still right, but such a slot starts on the patch before.
+  void build_patches(const Staged& load, std::vector<std::string>& report) const;
   // THE ONE-WRITER RULE between a restore and an adoption (S2 round 3). A state restore (chunk.h's apply) writes the
   // rack on the main thread while the audio thread may be adopting a patch staged before it; interleaved, the two would
   // leave a mix of both, and the next save would write it. So apply calls begin_restore first: it counts the restore
@@ -193,7 +212,7 @@ class Rack {
   void send_values(Slot& s, int slot, bool all);
   bool run(const int* order, int count, float* left, float* right, std::uint32_t frames);
   const SlotTable* table_ = nullptr;
-  std::vector<std::string> errors_;
+  std::vector<std::string> errors_, notes_;
   std::unique_ptr<Slot[]> slot_;
   PatchSlots patches_;
   struct IdEntry { std::uint32_t id; std::int16_t slot, key; };

@@ -56,79 +56,110 @@ bool unescape_patch(std::string_view line, std::string& text) {
   return true;
 }
 
+PatchSlots::PatchSlots() {
+  for (Slot& s : slot_) s.seat.store(new PatchSeat, std::memory_order_relaxed);
+}
+PatchSlots::~PatchSlots() {
+  for (Slot& s : slot_) delete s.seat.load(std::memory_order_relaxed);
+}
+
 void PatchSlots::bind(int slot, PatchHost* host, int key) {
   if (slot < 0 || slot >= kMaxSlots) return;
-  Slot& s = slot_[slot];
+  slot_[slot].key = key;
+  PatchSeat& s = *slot_[slot].seat.load(std::memory_order_acquire);
   s.host = host;
-  s.key = key;
   s.built.store(-1, std::memory_order_relaxed);
 }
 
 void PatchSlots::give(int slot, std::string text) {
   if (slot < 0 || slot >= kMaxSlots) return;
-  Slot& s = slot_[slot];
+  PatchSeat& s = *slot_[slot].seat.load(std::memory_order_acquire);
   if (text == s.text) return;   // it plays already, or waits already: an undo that changed only keys builds nothing
   s.text = std::move(text);
   s.unread = -1;
   s.built.store(-1, std::memory_order_relaxed);
 }
 
+PatchSeat* PatchSlots::take(int slot, PatchSeat* seat) {
+  // A seat that brings no module of its own goes on with the one that plays; the next service builds its patch there.
+  if (!seat->host) seat->host = slot_[slot].seat.load(std::memory_order_acquire)->host;
+  return slot_[slot].seat.exchange(seat, std::memory_order_acq_rel);
+}
+
 std::string PatchSlots::text(const Rack& rack, int slot) const {
   if (slot < 0 || slot >= kMaxSlots) return "";
-  const Slot& s = slot_[slot];
+  const PatchSeat& s = *slot_[slot].seat.load(std::memory_order_acquire);
+  const int key = slot_[slot].key;
   int pick = 0;
   std::string_view bytes;
-  if (s.key < 0) return s.text;   // no module yet: as given
-  if (!read_patch_frame(s.text, pick, bytes)) return s.unread < 0 || s.unread == pick_of(rack, slot, s.key) ? s.text : "";
-  return pick == pick_of(rack, slot, s.key) ? s.text : "";
+  if (key < 0) return s.text;   // no module yet: as given
+  if (!read_patch_frame(s.text, pick, bytes)) return s.unread < 0 || s.unread == pick_of(rack, slot, key) ? s.text : "";
+  return pick == pick_of(rack, slot, key) ? s.text : "";
 }
 
 void PatchSlots::copy_texts(const PatchSlots& from) {
-  for (int i = 0; i < kMaxSlots; ++i) slot_[i].text = from.slot_[i].text, slot_[i].key = from.slot_[i].key, slot_[i].unread = from.slot_[i].unread;
+  for (int i = 0; i < kMaxSlots; ++i) {
+    const PatchSeat& a = *from.slot_[i].seat.load(std::memory_order_acquire);
+    PatchSeat& b = *slot_[i].seat.load(std::memory_order_acquire);
+    slot_[i].key = from.slot_[i].key;
+    b.text = a.text, b.unread = a.unread;
+  }
+}
+
+bool PatchSlots::hand(const Rack& rack, int slot, int want, PatchSeat& s, std::vector<std::string>& report) {
+  const std::string who = "fx[" + rack.table()->slots[std::size_t(slot)].module + "]: ";
+  const std::string number = std::to_string(want + 1);
+  std::string why;
+  bool done = false;
+  if (!s.text.empty()) {
+    int pick = 0;
+    std::string_view bytes;
+    if (!read_patch_frame(s.text, pick, bytes)) {
+      why = "its form is unknown to this build";
+      if (s.unread < 0) s.unread = want;
+      else if (s.unread != want) s.text.clear();
+    }
+    else if (pick != want) s.text.clear();   // of the pick before: this one is loaded fresh
+    else done = s.host->load(bytes, why);
+    if (!done && !s.text.empty()) report.push_back(who + "the saved patch can't be read (" + why + "); patch " + number + " plays as this build has it, and the saved one is kept");
+  }
+  if (!done) {
+    why.clear();
+    done = s.host->select(want, why);
+    if (!done) report.push_back(who + "patch " + number + " was refused (" + why + "); the one before plays on");
+    else if (s.text.empty()) {
+      const std::string bytes = s.host->bytes();
+      // The budget counts the slot's keys beside it, and a save over it would load dry.
+      const std::size_t budget = rack.effective_budget(slot), room = std::min(kMaxPatchText, budget) - kKeysRoom;
+      if (!bytes.empty() && budget > kKeysRoom && bytes.size() <= room) s.text = frame_patch(want, bytes);
+      else report.push_back(who + "patch " + number + " can't be saved whole; a save names it by its number");
+    }
+  }
+  s.built.store(want, std::memory_order_relaxed);
+  return done;
+}
+
+bool PatchSlots::build(const Rack& rack, int slot, int pick, PatchSeat& seat, std::vector<std::string>& report) {
+  std::vector<std::string> said;
+  if (!seat.host || !hand(rack, slot, pick, seat, said)) return false;
+  report.insert(report.end(), said.begin(), said.end());
+  return true;
 }
 
 void PatchSlots::service(const Rack& rack, std::vector<std::string>& report) {
   for (int i = 0; i < rack.slots(); ++i) {
-    Slot& s = slot_[i];
+    PatchSeat& s = *slot_[i].seat.load(std::memory_order_acquire);
     if (!s.host) continue;
     s.host->collect();
-    const int want = pick_of(rack, i, s.key);
-    if (s.built.load(std::memory_order_relaxed) == want) continue;
-    const std::string who = "fx[" + rack.table()->slots[std::size_t(i)].module + "]: ";
-    const std::string number = std::to_string(want + 1);
-    std::string why;
-    bool done = false;
-    if (!s.text.empty()) {
-      int pick = 0;
-      std::string_view bytes;
-      if (!read_patch_frame(s.text, pick, bytes)) {
-        why = "its form is unknown to this build";
-        if (s.unread < 0) s.unread = want;
-        else if (s.unread != want) s.text.clear();
-      }
-      else if (pick != want) s.text.clear();   // of the pick before: this one is loaded fresh
-      else done = s.host->load(bytes, why);
-      if (!done && !s.text.empty()) report.push_back(who + "the saved patch can't be read (" + why + "); patch " + number + " plays as this build has it, and the saved one is kept");
-    }
-    if (!done) {
-      why.clear();
-      if (!s.host->select(want, why)) report.push_back(who + "patch " + number + " was refused (" + why + "); the one before plays on");
-      else if (s.text.empty()) {
-        const std::string bytes = s.host->bytes();
-        // The budget counts the slot's keys beside it, and a save over it would load dry.
-        const std::size_t budget = rack.effective_budget(i), room = std::min(kMaxPatchText, budget) - kKeysRoom;
-        if (!bytes.empty() && budget > kKeysRoom && bytes.size() <= room) s.text = frame_patch(want, bytes);
-        else report.push_back(who + "patch " + number + " can't be saved whole; a save names it by its number");
-      }
-    }
-    s.built.store(want, std::memory_order_relaxed);
+    const int want = pick_of(rack, i, slot_[i].key);
+    if (s.built.load(std::memory_order_relaxed) != want) hand(rack, i, want, s, report);
   }
 }
 
 bool PatchSlots::due(const Rack& rack) const {
   for (int i = 0; i < rack.slots(); ++i) {
-    const Slot& s = slot_[i];
-    if (s.host && (s.built.load(std::memory_order_relaxed) != pick_of(rack, i, s.key) || s.host->wants_main())) return true;
+    const PatchSeat& s = *slot_[i].seat.load(std::memory_order_acquire);
+    if (s.host && (s.built.load(std::memory_order_relaxed) != pick_of(rack, i, slot_[i].key) || s.host->wants_main())) return true;
   }
   return false;
 }

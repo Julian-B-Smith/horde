@@ -9,6 +9,10 @@
 //   to a slot (RS-7.1), so the Node is always prepared with a patch that has no post chain: every patch's limiter then plays
 //   with no look-ahead (Sluice alone gives it about 1.5 ms), whatever was playing when the host activated.
 // - A PATCH ARRIVES BY A CROSSFADE (Sluice's 20 ms), never a glide, so what plays depends on the patch alone.
+//   A preset load brings its patch ready and has no fade (rack.h's build_patches).
+// - A PICK DURING PLAYBACK (by hand or by the host's automation) lands when the host next runs its main thread, where the
+//   patch is built, and not on the pick's own sample, as horde's own Preset row does. Two bounces that automate it can
+//   differ there by that much; one that doesn't, can't.
 #include "module.h"
 #include "rack/patch_host.h"
 

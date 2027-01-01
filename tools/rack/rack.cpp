@@ -83,6 +83,18 @@ Rack::Rack() : slot_(std::make_unique<Slot[]>(kMaxSlots)) {
 }
 Rack::~Rack() = default;
 
+Staged::Patch::Patch() = default;
+Staged::Patch::Patch(Patch&&) noexcept = default;
+Staged::Patch::~Patch() = default;
+Staged::Patch::Patch(const Patch& from) {
+  if (!from.seat) return;
+  seat = std::make_unique<PatchSeat>();
+  seat->text = from.seat->text;
+}
+void Staged::drop_modules() {
+  for (Patch& p : patch) p.module.reset(), p.seat.reset();
+}
+
 void Rack::attach(const SlotTable& table) {
   table_ = &table;
   n_ids_ = n_order_ = 0;
@@ -115,6 +127,7 @@ bool Rack::prepare(double sample_rate) {
   latency_ = 0;
   transport_moved_ = true;
   errors_.clear();
+  notes_.clear();
   for (auto& b : buf_)
     if (!b) b = std::make_unique<double[]>(kMaxBlock);
   for (int s = 0; s < slots(); ++s) {
@@ -166,7 +179,7 @@ bool Rack::prepare(double sample_rate) {
       patches_.bind(s, host, pick);
     }
   }
-  patches_.service(*this, errors_);
+  patches_.service(*this, notes_);   // a slot it speaks of is in the chain and plays, so never an error
   return errors_.empty();
 }
 
@@ -207,6 +220,24 @@ void Rack::set_dry() {
   }
 }
 
+void Rack::build_patches(const Staged& load, std::vector<std::string>& report) const {
+  for (int s = 0; s < slots(); ++s) {
+    Staged::Patch& p = load.patch[s];
+    const int key = patches_.key(s);
+    if (key < 0 || !load.on[s] || !p.seat || !usable(s)) continue;
+    auto module = table_->slots[std::size_t(s)].make();
+    if (!module || !module->prepare(sample_rate_, kMaxBlock)) continue;
+    p.seat->host = dynamic_cast<PatchHost*>(module.get());
+    if (!patches_.build(*this, s, int(std::lround(load.units[s][key])), *p.seat, report)) {
+      p.seat->host = nullptr;
+      p.seat->built.store(-1, std::memory_order_relaxed);
+      continue;
+    }
+    p.module = std::move(module);
+    p.rate = sample_rate_;
+  }
+}
+
 bool Rack::adopt(const Staged& load, void (*between)(void*), void* ctx, void (*after)(void*), void* after_ctx) {
   // The mark first, then the check, each sequentially consistent: the order begin_restore's argument needs (rack.h).
   adopting_.store(true, std::memory_order_seq_cst);
@@ -225,6 +256,18 @@ bool Rack::adopt(const Staged& load, void (*between)(void*), void* ctx, void (*a
       sl.host[k].store(load.host[s][k], std::memory_order_relaxed);
     }
     if (s == 0 && between) between(ctx);
+#ifndef HORDE_RACK_PLANT_PATCH_STAYS   // must-fail: a load keeps the module and the text of the patch before
+    if (Staged::Patch& p = load.patch[s]; p.seat) {
+      if (p.module && p.rate == sample_rate_ && sl.usable) {
+        sl.mod.swap(p.module);
+        sl.mod->setTransport(bpm_, num_, den_);   // it missed every change; its values come with the start below
+      } else {
+        p.seat->host = nullptr;   // not built, or for another rate: the slot's own module takes the patch at the next service
+        p.seat->built.store(-1, std::memory_order_relaxed);
+      }
+      p.seat.reset(patches_.take(s, p.seat.release()));
+    }
+#endif
     // Release, as set_on's: the thread that next reads the switch on reads the values stored before it.
     sl.on.store(load.on[s], std::memory_order_release);
 #ifndef HORDE_RACK_PLANT_ADOPT_NO_RESTART   // must-fail: a slot the load keeps on carries on from before it (its tail, a gliding gain)

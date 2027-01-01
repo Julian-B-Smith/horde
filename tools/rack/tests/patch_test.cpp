@@ -15,6 +15,7 @@
 #include <memory>
 #include <new>
 #include <string>
+#include <tuple>
 #include <vector>
 
 #include "flush_to_zero.h"
@@ -181,15 +182,18 @@ std::string saved(const rack::Rack& r) {
   rack::write_fx(rack::capture(r), text);
   return text;
 }
-std::vector<std::string> load(rack::Rack& r, const std::string& text) {
+rack::FxState read(const std::string& text) {
   rack::FxState fx;
   for (std::size_t p = 0; p < text.size();) {
     const std::size_t e = text.find('\n', p);
     rack::read_fx_line(std::string_view(text).substr(p, e - p), fx);
     p = e + 1;
   }
+  return fx;
+}
+std::vector<std::string> load(rack::Rack& r, const std::string& text) {
   std::vector<std::string> said;
-  rack::apply(r, fx, said);
+  rack::apply(r, read(text), said);
   return said;
 }
 bool says(const std::vector<std::string>& said, const std::string& what) {
@@ -298,6 +302,55 @@ void rules(const rack::SlotTable& t, int s, const std::string& pick_key, bool to
     x->set_units(s, pick, 2 % n);
     service(*x);
     check(saved(*x).find(rack::escape_patch(odd)) == std::string::npos, who + "and picking another patch lets it go");
+  }
+  // A preset load, over a project that holds another patch's text under the same pick.
+  const std::string no_text = good.substr(0, good.find(line)) + good.substr(end);
+  const auto text_of = [&](int i) {
+    auto x = fresh();
+    x->set_units(s, pick, i), x->set_on(s, true);
+    service(*x);
+    int was = 0;
+    std::string_view bytes;
+    const std::string t2 = x->patches().text(*x, s);
+    rack::read_patch_frame(t2, was, bytes);
+    return std::string(bytes);
+  };
+  const std::string other = with(rack::escape_patch(rack::frame_patch(1, text_of(2 % n))));
+  const auto as_preset = [&](const std::string& before, const std::string& preset, bool built, std::vector<float>& sound, std::string& text) {
+    auto x = fresh();
+    x->set_transport(97, 4, 4);
+    if (!before.empty()) load(*x, before), render(*x, in);
+    std::vector<std::string> said;
+    const rack::Staged st = rack::stage(*x, read(preset), said);
+    if (built) x->build_patches(st, said);
+    counting = true;
+    const bool took = x->adopt(st);
+    counting = false;
+    text = saved(*x);
+    if (!built) service(*x);
+    if (!built || before.empty()) text = saved(*x);
+    sound = render(*x, in);
+    return took && said.empty();
+  };
+  allocations = 0;
+  for (const auto& [what, before, preset] : {std::tuple<std::string, std::string, std::string>{"over another text of the same pick", other, no_text}, {"over another pick", saved(*[&] {
+         auto x = std::shared_ptr<rack::Rack>(make(t));
+         x->set_units(s, pick, 2 % n), x->set_on(s, true);
+         service(*x);
+         return x;
+       }()), no_text}, {"carrying a text of its own", good, other}}) {
+    std::vector<float> plain, over, unbuilt;
+    std::string plain_text, over_text, unbuilt_text;
+    bool ok = as_preset("", preset, true, plain, plain_text) && as_preset(before, preset, true, over, over_text) && as_preset(before, preset, false, unbuilt, unbuilt_text);
+    check(ok && over == plain, who + "a preset " + what + " plays from its first sample what it plays in a fresh rack, bit for bit");
+    check(over_text == plain_text && unbuilt_text == plain_text && plain_text.find(line) != std::string::npos, who + "a preset " + what + " is saved with its own patch");
+    if (toy) check(unbuilt == plain, who + "a preset " + what + " plays its own patch when none was built for it");   // a real module fades to it
+  }
+  check(allocations == 0, who + "its adoption allocates and frees nothing (" + std::to_string(allocations) + ")");
+  {
+    auto x = fresh();
+    load(*x, with(rack::escape_patch(rack::frame_patch(1, "from a later module"))));
+    check(x->prepare(44100) && x->errors().empty() && says(x->notes(), "can't be read"), who + "a patch this build can't read is a note at an activation, not a slot out of the chain");
   }
   {
     rack::Rack x;   // attached, not prepared: a project opened before the host activates
