@@ -34,6 +34,7 @@ const sluice::FactoryLib& library() {
 
 struct Key {
   const char* address;
+  const char* node;   // the Node's own; the slot's are headed with the module's name, since morph.x and morph.y are horde's
   Cls cls;
   double def;
   int steps;   // 0: continuous
@@ -41,11 +42,19 @@ struct Key {
 constexpr int kPatchKey = 2;
 constexpr double kTrimRange = 24;   // dB, each way: the pair's range and Sluice's own (Node::trimDb)
 constexpr Key kKeys[] = {
-    {"io.inGain", Cls::Device, 0, 0},        {"io.outGain", Cls::Device, 0, 0},     {"patch", Cls::Flip, 0, 0},
-    {"morph.x", Cls::Morph, 0, 0},           {"morph.y", Cls::Morph, 0, 0},         {"global.dryWet", Cls::Morph, 0.5, 0},
-    {"global.width", Cls::Morph, 0.5, 0},    {"global.time", Cls::Morph, 0.5, 0},   {"global.tune", Cls::Morph, 0.5, 0},
-    {"global.sync", Cls::Flip, 0, 2},        {"global.dotted", Cls::Flip, 0, 2},    {"global.triplet", Cls::Flip, 0, 2},
-    {"global.mixOverride", Cls::Flip, 0, 2},
+    {"io.inGain", "io.inGain", Cls::Device, 0, 0},
+    {"io.outGain", "io.outGain", Cls::Device, 0, 0},
+    {"sluice.patch", "", Cls::Flip, 0, 0},
+    {"sluice.x", "morph.x", Cls::Morph, 0, 0},
+    {"sluice.y", "morph.y", Cls::Morph, 0, 0},
+    {"sluice.dryWet", "global.dryWet", Cls::Morph, 0.5, 0},
+    {"sluice.width", "global.width", Cls::Morph, 0.5, 0},
+    {"sluice.time", "global.time", Cls::Morph, 0.5, 0},
+    {"sluice.tune", "global.tune", Cls::Morph, 0.5, 0},
+    {"sluice.sync", "global.sync", Cls::Flip, 0, 2},
+    {"sluice.dotted", "global.dotted", Cls::Flip, 0, 2},
+    {"sluice.triplet", "global.triplet", Cls::Flip, 0, 2},
+    {"sluice.mixOverride", "global.mixOverride", Cls::Flip, 0, 2},
 };
 constexpr int kCount = int(std::size(kKeys));
 
@@ -54,7 +63,7 @@ class SluiceAdapter final : public Module, public rack::PatchHost {
   SluiceAdapter() : node_({this, [](void* self) { static_cast<SluiceAdapter*>(self)->returned_.store(true, std::memory_order_release); }}) {
     for (int k = 0; k < kCount; ++k) {
       value_[k].store(kKeys[k].def, std::memory_order_relaxed);
-      id_[k] = k == kPatchKey ? 0 : sluice::Node::idOf(kKeys[k].address).value_or(0);
+      id_[k] = k == kPatchKey ? 0 : sluice::Node::idOf(kKeys[k].node).value_or(0);
     }
   }
 
@@ -183,9 +192,9 @@ class SluiceAdapter final : public Module, public rack::PatchHost {
   bool nonFiniteLatched() const override { return node_.nonFinite().latched; }
   void clearNonFiniteLatch() override { node_.clearNonFinite(); }
   bool plantNonFiniteState() override { return false; }
-  Settings dryProbe() const override { return {{"global.mixOverride", 1}, {"global.dryWet", 0}}; }
+  Settings dryProbe() const override { return {{"sluice.mixOverride", 1}, {"sluice.dryWet", 0}}; }
   bool dryExact() const override { return true; }
-  Settings stressProbe() const override { return {{"global.mixOverride", 1}, {"global.dryWet", 1}, {"morph.x", 0.4}, {"morph.y", 0.7}}; }
+  Settings stressProbe() const override { return {{"sluice.mixOverride", 1}, {"sluice.dryWet", 1}, {"sluice.x", 0.4}, {"sluice.y", 0.7}}; }
 
  private:
   bool hand_over(std::array<sluice::Patch, 4> corners, sluice::CornerFinish finish, std::string& why) {

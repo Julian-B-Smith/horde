@@ -928,57 +928,57 @@
   {
    "id": "0xA000C8",
    "module": "sluice",
-   "key": "patch"
+   "key": "sluice.patch"
   },
   {
    "id": "0xA000C9",
    "module": "sluice",
-   "key": "morph.x"
+   "key": "sluice.x"
   },
   {
    "id": "0xA000CA",
    "module": "sluice",
-   "key": "morph.y"
+   "key": "sluice.y"
   },
   {
    "id": "0xA000CB",
    "module": "sluice",
-   "key": "global.dryWet"
+   "key": "sluice.dryWet"
   },
   {
    "id": "0xA000CC",
    "module": "sluice",
-   "key": "global.width"
+   "key": "sluice.width"
   },
   {
    "id": "0xA000CD",
    "module": "sluice",
-   "key": "global.time"
+   "key": "sluice.time"
   },
   {
    "id": "0xA000CE",
    "module": "sluice",
-   "key": "global.tune"
+   "key": "sluice.tune"
   },
   {
    "id": "0xA000CF",
    "module": "sluice",
-   "key": "global.sync"
+   "key": "sluice.sync"
   },
   {
    "id": "0xA000D0",
    "module": "sluice",
-   "key": "global.dotted"
+   "key": "sluice.dotted"
   },
   {
    "id": "0xA000D1",
    "module": "sluice",
-   "key": "global.triplet"
+   "key": "sluice.triplet"
   },
   {
    "id": "0xA000D2",
    "module": "sluice",
-   "key": "global.mixOverride"
+   "key": "sluice.mixOverride"
   }
  ],
  "aliases": [

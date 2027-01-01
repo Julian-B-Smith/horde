@@ -231,7 +231,7 @@ std::vector<Final> resolve(const Rack& rack, const FxState& fx, std::vector<std:
     for (int s = 0; s < rack.slots() && slot < 0; ++s)
       if (t->slots[std::size_t(s)].module == r.module) slot = s;
     if (slot < 0) {
-      report.push_back("fx[" + r.module + "]: this build hosts no such module; its record is dropped");
+      report.push_back("fx[" + r.module + "]: this build hosts no such module; the sound plays without it");
       continue;
     }
     const std::size_t budget = rack.effective_budget(slot);

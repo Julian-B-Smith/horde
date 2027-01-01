@@ -5,16 +5,16 @@
  "keys": {
   "io.inGain": {"law": "io", "mod": false, "status": "horde-interim"},
   "io.outGain": {"law": "io", "mod": false, "status": "horde-interim"},
-  "patch": {"law": "step", "mod": false, "status": "horde-interim"},
-  "morph.x": {"law": "lin", "mod": true, "status": "horde-interim"},
-  "morph.y": {"law": "lin", "mod": true, "status": "horde-interim"},
-  "global.dryWet": {"law": "lin", "mod": true, "status": "horde-interim"},
-  "global.width": {"law": "lin", "mod": true, "status": "horde-interim"},
-  "global.time": {"law": "lin", "mod": true, "status": "horde-interim"},
-  "global.tune": {"law": "lin", "mod": true, "status": "horde-interim"},
-  "global.sync": {"law": "step", "mod": false, "status": "horde-interim"},
-  "global.dotted": {"law": "step", "mod": false, "status": "horde-interim"},
-  "global.triplet": {"law": "step", "mod": false, "status": "horde-interim"},
-  "global.mixOverride": {"law": "step", "mod": false, "status": "horde-interim"}
+  "sluice.patch": {"law": "step", "mod": false, "status": "horde-interim"},
+  "sluice.x": {"law": "lin", "mod": true, "status": "horde-interim"},
+  "sluice.y": {"law": "lin", "mod": true, "status": "horde-interim"},
+  "sluice.dryWet": {"law": "lin", "mod": true, "status": "horde-interim"},
+  "sluice.width": {"law": "lin", "mod": true, "status": "horde-interim"},
+  "sluice.time": {"law": "lin", "mod": true, "status": "horde-interim"},
+  "sluice.tune": {"law": "lin", "mod": true, "status": "horde-interim"},
+  "sluice.sync": {"law": "step", "mod": false, "status": "horde-interim"},
+  "sluice.dotted": {"law": "step", "mod": false, "status": "horde-interim"},
+  "sluice.triplet": {"law": "step", "mod": false, "status": "horde-interim"},
+  "sluice.mixOverride": {"law": "step", "mod": false, "status": "horde-interim"}
  }
 }

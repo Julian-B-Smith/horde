@@ -3023,7 +3023,7 @@ clap_process_status plugin_process(const clap_plugin_t* p, const clap_process_t*
     s.idle_blocks.fetch_add(1, std::memory_order_relaxed);
     s.frames_total += frames;
     s.frames_since_callback += frames;
-    if (want_callback || s.frames_since_callback >= std::uint64_t(2 * s.sample_rate)) {
+    if (want_callback || s.rack.patches().due(s.rack) || s.frames_since_callback >= std::uint64_t(2 * s.sample_rate)) {
       s.frames_since_callback = 0;
       s.host->request_callback(s.host);
     }
@@ -3076,6 +3076,7 @@ clap_process_status plugin_process(const clap_plugin_t* p, const clap_process_t*
   s.frames_since_callback += frames;
   if (wanted_preset(s) != preset || s.frames_since_callback >= std::uint64_t(2 * s.sample_rate)) want_callback = true;
   if (s.rescan_pending.load(std::memory_order_relaxed)) want_callback = true;   // the morph's hand-over moved values
+  if (s.rack.patches().due(s.rack)) want_callback = true;
   if (load_on_its_way(s)) want_callback = true;   // a page reload has no preset change for the test above to see
   if (want_callback) {
     s.frames_since_callback = 0;
@@ -3114,10 +3115,18 @@ bool build_wanted(Plugin& s) {
   return true;
 }
 
+// The slots whose module plays whole patches of its own (rack/patch_host.h): the one picked is built here.
+void serve_patches(Plugin& s) {
+  std::vector<std::string> said;
+  s.rack.patches().service(s.rack, said);
+  for (const std::string& l : said) note_load(s, l);
+}
+
 void plugin_on_main_thread(const clap_plugin_t* p) {
   Plugin& s = *self(p);
   bool rescan = s.rescan_pending.exchange(false);
   if (build_wanted(s)) rescan = true;
+  serve_patches(s);
   if (rescan && s.host_params && s.host_params->rescan) s.host_params->rescan(s.host, CLAP_PARAM_RESCAN_VALUES);
   write_stats(s);
 }
@@ -3706,6 +3715,7 @@ rack::FxState saved_fx(Plugin& s, Wanted now, bool every = false) {
 #ifdef HORDE_PREVIEW_PLANT_SAVE_READS_TWICE   // smoke.cpp's must-fail build: the FX read the wanted preset again (round 8's)
   now = read_wanted(s);
 #endif
+  serve_patches(s);   // a pick made since the last callback saves its own patch
 #ifndef HORDE_PREVIEW_PLANT_SAVE_READS_RACK   // smoke.cpp's must-fail build: the save reads the rack as it is, always
   const Slot* w = s.newest;
   const rack::SlotTable* table = s.rack.table();
@@ -3723,6 +3733,7 @@ rack::FxState saved_fx(Plugin& s, Wanted now, bool every = false) {
       for (int k = 0; k < int(table->slots[std::size_t(sl)].keys.size()); ++k) after.set_units(sl, k, s.rack.units(sl, k), s.rack.host(sl, k));
       after.set_on(sl, s.rack.on(sl));
     }
+    after.patches().copy_texts(s.rack.patches());
     // Each load as its adoption makes it: the copy has seen no restore, so the staged epoch is the copy's, and the real
     // rack's count (checked above, or current where `due` was staged) picks the late sets.
     if (waits) {
@@ -4214,6 +4225,7 @@ bool state_load(const clap_plugin_t* p, const clap_istream_t* stream) {
   }
   note_load(s, line);
   for (const std::string& l : said) note_load(s, "state load: " + l);
+  report.notes = said;
   s.load_report = report;
   s.load_due = true;
   s.apply_shadow = true;

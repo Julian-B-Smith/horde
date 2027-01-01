@@ -202,6 +202,7 @@ struct LoadReport {
   int version = 0;          // the chunk's, 0 when there was none to read
   bool migrated = false;    // its module lines came through the legacy table
   std::string refused;      // why it was refused, "" when it was read
+  std::vector<std::string> notes;   // what of it this build could not take, one line each: an effect it lacks, above all
 };
 extern const char* const kStateMagic1;
 extern const char* const kStateMagic2;
@@ -214,7 +215,7 @@ std::string write_state(const SavedState& s);
 // False: refused, nothing is applied, and `report.refused` says why. `table` translates version 5 and 6 lines (none
 // given: they are read as no line).
 bool read_state(std::string_view text, SavedState& out, const rack::SlotTable* table = nullptr, LoadReport* report = nullptr);
-// The frame's `load` member: {version, migrated, refused?: {reason}}.
+// The frame's `load` member: {version, migrated, refused?: {reason}, notes?: [text]}.
 std::string load_json(const LoadReport& r);
 // The rows of `current` that differ from `loaded` (both indexed like `ids`), as (id, v).
 std::vector<std::pair<std::uint32_t, double>> differences(const std::vector<std::uint32_t>& ids, const std::vector<double>& current,
