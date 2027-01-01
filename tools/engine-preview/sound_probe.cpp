@@ -575,9 +575,9 @@ void check_start() {
   if (Json* rack = doc.find("rack"))
     for (Json& slot : rack->items)
       for (Json& corner : slot.find("corners")->items)
-        if (Json* on = corner.find("on"); on && on->text == "true") wrong += " " + slot.find("module")->text;
+        if (Json* on = corner.find("on"); on && on->text == "true" && slot.find("module")->text != "limiter") wrong += " " + slot.find("module")->text;
   if (!doc.find("mod")->find("routes")->items.empty()) wrong += " routes";
-  say("start", wrong.empty() && peak_of(heard(init)) > 0.01, "Init: one saw member, no effect, no mapping, no drift", wrong.empty() ? "in all four corners, and it sounds" : "not:" + wrong);
+  say("start", wrong.empty() && peak_of(heard(init)) > 0.01, "Init: one saw member, no effect but the output's limiter, no mapping, no drift", wrong.empty() ? "in all four corners, and it sounds" : "not:" + wrong);
 
   // A sound from before the blades left: their values are dropped and the load says how many, the rest of it is as it was.
   const std::string key = "\"osc1.detune\": ";
@@ -611,6 +611,17 @@ void check_start() {
     if (std::string(info.name).starts_with("filter") && std::string(info.name).ends_with(".type")) types += fmt(" %d", int(info.max_value) + 1);
   }
   say("start", same_name.empty() && types == " 6 6", "a host's choices", same_name.empty() ? fmt("%d rows, each step its own name; filter types:%s", choices, types.c_str()) : "one name twice:" + same_name);
+
+  // What a host may not automate: a patch a module builds off the audio thread lands when it is ready, so two bounces would differ.
+  std::string closed;
+  bool sluice = false;
+  for (std::uint32_t i = 0; i < init.params->count(init.plugin); ++i) {
+    if (!init.params->get_info(init.plugin, i, &info)) continue;
+    sluice = sluice || std::string(info.module).find("Sluice") != std::string::npos || std::string(info.name).find("Sluice") != std::string::npos;
+    if (i > 0 && !(info.flags & CLAP_PARAM_IS_AUTOMATABLE) && !(info.flags & CLAP_PARAM_IS_READONLY)) closed += std::string(closed.empty() ? "" : ", ") + info.module + "/" + info.name;
+  }
+  const bool one = closed.find("atch") != std::string::npos && closed.find(", ") == std::string::npos;
+  say("start", sluice ? one : closed.empty(), "what a host can't automate", sluice ? closed : closed.empty() ? "nothing, and no Sluice in this build" : closed);
 }
 
 #ifndef SOUND_PROBE_MAIN   // preset_probe.cpp includes this file for its host and its sounds
