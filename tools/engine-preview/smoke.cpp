@@ -520,7 +520,8 @@ std::vector<RefNote> chord_glides(int preset) {
   return notes;
 }
 
-std::vector<float> offline(int preset) {
+// `closed_too`: with the preset's routes to rows the scope closed (scope.h), which the plug-in no longer plays.
+std::vector<float> offline(int preset, bool closed_too = false) {
   struct Timed { long sample; std::string text; };
   std::vector<Timed> events;
   char line[200];
@@ -565,7 +566,8 @@ std::vector<float> offline(int preset) {
   phrase += "]}";
   std::string routes = "[";
   for (int r = 0; r < kBank[preset].n_routes; ++r) {
-    std::snprintf(line, sizeof line, "%s{\"env\":%d,\"key\":\"%s\",\"octaves\":%.17g}", r ? "," : "", kBank[preset].routes[r].env, kBank[preset].routes[r].key, kBank[preset].routes[r].octaves);
+    if (!closed_too && preview::scope::closed(std::string_view(kBank[preset].routes[r].key))) continue;
+    std::snprintf(line, sizeof line, "%s{\"env\":%d,\"key\":\"%s\",\"octaves\":%.17g}", routes.size() > 1 ? "," : "", kBank[preset].routes[r].env, kBank[preset].routes[r].key, kBank[preset].routes[r].octaves);
     routes += line;
   }
   routes += "]";
@@ -6689,7 +6691,10 @@ int main(int argc, char** argv) {
     check(plant.open(argv[2]), "the plant build loads");
     const auto heard = play(plant, routed, {128});
     const auto reference = offline(routed);
-    check(first_difference(heard, reference) != heard.size(), "control: a build with no routes misses the routed preset's render");
+    // The bank's routes all move rows the scope closed, so this build, whose bank plays no routes, is the plug-in on it, and the
+    // routes that do play are mod_probe's. What is left to show here is that the comparison hears a route at all.
+    check(first_difference(heard, reference) == heard.size(), "the routed preset plays as the engine plays it without the routes to closed rows");
+    check(first_difference(heard, offline(routed, true)) != heard.size(), "control: with those routes the engine's own render reads as different");
     const auto* plant_bridge = static_cast<const preview_bridge_ext*>(plant.plugin->get_extension(plant.plugin, kPreviewBridgeExt));
     if (plant_bridge && polyphony) {
       long long plant_seq = 0;
