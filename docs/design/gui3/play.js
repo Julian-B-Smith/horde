@@ -69,6 +69,7 @@
   R.slots.forEach(function (s) { var r = row('fx/' + s.slot + '.on', s.name + ' on', { n: 2, d: s.on ? 1 : 0, options: ['off', 'on'], 'class': 'D' }); r.block = s.name; });
 
   // ---- the scope: what isn't kept has no control, no route and no draw ----
+  (R.blades || []).forEach(function (k) { if (byKey[k]) byKey[k].gone = true; });   // the 1.0 engine has no such row, so nothing is ever sent for it
   D.params.forEach(function (r) {
     if (r.target !== 'engine' || keep[r.key] || /^(glide\.|lfo\d\.|macro\d$|fx\/)/.test(r.key)) return;
     r.baked = true; r.pv = false; r.optional = true;
@@ -149,7 +150,9 @@
   // Mod: ENV 2 and 3 are there already; the four LFOs join them
   var mod = page('mod');
   mod.note = 'Envelopes, LFOs, and what each one moves'; dash.note = 'One card a source: its switch, its picture and the knobs you reach for first';
-  D.pages.forEach(function (p) { p.cite = null; if (p.id === 'morph') p.note = 'Four corners, one pad: each corner is a whole sound, and the pad moves between them'; if (p.id === 'random') p.note = 'New sounds from this one, as far as you let them go'; });
+  D.pages.forEach(function (p) { p.cite = null; p.groups.forEach(function (g) { if (/[A-Z]-?\d|D\.2/.test(g.tag || '')) g.tag = null; });   // a section's tag named its spec clause
+     if (p.id === 'morph') p.note = 'Four corners, one pad: each corner is a whole sound, and the pad moves between them'; if (p.id === 'random') p.note = 'New sounds from this one, as far as you let them go';
+    var said = { main: 'The morph pad, the macros, and the controls you reach for first', sub: 'One plain low note under the rest', noise: 'Noise, from a rumble to a hiss, with three ways to shape it', settings: 'How the instrument runs; not part of a sound' }[p.id]; if (said) p.note = said; });
   [1, 2, 3, 4].forEach(function (n) {
     var f = 'lfo' + n + '.', when = function (k) { return { key: f + k, is: ['on'] }; };
     mod.groups.push(group('mod', 'lfo-' + n, 'LFO ' + n, R.rows.filter(function (q) { return q.key.indexOf(f) === 0; }).map(function (q) {
@@ -197,6 +200,8 @@
   P.table = function (o) { return OSCS[o] + '.table'; };
   P.lfoRate = function (id) { return id + '.rate'; };
   P.slots = R.slots;
+  /* GUI-100 A3: the sub's Pulse plays at the width a square has unless a saved sound set another, so it is offered only where a sound uses it. Every index stays. */
+  P.onlyInUse = { 'sub.wave': 'pulse' };
   /* What the plug-in's hello says of its rack: why each effect can't be used in this build, by module ('' when it can). A late module's option
      names and their number arrive here, and only here. Until the hello, and on a build that describes no rack, a late module is absent. */
   P.meet = function (said) {

@@ -117,6 +117,7 @@
  *                frame without presets keeps the last; the feed comes from an engine frame and never from the stub's MOCK
  *                meters; and shell-data's manifest_hash equals one recomputed here, in JS with C's %.17g, from the rows
  *                (the generator writes it in Python: two oracles, and the bridge's C++ is the third)
+ *   gone         GUI-100 A3: a row this engine hasn't got is never sent, in a set or a corner message
  *   touches      GUI-100 A2, on ReplayTransport: a drag over several rows is one begin and one end a row, around its values, and a
  *                Morph pad drag one on each axis with its last position inside; a batch (Randomize) touches nothing;
  *   morphbridge  GUI-59, the plug-in's morph (B636, B639), on ReplayTransport: with morph off an edit is a `set` (the control);
@@ -1128,6 +1129,14 @@ function suite(W) {
     n = t.sent.length; d.padTouch(true); d.padTouch(true); d.setMorph({ x: .2, y: .3 }); d.setMorph({ x: .4, y: .5 }); d.padTouch(false); d.padTouch(false);
     const last = t.sent.filter(m => m.type === 'position').pop(); ok(said(n) === 'begin:morph.x begin:morph.y position position end:morph.x end:morph.y' && last.x === .4 && last.y === .5, 'a Morph pad drag sent ' + said(n) + ', its last position ' + JSON.stringify(last));
   };
+  T.gone = () => {
+    const [a, b] = host.filter(r => r.class === 'M' && r.law === 'lin').map(r => r.key), lacks = rows.map(r => r.key === a ? { ...r, gone: true, optional: true } : r);
+    const loadF = { params: Object.fromEntries(host.filter(r => r.key !== a).map(r => [r.key, r.default_v])) }, t = ENG.ReplayTransport([loadF, loadF], { rows: lacks }), d = DEV.create({ ...DATA, params: lacks }, t, { seed: 5, adopt: true });
+    d.hello(DATA.manifest_hash); t.tick(0); t.tick(40); const named = k => t.sent.filter(m => (m.type === 'set' || m.type === 'corner') && k in m.values).map(m => m.type);
+    d.set(a, .31); d.set(b, .32); const sets = named(b).length; d.setMorph({ on: true }); [a, b].forEach(k => d.set(k, .62, { corner: 2 })); d.scatter(7);
+    ok(sets > 0 && named(b).includes('corner'), 'a row the engine has never went out, so this test sees nothing');
+    ok(!named(a).length, 'a row the engine hasn\u2019t got went out in ' + named(a).join(' '));
+  };
   T.morphbridge = () => {
     const loadF = { params: Object.fromEntries(host.map(r => [r.key, r.default_v])) };
     const t = ENG.ReplayTransport([loadF, loadF], { rows }), d = DEV.create(DATA, t, { seed: 5, adopt: true }), after = n => t.sent.slice(n);
@@ -1206,6 +1215,8 @@ const PLANTS = [
   ['observe', 'stub', 'E.observe = function () {', 'E.observe = function () { refused++;'],
   ['history', 'device', 'var b = cur.before; cur = p;', 'var b = cur.after; cur = p;'],
   // GUI-59: a resolved value goes as a set; no corner goes; a stale frame's corner is adopted; morph off's sets go before it; the replay hosts nothing; the save never settles
+  ['gone', 'device', "if (by[k].gone) return;", ''],
+  ['gone', 'device', "if (r.gone || (r.target", "if ((r.target"],
   ['touches', 'device', "      touch(key);\n", ''],
   ['touches', 'device', "tx.held.indexOf(key) >= 0) return;", "false) return;"],
   ['touches', 'device', "(tx.held || []).forEach(", "[].forEach("],

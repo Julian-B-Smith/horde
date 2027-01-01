@@ -334,7 +334,7 @@ const NPROBE = `(async () => {
   const lacks = await loads({ version: 7, migrated: false, notes: ['fx[gone]: this build hosts no such module; the sound plays without it', 'fx[a]: saved by manifest 1, loaded by 2; its keys load by address'] });
   if (ln) ln.click(); const closed = !vis(ln);
   const quiet = await loads({ version: 7, migrated: false, notes: ['fx[a]: saved by manifest 1, loaded by 2; its keys load by address'] }), refusal = await loads({ version: 9, migrated: false, refused: { reason: 'a newer version' } }), clean = await loads({ version: 7, migrated: false });
-  const load = lacks.includes('fx[gone]') && !lacks.includes('manifest') && closed && !quiet && refusal.includes('a newer version') && !clean;
+  const load = (lacks.includes('fx[gone]') || lacks.includes('an effect this build doesn’t have (gone)')) && !lacks.includes('manifest') && closed && !quiet && refusal.includes('a newer version') && !clean;
   return { plugin, chrome, load, top: win && Math.round(win.top), left: win && Math.round(win.left), w: win && Math.round(win.width), h: win && Math.round(win.height),
     first, hash: window.GUI3_DATA.manifest_hash, build, bar, shown, sides, bannerText: bt.slice(0, 160), gone: !vis(b) };
 })()`;
@@ -517,11 +517,48 @@ function padFaults(d) {
   return bad;
 }
 /* The control's page: the kit's own left edge back on the menu, a Division menu no switch filters, and pads that hold no touch. */
+/* GUI-100 A3: what the 1.0 page says in words. Every control and section on every page is hovered, as a player would, and its box read. Each must
+   say something, and neither the box nor anything else written on a page may hold a ruling number, a spec clause, a row key or a lab word. The
+   Wave buttons leave out Pulse until a sound uses it, writing every index as before; the CPU cost of High stands on the Set page. The
+   CONTROL is the page with one sentence gone, a clause number in another, no menu filter and no cost (MENU_PLANT), which must read red on all four. */
+const PLAY_WORDS = `(async () => {
+  const wait = ms => new Promise(r => setTimeout(r, ms)), T = id => document.getElementById(id).textContent, say = async f => { window.hordeNativeSnapshot(Object.assign({ ack: window.__sent[window.__sent.length - 1].seq }, f)); await wait(250); };
+  const code = /\\b(ADR|GUI|GB|GN|RC|IF|PA|MO|SW|SN|VO|LF|MS|MD|RS|WT|SPEC)-\\d|\\bB\\d{2,}\\b|\\bMOCK\\b|\\bSAMPLE\\b|\\bmanifest\\b|\\bstructural rows\\b|\\u00a7|\\bspec\\b|\\[Q\\d|\\b(osc\\d|env\\d|lfo\\d|voice|morph|sub|noise|filter\\d?|glide|fx\\/\\d)\\.[a-z]/i;
+  const silent = [], coded = new Set(), lost = [], seen = new Set(), nav = () => [...document.querySelectorAll('#pnav button')], cur = () => (([...document.querySelectorAll('.page')].find(x => !x.hidden) || {}).id || '').slice(5);
+  const go = async p => { const L = p.id === 'settings' ? 'set' : p.label.toLowerCase(), hit = () => nav().find(b => b.textContent.trim().toLowerCase() === L); if (!hit()) { const o = nav().find(b => b.textContent.trim() === 'Osc'); if (o) o.click(); await wait(150); } if (hit()) hit().click(); await wait(350); if (cur() !== p.id) lost.push(p.id + ' (got ' + cur() + ')'); };
+  const over = e => e.dispatchEvent(new PointerEvent('pointerover', { bubbles: true })), box = () => ['infoName', 'infoTag', 'infoKey', 'infoText', 'infoMeta', 'infoLive'].map(T);
+  const open = n => { const e = [...document.querySelectorAll('#page-mod button, #page-mod [role="option"], #page-mod [role="tab"], #page-mod [tabindex]')].find(e => e.textContent.trim().startsWith(n)); if (e) e.click(); };   // the Mod page mounts one source's controls at a time
+  for (const [p, src] of window.GUI3_DATA.pages.flatMap(p => p.id === 'mod' ? ['ENV 2', 'ENV 3', 'LFO 1', 'LFO 2', 'LFO 3', 'LFO 4'].map(n => [p, n]) : [[p, null]])) { await go(p); if (src) { open(src); await wait(300); } const pg = document.getElementById('page-' + p.id);
+    for (const e of pg.querySelectorAll('[data-key]')) { over(e); const t = box(); seen.add(e.dataset.key); if (!t[3]) silent.push(e.dataset.key); if (code.test(t.join(' | '))) coded.add(e.dataset.key + ': ' + t.join(' | ').slice(0, 90)); }
+    for (const e of pg.querySelectorAll('[data-section]')) { over(e); const t = box(); if (!t[3]) silent.push('section ' + e.dataset.section); if (code.test(t.join(' | '))) coded.add('section ' + e.dataset.section + ': ' + t.join(' | ').slice(0, 90)); }
+    pg.querySelectorAll('*').forEach(e => { const s = [...e.childNodes].filter(x => x.nodeType === 3).map(x => x.data).join(' '); [s, e.title || ''].forEach(x => { if (code.test(x)) coded.add('on ' + p.id + ': ' + x.trim().slice(0, 90)); }); }); }
+  const keys = new Set(window.GUI3_DATA.pages.flatMap(p => p.groups.flatMap(g => g.controls.map(c => c.key)))), unseen = [...keys].filter(k => !seen.has(k));
+  const sub = window.GUI3_DATA.pages.find(p => p.id === 'sub'); await go(sub);
+  const waves = () => [...document.querySelectorAll('#page-sub .pv-grid [data-key="sub.wave"] [role="radio"]')].filter(b => b.getClientRects().length).map(b => b.title).join();
+  await say({ params: { 'sub.wave': 3 / 6 } }); const without = waves(), at = window.__sent.length, sq = [...document.querySelectorAll('#page-sub .pv-grid [data-key="sub.wave"] [role="radio"]')].find(b => b.title === 'bump'); if (sq) sq.click(); await wait(200);
+  const wrote = (window.__sent.slice(at).find(m => (m.type === 'set' || m.type === 'corner') && 'sub.wave' in m.values) || { values: {} }).values['sub.wave']; await say({ params: { 'sub.wave': 4 / 6 } }); const used = waves();
+  await go(window.GUI3_DATA.pages.find(p => p.id === 'settings')); const cost = /times the CPU/.test(document.getElementById('page-settings').textContent);
+  return { n: seen.size, silent, coded: [...coded], lost, unseen, without, wrote, used, cost };
+})()`;
+function wordFaults(w) {
+  if (!w) return ['the page’s words were never read'];
+  const bad = [], few = a => a.slice(0, 4).join('; ') + (a.length > 4 ? ` and ${a.length - 4} more` : '');
+  if (w.lost.length) bad.push('pages not reached: ' + few(w.lost));
+  if (w.n < 300 || w.unseen.length) bad.push(`${w.n} controls read, ${w.unseen.length} never met (${few(w.unseen)})`);
+  if (w.silent.length) bad.push('no words for ' + few(w.silent));
+  if (w.coded.length) bad.push('developer text: ' + few(w.coded));
+  if (w.without !== 'sine,triangle,square,saw,bump,smooth square' || w.used !== 'sine,triangle,square,saw,pulse,bump,smooth square' || !(Math.abs(w.wrote - 5 / 6) < 1e-6)) bad.push(`the Wave buttons read ${w.without}, with Pulse in use ${w.used}, and Bump wrote ${w.wrote}`);
+  if (!w.cost) bad.push('nothing beside Quality says what High costs');
+  return bad;
+}
+const WORD_PLANT = [["'env#.attack': 'Time from the start of a note to full level.', ", ''], ["'Time from full level down to Sustain.'", "'Time from full level down to Sustain (VO-8).'"], ["text: 'High quality costs about 1.5 to 1.7 times the CPU.'", "text: ''"]];
 const PAD_PLANT = [["dev.begin(path + ' (drag)', keys)", "dev.begin(path + ' (drag)')"], ['if (!HOST || on === padHeld', 'if (HOST || on === padHeld']];
-const MENU_PLANT = [...PAD_PLANT, ['.play-presets .play-list {', '.play-list {'], ['const offer = offered(row),', 'const offer = null,']];
+const MENU_PLANT = [...PAD_PLANT, ...WORD_PLANT, ['.play-presets .play-list {', '.play-list {'], ['const offer = offered(row), sel', 'const offer = null, sel']];
 function menuVerdict(r, plant, red) {
   const pads = padFaults(r.pads), padSeen = padFaults(plant.pads); if (pads.length) red.push('The 1.0 page\u2019s pads: ' + pads.join('; '));
   if (padSeen.filter(x => /0\+0 begins/.test(x)).length !== 3) red.push('CONTROL: with the pads\u2019 touches withheld the page read ' + (padSeen.join('; ') || 'clean') + ', so the count of touches proves nothing');
+  const words = wordFaults(r.words), wordSeen = wordFaults(plant.words).join('; '); if (words.length) red.push('The 1.0 page\u2019s words: ' + words.join('; '));
+  if (!/developer text/.test(wordSeen) || !/Wave buttons/.test(wordSeen) || !/what High costs/.test(wordSeen) || !/no words for/.test(wordSeen)) red.push('CONTROL: with a sentence gone, a clause number in another, and the Wave filter and the cost withheld, the page read ' + (wordSeen || 'clean') + ', so the reading of its words proves nothing');
   const bad = menuFaults(r.menus), seen = menuFaults(plant.menus).join('; '); if (bad.length) red.push('The 1.0 page\u2019s menus: ' + bad.join('; '));
   if (!/not whole inside/.test(seen) || (seen.match(/don't filter/g) || []).length !== 4) red.push('CONTROL: with both menu fixes withheld the page read ' + (seen || 'clean') + ', so these assertions prove nothing');
 }
@@ -535,7 +572,7 @@ async function runPlay(chrome, url, frames, off) {
     const at = await b.evalIn(PLAY_LOOK); if (!at || !at.knob) return { ready, at };
     const { x, y } = at.knob, ev = (type, yy, buttons) => b.call('Input.dispatchMouseEvent', { type, x, y: yy, button: buttons || type === 'mouseReleased' ? 'left' : 'none', buttons, clickCount: 1 });
     await ev('mouseMoved', y, 0); await ev('mousePressed', y, 1); for (let i = 1; i <= 10; i++) await ev('mouseMoved', y - i * 4, 1); await ev('mouseReleased', y - 40, 0); await sleep(300);
-    return { ready, at, after: await b.evalIn(PLAY_AFTER(at.mark, at.key)), said: await b.evalIn(PLAY_SAID), menus: off ? null : await b.evalIn(PLAY_MENUS), pads: off ? null : await padDrags(b), thrown: b.events.filter(e => e.method === 'Runtime.exceptionThrown').length };
+    return { ready, at, after: await b.evalIn(PLAY_AFTER(at.mark, at.key)), said: await b.evalIn(PLAY_SAID), menus: off ? null : await b.evalIn(PLAY_MENUS), pads: off ? null : await padDrags(b), words: off ? null : await b.evalIn(PLAY_WORDS), thrown: b.events.filter(e => e.method === 'Runtime.exceptionThrown').length };
   } finally { b.ws.close(); b.proc.kill(); await sleep(200); await rm(dir, { recursive: true, force: true }); }
 }
 function playFaults(r) {

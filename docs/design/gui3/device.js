@@ -222,6 +222,7 @@
     function send(keys) {
       var by_t = {}, n = 0;
       (keys || rows.map(function (r) { return r.key; })).forEach(function (k) {
+        if (by[k].gone) return;   // a row this engine hasn't got (play.js): the plug-in would list it as refused
         if (HOST && st.morphOn && by[k].class !== 'D' && (by[k].target || 'engine') === 'engine') return;   // the resolver's alone (IF-12): its corners go instead
         var v = heard(k), had = k in fromEngine; delete fromEngine[k];
         if (!had && sentV[k] === v) return;
@@ -243,7 +244,7 @@
       for (var c = 0; c < 4; c++) {
         var vals = {}, n = 0;
         morphing.forEach(function (r) {
-          if ((r.target || 'engine') !== 'engine') return;
+          if (r.gone || (r.target || 'engine') !== 'engine') return;
           var v = st.corners[c][r.key]; if (sentCorner[c][r.key] !== v) { vals[r.key] = v; n++; }
         });
         if (!n) continue;

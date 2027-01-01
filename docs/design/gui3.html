@@ -425,6 +425,7 @@
 <script src="gui3/shell-data.js"></script>
 <script src="gui3/play-rows.js"></script>
 <script src="gui3/play.js"></script>
+<script src="gui3/play-words.js"></script>
 <script src="gui3/engine-stub.js"></script>
 <script src="gui3/device.js"></script>
 <script src="gui3/shell-logic.js"></script>
@@ -612,8 +613,8 @@ function drawn(c) {
 function says(c) {
   if (c.all) return c.all.map(says).join(' and ');
   if (c.any) return '(' + c.any.map(says).join(' or ') + ')';
-  const r = ROW[c.key], n = r.label + ' (' + r.key + ')';
-  return c.gt !== undefined ? n + ' is above ' + c.gt : c.ne !== undefined ? n + ' is not ' + c.ne : n + (c.is ? ' is ' + c.is.join(' or ') : ' is not ' + c.not.join(' or '));
+  const r = ROW[c.key], n = PLAY ? (/^On$/.test(r.label) ? (PG[r.key.split('.')[0]] || r).label : r.label) : r.label + ' (' + r.key + ')';   // the 1.0 page names no key
+  return c.gt !== undefined ? n + ' is above ' + c.gt : c.ne !== undefined ? n + ' is not ' + c.ne : n + (c.is ? ' is ' + c.is.join(' or ') : PLAY && c.not.join().toLowerCase() === 'off' ? ' is on' : ' is not ' + c.not.join(' or '));
 }
 
 // ===== BLOCK D: the ONE place a parameter control is built: from a generated entry, bound to its row by key =====
@@ -653,8 +654,8 @@ DATA.pages.forEach(pg => {
 function tcFace(ctl, row, path, host) {
   const idx = () => idxOf(row, dev.shown(row.key)), keys = () => S.keys, put = i => writeStep(row, path, i);
   if (ctl.widget === 'toggle') { const f = H.Companion(host, { kind: 'toggle', name: row.label, path, value: row.options[idx()] === 'on', keys, onInput: on => put(onIdx(row, on)) }); return i => f.set(row.options[i] === 'on'); }
-  if (ctl.widget === 'pills') { const f = H.Companion(host, { kind: 'segments', name: row.label, path, options: row.options, short: ctl.short || undefined, value: idx(), keys, onInput: put }); return i => f.set(i); }
-  if (ctl.widget === 'select') { const f = H.Companion(host, { kind: 'select', name: row.label, path, options: row.options, value: idx(), keys, onInput: put }); return i => f.set(i); }
+  if (ctl.widget === 'pills') { const f = H.Companion(host, { kind: 'segments', name: row.label, path, options: row.options, short: ctl.short || undefined, value: idx(), keys, onInput: put }), only = listed(row, host); return i => { only(i); f.set(i); }; }
+  if (ctl.widget === 'select') { const f = H.Companion(host, { kind: 'select', name: row.label, path, options: row.options, value: idx(), keys, onInput: put }), only = listed(row, host); return i => { only(i); f.set(i); }; }
   // a stepper: a named range opens its dropdown on Option-click, a number its field (ADR-341 r3); the value is the option's index, or lo + index
   const named = !!row.options, lo = named ? 0 : row.lo;
   const f = H.Stepper(host, { name: row.label, path, ...(named ? { options: row.options } : { min: lo, max: lo + row.n - 1 }), step: 1, value: lo + idx(), def: lo + row.default_index,
@@ -665,9 +666,17 @@ function tcFace(ctl, row, path, host) {
    when its switch is off. Returns the rows to list, by index, for the row chosen now; null for a menu no switch filters. Options are
    rebuilt, not hidden: WebKit's own menu shows a hidden option. */
 function offered(row) {
+  const quiet = PLAY && PLAY.onlyInUse[row.key]; if (quiet) return now => row.options.map((o, i) => i).filter(i => i === now || row.options[i] !== quiet);
   const m = PLAY && /^(lfo\d)\.division$/.exec(row.key); if (!m) return null;
   const on = k => { const r = ROW[m[1] + '.' + k]; return !!r && idxOf(r, dev.shown(r.key)) === 1; };
   return now => { const t = on('triplet'), d = on('dotted'); return row.options.map((o, i) => i).filter(i => i === now || (/T$/.test(row.options[i]) ? t : /D$/.test(row.options[i]) ? d : true)); };
+}
+/* Keeps a row's menu, or its row of buttons, to what `offered` lists. Each choice keeps its index in the whole list, so a filtered one writes the same value. */
+function listed(row, el) {
+  const offer = offered(row), sel = offer && (el.matches('select') ? el : el.querySelector('select')); let had = null;
+  return i => { if (!offer) return; const is = offer(i), k = is.join(); if (k === had) return; had = k;
+    if (sel) sel.replaceChildren(...is.map(n => h('option', { value: String(n), text: row.options[n] })));
+    else el.querySelectorAll('[role="radio"]').forEach((b, n) => { b.style.display = is.includes(n) ? '' : 'none'; }); };
 }
 /* opts: { size } a sized knob (the dashboard, the bank); { tiny } P1's face (ADR-338 r1): a tiny knob under its abbreviation, a companion
    or a TC1 stepper under it; { noLabel } the face alone (a header's mode segments, a matrix cell, whose labels are the header's). */
@@ -720,12 +729,12 @@ function mountControl(ctl, pageId, path, opts) {
       };
     } else if (ctl.widget === 'select') {
       const sel = h('select', { class: 'hd-select hd-focus', 'aria-label': path });
-      const offer = offered(row), list = is => sel.replaceChildren(...is.map(n => h('option', { value: String(n), text: row.options[n] }))); let had = null;
-      list(row.options.map((t, i) => i));   // whole until the first draw filters it, so a window not drawn yet never holds an empty menu
+      const only = listed(row, sel);
+      sel.append(...row.options.map((t, i) => h('option', { value: String(i), text: t })));   // whole until the first draw filters it, so a window not drawn yet never holds an empty menu
       sel.addEventListener('change', () => writeStep(row, path, +sel.value));
       host.append(h('div', { class: 'hd-col' }, lab, sel));
       set = i => {
-        if (offer) { const is = offer(i), k = is.join(); if (k !== had) { had = k; list(is); } }
+        only(i);
         if (sel.value !== String(i)) sel.value = String(i); sel.title = row.options[i] || '';
       };
     } else {                                      // stepper: a range too long to list (an oscillator's seed)
@@ -824,10 +833,11 @@ function morphPanel() {
    has a stand-in for each of these, and using them would let the grid and the knobs disagree (ADR-110). Mounted on the first visit,
    and it paints only on this page: the field's 558 rows have no business costing every other page a frame. */
 const FIELD_SECTIONS = [[/^voice|^mix|^out/, 'VOICE'], [/^osc1/, 'OSC 1'], [/^osc2/, 'OSC 2'], [/^sub/, 'SUB'], [/^noise/, 'NOISE'], [/^env/, 'ENVELOPES'], [/^fx\./, 'FX'], [/^arp/, 'ARP']];
+const plainPlace = r => { const pg = DATA.pages.find(p => !/^(main|dashboard|mix)$/.test(p.id) && p.groups.some(g => g.controls.some(c => c.key === r.key))); return (pg ? pg.label + ' · ' : '') + r.label; };   // the 1.0 page names a row by where its control is
 function fieldRow(r) {
   // Only a row with named options is a structural cell. A numeric stepped row (a seed: 2^32 values) reads as a value, and the device snaps it.
   const stepped = r.law === 'step' && !!r.options, sec = FIELD_SECTIONS.find(s => s[0].test(r.block)), base = {
-    key: r.key, name: r.label, path: r.key, section: sec ? sec[1] : r.block.toUpperCase(), group: r.block, kind: stepped ? 's' : 'c',
+    key: r.key, name: r.label, path: PLAY ? plainPlace(r) : r.key, section: sec ? sec[1] : r.block.toUpperCase(), group: r.block, kind: stepped ? 's' : 'c',
     def: stepped ? idxOf(r, r.default_v) : r.default_v, labels: stepped ? r.options : undefined, fmt: stepped ? i => String(r.options[Math.max(0, Math.min(r.options.length - 1, Math.round(i)))]) : v => ENG.display(r, v),   // the lens and the inspector call it on every row
      locked: dev.mode(r.key) === 'exempt' };
   Object.defineProperty(base, 'g', { get: () => { const v = dev.shown(r.key); return stepped ? idxOf(r, v) : v; }, set: v => { write(r, stepped ? vOf(r, v) : v, null); }, enumerable: true });
@@ -882,7 +892,7 @@ function morphBench() {
     try {
       H.XYPad(pad, S, { size: 320, census: true, relative: true });
       H.QuantumPad(pad, S, { jumps: true });   // GUI-61 r2: a click on the Morph page's pad puts the puck there (a boundary is still dragged)
-      H.QuantumBanner(barBanner, S); H.MorphScaleBar(barScale, S); H.LockBar(barLock, S);
+      H.QuantumBanner(barBanner, S); if (PLAY) PLAY.plainly(barBanner); H.MorphScaleBar(barScale, S); H.LockBar(barLock, S);
       H.MorphInspector(insp, S);
       this.mode = H.MorphMode(modeHost, { read: () => { const k = S.selected, r = k && ROW[k]; return r && r.class !== 'D' ? keyModeState(k) : null; }, onMode: m => { setKeyMode(S.selected, m); this.mode.render(); }, onCount: n => { dev.setCount(S.selected, n); S.say(ROW[S.selected].label + ': count ' + (n || 'as the morph')); this.mode.render(); } });
       this.cross = H.CrossSection(cross, S, { pad });
@@ -966,7 +976,7 @@ function randomizePanel() {
   const usable = r => !r.reserved && r.class !== 'D' && !RAND_EXEMPT.concat(RAND_NEVER).includes(r.key.split('.').pop());
   const level = (id, name, keys, more) => { const rows = keys.map(k => ROW[k]).filter(r => r && !r.baked && usable(r)); return Object.assign({ id, name, rows, arch: rows.filter(r => r.class === 'S').length, params: rows.filter(r => r.class === 'M').length }, more); };
   const block = pre => DATA.params.filter(r => pre.some(p => r.key.startsWith(p + '.'))).map(r => r.key);
-  const monitor = id => host => { [['S', 'solo', 'Solo'], ['M', 'mute', 'Mute']].forEach(([t, row, nm]) => { const k = id + '.' + row, b = h('button', { type: 'button', class: 'hd-focus', text: t, title: nm + ' ' + PG[id].label + ': monitoring, never drawn or stored (ADR-318)' }); b.addEventListener('click', () => { dev.set(k, isOnKey(k) ? 0 : 1); }); views.push({ page: 'random', update() { b.setAttribute('aria-pressed', String(isOnKey(k))); } }); host.append(b); }); };
+  const monitor = id => host => { [['S', 'solo', 'Solo'], ['M', 'mute', 'Mute']].forEach(([t, row, nm]) => { const k = id + '.' + row, b = h('button', { type: 'button', class: 'hd-focus', text: t, title: nm + ' ' + PG[id].label + (PLAY ? ': for listening only; a draw never changes it' : ': monitoring, never drawn or stored (ADR-318)') }); b.addEventListener('click', () => { dev.set(k, isOnKey(k) ? 0 : 1); }); views.push({ page: 'random', update() { b.setAttribute('aria-pressed', String(isOnKey(k))); } }); host.append(b); }); };
   const fxScreens = []; PG.fx.groups.forEach(g => { if (g.screen && !fxScreens.some(f => f.screen === g.screen)) fxScreens.push({ screen: g.screen, keys: [] }); const f = fxScreens.find(q => q.screen === g.screen); if (f) f.keys.push(...g.controls.map(c => c.key)); });
   randLevels = (PLAY ? PLAY.routed : ['osc1', 'osc2', 'sub', 'noise']).map(id => level(id, PG[id].label, block([id]), { monitor: monitor(id), source: id })).concat(
     [level('voice', 'Voice', block(['voice'])), level('env', 'Envelopes', block(['env1', 'env2', 'env3', 'env4'])), PLAY ? level('filters', 'Filters', block(['filter1', 'filter2', 'filter'])) : level('arp', 'Arp', PG.arp.groups.flatMap(g => g.controls.map(c => c.key))),
@@ -984,7 +994,7 @@ function randomizePanel() {
     copy: (l, kind, from, to) => { if (from === to) { S.say('Those are the same corner'); return; } dev.begin('Copy ' + l.name); let n = 0; if (l.custom && fxModel) { fxModel.copyCorner(from, to); if (fxRouting) fxRouting.redraw(); n = 1; } (l.rows || []).filter(r => kind === 'both' || (kind === 'arch' ? r.class === 'S' : r.class === 'M')).forEach(r => { if (dev.set(r.key, dev.corner(r.key, from), { corner: to }) !== null) n++; }); dev.end(); S.say('Copied ' + n + ' of ' + l.name + ' from ' + 'ABCD'[from] + ' to ' + 'ABCD'[to] + (dev.morph().on ? '' : ' (morph is off: only the corner you hear takes writes)')); } });
   views.push({ page: 'random', update() { randPanel.repaint(); } });
   const el = card('Randomize', 'MOCK', [host, h('span', { class: 'hd-hint', text: PLAY ? 'Draws write the corners you pick, and Undo the draw takes them back.' : 'A mock-up of the ruled 1.0 panel. Draws write the stub\u2019s corners, and undo takes them back. A profile only sets Chaos, Amount and locks until the role set is authored. Mod rules aren\u2019t drawn yet.' })]);
-  if (PLAY) el.querySelector('.tag').remove();
+  if (PLAY) { el.querySelector('.tag').remove(); PLAY.plainly(el); }
   el.classList.add('wide'); el.id = 'randomize';
   return el;
 }
@@ -1174,12 +1184,13 @@ function envDrag(cv, keysOf, pid) {
 const SUB_BAND = 82;   // GUI-35: the Dial's band across the Sub page, all the page has to spare under ADR-345's fit. The lab's was 176, which scrolled
 function vizView(v, pid, big) {
   const wrap = h('div', { class: 'vz' }), cvs = [], K = v.keys, st = {};
-  const add = (label, hgt) => { const cv = h('canvas', { class: 'vz-cv', style: 'height:' + hgt + 'px', 'aria-label': label + ' (SAMPLE)', role: 'img' }); wrap.append(h('div', { class: 'hd-viz vz-well' }, cv)); cvs.push(cv); return cv; };
+  const add = (label, hgt) => { const cv = h('canvas', { class: 'vz-cv', style: 'height:' + hgt + 'px', 'aria-label': label + (PLAY ? ' (a drawing of the settings)' : ' (SAMPLE)'), role: 'img' }); wrap.append(h('div', { class: 'hd-viz vz-well' }, cv)); cvs.push(cv); return cv; };
   const ring = v.kind === 'osc' && big ? add('Phase ring: Coupling × Detune, shift for Cross-mod', 112) : null;
   const ringIO = ring ? oscRing(ring, K, pid, wrap) : null;
   const main = add(v.kind === 'noise' ? (K.type ? 'The Weather: the noise\u2019s settings as a sky' : 'Spectrum') : v.kind === 'env' ? 'ENV 1' : v.kind === 'sub' ? 'The Dial: one cycle of the sub, wrapped round its ceiling' : 'One cycle', big ? (v.kind === 'osc' ? 40 : v.band ? SUB_BAND : 160) : 64);
   if (v.kind === 'env') envDrag(main, () => K, pid);
   wrap.append(h('span', { class: 'hd-hint vz-cap', text: big ? 'SAMPLE, not the engine’s output' : 'SAMPLE: a drawing of the settings, not the engine’s output', title: 'A drawing of the settings the layout names, never the engine’s output' }));
+  if (PLAY) PLAY.plainly(wrap);
   let last = null, frame = 0; const noiseDue = paced(() => [main]);
   views.push({ page: pid, update() {
     frame++;
@@ -1375,7 +1386,7 @@ function wtPictures(src, pid) {
     return blended;
   };
   const due = paced(() => [view.canvas]);
-  const rebind = () => { const b = window.GUI3_WT.bound; tag.textContent = PLAY && b ? '' : b ? (b.name || 'Bound to a host engine') : 'MOCK tables · SAMPLE state, not saved (GN-68)'; blendKey = ''; };
+  const rebind = () => { const b = window.GUI3_WT.bound; tag.textContent = PLAY && b ? '' : b ? (b.name || 'Bound to a host engine') : PLAY ? 'No tables yet' : 'MOCK tables · SAMPLE state, not saved (GN-68)'; blendKey = ''; };
   rebind();
   views.push({ page: pid, update() {
     if (!view.canvas.clientWidth) return;
@@ -1405,7 +1416,7 @@ function oscPictures(v, pid, full) {
   const K = v.keys, src = K.unison.split('.')[0];
   const bk = (b, s) => src + '.blade' + b + '.' + s, BLADES = [1, 2];
   const wrap = h('div', { class: 'vz' });
-  const well = (label, hgt, parent) => { const cv = h('canvas', { class: 'vz-cv', style: 'height:' + hgt + 'px', 'aria-label': label + ' (SAMPLE)', role: 'img' }); (parent || wrap).append(h('div', { class: 'hd-viz vz-well' }, cv)); return cv; };
+  const well = (label, hgt, parent) => { const cv = h('canvas', { class: 'vz-cv', style: 'height:' + hgt + 'px', 'aria-label': label + (PLAY ? ' (a drawing of the settings)' : ' (SAMPLE)'), role: 'img' }); (parent || wrap).append(h('div', { class: 'hd-viz vz-well' }, cv)); return cv; };
   const ring = well('Phase ring: Coupling × Detune, shift for Cross-mod', full ? 150 : 140), io = oscRing(ring, K, pid, wrap);
   const put = (key, val) => {
     const p = PROPS[key + '@' + pid] || PROPS[key + '@' + src], ai = p ? S.editing(p) : null;
@@ -1429,7 +1440,7 @@ function oscPictures(v, pid, full) {
      Waveform painter (Viz.scope, gui2's scope) directly under the cycle, the same width, one cycle across on the same x axis, its hue
      riding R. It draws the members as they line up now, summed (atPhase), a SAMPLE until the plug-in taps its output (GN-4). */
   if (full) {
-    const bw = h('div', { class: 'hd-viz vz-well' }); beam = h('canvas', { class: 'vz-cv', style: 'height:60px', role: 'img', 'aria-label': 'Summed waveform: the members as they line up now, summed (SAMPLE)' });
+    const bw = h('div', { class: 'hd-viz vz-well' }); beam = h('canvas', { class: 'vz-cv', style: 'height:60px', role: 'img', 'aria-label': 'Summed waveform: the members as they line up now, summed' + (PLAY ? '' : ' (SAMPLE)') });
     bw.append(beam); pin.append(bw, h('span', { class: 'hd-hint vz-cap', text: 'Summed: the members as they line up now (SAMPLE until the output tap, GN-4)' }));
   }
   if (full) {
@@ -1461,7 +1472,7 @@ function oscPictures(v, pid, full) {
     if (s !== sig || !cy) { sig = s; rebuild(); }
     const sw = io.swarm();
     // GB26: on the bridge the carpet's phases are the engine's; the voice map still places its members from the settings (GN-42)
-    if (twinCap) { const t = sw && sw.engine ? 'Carpet: the engine’s phases · voice map: placed from the settings (SAMPLE)' : 'SAMPLE, not the engine’s output'; if (twinCap.textContent !== t) twinCap.textContent = t; }
+    if (twinCap) { const t = sw && sw.engine ? (PLAY ? 'Carpet: what is playing · voice map: drawn from the settings' : 'Carpet: the engine’s phases · voice map: placed from the settings (SAMPLE)') : PLAY ? 'A drawing of the settings, not the sound itself' : 'SAMPLE, not the engine’s output'; if (twinCap.textContent !== t) twinCap.textContent = t; }
     // the ring's arcs are the settings' windows. A swarm a frame behind a Unison change has a different count until its own frame below; a member with no window is off.
     if (sw && !sw.engine) sw.phase.forEach((_, i) => { const b = sw.blades[i], g = bl => { const wd = cy.windows.find(x => x.blade === bl); return wd && wd.members[i]; }, a = g(1), c = g(2);
       b.st1 = a ? a.st : 0; b.w1 = a ? a.w : 0; b.st2 = c ? c.st : 0; b.w2 = c ? c.w : 0; });
@@ -1653,7 +1664,7 @@ function syncTable(pg, el) {
     rw.classList.toggle('idle', !drawn(c.live));
     const tg = rw.querySelector('.hd-toggle'), se = rw.querySelector('select'), sp = rw.querySelector('.hd-stepper');
     if (tg) tg.setAttribute('aria-checked', String(row.options[i] === 'on'));
-    else if (se) { if (se.value !== String(i)) se.value = String(i); }
+    else if (se) { (se.only || (se.only = listed(row, se)))(i); if (se.value !== String(i)) se.value = String(i); }
     else if (sp) {            // the stepper keeps its value inside: a different one is remounted (never silently left showing a stale number)
       const lo = row.options ? 0 : row.lo;
       if (sp.getAttribute('aria-valuenow') !== String(lo + i)) { const cell = sp.parentNode, t = tableOf(pg).groups.flatMap(g => g.controls).find(x => x.key === row.key);
@@ -1719,7 +1730,7 @@ function fillMain() {
   const setSpec = on => { stage.SPECIMEN.on = on; stage.specimenCanvas().style.display = on ? '' : 'none'; specBtn.setAttribute('aria-checked', String(on)); };
   specBtn.addEventListener('click', () => { const on = specBtn.getAttribute('aria-checked') !== 'true'; setSpec(on); try { localStorage.setItem(SPEC_KEY, on ? '1' : '0'); } catch (_) { /* no storage: this session only */ } });
   { let saved = null; try { saved = localStorage.getItem(SPEC_KEY); } catch (_) { /* no storage: the default */ } setSpec(saved !== '0'); }
-  pageEls.settings.querySelector('section[aria-label="Interface"] .face').append(h('label', { class: 'hd-row hd-label' }, h('span', { text: 'Specimen under the XY' }), specBtn));
+  pageEls.settings.querySelector('section[aria-label="Interface"] .face').append(h('label', { class: 'hd-row hd-label' }, h('span', { text: PLAY ? 'Moving picture on Main' : 'Specimen under the XY' }), specBtn));
   placePad();
 }
 /* MOCK tabs: these have no parameter rows yet. Filter: Weir's slot isn't in the stub (ADR-307). Bend: RC-3 defers the pitch system. Scale: the global scale has no rows (B260). They use the bundle's parts and say what they are. */
@@ -2201,8 +2212,15 @@ let lockedKey = null, infoLocks = false, selSeen = null;
 const infoBox = H.InfoBox($('info'), S, { idle: { name: 'Info', tag: 'HOVER', text: IDLE }, keys: () => S.keys,
   onRelease() { lockedKey = null; if (hoveredSec) showSection(hoveredSec); else showInfo(hovered); } });
 [['name', 'infoName'], ['tag', 'infoTag'], ['key', 'infoKey'], ['text', 'infoText'], ['meta', 'infoMeta'], ['live', 'infoLive']].forEach(([part, id]) => { infoBox.parts[part].id = id; });
-function sectionContent(id) { const i = SH.sectionInfo(DATA.sections, id, x => SECTION_AT[x]); return i && { name: i.name, tag: i.tag, text: i.text, meta: i.meta }; }
+function sectionContent(id) { const i = SH.sectionInfo(DATA.sections, id, x => SECTION_AT[x]); return i && PLAY ? { name: i.name, tag: 'SECTION', text: PLAY.sectionWords(id) || '', meta: '' } : i && { name: i.name, tag: i.tag, text: i.text, meta: i.meta }; }
+/* GUI-100 A3: on the 1.0 page the box says what the control does, its value and its default, and when it does nothing, in words for a player. */
+const plainMeta = r => 'Now ' + ENG.display(r, dev.shown(r.key)) + (!r.options ? ' · default ' + ENG.display(r, r.default_v) : r.options && r.options[r.default_index] ? ' · default ' + r.options[r.default_index] : '');
+function plainContent(key) {
+  const r = ROW[key], host = document.querySelector('#page-' + page + ' [data-key="' + CSS.escape(key) + '"]'), ctl = host && ctlOf(page, key);
+  return { name: r.label, key: '', tag: '', text: PLAY.words(key) || '', meta: plainMeta(r), live: ctl && ctl.live && !live(ctl.live) ? 'Does nothing until ' + says(ctl.live) + '.' : '' };
+}
 function keyContent(key) {
+  if (PLAY) return plainContent(key);
   const r = ROW[key], see = r.see && ROW[r.see];
   // The description comes from the row's own source: the spec's text for the engine's and the morph's rows, the
   // manifest's for a module that gives one (Arp's notes), and an honest "none" for a manifest that gives none.
@@ -2229,6 +2247,7 @@ DATA.pages.forEach(pg => pg.groups.forEach(g => g.controls.forEach(c => { CTL[pg
 const ctlOf = (pid, key) => CTL[pid + '|' + key];
 $('win').addEventListener('pointerover', e => {
   if (e.target.closest && e.target.closest('#info')) return;   // the foot-row lab's finding: leaving the text here is what lets the pointer scroll it
+  if (PLAY) { const q = e.target.closest && e.target.closest('[title]'); if (q) { const w = PLAY.plain(q.title); if (w !== q.title) q.title = w; } }   // a shared component redraws its own titles
   const t = hostOf(e.target), k = t ? t.dataset.key : null;
   if (k) { if (k !== hovered) showInfo(k); return; }
   const sh = sectionHostOf(e.target), id = sh ? sh.dataset.section : null;
@@ -2247,6 +2266,7 @@ views.push({ page: '*', update() {
   // a selection made some other way (a row in the mappings panel, a map drop) locks too
   if (infoLocks && S.selected !== selSeen) { selSeen = S.selected; if (selSeen && ROW[selSeen] && selSeen !== lockedKey) lockInfoKey(selSeen); }
   const k = infoBox.locked() ? lockedKey : hovered;
+  if (PLAY) { if (k) { const t = plainMeta(ROW[k]); if ($('infoMeta').textContent !== t) $('infoMeta').textContent = t; } return; }
   if (k) $('infoMeta').textContent = $('infoMeta').textContent.replace(/now .*? · SPEC/, 'now ' + ENG.display(ROW[k], dev.shown(k)) + ' · SPEC');
 } });
 // ADR-345 r4: the info sidebar, a per-viewer preference and not a host parameter. Storage can throw (a private window), and the shell works without it.
@@ -2271,7 +2291,7 @@ function openMenu(key, x, y) {
   const modeHost = r.class !== 'D' ? h('div') : null;
   if (modeHost) H.MorphMode(modeHost, { read: () => keyModeState(key), onMode: m => { closeMenu(); setKeyMode(key, m); }, onCount: n => { closeMenu(); dev.setCount(key, n); S.say(r.label + ': count ' + (n || 'as the morph')); } });
   menu = h('div', { class: 'hd-card menu', role: 'menu', 'aria-label': r.label + ' menu' },
-    h('div', { class: 'head' }, h('span', { class: 'hd-cluster', text: r.label }), h('span', { class: 'hd-hint', text: r.key })),
+    h('div', { class: 'head' }, h('span', { class: 'hd-cluster', text: r.label }), PLAY ? null : h('span', { class: 'hd-hint', text: r.key })),
     h('div', { class: 'face' },
       item('Reset to default', () => {
         if (r.law === 'step') writeStep(r, r.label, r.default_index);
@@ -2512,8 +2532,8 @@ if (BRIDGE) {
   let loadSeen = null;
   const paintLoad = () => {
     const l = dev.bridge().load; if (l === loadSeen) return; loadSeen = l;
-    const says = (l.refused ? [l.refused.reason] : []).concat((l.notes || []).filter(n => !/its keys load by address$/.test(n)));
-    loadNote.hidden = !says.length; loadNote.textContent = 'This project: ' + says.join('. ') + '.';
+    const said = (l.refused ? [l.refused.reason] : []).concat((l.notes || []).filter(n => !/its keys load by address$/.test(n))), says = PLAY ? PLAY.notices(said) : said;
+    loadNote.hidden = !says.length; loadNote.textContent = (PLAY ? 'About this project: ' : 'This project: ') + says.join('. ') + '.';
   };
   let mmKey = '';
   const paintMismatch = () => {
@@ -2535,8 +2555,9 @@ if (BRIDGE) {
   // The test plug-in's build, first on the Set page. One voice control only, Polyphony (voice.polyphony, a row on this page): the
   // human, 2026-11-05, "One control: Polyphony", after hearing 4 voices while the page showed 16 (GUI-46 A2). The plug-in's own
   // Voices limit and its `plugin {voices}` message are gone; `plugin` now carries only the build.
-  const vh = h('div', { id: 'buildHost', class: 'hd-row hd-label' }, 'The test plug-in', h('span', { class: 'hd-hint', id: 'buildLabel' }));
+  const vh = h('div', { id: 'buildHost', class: 'hd-row hd-label' }, PLAY ? 'This version' : 'The test plug-in', h('span', { class: 'hd-hint', id: 'buildLabel' }));
   pageEls.settings.insertBefore(vh, pageEls.settings.children[1] || null);
+  if (PLAY) { const q = pageEls.settings.querySelector('[data-section="settings/engine"]'); if (q) q.append(h('p', { class: 'hd-hint', id: 'qualityCost', text: 'High quality costs about 1.5 to 1.7 times the CPU.' })); }   // GUI-100 A3: the cost stands beside the switch
   const paintPlugin = () => {
     const pl = dev.plugin();
     const b = (pl && pl.build) || (dev.bridge().hello || {}).build || '', t = b ? 'Build ' + b : '';
@@ -2551,7 +2572,7 @@ if (BRIDGE) {
   let mKey = '';
   const paintMorphBridge = () => {
     const r = dev.morphReport(); if (!r) return;
-    const c = r.counters || {}, L = r.levels || [], t = 'The plug-in’s morph: heard levels Osc 1 ' + pct(L[0]) + ', Osc 2 ' + pct(L[1]) + ', Sub ' + pct(L[2]) + ', Noise ' + pct(L[3]) +
+    const c = r.counters || {}, L = r.levels || [], t = PLAY ? (r.saving ? 'Saving the current sound…' : 'Some changes to the morph didn’t reach the sound, so what you hear may differ from the page.') : 'The plug-in’s morph: heard levels Osc 1 ' + pct(L[0]) + ', Osc 2 ' + pct(L[1]) + ', Sub ' + pct(L[2]) + ', Noise ' + pct(L[3]) +
       '. Refused edits ' + r.dropped + ', unknown events ' + r.unknown + ', refused waypoints ' + (c.refusedWaypoints || 0) + ', refused locks ' + (c.refusedLocks || 0) +
       ', dropped inputs ' + (c.droppedInputs || 0) + ', dropped events ' + (c.droppedEvents || 0) + (r.saving ? '. Saving the current sound…' : '') +
       '. Region locks and corner names stay in this page for now.';

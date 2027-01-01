@@ -16085,6 +16085,16 @@ The lead asked for this page on 2026-12-31 (ADR-439), from the scope sheet the h
 
 **A2 (2027-01-01, the lead's review of the joined build).** **A drag is one touch to the host on every row it writes:** one begin and one end a row, with every value between them. An effect's pad and the Morph pad touch both axes from the press. The envelope, the phase ring and the wavetable viewer touch a row when it first moves. A press on the Morph pad that may be a pin, a waypoint or a boundary touches nothing until the puck moves. Until the plug-in acts on the Morph pad's touch (GN-71), a host still records that pad a step at a time.
 
+**A3 (2027-01-01, the lead's review of the joined build; page text only, no behaviour).** **The 1.0 page speaks to a player.** The lab page keeps the spec's text.
+- **The info box** says what a control does in one or two plain sentences, its value and default, and when it does nothing. It shows no row key, class, law or clause. The sentences are in `docs/design/gui3/play-words.js`, one for every control and section on every page.
+- **Ring** says it is heard only near the top of Resonance, above about 97 %.
+- **ENV 2 and ENV 3 Velocity** say that a mapped envelope's depth from velocity is set when the sound loads. The behaviour is unchanged.
+- **The sub's Pulse** plays as a square at its starting width, so the Wave choices leave it out until a sound uses it. Every index stays, so saved sounds are unaffected.
+- **High quality's cost** stands beside the switch on the Set page.
+- **Random, Set and the notices** use plain words. The shared components' own wording is swapped by the page, because their file is a vendored copy.
+- **Rows the 1.0 engine hasn't got** (the blades') are no longer sent: the page's first corner messages named them, and the plug-in listed them as refused.
+- **Left as it was:** the banner for a page and an engine from different builds, which still names hashes and rows. Only a broken build shows it.
+
 **Limit:** the page can't edit one corner's depth alone, and a route onto another route's depth is kept but not shown (GN-70). gui3.html opened on its own, and the demo, keep the old page.
 
 **FX device (ADR-254):** the effect cards read only the slot list and the row data, so its shell can use them as they are; the preset strip needs the same `library` messages there. **State:** none new; the page stores nothing of its own.
