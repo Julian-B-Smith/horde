@@ -125,15 +125,16 @@ void web_window(const clap_plugin_t* plugin, const clap_plugin_params_t* params,
   pump(0.5);
   check(run(wk, "return String(__shot.frames > 3 && __shot.withParams === 0);") == "true",
         "once a frame has landed, frames carry params only when a row changed");
-  // GUI 3's page alone: it says when its rows are not this engine's, above everything else it draws.
-  const char* const kBanner = "var b = document.querySelector('.bridge-banner:not(.load-note)'); return b ? String(!b.hidden) : 'none';";
-  const std::string banner = run(wk, kBanner);
-  if (banner != "none") {
-    check(banner == "false", "the page finds its rows to be this engine's: no mismatch banner");
+  // GUI 3's page alone: it says when its rows are not this engine's, above everything else it draws. Its own hello is
+  // answered once a block has run.
+  if (run(wk, "return String(!!document.querySelector('.bridge-banner:not(.load-note)'));") == "true") {
+    const char* const shown = "!document.querySelector('.bridge-banner:not(.load-note)').hidden";
+    block(plugin, false);
+    check(wait_for(wk, "__shot.hello", 5) && !wait_for(wk, shown, 1), "the page's own hello is answered, and it finds its rows to be this engine's: no mismatch banner");
     page_send(wk, "{type: 'hello', seq: 9000, manifest_hash: 'another'}");
     block(plugin, false);
-    pump(0.5);
-    check(run(wk, kBanner) == "true", "control: a page of other rows shows it");
+    check(wait_for(wk, shown, 4), "control: a page of other rows shows it");
+    run(wk, "__shot.withParams = 0; __shot.presets = __shot.hello = null; return 'ok';");   // the checks below count from here
   }
   // Seqs well above the page's own, so its acks and ours can't be confused.
   page_send(wk, "{type: 'hello', seq: 9001}");
