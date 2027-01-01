@@ -254,6 +254,11 @@ int main() {
     check(gesture.gesture_row < 0, "a gesture on a rack key reaches neither the engine nor the host");
     const Message ours = parse_message("{\"type\":\"gesture\",\"seq\":9,\"key\":\"out.level\",\"phase\":\"begin\"}", keys);
     check(ours.gesture_row >= 0 && ours.gesture_begin, "control: a gesture on an engine key does");
+    const Message px = parse_message("{\"type\":\"gesture\",\"seq\":10,\"key\":\"morph.x\",\"phase\":\"begin\"}", keys);
+    const Message py = parse_message("{\"type\":\"gesture\",\"seq\":11,\"key\":\"morph.y\",\"phase\":\"end\"}", keys);
+    const Message odd = parse_message("{\"type\":\"gesture\",\"seq\":12,\"key\":\"morph.y\",\"phase\":\"half\"}", keys);
+    check(px.gesture_pad == 0 && px.gesture_begin && py.gesture_pad == 1 && !py.gesture_begin && px.gesture_row < 0 && odd.gesture_pad < 0 && ours.gesture_pad < 0,
+          "a gesture on morph.x or morph.y is the pad's, by axis, and no engine row's");
   }
 
   // ---- frames carry only what `want` asked for, and silence claims no sound ------------------------------------

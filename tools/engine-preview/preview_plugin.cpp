@@ -482,6 +482,7 @@ struct Session {
   std::vector<std::string> unknown, reserved, types;
   bool refused_due = false;
   std::vector<bool> gesture_open;   // per manifest row
+  bool pad_open[2] = {};            // the same for the morph pad's two host parameters, x then y (GN-71)
   // The test rows (B711), per TestKeys row: v last sent in `params` (NaN: never), a page gesture open, and the page's own
   // last v with the host value it became, so a frame hands that v back exactly while the host still holds that value
   // (device.js compares with ===, and host -> v needn't round-trip a v -> host bit for bit).
@@ -4530,6 +4531,7 @@ void open_session(Plugin& s) {
   ss.resync_due = false;
   std::fill(ss.gesture_open.begin(), ss.gesture_open.end(), false);
   std::fill(ss.test_gesture_open.begin(), ss.test_gesture_open.end(), false);
+  ss.pad_open[0] = ss.pad_open[1] = false;
   resend_all(s);
 }
 
@@ -4689,6 +4691,13 @@ void bridge_receive(Plugin& s, std::string_view json) {
         if (!ss.events.empty()) ss.events += ',';
         ss.events += "{\"type\":\"gesture\",\"key\":" + preview::bridge::quoted(m.gesture_key) + ",\"phase\":\"" + (m.gesture_begin ? "begin" : "end") + "\"}";
       }
+      if (m.gesture_pad >= 0 && ss.pad_open[m.gesture_pad] != m.gesture_begin) {   // one drag of the pad is one touch on each axis
+        ss.pad_open[m.gesture_pad] = m.gesture_begin;
+        Edit e;
+        e.kind = m.gesture_begin ? Edit::Begin : Edit::End;
+        e.id = m.gesture_pad ? kMorphYId : kMorphXId;
+        batch.push_back(e);
+      }
       if (m.gesture_test >= 0) {   // B711: a test row's gesture, the engine rows' way
         ss.test_gesture_open[std::size_t(m.gesture_test)] = m.gesture_begin;
         Edit e;
@@ -4721,6 +4730,7 @@ void bridge_receive(Plugin& s, std::string_view json) {
           Edit e;
           e.id = id;
           e.value = v;
+          e.bracket = !ss.pad_open[id == kMorphYId];
           batch.push_back(e);
         }
       }

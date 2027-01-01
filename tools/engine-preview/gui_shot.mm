@@ -218,11 +218,29 @@ void web_window(const clap_plugin_t* plugin, const clap_plugin_params_t* params,
     double hx = -1;
     params->get_value(plugin, px, &hx);
     check(px != CLAP_INVALID_ID && on_x == touch && on_y == touch && hx == 1, "a pad touch from the page reaches the host as a gesture on morph.x and on morph.y");
+    // GN-71: a drag holds one touch open on each axis, so a host recording by touch hears one press and one release around
+    // every value.
+    host_heard.clear();
+    page_send(wk, "{type: 'gesture', seq: 9014, key: 'morph.x', phase: 'begin'}");
+    page_send(wk, "{type: 'gesture', seq: 9015, key: 'morph.y', phase: 'begin'}");
+    page_send(wk, "{type: 'position', seq: 9016, x: 0.9, y: 0.1}");
+    page_send(wk, "{type: 'position', seq: 9017, x: 0.8, y: 0.2}");
+    page_send(wk, "{type: 'position', seq: 9018, x: 1, y: 0}");
+    page_send(wk, "{type: 'gesture', seq: 9019, key: 'morph.x', phase: 'end'}");
+    page_send(wk, "{type: 'gesture', seq: 9020, key: 'morph.y', phase: 'end'}");
+    block(plugin, false);
+    on_x.clear(), on_y.clear();
+    for (const auto& [type, id] : host_heard) {
+      if (id == px) on_x.push_back(type);
+      if (id == py) on_y.push_back(type);
+    }
+    const std::vector<std::uint16_t> drag = {CLAP_EVENT_PARAM_GESTURE_BEGIN, CLAP_EVENT_PARAM_VALUE, CLAP_EVENT_PARAM_VALUE, CLAP_EVENT_PARAM_VALUE, CLAP_EVENT_PARAM_GESTURE_END};
+    check(on_x == drag && on_y == drag, "a drag on the pad reaches the host as one touch on each axis, around all of its values");
   }
-  page_send(wk, "{type: 'morph', seq: 9014, settings: {'morph.on': 0}}");
-  page_send(wk, "{type: 'want', seq: 9015, osc: [1, 2], members: true, cycles: false}");
+  page_send(wk, "{type: 'morph', seq: 9021, settings: {'morph.on': 0}}");
+  page_send(wk, "{type: 'want', seq: 9022, osc: [1, 2], members: true, cycles: false}");
   block(plugin, false);
-  check(wait_for(wk, "__shot.last.ack >= 9015 && !__shot.last.morph", 3), "control: morph off again, and without want.morph no morph member");
+  check(wait_for(wk, "__shot.last.ack >= 9022 && !__shot.last.morph", 3), "control: morph off again, and without want.morph no morph member");
 
   for (int i = 0; i < 40; ++i) block(plugin, i == 0);
   check(wait_for(wk, "__shot.last.observe.sounding && Array.isArray(__shot.last.observe.voices[0].osc[0].phases)", 3),

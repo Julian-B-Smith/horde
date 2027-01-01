@@ -184,6 +184,7 @@ bool PresetSession::receive(const std::string& json, std::int64_t seq, bool sett
   s.kind = type;
   if (type == "gesture") {
     s.key = s.label = text_at(m, "key");
+    if (s.key == "morph.x" || s.key == "morph.y") return false;   // the pad is no step, and an edit made while it is held is its own
     if (text_at(m, "phase") == "end") {
       if (step_ && step_->held > 0 && --step_->held == 0) step_->ended = true, step_->last = frames_;
       return false;
