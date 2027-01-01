@@ -493,7 +493,7 @@
       if (key === 'morph.audible') { D.setAudible(Math.round(v * 3)); return v; }
       // An Exempt key has one value, whichever corner a face addresses, so the four never part (MO-12). Morph off's freeze has no corner to protect here.
       if (st.modes[key] === 'exempt') {
-        if (st.corners[0][key] === v) return v;
+        if (st.corners[0][key] === v) { if (key in fromEngine && fromEngine[key] !== v) { send([key]); changed(); } return v; }
         step((o && o.label) || r.label, function () { for (var c = 0; c < 4; c++) st.corners[c][key] = v; });
         send([key]); changed(); return v;
       }
@@ -502,7 +502,10 @@
       else if (!st.morphOn) { if (want !== null && want !== st.audible) return null; i = st.audible; }
       else i = want !== null ? want : owners[key];
       var cur = i === null ? st.dev[key] : st.corners[i][key];
-      if (cur === v) return v;
+      if (cur === v) {   // what we hold already; but a host may have moved the key since, and then the edit takes it back (no undo step: our state doesn't change)
+        if (key in fromEngine && fromEngine[key] !== v) { send([key]); changed(); }
+        return v;
+      }
       step((o && o.label) || r.label, function () { if (i === null) st.dev[key] = v; else st.corners[i][key] = v; });
       if (key === 'morph.law' || key === 'morph.cohesion' || key === 'morph.seed' || key === 'morph.temperature') { reown(); send(morphing.map(function (x) { return x.key; })); }   // what's heard and who owns it depend on these
       send([key]); changed(); return v;

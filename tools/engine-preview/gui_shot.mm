@@ -125,6 +125,16 @@ void web_window(const clap_plugin_t* plugin, const clap_plugin_params_t* params,
   pump(0.5);
   check(run(wk, "return String(__shot.frames > 3 && __shot.withParams === 0);") == "true",
         "once a frame has landed, frames carry params only when a row changed");
+  // GUI 3's page alone: it says when its rows are not this engine's, above everything else it draws.
+  const char* const kBanner = "var b = document.querySelector('.bridge-banner:not(.load-note)'); return b ? String(!b.hidden) : 'none';";
+  const std::string banner = run(wk, kBanner);
+  if (banner != "none") {
+    check(banner == "false", "the page finds its rows to be this engine's: no mismatch banner");
+    page_send(wk, "{type: 'hello', seq: 9000, manifest_hash: 'another'}");
+    block(plugin, false);
+    pump(0.5);
+    check(run(wk, kBanner) == "true", "control: a page of other rows shows it");
+  }
   // Seqs well above the page's own, so its acks and ours can't be confused.
   page_send(wk, "{type: 'hello', seq: 9001}");
   page_send(wk, "{type: 'want', seq: 9002, osc: [1, 2], members: true, cycles: false}");

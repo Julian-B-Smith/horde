@@ -471,6 +471,9 @@ function suite(W) {
     ok(d.shown(cont.key) === .9 && d.heard(cont.key) !== .9, 'an engine-originated change was not shown');
     d.set(cont.key, .45);
     ok(d.shown(cont.key) === d.heard(cont.key) && e.getParam(cont.key) === d.heard(cont.key) && d.fromEngine().length === 0, 'the user\u2019s write did not take the key back');
+    // The same write again, after the host moved it: what we hold hasn't changed, what is heard has (a switch the host turned off, then pressed in the window).
+    e.setParam(cont.key, .9); t.publish(); const kept = d.history().past.length; d.set(cont.key, .45);
+    ok(d.shown(cont.key) === d.heard(cont.key) && e.getParam(cont.key) === d.heard(cont.key) && d.fromEngine().length === 0 && d.history().past.length === kept, 'writing the value we hold over an engine-originated one did nothing');
     const other = firstOf(r => r.law === 'lin' && r.class === 'M' && r.key !== cont.key);
     d.begin('drag', other.key); d.set(other.key, .3); e.setParam(other.key, .8); t.publish();
     ok(d.shown(other.key) === d.heard(other.key) && d.shown(other.key) !== .8, 'a snapshot overwrote the value being dragged (' + d.shown(other.key) + ')');
@@ -1227,6 +1230,7 @@ const PLANTS = [
   ['mapdrop', 'device', "if (!r || r.law === 'step' || (r.target === 'resolver') || ((r.target || 'engine') === 'engine' && !r.pv))", 'if (!r)'],
   ['mapdrop', 'device', '      if (res.ok) { var k = pending.indexOf(src);', '      { var k = pending.indexOf(src);'],
   ['sync', 'device', 'if (sentSeq[k] !== undefined && s.ack < sentSeq[k]) continue;', ''],
+  ['sync', 'device', 'if (key in fromEngine && fromEngine[key] !== v) { send([key]); changed(); }\n        return v;', 'return v;'],
   // slice 6 (map mode, the Set tab, the envelope summary). The session's list never reaches the device; a mapping written
   // with the wrong polarity; a gesture that is no history step; a push during the drag; a removal the device never learns
   // of; a MAP button that only switches on; a refused mapping the session keeps; a page switch that turns MAP off; a

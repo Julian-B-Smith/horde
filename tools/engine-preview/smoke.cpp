@@ -5658,7 +5658,7 @@ int rtsan_drive(const char* path) {
   // S2 round 9 (reviewer finding: the schedule never ran these audio-thread paths): the morph on and moving under host
   // automation of the pad, with the page's heard sets asked for; a pitch bend on a held note; the window's Save and
   // Corner edits, waypoints, their law and a lock, each drained by an audio block.
-  int morph_heard = 0, bends_heard = 0, saves_drained = 0, corners_drained = 0, pins_heard = 0, locks_drained = 0;
+  int morph_heard = 0, bends_heard = 0, saves_drained = 0, corners_drained = 0, pins_heard = 0, locks_drained = 0, routes_drained = 0;
   int page_loads = 0, page_reloads = 0;   // S2 round 10: the page's own preset load and reload (page_load)
   int page_dropped = 0;   // S2 round 12: a page load that arrived before a state restore, dropped at its drain (ADR-417 r3)
   const clap_id pad_x = host_id(p, "morph.x"), pad_y = host_id(p, "morph.y");
@@ -5837,6 +5837,16 @@ int rtsan_drive(const char* path) {
       const double bent = bridge->engine_v(p.plugin, detune->id);
       pins_heard += bent != plain && std::fabs(bent - 0.9375) < std::fabs(plain - 0.9375);
       locks_drained += ack_of(bridge->frame(p.plugin)) >= lock_seq;
+      // A route made, one on an effect's key, and both taken out: each is an edit of the table on the audio thread.
+      post(p.plugin, bridge, seq, "\"type\":\"route\",\"op\":\"set\",\"source\":\"lfo1\",\"target\":\"osc1.pan\",\"depth\":0.2");
+      post(p.plugin, bridge, seq, "\"type\":\"route\",\"op\":\"set\",\"source\":\"macro1\",\"target\":\"fx/1/fxfilter.cutoff\",\"depth\":0.2");
+      const long long route_seq = seq;
+      h.blocks_of(2, 256);
+      const std::string routed = bridge->frame(p.plugin);
+      routes_drained += ack_of(routed) >= route_seq && routed.find("\"osc1.pan\"") != std::string::npos && routed.find("\"fx/1/fxfilter.cutoff\"") != std::string::npos;
+      post(p.plugin, bridge, seq, "\"type\":\"route\",\"op\":\"remove\",\"source\":\"lfo1\",\"target\":\"osc1.pan\"");
+      post(p.plugin, bridge, seq, "\"type\":\"route\",\"op\":\"remove\",\"source\":\"macro1\",\"target\":\"fx/1/fxfilter.cutoff\"");
+      h.blocks_of(1, 64);
       morph_reset(p.plugin, bridge, seq);
       post(p.plugin, bridge, seq, "\"type\":\"want\",\"osc\":[1,2],\"members\":false");
       h.blocks_of(2, 256);
@@ -5846,13 +5856,13 @@ int rtsan_drive(const char* path) {
               "%d stale loads refused, %d waiting loads taken at deactivation, %d reactivations, %llu late sets lost\n",
               (unsigned long long)h.blocks, (unsigned long long)h.flushes, wet_adopted, dry_adopted, late_replayed, window_loads, stale_refused,
               waiting_deactivated, reactivated, (unsigned long long)bridge->late_lost(p.plugin));
-  std::printf("preview_rtsan: the morph on at a corner %d, a bend heard %d, saves drained %d, corner edits drained %d, waypoints heard %d, locks drained %d\n",
-              morph_heard, bends_heard, saves_drained, corners_drained, pins_heard, locks_drained);
+  std::printf("preview_rtsan: the morph on at a corner %d, a bend heard %d, saves drained %d, corner edits drained %d, waypoints heard %d, locks drained %d, routes drained %d\n",
+              morph_heard, bends_heard, saves_drained, corners_drained, pins_heard, locks_drained, routes_drained);
   std::printf("preview_rtsan: the page's preset loads drained %d, its reloads drained %d, its loads dropped for a later restore %d\n", page_loads, page_reloads,
               page_dropped);
   const bool whole = wet_adopted == 2 && dry_adopted == 2 && late_replayed == 4 && window_loads == 2 && stale_refused == 2 && waiting_deactivated == 2 &&
                      reactivated == 2 && bridge->late_lost(p.plugin) == 0 && morph_heard == 2 && bends_heard == 2 && saves_drained == 2 && corners_drained == 2 &&
-                     pins_heard == 2 && locks_drained == 2 && page_loads == 2 && page_reloads == 2 && page_dropped == 2;
+                     pins_heard == 2 && locks_drained == 2 && routes_drained == 2 && page_loads == 2 && page_reloads == 2 && page_dropped == 2;
   close_instance(p);
   std::printf("preview_rtsan: %s\n", whole ? "the schedule ran whole" : "RED, a step of the schedule did not do what it is there to exercise");
   return whole ? 0 : 1;
