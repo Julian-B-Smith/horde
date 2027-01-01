@@ -62,4 +62,6 @@ struct preview_bridge_ext {
   // Any thread, tests only: false leaves the device's master stage out of the path (its delay and its ceiling), so a check
   // can hold the plug-in's output to the engine's own, sample for sample. True, the default, is what the player hears.
   void (*master_in)(const clap_plugin_t* plugin, bool in);
+  // The window has closed (preview_gui.h, bridge_close): what its gui_destroy tells the plug-in.
+  void (*window_closed)(const clap_plugin_t* plugin);
 };

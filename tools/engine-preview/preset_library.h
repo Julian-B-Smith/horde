@@ -25,9 +25,24 @@ class PresetLibrary {
   Result load(const std::string& name, const Schema& schema, Sound& out, Report& report) const;
   Result rename(const std::string& from, const std::string& to, std::string& error);   // never onto another preset
 
+  // A deleted preset is moved to Trash/ inside the folder, never erased, under its name or "name (2)" where that is taken.
+  Result remove(const std::string& name, std::string& error);
+  Result restore(const std::string& trashed, std::string& error);   // never onto another preset
+  std::vector<std::string> trash() const;                           // names, sorted
+  // A favourite is an empty file of the preset's name in Favourites/: two windows starring at once can't lose one, as they
+  // would rewriting a shared list. A rename takes it along; a delete drops it.
+  bool favourite(const std::string& name) const;
+  Result set_favourite(const std::string& name, bool on, std::string& error);
+  // Whether load() would take it, why not, and its author. Remembered until the file changes: a list asks for every one.
+  struct Entry { std::string name, author, why; bool readable = false, favourite = false; };
+  std::vector<Entry> entries(const Schema& schema);
+
  private:
-  // False, with `error`, for a name no folder could hold or that would leave the root.
+  // False, with `error`, for a name no folder could hold or that would leave the root: the rule for a name being given.
   bool path_of(const std::string& name, std::filesystem::path& out, std::string& error) const;
+  // The same for a preset that is there. One somebody else named ("What?"), or a second deleted one of the longest name,
+  // breaks the rule above, and must still load, rename and delete: `name` is then one `folder` lists, so it can't leave it.
+  bool find(const std::filesystem::path& folder, const std::string& name, std::filesystem::path& out, std::string& error) const;
   std::filesystem::path root_;
 };
 

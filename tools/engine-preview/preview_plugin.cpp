@@ -61,6 +61,7 @@
 #endif
 #include "bridge_core.h"
 #include "bridge_ext.h"
+#include "preset_session.h"
 #include "flush_to_zero.h"
 #include "glide_voice.h"
 #include "horde_engine.h"
@@ -526,6 +527,7 @@ struct Plugin {
   // The rack (B714): its values are atomics the audio thread's events and the main thread's state load write, and the
   // audio thread reads once a block; its modules are made and prepared at activation (main thread).
   rack::Rack rack;
+  std::unique_ptr<preview::sound::PresetSession> presets;   // main thread; made at the page's first message or frame
   // State loads (B714): each one's report, for the frame's `load` member (once) and the session log (every one).
   preview::bridge::LoadReport load_report;
   bool load_due = false;
@@ -3147,8 +3149,10 @@ bool build_wanted(Plugin& s) {
   return true;
 }
 
+void presets_closing(Plugin& s);
 void plugin_on_main_thread(const clap_plugin_t* p) {
   Plugin& s = *self(p);
+  presets_closing(s);
   bool rescan = s.rescan_pending.exchange(false);
   if (build_wanted(s)) rescan = true;
   if (rescan && s.host_params && s.host_params->rescan) s.host_params->rescan(s.host, CLAP_PARAM_RESCAN_VALUES);
@@ -4150,17 +4154,9 @@ void load_morph(Plugin& s, int preset, const std::vector<double>& loaded, const 
   s.session.pins_due = true;
 }
 
-bool state_load(const clap_plugin_t* p, const clap_istream_t* stream) {
-  Plugin& s = *self(p);
-  std::string text;
-  char buffer[4096];
-  for (;;) {
-    const std::int64_t got = stream->read(stream, buffer, sizeof buffer);
-    if (got < 0) return false;
-    if (got == 0) break;
-    text.append(buffer, std::size_t(got));
-    if (text.size() > 1 << 20) return false;
-  }
+// A saved sound over everything held: a host's project, a user's preset, an undo. Main thread. False: refused, nothing of
+// it applied, and Plugin::load_report says why.
+bool restore_text(Plugin& s, const std::string& text) {
   preview::bridge::SavedState saved;
   preview::bridge::LoadReport report;
   // A sound document, or the text every build before it wrote (the preview, and horde up to build 14), which names a bank
@@ -4281,6 +4277,24 @@ bool state_load(const clap_plugin_t* p, const clap_istream_t* stream) {
 #endif
   return true;
 }
+
+void presets_release(Plugin& s, const char* why);
+bool state_load(const clap_plugin_t* p, const clap_istream_t* stream) {
+  Plugin& s = *self(p);
+  std::string text;
+  char buffer[4096];
+  for (;;) {
+    const std::int64_t got = stream->read(stream, buffer, sizeof buffer);
+    if (got < 0) return false;
+    if (got == 0) break;
+    text.append(buffer, std::size_t(got));
+    if (text.size() > 1 << 20) return false;
+  }
+  presets_release(s, "a project was opened before this could run");   // edits from before it: queued now, it outranks them
+  if (!restore_text(s, text)) return false;
+  if (s.presets) s.presets->host_loaded();
+  return true;
+}
 const clap_plugin_state_t kState = {state_save, state_load};
 
 // ---- GUI 3's bridge (B628) -------------------------------------------------------------------------------------
@@ -4342,6 +4356,8 @@ void resend_all(Plugin& s) {
 // A new page in a new window: it knows nothing, and hasn't said hello.
 void open_session(Plugin& s) {
   Session& ss = s.session;
+  presets_release(s, "the window was closed");
+  if (s.presets) s.presets->reopen();
   ss.want = preview::bridge::Want{};
   s.want_morph.store(false, std::memory_order_relaxed);
   ss.load = Load{};
@@ -4376,6 +4392,81 @@ bool load_completes(Plugin& s, std::int64_t acked) {
   return (tag >> 8) > load.after && int(tag & 0xFF) == load.index;
 }
 
+// ---- the user's presets and the undo history (preset_session.h) ----
+bool edits_settled(const Plugin& s) {
+  return s.session.waiting.empty() && !s.session.load.pending && s.edit_tail.load(std::memory_order_acquire) == s.edit_head.load(std::memory_order_relaxed);
+}
+preview::sound::PresetSession& presets(Plugin& s) {
+  if (s.presets) return *s.presets;
+  preview::sound::PresetSession::Shell shell;
+  shell.capture = [&s](std::string& text, std::string& error) {
+    const bool ok = sound_text(s, read_wanted(s), text);
+    if (!ok) error = s.sound_note;
+    return ok;
+  };
+  shell.apply = [&s](const std::string& text, std::int64_t seq, std::string& error) {
+    if (!restore_text(s, text)) { error = s.load_report.refused; return false; }
+    s.session.resync_after = std::max(s.session.last_seq, seq);   // the page takes every value again (resend_all)
+    s.session.resync_due = true;
+    const auto* state = static_cast<const clap_host_state_t*>(s.host->get_extension(s.host, CLAP_EXT_STATE));
+    if (state && state->mark_dirty) state->mark_dirty(s.host);   // no parameter gesture says the project changed
+    return true;
+  };
+  shell.named = [&s](const std::string& name) {
+    const Wanted now = read_wanted(s);
+    preview::sound::Sound held = capture_sound(s, now);
+    held.name = name;
+    s.applied = std::move(held), s.applied_count = now.count, s.has_applied = true;
+  };
+  shell.current = [&s](std::string& name) {
+    const Wanted now = read_wanted(s);
+    const bool document = s.has_applied && s.applied_count == now.count;
+    name = document ? s.applied.name : kBank[now.preset].name;
+    return document;
+  };
+  shell.factory = [](int index) { return std::string(kBank[std::clamp(index, 0, kBankSize - 1)].name); };
+  s.presets = std::make_unique<preview::sound::PresetSession>(preview::identity::preset_dir(), sound_schema(), std::move(shell));
+  return *s.presets;
+}
+void bridge_receive(Plugin& s, std::string_view json);
+// Whether the edits have landed. Inactive, nobody else drains the queue (state_save's flush).
+bool settle_for_presets(Plugin& s) {
+  if (!s.active && s.presets->wants_settled() && !edits_settled(s)) {
+    params_flush(&s.plugin, nullptr, nullptr);
+    if (s.host_params && s.host_params->rescan) s.host_params->rescan(s.host, CLAP_PARAM_RESCAN_VALUES);
+  }
+  return edits_settled(s);
+}
+// The members of the frame, after what the last frames asked.
+std::string presets_frame(Plugin& s) {
+  preview::sound::PresetSession& ps = presets(s);
+  ps.frame(settle_for_presets(s));
+  std::string held;
+  while (ps.next_held(held)) bridge_receive(s, held);
+  return ps.members();
+}
+// Every message held behind an ask goes its way now, and no ask runs.
+void presets_release(Plugin& s, const char* why) {
+  if (!s.presets) return;
+  std::string held;
+  s.presets->refuse(why);
+  while (s.presets->next_held(held)) bridge_receive(s, held);
+  s.presets->refuse("");
+}
+// After the window went, until PresetSession has what it waits for.
+void presets_closing(Plugin& s) {
+  if (!s.presets) return;
+  const bool more = s.presets->closing(settle_for_presets(s));
+  std::string held;
+  while (s.presets->next_held(held)) bridge_receive(s, held);
+  if (more) s.host->request_callback(s.host);
+}
+void window_closed(Plugin& s) {
+  if (!s.presets) return;
+  s.presets->window_closed();
+  presets_closing(s);
+}
+
 void bridge_receive(Plugin& s, std::string_view json) {
   using namespace preview::bridge;
   Session& ss = s.session;
@@ -4384,6 +4475,8 @@ void bridge_receive(Plugin& s, std::string_view json) {
     note_refused(ss.types, "(unreadable: " + m.error + ")", ss.refused_due);
     return;   // no seq to acknowledge
   }
+  if (m.kind != Kind::Hello && presets(s).holds(std::string(json))) return;   // behind an ask; the frame gives it back
+  const bool ours = presets(s).receive(std::string(json), m.seq, edits_settled(s));   // before the edits below are queued
   for (const auto& key : m.unknown) note_refused(ss.unknown, key, ss.refused_due);
   for (const auto& key : m.reserved) note_refused(ss.reserved, key, ss.refused_due);
   const Rows& t = rows();
@@ -4430,7 +4523,7 @@ void bridge_receive(Plugin& s, std::string_view json) {
           batch.push_back(e);
         }
         if (!ss.events.empty()) ss.events += ',';
-        ss.events += "{\"type\":\"gesture\",\"key\":" + quoted(m.gesture_key) + ",\"phase\":\"" + (m.gesture_begin ? "begin" : "end") + "\"}";
+        ss.events += "{\"type\":\"gesture\",\"key\":" + preview::bridge::quoted(m.gesture_key) + ",\"phase\":\"" + (m.gesture_begin ? "begin" : "end") + "\"}";
       }
       if (m.gesture_test >= 0) {   // B711: a test row's gesture, the engine rows' way
         ss.test_gesture_open[std::size_t(m.gesture_test)] = m.gesture_begin;
@@ -4439,7 +4532,7 @@ void bridge_receive(Plugin& s, std::string_view json) {
         e.id = testkeys().row(m.gesture_test).id;
         batch.push_back(e);
         if (!ss.events.empty()) ss.events += ',';
-        ss.events += "{\"type\":\"gesture\",\"key\":" + quoted(m.gesture_key) + ",\"phase\":\"" + (m.gesture_begin ? "begin" : "end") + "\"}";
+        ss.events += "{\"type\":\"gesture\",\"key\":" + preview::bridge::quoted(m.gesture_key) + ",\"phase\":\"" + (m.gesture_begin ? "begin" : "end") + "\"}";
       }
       break;
     case Kind::Want:
@@ -4659,7 +4752,7 @@ void bridge_receive(Plugin& s, std::string_view json) {
       else ss.load = Load{true, false, m.seq, -1, 0};
       break;
     case Kind::Held:
-      if (m.unknown_type) note_refused(ss.types, m.type, ss.refused_due);
+      if (m.unknown_type && !ours) note_refused(ss.types, m.type, ss.refused_due);
       break;
     case Kind::Invalid: break;
   }
@@ -4775,6 +4868,7 @@ std::string morph_member(Plugin& s, bool holding, std::int64_t acked) {
 const std::string& bridge_frame(Plugin& s) {
   using namespace preview::bridge;
   pump(s);
+  const std::string presets_said = presets_frame(s);
   Session& ss = s.session;
   const Rows& t = rows();
   Pieces p;
@@ -4898,11 +4992,12 @@ const std::string& bridge_frame(Plugin& s) {
     p.mod_live += "]}";
   }
   if (const std::uint32_t refused = s.mod_refused.load(std::memory_order_acquire); refused != ss.sent_mod_refused) {
-    p.mod_refused = "{\"count\":" + std::to_string(refused >> 8) + ",\"why\":" + quoted(mapping::refusal_text(mapping::Refusal(refused & 0xFF))) + "}";
+    p.mod_refused = "{\"count\":" + std::to_string(refused >> 8) + ",\"why\":" + preview::bridge::quoted(mapping::refusal_text(mapping::Refusal(refused & 0xFF))) + "}";
     ss.sent_mod_refused = refused;
   }
   if (ss.want.morph) p.morph = morph_member(s, holding, p.ack);
   ss.out = snapshot_json(p);
+  ss.out.insert(ss.out.size() - 1, presets_said);
   ss.events.clear();
   if (completes) ss.hello_due = false;
   ss.refused_due = ss.state_due = s.load_due = false;
@@ -4975,10 +5070,11 @@ void ext_plant_output(const clap_plugin_t* p, float level, std::uint32_t frames)
   self(p)->test_plant_frames.store(frames, std::memory_order_relaxed);
 }
 int ext_page_load_waits(const clap_plugin_t* p) { return self(p)->restores_waiting_page.load(std::memory_order_seq_cst); }
+void ext_window_closed(const clap_plugin_t* p) { window_closed(*self(p)); }
 void ext_master_in(const clap_plugin_t* p, bool in) { self(p)->master_in.store(in, std::memory_order_relaxed); }
 const preview_bridge_ext kBridgeExt = {ext_receive, ext_frame, ext_engine_v, ext_note_pitch, ext_overrun_at, ext_rack_never_cut, ext_edit, ext_late_lost,
                                        ext_replay_seam, ext_restores_waiting, ext_build_seam, ext_save_seam, ext_page_load_seam, ext_page_load_waits,
-                                       ext_trip, ext_trip_clear, ext_trip_clear_on_preset, ext_nonfinite, ext_plant_output, ext_sound, ext_master_in};
+                                       ext_trip, ext_trip_clear, ext_trip_clear_on_preset, ext_nonfinite, ext_plant_output, ext_sound, ext_master_in, ext_window_closed};
 const clap_plugin_latency_t kLatency = {[](const clap_plugin_t* p) { return self(p)->rack.latency(); }};
 
 const void* plugin_get_extension(const clap_plugin_t*, const char* id) {
@@ -5098,6 +5194,7 @@ void bridge_resend(void* plugin) {
   Plugin& s = *static_cast<Plugin*>(plugin);
   if (!s.session.saw_hello) resend_all(s);
 }
+void bridge_close(void* plugin) { window_closed(*static_cast<Plugin*>(plugin)); }
 void bridge_open(void* plugin) { open_session(*static_cast<Plugin*>(plugin)); }
 const char* build_label() { return kBuildLabel; }
 const char* trip_text(void* plugin) {

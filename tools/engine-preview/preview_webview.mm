@@ -174,6 +174,7 @@ void gui_destroy(const clap_plugin_t* p) {
   auto* g = static_cast<GuiState*>(slot);
   if (!g) return;
   [g->timer invalidate];   // first: the timer would otherwise tick into freed state
+  preview::bridge_close(p->plugin_data);
   [(__bridge NSView*)g->web->getViewHandle() removeFromSuperview];
   delete g;
   slot = nullptr;

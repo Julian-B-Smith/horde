@@ -553,7 +553,10 @@ void check_scope(const char* ruled, const char* ledger) {
   say("scope", third(on) == 0 && third(reopened) == 0 && read && third(chunk) == 0.25, "osc 3 switched on in one", fmt("plays %.2f, saved and reopened %.2f; in a project from the older text %.2f", third(on), third(reopened), third(chunk)));
 }
 
-int main(int argc, char** argv) {
+#ifndef SOUND_PROBE_MAIN   // preset_probe.cpp includes this file for its host and its sounds
+#define SOUND_PROBE_MAIN main
+#endif
+int SOUND_PROBE_MAIN(int argc, char** argv) {
   const std::string mode = argc > 1 ? argv[1] : "";
   if (argc == 5 && mode == "--save") {
     if (!open_factory(argv[2])) return 2;

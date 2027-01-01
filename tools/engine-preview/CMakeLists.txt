@@ -244,7 +244,7 @@ file(WRITE ${CMAKE_BINARY_DIR}/generated/test_bank_fx.inc
 #                                 schedule that drives a build under it
 if(HORDE_PREVIEW_RTSAN)
   foreach(t preview-rtsan preview-rtsan-plant-swap-alloc)
-    add_library(${t} MODULE preview_plugin.cpp ${MOD_SRC} glide_voice.cpp sound_document.cpp sound_rows.cpp bridge_core.cpp morph_core.cpp preview_gui.mm preview_entry.cpp)
+    add_library(${t} MODULE preview_plugin.cpp ${MOD_SRC} glide_voice.cpp sound_document.cpp sound_rows.cpp preset_library.cpp preset_session.cpp bridge_core.cpp morph_core.cpp preview_gui.mm preview_entry.cpp)
     add_dependencies(${t} bank_embedded)
     target_compile_definitions(${t} PRIVATE "HORDE_PREVIEW_BUILD_LABEL=\"${HORDE_PREVIEW_BUILD_LABEL}, RealtimeSanitizer\"" HORDE_PREVIEW_TEST_BANK_FX)
     target_include_directories(${t} PRIVATE ${CMAKE_BINARY_DIR}/generated ${CMAKE_CURRENT_SOURCE_DIR} ${HORDE_REPO_ROOT}/tools ${HORDE_REPO_ROOT}/shared ${HORDE_REPO_ROOT}/src ${PREVIEW_CHOC_DIR})
@@ -267,7 +267,7 @@ if(HORDE_PREVIEW_RTSAN)
   return()
 endif()
 
-add_library(preview-impl STATIC preview_plugin.cpp ${MOD_SRC} glide_voice.cpp sound_document.cpp sound_rows.cpp bridge_core.cpp morph_core.cpp ${PREVIEW_WINDOW})
+add_library(preview-impl STATIC preview_plugin.cpp ${MOD_SRC} glide_voice.cpp sound_document.cpp sound_rows.cpp preset_library.cpp preset_session.cpp bridge_core.cpp morph_core.cpp ${PREVIEW_WINDOW})
 # build.sh passes which engine commit and which build this is; the window, the log and the description show it.
 set(HORDE_PREVIEW_BUILD_LABEL "engine unknown, build 0" CACHE STRING "")
 # In a file, not a flag: build.sh counts every build, and a changed flag would recompile every source.
@@ -437,7 +437,7 @@ foreach(plant preview-plant preview-plant-map preview-plant-morph preview-plant-
               preview-plant-reload-passes-drain preview-plant-bank-velocity preview-plant-bank-routes
               preview-plant-bank-glide preview-plant-drop-unknown-fx preview-plant-drop-tables preview-plant-reset-leaves-morph preview-plant-capped preview-plant-refused-rings
               preview-plant-mod-block preview-plant-fx-block preview-plant-fx-stays preview-plant-fx-host-early preview-plant-start-glides preview-plant-idle-early preview-plant-one-clock)
-  add_library(${plant} MODULE preview_plugin.cpp ${MOD_SRC} glide_voice.cpp sound_document.cpp sound_rows.cpp bridge_core.cpp morph_core.cpp preview_gui.mm preview_entry.cpp)
+  add_library(${plant} MODULE preview_plugin.cpp ${MOD_SRC} glide_voice.cpp sound_document.cpp sound_rows.cpp preset_library.cpp preset_session.cpp bridge_core.cpp morph_core.cpp preview_gui.mm preview_entry.cpp)
   add_dependencies(${plant} bank_embedded)
   target_compile_definitions(${plant} PRIVATE "HORDE_PREVIEW_BUILD_LABEL=\"${HORDE_PREVIEW_BUILD_LABEL}\"")
   target_include_directories(${plant} PRIVATE ${CMAKE_BINARY_DIR}/generated ${CMAKE_CURRENT_SOURCE_DIR} ${HORDE_REPO_ROOT}/tools ${HORDE_REPO_ROOT}/shared ${HORDE_REPO_ROOT}/src ${PREVIEW_CHOC_DIR})
@@ -546,7 +546,7 @@ foreach(i RANGE ${preview_last})
 endforeach()
 horde_rack_registry(preview_rack_testmods RACK preview_rack MODULES ${PREVIEW_ALL_MODULES} LEDGERS ${PREVIEW_TEST_LEDGERS})
 foreach(plant preview-testmods preview-plant-module-branch)
-  add_library(${plant} MODULE preview_plugin.cpp ${MOD_SRC} glide_voice.cpp sound_document.cpp sound_rows.cpp bridge_core.cpp morph_core.cpp preview_gui.mm preview_entry.cpp)
+  add_library(${plant} MODULE preview_plugin.cpp ${MOD_SRC} glide_voice.cpp sound_document.cpp sound_rows.cpp preset_library.cpp preset_session.cpp bridge_core.cpp morph_core.cpp preview_gui.mm preview_entry.cpp)
   add_dependencies(${plant} bank_embedded)
   target_compile_definitions(${plant} PRIVATE "HORDE_PREVIEW_BUILD_LABEL=\"${HORDE_PREVIEW_BUILD_LABEL}, test configuration\"")
   target_include_directories(${plant} PRIVATE ${CMAKE_BINARY_DIR}/generated ${CMAKE_CURRENT_SOURCE_DIR} ${HORDE_REPO_ROOT}/tools ${HORDE_REPO_ROOT}/shared ${HORDE_REPO_ROOT}/src ${PREVIEW_CHOC_DIR})
@@ -581,6 +581,11 @@ target_link_libraries(preview-glide-probe PRIVATE clap)
 add_executable(preview-sound-probe EXCLUDE_FROM_ALL sound_probe.cpp sound_document.cpp)
 target_include_directories(preview-sound-probe PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(preview-sound-probe PRIVATE clap)
+
+# The user's presets and the undo history through the built plug-in (preset_probe.cpp), run by hand after a change to them.
+add_executable(preview-preset-probe EXCLUDE_FROM_ALL preset_probe.cpp sound_document.cpp)
+target_include_directories(preview-preset-probe PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+target_link_libraries(preview-preset-probe PRIVATE clap)
 
 # The modulation through the built plug-in (mod_probe.cpp), run by hand with preview-plant-bank-routes, -mod-block,
 # -fx-block, -fx-stays and -fx-host-early after a change to its wiring, its save or the mapping core.
@@ -617,7 +622,7 @@ target_link_libraries(preview-frames-dump PRIVATE clap horde_engine2_bank)
 # preview-morph-wholespan is its measurement build: the morph's events ride in the host's whole span (not cut at every
 # control interval), so the probe's --pair can time the two side by side and hold their outputs bit for bit (DT-2).
 add_executable(preview-morph-probe morph_probe.cpp)
-add_library(preview-morph-wholespan MODULE preview_plugin.cpp ${MOD_SRC} glide_voice.cpp sound_document.cpp sound_rows.cpp bridge_core.cpp morph_core.cpp preview_gui.mm preview_entry.cpp)
+add_library(preview-morph-wholespan MODULE preview_plugin.cpp ${MOD_SRC} glide_voice.cpp sound_document.cpp sound_rows.cpp preset_library.cpp preset_session.cpp bridge_core.cpp morph_core.cpp preview_gui.mm preview_entry.cpp)
 add_dependencies(preview-morph-wholespan bank_embedded)
 target_compile_definitions(preview-morph-wholespan PRIVATE "HORDE_PREVIEW_BUILD_LABEL=\"${HORDE_PREVIEW_BUILD_LABEL}\"" HORDE_PREVIEW_PROBE_WHOLE_SPANS)
 target_include_directories(preview-morph-wholespan PRIVATE ${CMAKE_BINARY_DIR}/generated ${CMAKE_CURRENT_SOURCE_DIR} ${HORDE_REPO_ROOT}/tools ${HORDE_REPO_ROOT}/shared ${HORDE_REPO_ROOT}/src ${PREVIEW_CHOC_DIR})

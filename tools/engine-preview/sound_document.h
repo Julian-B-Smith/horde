@@ -33,10 +33,10 @@
 // text its projects were made with. capture_sound names every value from what the plug-in holds, and apply_sound puts
 // every value back, so a kept build (held_state) owes nothing to the bank entry it runs over. The text every build up to
 // 14 wrote is read as it was, once: the next save is a document. sound_probe.cpp is the test through the plug-in.
+// The page's presets and its undo run on it too (preset_session.h).
 // STILL TO DO. (a) Before the bank is re-voiced, freeze today's entries as documents for those older texts to be read
 // against, or a project from before moves with the bank. (b) The bank itself as documents, so that a factory preset, a
-// user's and a project load by one path; a preset still loads by build_slot. (c) The page's Save, Load and Rename over
-// preset_library.h. (d) Then bridge_core's write_state and differences go, with the preview's own text.
+// user's and a project load by one path; a preset still loads by build_slot. (c) Then bridge_core's write_state and differences go, with the preview's own text.
 #include <cstddef>
 #include <map>
 #include <string>
@@ -176,7 +176,8 @@ bool write(const Sound& sound, const Schema& schema, std::string& out, Report* r
 #ifdef HORDE_SOUND_PLANTS   // the test build only: one binary holds every must-fail plant
 extern int g_plant;
 enum Plant { kNoPlant, kDropKey, kSwapCorner, kRound, kTruncate, kHalfApply, kForgetUnknown, kQuietTable, kOverwrite, kInPlace,
-             kQuietSave, kReuseTemp, kDropModule, kDropRouteCorner };
+             kQuietSave, kReuseTemp, kDropModule, kDropRouteCorner, kErase, kUndoAll,
+             kRenameNames, kAnyBytes, kLeaveBehind, kStepLeftOpen };
 #define HORDE_SOUND_PLANTED(name) (preview::sound::g_plant == preview::sound::name)
 #else
 #define HORDE_SOUND_PLANTED(name) false
