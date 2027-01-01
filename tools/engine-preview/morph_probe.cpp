@@ -1,8 +1,8 @@
 // Not run by ./verify: it needs the clean-room engine, which isn't in this public repo or in CI yet (B568). B642.
 //
 // The morph drop-out probe. Drives the built CLAP through its own interface, as smoke.cpp does, holds a chord for many
-// seconds while the pad moves over four corners that differ (a source on in some corners and off in others, waves and
-// blade modes, unison counts, Morphable values), and records three things per block: what process() cost against the
+// seconds while the pad moves over four corners that differ (a source on in some corners and off in others, tables and
+// table laws, unison counts, Morphable values), and records three things per block: what process() cost against the
 // block's time, the output, and what the plug-in's frame says changed (the engine's held values, the morph levels).
 // Then it looks for drop-outs in the output and prints each with the blocks around it.
 //   preview-morph-probe <horde-engine-preview.clap> [options]
@@ -12,7 +12,7 @@
 //     --unison N                        the largest unison count a corner asks for (default 9)
 //     --unison-all N                    every corner's osc 1 unison at N (with --law off: corner A's sound at N)
 //     --notes N                         how many notes the held chord has, 1 to 8 (default 4; the plug-in caps polyphony at 8)
-//     --bare                            with --law off: the preset as it loads (Trance jitter), only its unison set
+//     --bare                            with --law off: the preset as it loads (Init), only its unison set
 //     --plant-gap                       zero 20 ms in the middle of the hold after rendering (the must-fail control)
 //     --flood                           with each position, the page's refused `set` of every morphing key (device.js)
 //     --still                           the morph on but the pad never moves
@@ -115,21 +115,21 @@ struct Options {
 };
 
 // Four corners that differ in what the brief names: a source on in some and off in others (MO-26's fade, the switch
-// wait, landing), waves and blade modes (Structural flips, PA-5), unison counts (PA-6) and Morphable values.
+// wait, landing), tables and their laws, unison counts (PA-6) and Morphable values.
 std::string corner_values(int c, int unison_max, int unison_all = 0) {
   struct Kv { const char* key; double x; };
   int u[4] = {7, 3, std::min(unison_max, 9), unison_max};
   if (unison_all > 0) u[0] = u[1] = u[2] = u[3] = unison_all;   // --unison-all: every corner's osc 1 at one count
   std::vector<Kv> kv;
   switch (c) {
-    case 0: kv = {{"osc1.on", 1}, {"osc2.on", 0}, {"sub.on", 0}, {"osc1.baseWave", 2}, {"osc1.blade1.on", 1}, {"osc1.blade1.mode", 0},
-                  {"osc1.detune", 0.14}, {"mix.osc1", 0.909}, {"osc2.unison", 5}, {"osc2.baseWave", 2}}; break;
-    case 1: kv = {{"osc1.on", 1}, {"osc2.on", 1}, {"sub.on", 0}, {"osc1.baseWave", 4}, {"osc1.blade1.on", 1}, {"osc1.blade1.mode", 4},
-                  {"osc1.detune", 0.5}, {"mix.osc1", 0.8}, {"osc2.unison", 5}, {"osc2.baseWave", 1}}; break;
-    case 2: kv = {{"osc1.on", 0}, {"osc2.on", 1}, {"sub.on", 1}, {"osc1.baseWave", 1}, {"osc1.blade1.on", 1}, {"osc1.blade1.mode", 1},
-                  {"osc1.detune", 0.3}, {"mix.osc1", 0.85}, {"osc2.unison", 9}, {"osc2.baseWave", 2}}; break;
-    default: kv = {{"osc1.on", 1}, {"osc2.on", 0}, {"sub.on", 1}, {"osc1.baseWave", 3}, {"osc1.blade1.on", 0}, {"osc1.blade1.mode", 0},
-                   {"osc1.detune", 0.9}, {"mix.osc1", 1.0}, {"osc2.unison", 3}, {"osc2.baseWave", 4}}; break;
+    case 0: kv = {{"osc1.on", 1}, {"osc2.on", 0}, {"sub.on", 0}, {"osc1.table", 1}, {"osc1.tableLaw", 0}, {"osc1.tablePos", 0.9},
+                  {"osc1.detune", 0.14}, {"mix.osc1", 0.909}, {"osc2.unison", 5}, {"osc2.table", 1}}; break;
+    case 1: kv = {{"osc1.on", 1}, {"osc2.on", 1}, {"sub.on", 0}, {"osc1.table", 4}, {"osc1.tableLaw", 1}, {"osc1.tablePos", 0.5},
+                  {"osc1.detune", 0.5}, {"mix.osc1", 0.8}, {"osc2.unison", 5}, {"osc2.table", 2}}; break;
+    case 2: kv = {{"osc1.on", 0}, {"osc2.on", 1}, {"sub.on", 1}, {"osc1.table", 3}, {"osc1.tableLaw", 1}, {"osc1.tablePos", 0.2},
+                  {"osc1.detune", 0.3}, {"mix.osc1", 0.85}, {"osc2.unison", 9}, {"osc2.table", 1}}; break;
+    default: kv = {{"osc1.on", 1}, {"osc2.on", 0}, {"sub.on", 1}, {"osc1.table", 6}, {"osc1.tableLaw", 0}, {"osc1.tablePos", 0.7},
+                   {"osc1.detune", 0.9}, {"mix.osc1", 1.0}, {"osc2.unison", 3}, {"osc2.table", 5}}; break;
   }
   std::string s = "{";
   char b[96];
@@ -240,7 +240,6 @@ struct Instance {
     post("\"type\":\"hello\"");
     idle(4, o.block);
     bridge->frame(plugin);
-    // The plug-in's default preset is the one the human played (Trance jitter); its polyphony is capped at 8 on load.
     if (o.law != "off") {
       for (int c = 0; c < 4; ++c) post("\"type\":\"corner\",\"index\":" + std::to_string(c) + ",\"values\":" + corner_values(c, o.unison, o.unison_all));
       const double law = o.law == "blend" ? 0 : o.law == "quantum" ? 0.5 : 1;
