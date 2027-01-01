@@ -57,9 +57,19 @@ constexpr const char* kScript = R"JS(
   var tables = [{ id: '0', name: 'None', frames: [new Float32Array(FRAMES[0].frames[0].length)] }].concat(FRAMES.map(function (t, i) {
     return { id: String(i + 1), name: t.name, frames: t.frames.map(function (f) { return Float32Array.from(f, function (x) { return x / 127; }); }) };
   }));
-  function counts(v, from, to) {   // the members a value means, the same number in the other range
+  // The members a value means, the same number in the other range. Each oscillator's page range is its row's own, so the
+  // three are treated alike even while the page gives one of them another range (its osc3 ran to 16 when this was written).
+  var range = {};
+  function steps(k) {
+    if (!range[k]) { var r = (window.GUI3_DATA && window.GUI3_DATA.params || []).filter(function (q) { return q.key === k; })[0]; if (!r || !r.n) return PAGE_UNISON; range[k] = r.n; }
+    return range[k];
+  }
+  function counts(v, toEngine) {
     var any = false;
-    ['osc1.unison', 'osc2.unison', 'osc3.unison'].forEach(function (k) { if (v && typeof v[k] === 'number' && from !== to) { v[k] = Math.min(Math.round(v[k] * (from - 1)), to - 1) / (to - 1); any = true; } });
+    ['osc1.unison', 'osc2.unison', 'osc3.unison'].forEach(function (k) {
+      var from = toEngine ? steps(k) : UNISON, to = toEngine ? UNISON : steps(k);
+      if (v && typeof v[k] === 'number' && from !== to) { v[k] = Math.min(Math.round(v[k] * (from - 1)), to - 1) / (to - 1); any = true; }
+    });
     return any;
   }
   // Every message is numbered; the bridge answers with the last number it applied, so these reuse the page's latest.
@@ -71,7 +81,7 @@ constexpr const char* kScript = R"JS(
       if (m.type === 'morph') settings(m.settings);
       if (m.type === 'position') pad.x = m.x, pad.y = m.y;
       if (m.type === 'morph' || m.type === 'position') pad.own = performance.now() + 400;
-      if (m.values && counts(m.values, PAGE_UNISON, UNISON)) out = JSON.stringify(m);
+      if (m.values && counts(m.values, true)) out = JSON.stringify(m);
     } catch (e) {}
     return native(out);
   };
@@ -121,7 +131,7 @@ constexpr const char* kScript = R"JS(
     if (!window.GUI3_WT || !window.GUI3_WT.bind) return;
     var pass = window.hordeNativeSnapshot;
     window.hordeNativeSnapshot = function (f) {
-      if (f) { counts(f.params, UNISON, PAGE_UNISON); if (f.morph) { (f.morph.corners || []).concat(f.morph.heard || []).forEach(function (v) { counts(v, UNISON, PAGE_UNISON); }); } }
+      if (f) { counts(f.params); if (f.morph) { (f.morph.corners || []).concat(f.morph.heard || []).forEach(function (v) { counts(v); }); } }
       pass(f); onFrame(f);
     };
     window.GUI3_WT.bind({

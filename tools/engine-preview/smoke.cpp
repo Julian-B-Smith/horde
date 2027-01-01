@@ -5378,7 +5378,7 @@ std::string sha256_of(const std::vector<float>& x) {
 }
 std::string migration_chunk(const Migration& m) {
   char text[400];
-  std::snprintf(text, sizeof text, m.body, find_preset("Smoke lead"));
+  std::snprintf(text, sizeof text, m.body, chunk_of_preset(find_preset("Smoke lead")));
   return text;
 }
 
