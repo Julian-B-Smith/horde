@@ -16084,6 +16084,7 @@ ADR-432 (the human's four rulings by poll, 2026-12-16; the lead's PR #1585) hand
 - **A drag on a pad is one touch to the host** on each axis, begin to end, where each step was a touch of its own (GN-71).
 - **A limiter switched on in silence works from the next sound's first sample.** Before, the first loud attack passed it and the output guard muted the synth.
 - **A host's automation is heard while the morph is on.** Before, on a sound with the morph on, it moved nothing.
+- **The limiter's Volume runs straight from −24 to 0 dB,** which is how the rack plays it; the page now reads and resets it so. Before, a reset on the page sent −12 dB while it read 0. **Owed:** the human's ruling of 2026-10-04 (B438, `docs/proposals/module-io-gain.md` A1) also makes its bottom silent, and the rack stops at −24 dB.
 - **Noise switched off while a note sounds is silent within 5 ms.** It took about 45 ms to fall 26 dB, and never stopped.
 - **A spread swarm of 4 to 9 members is as bright on the left as on the right.** With 4, 6 or 8, mirrored pairs read one place in the table.
 
