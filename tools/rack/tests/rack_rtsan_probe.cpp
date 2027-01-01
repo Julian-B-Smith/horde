@@ -86,6 +86,7 @@ int main(int argc, char** argv) {
     every.slots.push_back(rec);
   }
   const rack::Staged wet = rack::stage(r, every, said);
+  r.build_patches(wet, said);   // its first adoption changes those slots' modules
   std::vector<float> l(8192), rr(8192);
   std::uint32_t seed = 714;
   std::uint64_t blocks = 0, extra = 0, routed = 0;
@@ -98,6 +99,7 @@ int main(int argc, char** argv) {
       rr[i] = quiet ? 0.0f : float(double(mulberry32(seed)) / 4294967296.0 - 0.5);
     }
     const std::uint32_t n = sizes[std::size_t(round) % (sizeof sizes / sizeof sizes[0])];
+    r.patches().service(r, said);   // main thread: the round before picked other patches, which this one takes
     realtime([&] {
       for (std::uint32_t id : ids) r.set_host(id, double(mulberry32(seed) % 1000) / 999.0);   // switches land 0 or 1
       if (round % 7 == 3) r.reset();
@@ -120,6 +122,7 @@ int main(int argc, char** argv) {
         r.process(l.data(), rr.data(), std::min<std::uint32_t>(n, 16), false);
       }
       r.clear_mods();
+      (void)r.patches().due(r);
       if (r.master_due() || round % 5 != 4) r.process_master(l.data(), rr.data(), n);
     });
   }

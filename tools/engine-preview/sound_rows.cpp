@@ -117,6 +117,7 @@ std::vector<RackSlot> slots_of(const rack::FxState& fx) {
       s.corners[c].on = r.on[c];
       for (const rack::FxKey& k : r.keys[c]) s.corners[c].keys[k.address] = {k.units, k.v};
     }
+    s.corners[0].chunk = r.patch;   // one per slot, in the corner the rack plays
     for (const rack::FxKey& k : r.device) s.device[k.address] = {k.units, k.v};
     out.push_back(std::move(s));
   }
@@ -136,6 +137,7 @@ rack::FxState fx_of(const std::vector<RackSlot>& slots) {
       }
       r.bytes[c] += s.corners[c].chunk.size();
     }
+    r.patch = s.corners[0].chunk;
     for (const auto& [address, k] : s.device) r.device.push_back({address, k.units, k.v});
     fx.slots.push_back(std::move(r));
   }

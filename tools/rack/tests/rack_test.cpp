@@ -886,7 +886,20 @@ int main() {
       check(residue < kIdleResidueBound, name + " idle: what the cut drops is under -140 dB (ADR-413)");
       check(!rings || nonzero_after(yc, after), name + " idle: it runs on the idle path while its tail rings above -140 dB");
       // At its defaults only: a stress setting may declare a tail past the render (Scape's longest decay rings minutes).
-      if (!stress) check(!cut_ran, name + " idle: 40 s after its input stopped it is skipped (its declared tail has passed)");
+      // Only a module that plays whole patches may declare no end to its tail (a feedback patch): then it is never cut, and
+      // has to be running still. Any other that says so has declared it by mistake, and is held to the skip.
+      bool endless = false;
+      const auto alone = row.make();
+      if (auto* whole = dynamic_cast<rack::PatchHost*>(alone.get()); whole && alone->prepare(kRate, kBlock)) {
+        std::string why;
+        std::vector<admission::Sample> none(kBlock), l(kBlock), r(kBlock);
+        endless = whole->select(0, why);
+        for (int b = 0; b < 8; ++b) alone->process(none.data(), none.data(), l.data(), r.data(), kBlock);   // it takes its patch there
+        const auto tail = alone->properties().tail;
+        endless = endless && tail && tail->samples == foundations::kInfiniteTail;
+      }
+      if (!stress && endless) check(cut_ran, name + " idle: it declares no end to its tail, and 40 s after its input stopped it still runs");
+      if (!stress && !endless) check(!cut_ran, name + " idle: 40 s after its input stopped it is skipped (its declared tail has passed)");
       }
   }
   // ---- (5) state round trip, on a non-default fixture (critic finding 20) ----
@@ -900,6 +913,9 @@ int main() {
         a->set_units(s, int(k), key.law.law == rack::Law::Io ? -1.5 : other_units(key));
       }
     }
+    std::vector<std::string> told;
+    a->patches().service(*a, told);   // as the shell does before a save: a picked patch is built on the main thread
+    check(told.empty(), "round trip: every module's picked patch is built");
     std::string text;
     rack::write_fx(rack::capture(*a), text);
     bool every_slot = !text.empty();
@@ -1138,6 +1154,7 @@ int main() {
       for (int s = 0; s < r->slots(); ++s) starts.push_back(r->meters(s).starts);
       std::vector<std::string> report;
       const rack::Staged st = rack::stage(*r, patch, report);
+      r->build_patches(st, report);
       r->adopt(st);
       bool landed = true;
       for (int s = 0; s < r->slots(); ++s) {

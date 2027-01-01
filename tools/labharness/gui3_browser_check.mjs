@@ -326,10 +326,16 @@ const NPROBE = `(async () => {
      which is which: the engine's beside "engine", the page's beside "page" (GUI-46 A3; it printed them swapped before). */
   const eng = 'e0e0e0e0e0e0beef', mine = window.GUI3_DATA.manifest_hash;
   window.hordeNativeSnapshot({ mismatch: { expected: eng, got: mine, keys: ['osc1.octave'] } }); await wait(150);
-  const b = document.querySelector('.bridge-banner'), bt = b ? b.textContent : '', shown = vis(b) && /osc1\\.octave/.test(bt);
+  const b = [...document.querySelectorAll('.bridge-banner')].find(x => !x.classList.contains('load-note')), bt = b ? b.textContent : '', shown = vis(b) && /osc1\\.octave/.test(bt);
   const sides = /engine\u2019s manifest hash e0e0e0e0e0e0/.test(bt) && bt.indexOf('page\u2019s ' + String(mine).slice(0, 12)) >= 0;
   window.hordeNativeSnapshot({ mismatch: null }); await wait(150);
-  return { plugin, chrome, top: win && Math.round(win.top), left: win && Math.round(win.left), w: win && Math.round(win.width), h: win && Math.round(win.height),
+  /* A project that asked for an effect this build lacks says so, a changed manifest doesn't, and the next clean load takes it away. */
+  const ln = document.querySelector('.load-note'), loads = async l => { window.hordeNativeSnapshot({ load: l }); await wait(150); return vis(ln) ? ln.textContent : ''; };
+  const lacks = await loads({ version: 7, migrated: false, notes: ['fx[gone]: this build hosts no such module; the sound plays without it', 'fx[a]: saved by manifest 1, loaded by 2; its keys load by address'] });
+  if (ln) ln.click(); const closed = !vis(ln);
+  const quiet = await loads({ version: 7, migrated: false, notes: ['fx[a]: saved by manifest 1, loaded by 2; its keys load by address'] }), refusal = await loads({ version: 9, migrated: false, refused: { reason: 'a newer version' } }), clean = await loads({ version: 7, migrated: false });
+  const load = lacks.includes('fx[gone]') && !lacks.includes('manifest') && closed && !quiet && refusal.includes('a newer version') && !clean;
+  return { plugin, chrome, load, top: win && Math.round(win.top), left: win && Math.round(win.left), w: win && Math.round(win.width), h: win && Math.round(win.height),
     first, hash: window.GUI3_DATA.manifest_hash, build, bar, shown, sides, bannerText: bt.slice(0, 160), gone: !vis(b) };
 })()`;
 /* GUI-73 (the human, build 13: "the main page having to scroll for the XYs"). In the plug-in the bridge dims what this engine can't act
@@ -425,6 +431,21 @@ const PLAY_AFTER = (mark, key) => `(async () => {
   const last = window.__sent[window.__sent.length - 1].seq; window.hordeNativeSnapshot({ ack: last, params: { '${key}': 0.03 } }); await wait(300);
   return { seq, was, shown: k(), undo: can };
 })()`;
+/* What only the plug-in can say (GUI-100 A1): which effects this build holds and a late one's option names, the user's presets, the undo's next
+   step. The card is read before the rack is described, with it, and with the module gone; the presets after a frame that names only the current one. */
+const PLAY_SAID = `(async () => {
+  const wait = ms => new Promise(r => setTimeout(r, ms)), say = async f => { window.hordeNativeSnapshot(Object.assign({ ack: window.__sent[window.__sent.length - 1].seq }, f)); await wait(300); };
+  const late = HORDE_PLAY_ROWS.slots.find(s => s.late), card = [...document.querySelectorAll('#page-fx .play-fx > section')].find(c => c.getAttribute('aria-label') === 'FX · ' + late.name), names = ['One', 'Two', 'Three', 'Four', 'Five'];
+  const read = () => ({ says: /Not in this build/.test(card.innerText), live: [...card.querySelectorAll('button, select, [role="slider"]')].filter(e => e.getClientRects().length).length, names: [...card.querySelectorAll('select')].map(s => [...s.options].map(o => o.text).join())[0] });
+  const pick = HORDE_PLAY_ROWS.rows.find(r => r.key.startsWith('fx/' + late.slot + '/') && /patch$/.test(r.key)).key, rack = slots => say({ hello: { build: 'stand-in', manifest_hash: GUI3_DATA.manifest_hash, slots: { refused: [], slots } } });
+  const unsaid = read(); await rack([{ slot: late.slot, module: late.module, usable: true, keys: [{ key: pick, labels: names }] }]); const here = read(), at = window.__sent.length, s = card.querySelector('select');
+  s.value = '3'; s.dispatchEvent(new Event('change', { bubbles: true })); await wait(200); const sent = window.__sent.slice(at).filter(m => m.type === 'set').map(m => m.values[pick]); await rack([]); const gone = read();
+  const asks = window.__sent.slice(0, 4).map(m => m.type + (m.op ? '/' + m.op : ''));
+  await say({ library: { presets: [{ name: 'Glass', author: '', favourite: false, readable: true, why: '' }], trash: [], current: { name: 'Glass', user: true, edited: false } }, history: { undo: { kind: 'library', key: '', label: 'Load Glass' }, redo: null } });
+  await say({ library: { current: { name: 'Glass', user: true, edited: true } } }); document.querySelector('#presetHost .pb-name').click(); await wait(200);
+  const list = (document.querySelector('.play-list') || {}).innerText || ''; return { unsaid, here, gone, sent, asks, order: [...document.querySelectorAll('#page-fx .play-fx > section')].map(c => c.getAttribute('aria-label').slice(5)).join(), rack: HORDE_PLAY_ROWS.slots.slice().sort((a, b) => a.chain - b.chain).map(s => s.name).join(),
+    listed: /Glass/.test(list), undo: document.querySelector('.play-presets [aria-label="Undo"]').title };
+})()`;
 async function runPlay(chrome, url, frames, off) {
   const dir = await mkdtemp(join(tmpdir(), 'gui3-play-')), b = await cdp(chrome, dir);
   try {
@@ -435,7 +456,7 @@ async function runPlay(chrome, url, frames, off) {
     const at = await b.evalIn(PLAY_LOOK); if (!at || !at.knob) return { ready, at };
     const { x, y } = at.knob, ev = (type, yy, buttons) => b.call('Input.dispatchMouseEvent', { type, x, y: yy, button: buttons || type === 'mouseReleased' ? 'left' : 'none', buttons, clickCount: 1 });
     await ev('mouseMoved', y, 0); await ev('mousePressed', y, 1); for (let i = 1; i <= 10; i++) await ev('mouseMoved', y - i * 4, 1); await ev('mouseReleased', y - 40, 0); await sleep(300);
-    return { ready, at, after: await b.evalIn(PLAY_AFTER(at.mark, at.key)), thrown: b.events.filter(e => e.method === 'Runtime.exceptionThrown').length };
+    return { ready, at, after: await b.evalIn(PLAY_AFTER(at.mark, at.key)), said: await b.evalIn(PLAY_SAID), thrown: b.events.filter(e => e.method === 'Runtime.exceptionThrown').length };
   } finally { b.ws.close(); b.proc.kill(); await sleep(200); await rm(dir, { recursive: true, force: true }); }
 }
 function playFaults(r) {
@@ -450,6 +471,15 @@ function playFaults(r) {
   else if (q[0] !== 'begin:' + a.key || q[q.length - 1] !== 'end:' + a.key || !sets.length || sets.some(x => x !== 'set:' + a.key) || q.filter(x => x.startsWith('begin')).length !== 1) bad.push('a drag on Decay sent ' + JSON.stringify(q) + ', not one begin, its sets, one end');
   if (r.after && (!r.after.shown || r.after.shown === r.after.was)) bad.push('a frame’s Decay left the knob reading ' + JSON.stringify(r.after.shown));
   if (a.undo !== false || !r.after || r.after.undo !== true) bad.push('Undo read ' + a.undo + ' before the drag and ' + (r.after && r.after.undo) + ' after it, not false then true');
+  const s = r.said;
+  if (s) {
+    if (!s.unsaid.says || s.unsaid.live || !s.gone.says || s.gone.live) bad.push('an effect this build lacks doesn’t say so, or holds something to press: ' + JSON.stringify([s.unsaid, s.gone]));
+    if (s.here.says || !s.here.live || s.here.names !== 'One,Two,Three,Four,Five' || s.sent.length !== 1 || Math.abs(s.sent[0] - .75) > 1e-9) bad.push('a late effect the plug-in describes reads ' + JSON.stringify(s.here) + ' and its fourth of five options sent ' + JSON.stringify(s.sent));
+    if (s.order !== s.rack) bad.push('the effect cards run ' + s.order + ', and the rack ' + s.rack);
+    if (s.asks[0] !== 'hello' || !s.asks.includes('library/list')) bad.push('no library/list after hello, so the plug-in’s presets and undo stay off: ' + s.asks.join(' '));
+    if (!s.listed) bad.push('a frame naming only the current preset emptied the preset list');
+    if (s.undo !== 'Undo: Load Glass') bad.push('the next undo step reads "' + s.undo + '"');
+  }
   if (r.thrown) bad.push(r.thrown + ' uncaught error(s)');
   return bad;
 }
@@ -527,6 +557,7 @@ function nativeVerdict(r, red, frames, noFrames) {
   if (n.top > 1 || n.left > 1) red.push(`plug-in mode: the device starts at ${n.left}, ${n.top}, not the view's top-left`);
   if (!n.first || n.first.type !== 'hello' || n.first.manifest_hash !== n.hash) red.push('plug-in mode: the first message was ' + JSON.stringify(n.first) + ', not hello with shell-data\\u2019s hash');
   if (n.build !== 'Build stand-in') red.push('plug-in mode: the build label reads "' + n.build + '"');
+  if (!n.load) red.push('plug-in mode: what a project asked for and this build lacks is not said in the window, or stays after a clean load');
   if (!n.shown || !n.gone) red.push(`plug-in mode: a reported mismatch ${n.shown ? '' : 'never showed a banner naming its row'}${!n.shown || n.gone ? '' : ' stayed after it was cleared'}`);
   if (n.shown && !n.sides) red.push(`plug-in mode: the mismatch banner doesn't put the engine's hash (the bridge's expected) beside "engine" and the page's (got) beside "page": "${n.bannerText}"`);
 }

@@ -16071,12 +16071,17 @@ The lead asked for this page on 2026-12-31 (ADR-439), from the scope sheet the h
 2. **A baked row has no control anywhere:** not on a page, in the Morph field, in Randomize, as a mapping target or in the ring's gestures. The device keeps its value and never edits it.
 3. **Three oscillators,** each with its table, position, spread, blend, sync, softness, asymmetry and bend, and a table for each corner while Morph is on. The blades' waveform, carpet and voice map are gone; the ring and the wavetable viewer stay.
 4. **Route is one picker over a source's three sends** (Filter 1, Filter 2, Both, Out). Any other mix of levels lights no pill and is written out as "Mixed".
-5. **An effect is a card:** its switch and main knobs on the face, the rest behind More (the human approved More). The cards run in the rack's order, and Sluice has a placeholder.
+5. **An effect is a card:** its switch and main knobs on the face, the rest behind More (the human approved More). The cards run in the rack's order (its `chain` numbers).
 6. **The preset strip** holds save, save as, rename, delete to the Trash, undelete, favourites, undo and redo, in the plug-in's own messages. A taken name offers Replace.
 7. **X and Y are no longer sources,** so Main's pad has no axis chips. ENV 4 and the Arp, Ledger and History pages leave with the scope.
 
 8. **Every page's main knobs are in the first view** at the plug-in's 980 x 720, Morph on and off. An oscillator's pictures stand beside its knobs in one column; an LFO's main controls stand over its drawn shape and its travel controls under it; a source's card on the Dashboard shows its envelope as the picture alone.
 9. **An edit to a mapping whose depth differs by corner moves all four corners by as much,** each stopping at its limit, as one undo step, and the amount reads as a range "by corner". Picking another polarity sets it at every corner.
+
+**A1 (2026-12-31, the lead's brief for the join).**
+1. **Sluice's card** is its patch, an X/Y pad, and small knobs for X, Y, dry/wet, width, time and tune; sync, dotted, triplet, mix override and the two gains are behind More. Its rows are generated from horde's own manifest of it. Its patch names and their number come only from the plug-in's `hello`, and none is written in this repository.
+2. **An effect the build lacks says "Not in this build"** and its card holds nothing to press. `hello`'s slot list decides, for every effect.
+3. **The page sends `library/list` after `hello`** and when the preset list opens: until a first library message the plug-in's presets and undo are off.
 
 **Limit:** the page can't edit one corner's depth alone, and a route onto another route's depth is kept but not shown (GN-70). gui3.html opened on its own, and the demo, keep the old page.
 

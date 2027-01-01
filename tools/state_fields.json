@@ -933,6 +933,30 @@
   },
   {
    "writer": "rack.fx",
+   "token": "fx.patch",
+   "owner": "rack",
+   "scope": "patch-once",
+   "load": {
+    "host": "apply",
+    "patch": "n/a",
+    "absent": "default"
+   },
+   "migration": "versioned",
+   "values": 2,
+   "status": "built",
+   "rests_on": [
+    "RS-6.12",
+    "ADR-359",
+    "ADR-439"
+   ],
+   "evidence": [
+    "tools/rack/chunk.cpp::r.patch = rack.patches().text(rack, s);",
+    "tools/rack/patch_host.cpp::the saved patch can't be read"
+   ],
+   "note": "a module's own whole patch, opaque to horde, framed with a version and the pick it belongs to; a bank preset carries none (its pick loads)"
+  },
+  {
+   "writer": "rack.fx",
    "token": "fx.end",
    "owner": "rack",
    "scope": "chunk-header",

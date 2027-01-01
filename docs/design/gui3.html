@@ -314,7 +314,10 @@
   .play #page-mix .cards { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); } .play #page-mix .hd-card { min-width: 0; }
   .play .hd-mfull { display: flex; flex-direction: column; } .play .hd-mfull .mc-ctl { display: contents; } .play .hd-mfull .mf-edit { order: 2; } .play .hd-mfull .play-main { order: 1; } .play .hd-mfull .play-more, .play .hd-mfull .cl-lab, .play .hd-mfull .mf-routes { order: 3; }
   .play-fx { display: grid; grid-template-columns: repeat(auto-fill, minmax(225px, 1fr)); gap: 8px; align-items: start; } .play-fx .hd-card { min-width: 0; } .play-fx .hd-card.open { grid-column: 1 / -1; }
-  .play-fx .head .hd-btn { margin-left: auto; } .play-fx .face { display: flex; flex-wrap: wrap; gap: 2px 10px; } .play-rest { margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--line, #8884); } .play-rest[hidden] { display: none !important; } .play-slot { opacity: .6; }
+  .play-fx .head .hd-btn { margin-left: auto; } .play-fx .face { display: flex; flex-wrap: wrap; gap: 2px 10px; } .play-rest { margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--line, #8884); } .play-rest[hidden] { display: none !important; } .play-slot { opacity: .6; } .play-slot > :not(.head, .play-gone), .play-slot .head > :not(.hd-cluster) { display: none !important; } .play-gone { margin: 0; }
+  .play .play-fx .head div.ctl { flex: 1; min-width: 0; } .play .play-fx .head div.ctl .hd-label { display: none; } .play .play-fx .head div.ctl select { width: 100%; min-width: 0; text-overflow: ellipsis; }
+  .play-front { display: flex; gap: 8px; align-items: flex-start; } .play-front > .face { flex: 1; min-width: 0; } .play-front .play-xy + .face { padding-left: 0; gap: 2px 6px; }
+  .play-xy { position: relative; flex: none; width: 84px; height: 84px; margin: 0 0 0 8px; cursor: crosshair; touch-action: none; } .play-xy .puck { position: absolute; width: 12px; height: 12px; margin: -6px; border-radius: 50%; background: var(--scr-value); box-shadow: 0 0 0 1.5px var(--scr-ground); }
   .play .phead .hd-hint, .play .mapsrc .tag, .play .tag.hd-hint, .play .sum { display: none !important; }   /* the page's status word, MOCK, and the two output pictures nothing feeds yet */
   .play-name { position: absolute; right: 0; top: 100%; z-index: 10; background: var(--panel, #222); } .play-list { right: 0; left: auto; width: 380px; max-height: 420px; overflow: auto; display: block !important; } .play-acts, .play-line { display: flex; gap: 6px; } .play-cols { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; } .play-cols .pb-item { text-align: left; } .play-cols > div { display: flex; flex-direction: column; min-width: 0; }
 </style>
@@ -476,6 +479,7 @@ dev = DEV.create(DATA, transport, { seed: SEED, adopt: !!BRIDGE });
 // hello (section 3) is the bridge's first message: the bridge answers with its build, the bank, Voices and every engine row, which
 // the adapter adopts as the sound (it sent nothing before). A later message would reach an engine the page hasn't heard from yet.
 if (BRIDGE) dev.hello(DATA.manifest_hash);
+if (PLAY) dev.libraryDo('list');   // once after every hello: until a first library message the plug-in's presets and its undo are off (the presets lane's MESSAGES.md)
 // `mapKeysAlways` is ADR-335 r1's ONE switch (SH.MAP_KEYS_ALWAYS, shell-logic.js), handed over as it stands: the session's own
 // listener then takes the map keys and Escape in every mode, and keeps them out of a field and off a Cmd/Ctrl chord (ADR-338 r11).
 // No voices, so the engine's sources read 0. The macros and the XY's axes read the GUI's own values, MOCK until the intent bus (GUI-9). The axes rest at the pad's centre.
@@ -703,7 +707,7 @@ function mountControl(ctl, pageId, path, opts) {
       row.options.forEach((t, i) => sel.append(h('option', { value: String(i), text: t })));
       sel.addEventListener('change', () => writeStep(row, path, +sel.value));
       host.append(h('div', { class: 'hd-col' }, lab, sel));
-      set = i => { if (sel.value !== String(i)) sel.value = String(i); };
+      set = i => { if (sel.value !== String(i)) sel.value = String(i); sel.title = row.options[i] || ''; };
     } else {                                      // stepper: a range too long to list (an oscillator's seed)
       const out = h('output', { class: 'hd-value' }), dn = h('button', { type: 'button', 'aria-label': path + ' down', text: '−' }), up = h('button', { type: 'button', 'aria-label': path + ' up', text: '+' });
       const box = h('div', { class: 'hd-stepper hd-focus', role: 'spinbutton', 'aria-label': path }, dn, out, up);
@@ -1731,21 +1735,44 @@ function routePicker(src) {
   } });
   return sec;
 }
+/* A module's own X/Y pad over two of its rows, one undo step a drag. X and Y are also knobs beside it, where a mapping can land. */
+function slotPad(pageId, keys, path) {
+  const dot = h('div', { class: 'puck hd-focus', role: 'slider', tabindex: '0', 'aria-label': path, 'aria-valuemin': '0', 'aria-valuemax': '100' }), el = h('div', { class: 'hd-viz play-xy' }, dot), at = () => keys.map(k => dev.shown(k));
+  const put = v => keys.forEach((k, i) => { const x = Math.min(1, Math.max(0, v[i])); if (Math.abs(dev.shown(k) - x) > 1e-9) dev.set(k, x); });
+  const from = e => { const r = el.getBoundingClientRect(); put([(e.clientX - r.left) / r.width, (e.clientY - r.top) / r.height]); };
+  let held = false; const end = () => { if (held) { held = false; dev.end(); } };
+  el.addEventListener('pointerdown', e => { if (e.button) return; e.preventDefault(); held = true; dev.begin(path + ' (drag)'); el.setPointerCapture(e.pointerId); dot.focus({ preventScroll: true }); from(e); });
+  el.addEventListener('pointermove', e => { if (held) from(e); }); ['pointerup', 'pointercancel', 'lostpointercapture'].forEach(n => el.addEventListener(n, end));
+  dot.addEventListener('keydown', e => { const s = e.shiftKey ? .0025 : .01, d = { ArrowLeft: [-s, 0], ArrowRight: [s, 0], ArrowUp: [0, -s], ArrowDown: [0, s] }[e.key]; if (!d || !S.keys) return;
+    e.preventDefault(); const v = at(); dev.begin(path); put([v[0] + d[0], v[1] + d[1]]); dev.end(); });
+  let last = ''; views.push({ page: pageId, update() { const v = at(), k = v.join(); if (k === last) return; last = k; dot.style.left = v[0] * 100 + '%'; dot.style.top = v[1] * 100 + '%';
+    dot.setAttribute('aria-valuenow', String(Math.round(v[0] * 100))); dot.setAttribute('aria-valuetext', 'X ' + Math.round(v[0] * 100) + ' %, Y ' + Math.round(v[1] * 100) + ' %'); } });
+  return el;
+}
 /* ADR-439: the effects, a card a slot in the order they run. The face is the main knobs; More opens the rest, which stay mounted while closed. */
 function effectsPage(pg, el) {
-  const grid = h('div', { class: 'play-fx' });
+  const grid = h('div', { class: 'play-fx' }), cards = {};
   pg.groups.forEach(g => {
-    const power = g.controls.find(c => c.role === 'power'), mk = c => mountControl(c, pg.id, 'FX · ' + g.title + ' · ' + ROW[c.key].label, isKnobW(c.widget) ? { size: 'utility' } : {});
-    const face = g.controls.filter(c => !c.role && !c.advanced), rest = g.controls.filter(c => c.advanced), more = h('div', { class: 'face play-rest', hidden: true, id: 'more-' + g.id.replace(/\W/g, '-') }, rest.map(mk));
+    const mod = g.id.split('/')[1], pad = PLAY.pads[mod];
+    const power = g.controls.find(c => c.role === 'power'), mk = c => mountControl(c, pg.id, 'FX · ' + g.title + ' · ' + ROW[c.key].label, isKnobW(c.widget) ? pad && !c.advanced ? { tiny: true } : { size: 'utility' } : {});
+    const pick = pad && g.controls.find(c => c.widget === 'select' && !c.advanced), face = g.controls.filter(c => !c.role && !c.advanced && c !== pick), rest = g.controls.filter(c => c.advanced), more = h('div', { class: 'face play-rest', hidden: true, id: 'more-' + g.id.replace(/\W/g, '-') }, rest.map(mk));
     const sw = h('button', { class: 'hd-toggle hd-focus ctl', type: 'button', role: 'switch', 'aria-label': 'FX · ' + g.title + ' · On', 'data-key': power.key });
     sw.addEventListener('click', () => writeStep(ROW[power.key], g.title, onIdx(ROW[power.key], !isOnKey(power.key))));
     const btn = h('button', { class: 'hd-btn hd-sm hd-focus', type: 'button', 'aria-expanded': 'false', 'aria-controls': more.id, text: 'More' });
-    const c = h('section', { class: 'hd-card', 'aria-label': 'FX · ' + g.title, 'data-section': g.id }, h('div', { class: 'head' }, sw, h('span', { class: 'hd-cluster', text: g.title }), rest.length ? btn : null), h('div', { class: 'face' }, face.map(mk)), more);
+    const c = h('section', { class: 'hd-card', 'aria-label': 'FX · ' + g.title, 'data-section': g.id }, h('div', { class: 'head' }, sw, h('span', { class: 'hd-cluster', text: g.title }), pick ? mk(pick) : null, rest.length ? btn : null), h('div', { class: 'play-front' }, pad ? slotPad(pg.id, pad, 'FX · ' + g.title + ' · pad') : null, h('div', { class: 'face' }, face.map(mk))), more, h('p', { class: 'hd-hint play-gone', hidden: true }));
+    cards[mod] = c;
     btn.addEventListener('click', () => { const open = more.hidden; more.hidden = !open; btn.setAttribute('aria-expanded', String(open)); btn.textContent = open ? 'Less' : 'More'; c.classList.toggle('open', open); });
     views.push({ page: pg.id, update() { const on = isOnKey(power.key); sw.setAttribute('aria-checked', String(on)); c.classList.toggle('play-off', !on); } });
     grid.append(c);
   });
-  grid.insertBefore(h('section', { class: 'hd-card play-slot', 'aria-label': 'FX · Sluice, not in this build' }, h('div', { class: 'head' }, h('span', { class: 'hd-cluster', text: 'Sluice' })), h('span', { class: 'hd-hint', text: 'Joins later' })), grid.lastElementChild);
+  /* An effect this build lacks says so, and its card holds nothing to press. The hello also brings a late module's option names. */
+  let met; const meet = () => {
+    const hl = dev.bridge().hello, said = hl && hl.slots || null; if (said === met) return; met = said;
+    Object.entries(PLAY.meet(said)).forEach(([m, why]) => { const c = cards[m], p = c.querySelector('.play-gone'); c.classList.toggle('play-slot', !!why); p.hidden = !why; p.textContent = why;
+      c.querySelectorAll('select').forEach(s => { const r = ROW[s.closest('.ctl').dataset.key]; if (s.options.length === r.options.length && r.options.every((t, i) => s.options[i].text === t)) return;
+        s.replaceChildren(...r.options.map((t, i) => h('option', { value: String(i), text: t }))); s.value = String(idxOf(r, dev.shown(r.key))); }); });
+  };
+  meet(); views.push({ page: '*', update: meet }); transport.onSnapshot(meet);
   el.append(grid);
 }
 function paramPage(pg, el) {
@@ -2382,7 +2409,7 @@ function presetStrip(host) {
   un.addEventListener('click', () => { if (!dev.undo()) S.say('Nothing to undo'); }); re.addEventListener('click', () => { if (!dev.redo()) S.say('Nothing to redo'); });
   const nh = h('div', { class: 'play-name' }), field = H.NameField(nh, { max: 100 }); host.append(nh);
   let list = null, asked = null, key = '';
-  const lib = () => dev.library() || { presets: [], trash: [], current: null }, bankOf = () => dev.presets() || { names: [], index: -1 };
+  const lib = () => Object.assign({ presets: [], trash: [], current: null }, dev.library()), bankOf = () => dev.presets() || { names: [], index: -1 };
   const all = () => lib().presets.filter(p => p.readable !== false).map(p => ({ user: true, n: p.name })).concat(bankOf().names.map((n, i) => ({ n, i })));
   const now = () => { const c = lib().current; return c && c.name ? c : { name: bankOf().names[bankOf().index] || '…', user: false, edited: false }; };
   const load = p => { close(); if (p.user) dev.libraryDo('load', { name: p.n }); else dev.loadPreset(p.i); S.say('Loading ' + p.n); };
@@ -2404,7 +2431,7 @@ function presetStrip(host) {
   }
   prev.addEventListener('click', () => step(-1)); next.addEventListener('click', () => step(1));
   save.addEventListener('click', () => { const c = now(); if (c.user) asked = { op: 'save', seq: dev.libraryDo('save') }; else saveAs(c.name === '…' ? '' : c.name); });
-  name.addEventListener('click', () => { if (list) { close(); return; } list = h('div', { class: 'pb-list play-list', role: 'dialog', 'aria-label': 'Presets' }); host.append(list); name.setAttribute('aria-expanded', 'true'); fill(); });
+  name.addEventListener('click', () => { if (list) { close(); return; } list = h('div', { class: 'pb-list play-list', role: 'dialog', 'aria-label': 'Presets' }); host.append(list); name.setAttribute('aria-expanded', 'true'); fill(); dev.libraryDo('list'); });   // another window's presets show when the answer comes
   S.escapeLayers.unshift({ name: 'presets', active: () => !!list, cancel: close });
   document.addEventListener('pointerdown', e => { if (list && !host.contains(e.target)) close(); });
   const DID = { save: 'Saved', saveAs: 'Saved', rename: 'Renamed', delete: 'Deleted: Undelete in the list brings it back', restore: 'Restored', load: 'Loaded', undo: 'Undone', redo: 'Redone' };
@@ -2456,6 +2483,18 @@ if (BRIDGE) {
   $('win').prepend(banner);
   /* These three paint on every snapshot as well as every frame: a window that isn't drawing frames yet (offscreen, or not yet
      attached) still gets its bank, Voices, build and mismatch, which the lead's first window test showed it didn't (B628). */
+  /* What a project the host opened asked for and this build could not give (an effect it lacks, a saved patch it can't read, a
+     project it refused): said until it's clicked away or another project loads. The note of a module's changed manifest is left to the
+     session log: every key still loads by its address. */
+  const loadNote = h('p', { class: 'hd-note bad bridge-banner load-note', role: 'alert', hidden: true, title: 'Click to close' });
+  loadNote.addEventListener('click', () => { loadNote.hidden = true; });
+  $('win').prepend(loadNote);
+  let loadSeen = null;
+  const paintLoad = () => {
+    const l = dev.bridge().load; if (l === loadSeen) return; loadSeen = l;
+    const says = (l.refused ? [l.refused.reason] : []).concat((l.notes || []).filter(n => !/its keys load by address$/.test(n)));
+    loadNote.hidden = !says.length; loadNote.textContent = 'This project: ' + says.join('. ') + '.';
+  };
   let mmKey = '';
   const paintMismatch = () => {
     const mm = dev.bridge().mismatch, k = JSON.stringify(mm);
@@ -2498,7 +2537,7 @@ if (BRIDGE) {
       '. Region locks and corner names stay in this page for now.';
     if (t !== mKey) { mKey = t; mline.textContent = t; mline.classList.toggle('bad', r.dropped > 0 || r.unknown > 0); mline.hidden = !!PLAY && !mline.classList.contains('bad') && !r.saving; }   // the 1.0 page shows this count only when something was refused
   };
-  const paintBridge = () => { paintMismatch(); paintBank(); paintPlugin(); paintMorphBridge(); };
+  const paintBridge = () => { paintMismatch(); paintLoad(); paintBank(); paintPlugin(); paintMorphBridge(); };
   views.push({ page: '*', update: paintBridge });
   transport.onSnapshot(paintBridge);   // after the adapter's own subscriber, so dev.presets() and the rest already read this snapshot
   wantFor(page);

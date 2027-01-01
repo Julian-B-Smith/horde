@@ -55,13 +55,13 @@
   });
   row('filter.order', 'Order', { n: 3, d: 0, options: ['1 into 2', 'parallel', '2 into 1'] });
   // the plug-in's own rows: glide, macros and effects hold one value; an LFO's rows hold four
-  var WORD = { inGain: 'Input', outGain: 'Output', erSend: 'Early send', erSize: 'Early size', erDecay: 'Early decay', envelop: 'Envelop', tailDecorr: 'Tail width', mixTimeMs: 'Mix time', preDelay: 'Pre-delay', lowCut: 'Low cut',
+  var WORD = { inGain: 'Input', outGain: 'Output', erSend: 'Early send', erSize: 'Early size', erDecay: 'Early decay', envelop: 'Envelop', tailDecorr: 'Tail width', mixTimeMs: 'Mix time', 'dry/wet': 'Dry/wet', preDelay: 'Pre-delay', lowCut: 'Low cut',
     modDepth: 'Mod depth', modRate: 'Mod rate', bassMono: 'Bass mono', inHP: 'Input low cut', inLP: 'Input high cut', spinDepth: 'Spin depth', spinRate: 'Spin rate', preGain: 'Pre gain', postGain: 'Post gain', delayMotion: 'Delay motion', glideTime: 'Glide time', autogain: 'Auto gain' };
   function nice(label, head) { var t = head && label.indexOf(head + ' ') === 0 ? label.slice(head.length + 1) : label; t = WORD[t] || t; return t.charAt(0).toUpperCase() + t.slice(1); }
   // the list gives LFO 1's rows once, for all four
   [2, 3, 4].forEach(function (n) { R.rows.filter(function (q) { return /^lfo1\./.test(q.key); }).forEach(function (q) { var c = clone(q); c.key = q.key.replace('lfo1', 'lfo' + n); c.label = q.label.replace('LFO 1', 'LFO ' + n); R.rows.push(c); }); });
   R.rows.forEach(function (q) {
-    var fx = /^fx\/(\d)\//.exec(q.key), lfo = /^lfo(\d)\./.exec(q.key), slot = fx && R.slots.filter(function (s) { return s.slot === +fx[1]; })[0];
+    var fx = /^fx\/(\d+)\//.exec(q.key), lfo = /^lfo(\d)\./.exec(q.key), slot = fx && R.slots.filter(function (s) { return s.slot === +fx[1]; })[0];
     var opts = q.options && q.options.length === 2 && q.options.join().toLowerCase() === 'off,on' ? ['off', 'on'] : q.options;
     var r = row(q.key, slot ? nice(q.label, slot.name) : lfo ? nice(q.label, 'LFO ' + lfo[1]) : q.label, { law: q.law, lo: q.lo, hi: q.hi, n: q.n, d: q.d, x: q.x, unit: q.unit, options: opts, route: q.route, 'class': lfo ? undefined : 'D' });
     r.block = slot ? slot.name : lfo ? 'lfo' + lfo[1] : r.block;
@@ -160,14 +160,16 @@
   });
   if (D.bank && D.bank.controls) { delete D.bank.controls.env4; Object.keys(D.bank.controls).forEach(function (b) { if (Array.isArray(D.bank.controls[b])) D.bank.controls[b] = D.bank.controls[b].filter(function (c) { return byKey[c.key] && !byKey[c.key].baked; }); }); }
 
-  /* Effects: a card a slot, in the order they run (the Limiter last). The face is the few knobs you reach for; everything else is behind the card's More. */
+  /* Effects: a card a slot, in the order the rack runs them (`chain`; the Limiter is last). The face is the few knobs you reach for; everything else is behind the card's More. */
   var FACE = { 1: ['fxfilter.mode', 'fxfilter.cutoff', 'fxfilter.resonance', 'fxfilter.mix'], 2: ['verb.size', 'verb.decay', 'verb.damp', 'verb.mix'], 3: ['lim.ceiling', 'io.inGain'],
     4: ['time.mode', 'time.ms', 'time.div', 'fb.amount', 'mix'], 5: ['drive.curve', 'drive.amount', 'drive.shape', 'drive.mix'], 6: ['eq.b1.gain', 'eq.b2.gain', 'eq.b3.gain', 'eq.b4.gain', 'eq.b5.gain', 'eq.b6.gain'],
-    7: ['mangle.mode', 'mangle.poverty', 'mangle.character', 'mangle.mix'], 8: ['comp.thr', 'comp.ratio', 'comp.atk', 'comp.rel', 'comp.makeup'] };
-  var slotAt = function (n) { return R.slots.filter(function (s) { return s.slot === n; })[0]; };
-  D.pages.push(newPage('fx', 'FX', 'The effects run in this order, left to right and down; the Limiter is always last', [1, 2, 4, 5, 6, 7, 8, 3].map(slotAt).map(function (s) {
+    7: ['mangle.mode', 'mangle.poverty', 'mangle.character', 'mangle.mix'], 8: ['comp.thr', 'comp.ratio', 'comp.atk', 'comp.rel', 'comp.makeup'],
+    9: ['sluice.patch', 'sluice.x', 'sluice.y', 'sluice.dryWet', 'sluice.width', 'sluice.time', 'sluice.tune'] };
+  var SHORT = { 'sluice.dryWet': 'D/W', 'sluice.width': 'Wid' };   // beside the pad the knobs are small, their names over them
+  P.pads = { sluice: ['fx/9/sluice.x', 'fx/9/sluice.y'] };   // a module with a pad of its own: its two rows, Y downward as on horde's pad
+  D.pages.push(newPage('fx', 'FX', 'The effects run in this order, left to right and down; the Limiter is always last', R.slots.slice().sort(function (a, b) { return a.chain - b.chain; }).map(function (s) {
     var pre = 'fx/' + s.slot + '/', all = R.rows.filter(function (q) { return q.key.indexOf(pre) === 0; }).map(function (q) { return q.key; }), face = FACE[s.slot].map(function (k) { return pre + k; });
-    return group('fx', s.module, s.name, [ctl('fx/' + s.slot + '.on', { role: 'power' })].concat(face.map(function (k) { return ctl(k, byKey[k].options && byKey[k].options.length > 2 ? { widget: 'select' } : {}); }), all.filter(function (k) { return face.indexOf(k) < 0; }).map(function (k) { return ctl(k, { advanced: true }); })));
+    return group('fx', s.module, s.name, [ctl('fx/' + s.slot + '.on', { role: 'power' })].concat(face.map(function (k) { return ctl(k, byKey[k].options && (s.late || byKey[k].options.length > 2) ? { widget: 'select' } : SHORT[k.slice(pre.length)] ? { abbr: SHORT[k.slice(pre.length)] } : {}); }), all.filter(function (k) { return face.indexOf(k) < 0; }).map(function (k) { return ctl(k, { advanced: true }); })));
   }), { grid: false, dense: false, panel: 'effects' }));
 
   // Main's deck: the same rows again, as second faces
@@ -195,5 +197,21 @@
   P.table = function (o) { return OSCS[o] + '.table'; };
   P.lfoRate = function (id) { return id + '.rate'; };
   P.slots = R.slots;
+  /* What the plug-in's hello says of its rack: why each effect can't be used in this build, by module ('' when it can). A late module's option
+     names and their number arrive here, and only here. Until the hello, and on a build that describes no rack, a late module is absent. */
+  P.meet = function (said) {
+    var out = {};
+    R.slots.forEach(function (s) {
+      var m = said && (said.slots || []).filter(function (q) { return q.module === s.module; })[0];
+      out[s.module] = m ? (m.slot !== s.slot ? 'In this build it has a slot this page doesn’t know' : m.usable === false ? 'It didn’t start in this build' : '') : said || s.late ? 'Not in this build' : '';
+      if (!s.late) return;
+      R.rows.forEach(function (q) {
+        var r = byKey[q.key], k = m && m.keys.filter(function (x) { return x.key === q.key; })[0]; if (q.key.indexOf('fx/' + s.slot + '/') !== 0) return;
+        r.pv = !!q.route && !out[s.module];
+        if (k && k.labels && k.labels.length) { if (k.labels.join().toLowerCase() !== 'off,on') r.options = k.labels.slice(); r.n = k.labels.length; r.hi = r.lo + r.n - 1; }
+      });
+    });
+    return out;
+  };
   P.lfoRow = function (n, k) { return byKey['lfo' + n + '.' + k] || null; };
 })(typeof window !== 'undefined' ? window : globalThis);

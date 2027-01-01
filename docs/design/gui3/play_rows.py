@@ -6,6 +6,10 @@
 Reads the play lane's list of what the plug-in publishes and the scope the human approved (2026-12-31), and writes
 play-rows.js beside this file. play.js turns those into the page. The engine's own new rows (oscillator 3, the tables,
 sync and shape, the two filters) are in play.js, because they copy oscillator 1's rows from shell-data.js.
+
+The effects' order comes from tools/rack/modules.json. A module that a build may lack (`optional` there, its manifest horde's own) is
+read from that manifest, not from PAGE-NEEDS.md; its slot is marked `late`: the plug-in's hello says whether it is there, and brings the
+option names, which are never written here.
 """
 import json
 import math
@@ -14,11 +18,36 @@ import re
 import sys
 
 HERE = pathlib.Path(__file__).resolve().parent
+RACK = HERE.parents[2] / "tools" / "rack"
 LOG_GLIDE = {"glide.time", "glide.rate", "glide.lag", "glide.spring"}   # glide_voice.cpp's log column
 
 
 def split_options(text):
     return [o.strip() for o in text.split(",")]
+
+
+def rack_slots(slots, rows):
+    """Each slot's place in the chain, and the late modules' slots and rows. Slots number the shipped modules from 1, as slot_table.cpp does."""
+    shipped = [m for m in json.loads((RACK / "modules.json").read_text(encoding="utf-8"))["modules"] if not m["test_only"]]
+    for n, m in enumerate(shipped, 1):
+        slot = next((s for s in slots if s["slot"] == n), None)
+        if slot is None:
+            if not (m.get("optional") and m.get("manifest_in_repo")):
+                sys.exit(f"play_rows: PAGE-NEEDS.md has no slot {n} ({m['name']})")
+            slot = {"slot": n, "name": m["name"], "module": m["module"], "on": False, "late": True}
+            slots.append(slot)
+            laws = json.loads((RACK.parents[1] / m["overlay"]).read_text(encoding="utf-8"))["keys"]
+            for p in json.loads((RACK.parents[1] / m["manifest"]).read_text(encoding="utf-8"))["params"]:
+                lo, hi, x, law = p["min"], p["max"], p["default"], laws[p["address"]]
+                r = {"key": f"fx/{n}/{p['address']}", "label": p.get("label") or p["address"].split(".")[-1], "unit": p["unit"]}
+                if law["law"] == "step":
+                    r.update(law="step", n=p["steps"], d=int(x - lo), options=p["values"])
+                else:
+                    r.update(law=law["law"], lo=lo, hi=hi, x=x, d=(x - lo) / (hi - lo))
+                rows.append({**r, "route": law["mod"]})
+        elif slot["name"] != m["name"]:
+            sys.exit(f"play_rows: slot {n} is {slot['name']} in PAGE-NEEDS.md and {m['name']} in the rack")
+        slot["chain"] = m["chain"]
 
 
 def main():
@@ -59,6 +88,7 @@ def main():
             r.update(law=law, lo=lo, hi=hi, x=default, d=v)
         r["route"] = "route" in flags or "route target" in flags
         rows.append(r)
+    rack_slots(slots, rows)
     sc = json.loads(scope)
     macros = [{"key": f"macro{i}", "label": f"Macro {i}", "unit": "%", "law": "lin", "lo": 0, "hi": 1, "x": 0, "d": 0, "route": False}
               for i in range(1, 9)]

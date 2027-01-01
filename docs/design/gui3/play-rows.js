@@ -6,49 +6,65 @@ window.HORDE_PLAY_ROWS = {
 "slot": 1,
 "name": "Filter",
 "module": "fxfilter",
-"on": false
+"on": false,
+"chain": 30
 },
 {
 "slot": 2,
 "name": "Scape",
 "module": "scape",
-"on": false
+"on": false,
+"chain": 70
 },
 {
 "slot": 3,
 "name": "Limiter",
 "module": "limiter",
-"on": true
+"on": true,
+"chain": 100
 },
 {
 "slot": 4,
 "name": "Echo",
 "module": "echo",
-"on": false
+"on": false,
+"chain": 60
 },
 {
 "slot": 5,
 "name": "Drive",
 "module": "drive",
-"on": false
+"on": false,
+"chain": 10
 },
 {
 "slot": 6,
 "name": "EQ",
 "module": "eq",
-"on": false
+"on": false,
+"chain": 40
 },
 {
 "slot": 7,
 "name": "Mangle",
 "module": "mangle",
-"on": false
+"on": false,
+"chain": 20
 },
 {
 "slot": 8,
 "name": "Compressor",
 "module": "compressor",
-"on": false
+"on": false,
+"chain": 50
+},
+{
+"slot": 9,
+"name": "Sluice",
+"module": "sluice",
+"on": false,
+"late": true,
+"chain": 65
 }
 ],
 "rows": [
@@ -2534,6 +2550,159 @@ window.HORDE_PLAY_ROWS = {
 "x": 0.0,
 "d": 0.5,
 "route": true
+},
+{
+"key": "fx/9/io.inGain",
+"label": "inGain",
+"unit": "dB",
+"law": "io",
+"lo": -24,
+"hi": 24,
+"x": 0,
+"d": 0.5,
+"route": false
+},
+{
+"key": "fx/9/io.outGain",
+"label": "outGain",
+"unit": "dB",
+"law": "io",
+"lo": -24,
+"hi": 24,
+"x": 0,
+"d": 0.5,
+"route": false
+},
+{
+"key": "fx/9/sluice.patch",
+"label": "patch",
+"unit": "",
+"law": "step",
+"n": 2,
+"d": 0,
+"options": [
+"patch 1",
+"patch 2"
+],
+"route": false
+},
+{
+"key": "fx/9/sluice.x",
+"label": "X",
+"unit": "",
+"law": "lin",
+"lo": 0,
+"hi": 1,
+"x": 0,
+"d": 0.0,
+"route": true
+},
+{
+"key": "fx/9/sluice.y",
+"label": "Y",
+"unit": "",
+"law": "lin",
+"lo": 0,
+"hi": 1,
+"x": 0,
+"d": 0.0,
+"route": true
+},
+{
+"key": "fx/9/sluice.dryWet",
+"label": "dry/wet",
+"unit": "",
+"law": "lin",
+"lo": 0,
+"hi": 1,
+"x": 0.5,
+"d": 0.5,
+"route": true
+},
+{
+"key": "fx/9/sluice.width",
+"label": "width",
+"unit": "",
+"law": "lin",
+"lo": 0,
+"hi": 1,
+"x": 0.5,
+"d": 0.5,
+"route": true
+},
+{
+"key": "fx/9/sluice.time",
+"label": "time",
+"unit": "",
+"law": "lin",
+"lo": 0,
+"hi": 1,
+"x": 0.5,
+"d": 0.5,
+"route": true
+},
+{
+"key": "fx/9/sluice.tune",
+"label": "tune",
+"unit": "",
+"law": "lin",
+"lo": 0,
+"hi": 1,
+"x": 0.5,
+"d": 0.5,
+"route": true
+},
+{
+"key": "fx/9/sluice.sync",
+"label": "sync",
+"unit": "",
+"law": "step",
+"n": 2,
+"d": 0,
+"options": [
+"off",
+"on"
+],
+"route": false
+},
+{
+"key": "fx/9/sluice.dotted",
+"label": "dotted",
+"unit": "",
+"law": "step",
+"n": 2,
+"d": 0,
+"options": [
+"off",
+"on"
+],
+"route": false
+},
+{
+"key": "fx/9/sluice.triplet",
+"label": "triplet",
+"unit": "",
+"law": "step",
+"n": 2,
+"d": 0,
+"options": [
+"off",
+"on"
+],
+"route": false
+},
+{
+"key": "fx/9/sluice.mixOverride",
+"label": "mix override",
+"unit": "",
+"law": "step",
+"n": 2,
+"d": 0,
+"options": [
+"off",
+"on"
+],
+"route": false
 },
 {
 "key": "macro1",

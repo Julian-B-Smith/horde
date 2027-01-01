@@ -332,15 +332,15 @@
   }
   /* Keeps the last of each part a frame may leave out. */
   function Merger() {
-    var last = { ack: 0, params: {}, events: [], observe: null, state: null, presets: null, plugin: null, hello: null, mismatch: null, refused: null, resolver: null, device: null, morph: null,
+    var last = { ack: 0, params: {}, events: [], observe: null, state: null, presets: null, plugin: null, hello: null, mismatch: null, refused: null, load: null, resolver: null, device: null, morph: null,
       mod: null, modLive: null, modRefused: null, library: null, replies: null, history: null };
     return function (f) {
       // hello: the bridge's answer to ours, { build, manifest_hash }; mismatch: { expected, got, keys } or null, so null is kept as said
       last = { ack: f.ack === undefined ? last.ack : f.ack, params: f.params || {}, events: f.events || [], observe: f.observe ? decode(f.observe) : last.observe,
         state: f.state === undefined ? last.state : f.state, presets: f.presets || last.presets, plugin: f.plugin || last.plugin,
-        hello: f.hello || last.hello, mismatch: 'mismatch' in f ? f.mismatch : last.mismatch, refused: f.refused || last.refused, resolver: null, device: null,
-        // ADR-439: `mod` and `replies` are each frame's own, applied once; the rest are kept until said again
-        mod: f.mod || null, replies: f.replies || null, modLive: f.modLive || last.modLive, modRefused: f.modRefused || last.modRefused, library: f.library || last.library, history: 'history' in f ? f.history : last.history,
+        hello: f.hello || last.hello, mismatch: 'mismatch' in f ? f.mismatch : last.mismatch, refused: f.refused || last.refused, load: f.load || last.load, resolver: null, device: null,   // load: what the last project the host opened could not have here
+        // ADR-439: `mod` and `replies` are each frame's own, applied once; the rest are kept until said again. `library` may say `current` alone: the lists stay
+        mod: f.mod || null, replies: f.replies || null, modLive: f.modLive || last.modLive, modRefused: f.modRefused || last.modRefused, library: f.library ? Object.assign({}, last.library, f.library) : last.library, history: 'history' in f ? f.history : last.history,
         morph: f.morph || null };   // GUI-59: a frame's morph member is mostly changes, so it isn't kept: the adapter applies each one
       return last;
     };

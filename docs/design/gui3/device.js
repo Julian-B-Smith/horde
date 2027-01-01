@@ -777,7 +777,9 @@
       var ask = function (type, has) { if (tx || !has) return false; loadAt = ++seq; transport.send({ type: type, seq: seq }); return true; };
       D.undo = function () { var q = theirs(); return q ? ask('undo', q.undo) : pageUndo(); };
       D.redo = function () { var q = theirs(); return q ? ask('redo', q.redo) : pageRedo(); };
-      D.history = function () { var q = theirs(); return q ? { past: q.undo ? [q.undo] : [], future: q.redo ? [q.redo] : [] } : pageHistory(); };
+      // a step is { kind, key, label }; a label that is only a row's key reads as the row's own name
+      function named(e) { return e ? [by[e.label] ? by[e.label].label : e.label || (by[e.key] ? by[e.key].label : e.kind)] : []; }
+      D.history = function () { var q = theirs(); return q ? { past: named(q.undo), future: named(q.redo) } : pageHistory(); };
     }
     D.sides = function () { return transport.sides || { engine: true, resolver: true, device: true }; };
     D.want = function (w) { transport.send({ type: 'want', seq: ++seq, osc: w.osc || [], members: !!w.members, cycles: !!w.cycles, morph: !!w.morph }); };
@@ -798,7 +800,7 @@
     D.previewValue = function (k) { return k in previewV ? previewV[k] : null; };
     D.previewSet = function (k, v) { v = v < 0 ? 0 : v > 1 ? 1 : v; previewV[k] = v; previewSeq[k] = ++seq; var vals = {}; vals[k] = v; transport.send({ type: 'set', seq: seq, values: vals }); };
     D.previewGesture = function (k, phase) { if (phase === 'end' && previewDrag !== k) return; previewDrag = phase === 'begin' ? k : null; transport.send({ type: 'gesture', seq: ++seq, key: k, phase: phase }); };
-    D.bridge = function () { return lastSnap ? { hello: lastSnap.hello || null, mismatch: lastSnap.mismatch || null, refused: lastSnap.refused || null } : { hello: null, mismatch: null, refused: null }; };
+    D.bridge = function () { return lastSnap ? { hello: lastSnap.hello || null, mismatch: lastSnap.mismatch || null, refused: lastSnap.refused || null, load: lastSnap.load || null } : { hello: null, mismatch: null, refused: null, load: null }; };
     /* GUI-33: is any voice sounding? The pictures rest while none is. A voice alive, or a peak at or over B365's -90 dBFS, so a release tail counts (GN-45). */
     D.sounding = function () { var f = D.feed(); return !!f && (f.act > 0 || f.peak >= 3.2e-5); };
     D.summed = function () { return lastSnap && lastSnap.observe && lastSnap.observe.sum || null; };

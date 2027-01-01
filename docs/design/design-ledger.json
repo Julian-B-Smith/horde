@@ -9725,6 +9725,7 @@
     "GUI-98 A1": "not bench: the second group of retired pages deleted; no page of the bench changes",
     "GUI-98 A2": "not bench: the blind listening pass page deleted; no page of the bench changes",
     "GUI-99": "not bench: the carry records themselves",
-    "GUI-100": "not bench: the plug-in's 1.0 page; no page of the bench changes"
+    "GUI-100": "not bench: the plug-in's 1.0 page; no page of the bench changes",
+    "GUI-100 A1": "not bench: the plug-in's effect cards and preset messages; no page of the bench changes"
   }
 }

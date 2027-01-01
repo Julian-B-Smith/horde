@@ -13,6 +13,8 @@
 //                                            (host -> units -> v needn't round-trip bit for bit, so both are kept)
 //   fx.device <N> <address> <units> <v>      once per patch, outside every corner: a Device key's value where it
 //                                            differs from its default (MO-31's device settings, §6.2's device[<module>])
+//   fx.patch <N> <text>                      once per slot: a module's own whole patch, opaque (patch_host.h), escaped to
+//                                            one word. A build from before it consumes the line and loads the pick
 //   fx.end
 //   prefs 1                                  the DEVICE PREFERENCES, not the patch's: device.fxFeedback and the slot
 //   prefs.end                                pick land here from S3 and S5 (critic finding 14); empty in S1, reserved
@@ -45,6 +47,7 @@ struct FxRecord {
   bool on[4] = {};
   std::vector<FxKey> keys[4];
   std::vector<FxKey> device;
+  std::string patch;           // the module's own whole patch as text (patch_host.h), "" for none; its bytes count in every corner's
   std::size_t bytes[4] = {};   // as read: each corner's lines, for RS-6.12's budget guard
 };
 
