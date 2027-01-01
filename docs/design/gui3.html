@@ -319,7 +319,8 @@
   .play-front { display: flex; gap: 8px; align-items: flex-start; } .play-front > .face { flex: 1; min-width: 0; } .play-front .play-xy + .face { padding-left: 0; gap: 2px 6px; }
   .play-xy { position: relative; flex: none; width: 84px; height: 84px; margin: 0 0 0 8px; cursor: crosshair; touch-action: none; } .play-xy .puck { position: absolute; width: 12px; height: 12px; margin: -6px; border-radius: 50%; background: var(--scr-value); box-shadow: 0 0 0 1.5px var(--scr-ground); }
   .play .phead .hd-hint, .play .mapsrc .tag, .play .tag.hd-hint, .play .sum { display: none !important; }   /* the page's status word, MOCK, and the two output pictures nothing feeds yet */
-  .play-name { position: absolute; right: 0; top: 100%; z-index: 10; background: var(--panel, #222); } .play-list { right: 0; left: auto; width: 380px; max-height: 420px; overflow: auto; display: block !important; } .play-acts, .play-line { display: flex; gap: 6px; } .play-cols { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; } .play-cols .pb-item { text-align: left; } .play-cols > div { display: flex; flex-direction: column; min-width: 0; }
+  .play-name { position: absolute; right: 0; top: 100%; z-index: 10; background: var(--panel, #222); } .play-presets .play-list { right: 0; left: auto; width: 420px; max-height: 420px; overflow: auto; display: block !important; }   /* two classes, to outrank the kit's own left: 0 */
+  .play-acts, .play-line { display: flex; gap: 6px; } .play-cols { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); gap: 10px; } .play-cols .pb-item { text-align: left; } .play-cols > div { display: flex; flex-direction: column; min-width: 0; }
 </style>
 <script>if (window.hordeNativeSend) document.documentElement.classList.add('plugin');   // set before the body draws, so the lab chrome never flashes</script>
 </head><body>
@@ -653,6 +654,14 @@ function tcFace(ctl, row, path, host) {
     tc: true, keys, say: m => S.say(m), onInput: v => put(v - lo) });
   return i => f.set(lo + i);
 }
+/* RC-7.4: an LFO's Triplets and Dotted add those rows to its Division menu and change nothing else, so the chosen row stays listed
+   when its switch is off. Returns the rows to list, by index, for the row chosen now; null for a menu no switch filters. Options are
+   rebuilt, not hidden: WebKit's own menu shows a hidden option. */
+function offered(row) {
+  const m = PLAY && /^(lfo\d)\.division$/.exec(row.key); if (!m) return null;
+  const on = k => { const r = ROW[m[1] + '.' + k]; return !!r && idxOf(r, dev.shown(r.key)) === 1; };
+  return now => { const t = on('triplet'), d = on('dotted'); return row.options.map((o, i) => i).filter(i => i === now || (/T$/.test(row.options[i]) ? t : /D$/.test(row.options[i]) ? d : true)); };
+}
 /* opts: { size } a sized knob (the dashboard, the bank); { tiny } P1's face (ADR-338 r1): a tiny knob under its abbreviation, a companion
    or a TC1 stepper under it; { noLabel } the face alone (a header's mode segments, a matrix cell, whose labels are the header's). */
 function mountControl(ctl, pageId, path, opts) {
@@ -704,10 +713,14 @@ function mountControl(ctl, pageId, path, opts) {
       };
     } else if (ctl.widget === 'select') {
       const sel = h('select', { class: 'hd-select hd-focus', 'aria-label': path });
-      row.options.forEach((t, i) => sel.append(h('option', { value: String(i), text: t })));
+      const offer = offered(row); let had = null;
+      if (!offer) row.options.forEach((t, i) => sel.append(h('option', { value: String(i), text: t })));
       sel.addEventListener('change', () => writeStep(row, path, +sel.value));
       host.append(h('div', { class: 'hd-col' }, lab, sel));
-      set = i => { if (sel.value !== String(i)) sel.value = String(i); sel.title = row.options[i] || ''; };
+      set = i => {
+        if (offer) { const is = offer(i), k = is.join(); if (k !== had) { had = k; sel.replaceChildren(...is.map(n => h('option', { value: String(n), text: row.options[n] }))); } }
+        if (sel.value !== String(i)) sel.value = String(i); sel.title = row.options[i] || '';
+      };
     } else {                                      // stepper: a range too long to list (an oscillator's seed)
       const out = h('output', { class: 'hd-value' }), dn = h('button', { type: 'button', 'aria-label': path + ' down', text: '−' }), up = h('button', { type: 'button', 'aria-label': path + ' up', text: '+' });
       const box = h('div', { class: 'hd-stepper hd-focus', role: 'spinbutton', 'aria-label': path }, dn, out, up);
