@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <cstdio>
+#include <map>
 #include <system_error>
 #if defined(_WIN32)
 #include <process.h>
@@ -181,8 +182,10 @@ PresetLibrary::Result PresetLibrary::set_favourite(const std::string& name, bool
 }
 
 std::vector<PresetLibrary::Entry> PresetLibrary::entries(const Schema& schema) {
+  // Every instance in the process shares it: reading one takes milliseconds, and a folder can hold hundreds.
+  struct Seen { fs::file_time_type time; std::uintmax_t size = 0; Entry entry; };
+  static std::map<fs::path, Seen> all_seen;
   std::vector<Entry> out;
-  std::map<std::string, Seen> now;
   for (const std::string& name : list()) {
     fs::path file;
     std::string error;
@@ -195,8 +198,8 @@ std::vector<PresetLibrary::Entry> PresetLibrary::entries(const Schema& schema) {
     }
     seen.time = fs::last_write_time(file, ec);
     seen.size = fs::file_size(file, ec);
-    const auto at = seen_.find(name);
-    if (at != seen_.end() && at->second.time == seen.time && at->second.size == seen.size) seen.entry = at->second.entry;
+    const auto at = all_seen.find(file);
+    if (at != all_seen.end() && at->second.time == seen.time && at->second.size == seen.size) seen.entry = at->second.entry;
     else {
       Sound sound;
       Report report;
@@ -207,9 +210,8 @@ std::vector<PresetLibrary::Entry> PresetLibrary::entries(const Schema& schema) {
     }
     seen.entry.favourite = favourite(name);
     out.push_back(seen.entry);
-    now.emplace(name, std::move(seen));
+    all_seen[file] = std::move(seen);
   }
-  seen_ = std::move(now);
   return out;
 }
 

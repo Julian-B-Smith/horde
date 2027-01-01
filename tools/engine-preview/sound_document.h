@@ -33,6 +33,7 @@
 // text its projects were made with. capture_sound names every value from what the plug-in holds, and apply_sound puts
 // every value back, so a kept build (held_state) owes nothing to the bank entry it runs over. The text every build up to
 // 14 wrote is read as it was, once: the next save is a document. sound_probe.cpp is the test through the plug-in.
+// The page's presets and its undo run on it too (preset_session.h).
 // STILL TO DO. (a) Before the bank is re-voiced, freeze today's entries as documents for those older texts to be read
 // against, or a project from before moves with the bank. (b) The bank itself as documents, so that a factory preset, a
 // user's and a project load by one path; a preset still loads by build_slot. (c) The page's Save, Load and Rename over

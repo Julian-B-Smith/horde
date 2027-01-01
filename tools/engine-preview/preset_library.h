@@ -5,7 +5,6 @@
 // Nothing is ever replaced unless the caller says so, and a file is whole or absent: it is written beside its place
 // under a new hidden file, flushed to the disk, then put in place in one step.
 #include <filesystem>
-#include <map>
 #include <string>
 #include <vector>
 
@@ -42,8 +41,6 @@ class PresetLibrary {
   // False, with `error`, for a name no folder could hold or that would leave the root.
   bool path_of(const std::string& name, std::filesystem::path& out, std::string& error) const;
   std::filesystem::path root_;
-  struct Seen { std::filesystem::file_time_type time; std::uintmax_t size = 0; Entry entry; };
-  std::map<std::string, Seen> seen_;
 };
 
 }  // namespace preview::sound

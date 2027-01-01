@@ -84,8 +84,8 @@ int main(int argc, char** argv) {
 
     // One of each kind of edit: undone exactly, redone exactly.
     struct Kind { const char *what, *body; };
-    for (const Kind& k : {Kind{"a control", "\"type\":\"set\",\"values\":{\"filter1.cutoff\":0.31}"},
-                          Kind{"a corner", "\"type\":\"corner\",\"index\":2,\"values\":{\"osc1.level\":0.11}"},
+    for (const Kind& k : {Kind{"a control", "\"type\":\"set\",\"values\":{\"osc1.mute\":1}"},
+                          Kind{"a corner", "\"type\":\"corner\",\"index\":2,\"values\":{\"filter1.cutoff\":0.11}"},
                           Kind{"a corner's table", "\"type\":\"corner\",\"index\":1,\"values\":{\"osc1.table\":0.142857142857142857}"},
                           Kind{"an effect's control", "\"type\":\"set\",\"values\":{\"fx/4/mix\":0.77}"},
                           Kind{"an effect's switch", "\"type\":\"set\",\"values\":{\"fx/2.on\":0}"},
@@ -100,23 +100,43 @@ int main(int argc, char** argv) {
                           Kind{"the morph's settings", "\"type\":\"morph\",\"settings\":{\"morph.temperature\":0.9}"},
                           Kind{"the morph switched off", "\"type\":\"morph\",\"settings\":{\"morph.on\":0}"},
                           Kind{"the morph's modes", "\"type\":\"modes\",\"modes\":{\"osc1.pan\":\"exempt\"},\"counts\":{}"},
-                          Kind{"waypoints", "\"type\":\"waypoints\",\"key\":\"osc2.level\",\"points\":[{\"x\":0.5,\"y\":0.5,\"v\":0.1}]"},
+                          Kind{"waypoints", "\"type\":\"waypoints\",\"key\":\"filter1.cutoff\",\"points\":[{\"x\":0.5,\"y\":0.5,\"v\":0.1}]"},
                           Kind{"a waypoint law", "\"type\":\"waypointLaw\",\"law\":\"tin\",\"clamp\":false"},
                           Kind{"a lock", "\"type\":\"lock\",\"key\":\"osc1.detune\",\"offsets\":null"},
                           Kind{"a save into a corner", "\"type\":\"save\",\"index\":3"},
                           Kind{"a factory preset", "\"type\":\"preset\",\"index\":7"}}) {
+      (void)ask(h, kLoad);   // the same start for each, whatever the last one did
       const std::string was = sound_of(h);
       g_said.clear();
       send(h, k.body);
       run(h, 24);
       const std::string edited = sound_of(h);
-      row(fmt("%s: the edit lands", k.what).c_str(), edited != was, "nothing changed");
+      row(fmt("%s: the edit lands", k.what).c_str(), edited != was, "nothing changed: " + g_said.substr(g_said.find("\"refused\"") == std::string::npos ? 0 : g_said.find("\"refused\"")));
       (void)ask(h, "\"type\":\"undo\"");
       row(fmt("%s: undo", k.what).c_str(), sound_of(h) == was, g_said.substr(0, 200) + first_change(was, sound_of(h)));
       (void)ask(h, "\"type\":\"redo\"");
       row(fmt("%s: redo", k.what).c_str(), sound_of(h) == edited, first_change(edited, sound_of(h)));
       (void)ask(h, "\"type\":\"undo\"");
     }
+    (void)ask(h, kLoad);
+    row("an edit the morph refuses is no step", !has(ask(h, "\"type\":\"set\",\"values\":{\"filter1.cutoff\":0.31}", 24), "\"history\"") && sound_of(h) == saved, g_said);
+    // A drag with the host moving another control meanwhile and after: one step, and the host's move stays.
+    (void)ask(h, "\"type\":\"gesture\",\"key\":\"fx/4/mix\",\"phase\":\"begin\"");
+    for (int i = 0; i < 40; ++i) (void)ask(h, fmt("\"type\":\"set\",\"values\":{\"fx/4/mix\":%.3f}", 0.2 + 0.01 * i), 1);
+    (void)ask(h, "\"type\":\"gesture\",\"key\":\"fx/4/mix\",\"phase\":\"end\"");
+    Events move;
+    move.param(h.id("macro2"), 0.875);
+    std::vector<float> l(kBlock), r(kBlock);
+    h.process(move, l.data(), r.data(), kBlock);
+    const std::string moved = sound_of(h);
+    (void)ask(h, "\"type\":\"undo\"");
+    Json now, then;
+    std::string error;
+    const std::string after = sound_of(h);
+    preview::sound::parse(after, now, error, true), preview::sound::parse(saved, then, error, true);
+    const auto part = [](Json& j, const char* key) { Json* v = j.find(key); return v ? preview::sound::text_of(*v) : std::string(); };
+    row("a drag is one step", part(now, "rack") == part(then, "rack") && moved != saved, first_change(part(then, "rack"), part(now, "rack")));
+    row("an undo leaves the host's own move", has(part(now, "mod"), "0.875"), part(now, "mod").substr(0, 300));
     row("the pad is no step", [&] { const std::string label = ask(h, "\"type\":\"library\",\"op\":\"list\""); (void)label; (void)ask(h, "\"type\":\"position\",\"x\":0.9,\"y\":0.1", 24); return !has(g_said, "\"history\""); }(), g_said);
     // A project saved with a preset, whose file is then gone.
     (void)ask(h, kLoad);
