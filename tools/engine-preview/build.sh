@@ -67,24 +67,11 @@ if [ -n "${HORDE_SDK_CACHE:-}" ]; then
   args+=("-DFETCHCONTENT_SOURCE_DIR_HORDE_VST3SDK=$HORDE_SDK_CACHE/horde_vst3sdk-src" "-DFETCHCONTENT_SOURCE_DIR_HORDE_AUDIOUNITSDK=$HORDE_SDK_CACHE/horde_audiounitsdk-src")
 fi
 args+=("-DHORDE_PRODUCT=$product")
-# The test patches play tables, so an engine from before the tables is built without them.
-[ -n "$play" ] && [ -d "$export_dir/engine2/core/wavetable" ] && args+=("-DHORDE_PREVIEW_TEST_PATCHES=ON")
 if [ -n "$play" ] && [ -z "${HORDE_PREVIEW_PAGE:-}" ]; then
   python3 "$here/../gui3_inline.py" "$out/gui3.html.new" > /dev/null
   # Moved only when it differs: an untouched page must not re-embed.
   if cmp -s "$out/gui3.html.new" "$out/gui3.html"; then rm "$out/gui3.html.new"; else mv "$out/gui3.html.new" "$out/gui3.html"; fi
   args+=("-DHORDE_PREVIEW_PAGE=$out/gui3.html")
-fi
-# Levelling the bank takes minutes and depends on the engine commit and these files alone, so it is done once for each.
-bank_key="$(cat "$here"/demo_bank.json "$here"/demo_bank.h "$here"/demo_bank.cpp "$here"/gen_bank.cpp "$here"/morph_core.h "$here"/morph_core.cpp "$here"/bank.h | shasum -a 256 | cut -c1-12)"
-bank="$out/bank-$full-$bank_key.inc"
-if [ -n "$play" ]; then
-  if [ ! -f "$bank" ]; then
-    cmake "${args[@]}" -DHORDE_PREVIEW_BANK_INC=
-    nice -n 10 cmake --build "$build_dir" -j"$jobs" --target bank_embedded
-    cp "$build_dir/generated/bank_embedded.inc" "$bank.new" && mv "$bank.new" "$bank"
-  fi
-  args+=("-DHORDE_PREVIEW_BANK_INC=$bank")
 fi
 cmake "${args[@]}"
 
@@ -127,10 +114,10 @@ if [ -n "$play" ]; then
   "$probe" au "$(find "$build_dir" -name "$name.component" -maxdepth 3 | head -1)"
   "$probe" close "$(find "$build_dir" -name "$name.clap" -maxdepth 3 | head -1)"
   # A project saved, reopened and duplicated: one with the morph on and an effect of its own, one with macros, an LFO per
-  # note and a routed depth, one from the bank, and one that uses everything at once.
+  # note and a routed depth, a demo, and one that uses everything at once.
   bins="$(dirname "$probe")"
   sounds=()
-  for i in 3 15 40 everything; do
+  for i in 4 16 40 everything; do
     sounds+=("$out/sound-$i.txt")
     "$bins/preview-sound-probe" --save "$(find "$build_dir" -name "$name.clap" -maxdepth 3 | head -1)" "$i" "$out/sound-$i.txt"
   done

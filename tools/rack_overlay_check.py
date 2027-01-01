@@ -65,6 +65,8 @@ def judge(key, man, over):
             fails.append(f"VALUES {key}: {a}'s law {e.get('law')!r} is none of {sorted(LAWS)}")
         if not isinstance(e.get("mod"), bool):
             fails.append(f"VALUES {key}: {a}'s mod is not true or false")
+        if not isinstance(e.get("automate", True), bool):
+            fails.append(f"VALUES {key}: {a}'s automate is not true or false")
         if not e.get("status"):
             fails.append(f"VALUES {key}: {a} carries no status (horde-interim, or why not)")
     for p in man.get("params", []):

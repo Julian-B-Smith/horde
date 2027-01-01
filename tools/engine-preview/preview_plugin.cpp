@@ -99,7 +99,7 @@ constexpr std::uint64_t kScopeRing = 8192, kScopeWindow = 2048, kScopeStep = 16;
 #ifdef HORDE_PREVIEW_TEST_DEFAULT_FX   // preview-testfx-default alone (a test build, not a plant): the default carries FX
 constexpr const char* kDefaultPreset = kTestBankFxPreset;   // (ADR-417 r4's first activation, smoke.cpp)
 #else
-constexpr const char* kDefaultPreset = "Trance jitter";
+constexpr const char* kDefaultPreset = "Init";
 #endif
 // Round 61's D.2 rows morph.x and morph.y, host parameters by IF-11 (B639). IF-11 gives the morph's host parameters
 // explicit ids from a lockfile; none is committed yet, so these are the plug-in's own, in a block of its own beside
@@ -186,7 +186,7 @@ const Rows& rows() {
     }
     auto probe = horde::make_engine();   // the manifest's defaults as v, which ParamInfo gives only in units
     for (const auto* p : t.all) {
-      const double start = preview::scope::start_v(p->key), own = probe->param_v(p->id);
+      const double start = preview::scope::start_v(*p), own = probe->param_v(p->id);
       if (start >= 0) {
         const std::string on = std::string(p->key).substr(0, std::string_view(p->key).find('.')) + ".on";
         const auto at = std::find_if(t.all.begin(), t.all.end(), [&](const auto* q) { return on == q->key; });
@@ -274,9 +274,6 @@ const preview::bridge::TestKeys& testkeys() {
 }
 
 int default_preset() {
-#ifndef HORDE_PREVIEW_TEST_DEFAULT_FX   // whose default is the entry given FX, tests or not
-  if (kTestSize > 0) return 0;   // a build that carries the test patches opens on the first
-#endif
   for (int i = 0; i < kBankSize; ++i)
     if (!std::strcmp(kBank[i].name, kDefaultPreset)) return i;
   return 0;
@@ -284,14 +281,9 @@ int default_preset() {
 
 // A stepped row's host value is its option index, so the panel steps; the engine always takes v (IF-11).
 bool stepped(const horde::ParamInfo& p) { return p.law == horde::Law::Step && p.steps > 1; }
-double host_to_v(const horde::ParamInfo& p, double host) { return stepped(p) ? host / double(p.steps - 1) : host; }
-double v_to_host(const horde::ParamInfo& p, double v) { return stepped(p) ? std::round(v * double(p.steps - 1)) : v; }
-
-// A bank route's depth is in octaves: how much of a log row's v one octave is.
-double octave_in_v(const horde::ParamInfo& p) {
-  if (p.law == horde::Law::LogOffZone) return 0.99 / std::log2(p.hi / 0.004);
-  return 1.0 / std::log2(p.hi / p.lo);
-}
+double host_max(const horde::ParamInfo& p) { return stepped(p) ? double(preview::scope::choices(p) - 1) : 1.0; }
+double host_to_v(const horde::ParamInfo& p, double host) { return stepped(p) ? std::min(host, host_max(p)) / double(p.steps - 1) : host; }
+double v_to_host(const horde::ParamInfo& p, double v) { return stepped(p) ? std::min(std::round(v * double(p.steps - 1)), host_max(p)) : v; }
 
 struct Slot {
   std::unique_ptr<horde::Engine> engine;
@@ -1340,15 +1332,16 @@ void env_velocities(double (&out)[2], const std::function<double(std::size_t)>& 
     out[k] = p ? horde::value_of(*p, v(std::size_t(manifest_index(p->id)))) : 1;
   }
 }
-// What a bank entry plays: a test patch's own `mod`, else its routes in octaves and its table moves, which a bank state
-// doesn't carry. `velocity`: how far the note's velocity scales each envelope's routes, null for the entry's own.
+// What a bank entry plays: its own `mod`, else its table moves, which a bank state doesn't carry. `velocity`: how far the note's velocity scales each envelope's routes, null for the entry's own.
 void bank_mod(Plugin& s, int preset, preview::mod::Patch& out, preview::mod::Kept& kept, std::vector<std::string>& said, const double (*velocity)[2] = nullptr) {
   const EmbeddedPreset& p = kBank[preset];
   std::string error;
-  if (preset < kTestSize && *kTestMods[preset]) {
-    if (!preview::mod::read(kTestMods[preset], mod_target, out, kept, said, error)) said.push_back(error);
+#ifndef HORDE_PREVIEW_PLANT_NO_ROUTES   // the smoke test's must-fail build: a demo plays without its routes
+  if (*p.mod) {
+    if (!preview::mod::read(p.mod, mod_target, out, kept, said, error)) said.push_back(error);
     return;
   }
+#endif
   std::vector<preview::sound::Route> all;
   const auto add = [&](int env, const char* key, double depth) {
     preview::sound::Route route;
@@ -1357,10 +1350,6 @@ void bank_mod(Plugin& s, int preset, preview::mod::Patch& out, preview::mod::Kep
     route.depth = depth;
     all.push_back(std::move(route));
   };
-#ifndef HORDE_PREVIEW_PLANT_NO_ROUTES   // the smoke test's must-fail build: without routes it must miss the reference
-  for (int r = 0; r < p.n_routes; ++r)
-    if (const horde::ParamInfo* row = horde::find_param(p.routes[r].key); row && p.routes[r].octaves != 0) add(p.routes[r].env, p.routes[r].key, p.routes[r].octaves * octave_in_v(*row));
-#endif
   static const char* const kPosition[3] = {"osc1.tablePos", "osc2.tablePos", "osc3.tablePos"};
   for (int r = 0; r < p.n_moves; ++r) add(p.moves[r].env, kPosition[p.moves[r].osc - 1], p.moves[r].amount);   // linear, 0 to 1: its v is its value
   double own[2];
@@ -3447,6 +3436,7 @@ bool params_get_info(const clap_plugin_t*, std::uint32_t index, clap_param_info_
     }
     const rack::KeyRow& key = row.keys[std::size_t(rp.key)];
     if (rack::stepped(key.law)) info->flags |= CLAP_PARAM_IS_STEPPED | (key.labels.empty() ? 0u : CLAP_PARAM_IS_ENUM);
+    if (!key.automate) info->flags &= ~clap_param_info_flags(CLAP_PARAM_IS_AUTOMATABLE);
     info->max_value = rack::host_max(key.law);
     info->default_value = rack::host_of_units(key.law, key.def);
     return true;
@@ -3476,7 +3466,7 @@ bool params_get_info(const clap_plugin_t*, std::uint32_t index, clap_param_info_
   if (stepped(row)) info->flags |= CLAP_PARAM_IS_STEPPED | (preview::tables::is_table_key(row.key) || !preview::sound::options_of(row).empty() ? CLAP_PARAM_IS_ENUM : 0u);
   std::snprintf(info->name, sizeof info->name, "%s", row.key);
   info->min_value = 0;
-  info->max_value = stepped(row) ? double(row.steps - 1) : 1.0;
+  info->max_value = host_max(row);
   info->default_value = v_to_host(row, t.default_v[std::size_t(t.at[i])]);
   return true;
 }
@@ -3501,7 +3491,7 @@ double step_size(const horde::ParamInfo& row) { return (row.hi - row.lo) / doubl
 // A stepped row's value as a player says it: its option's name, or the count or offset itself. The host's own value is an
 // index from 0, which for a row that starts elsewhere (one voice, two octaves down) is the wrong number to show.
 std::string step_text(const horde::ParamInfo& row, int index) {
-  index = std::clamp(index, 0, int(row.steps) - 1);
+  index = std::clamp(index, 0, preview::scope::choices(row) - 1);
   if (preview::tables::is_table_key(row.key)) return preview::tables::text(index);
   const std::vector<std::string> options = preview::sound::options_of(row);
   if (std::size_t(index) < options.size()) return options[std::size_t(index)];
@@ -3568,7 +3558,7 @@ bool params_text_to_value(const clap_plugin_t*, clap_id id, const char* text, do
       *out = std::clamp(std::round((typed - row.lo) / step_size(row)), 0.0, double(row.steps - 1));
       return true;
     }
-    for (int i = 0; i < int(row.steps); ++i)
+    for (int i = 0; i < preview::scope::choices(row); ++i)
       if (!strcasecmp(step_text(row, i).c_str(), text)) { *out = i; return true; }
   }
   return false;   // a continuous row's text is in its units, and no inverse law is exposed; the slider still works
@@ -4210,7 +4200,11 @@ bool restore_text(Plugin& s, const std::string& text) {
 #endif
     return false;
   }
-  int preset = std::clamp(preset_of_chunk(saved.preset), 0, kBankSize - 1);
+  int preset = preset_of_chunk(saved.preset);
+  if (!document && preset < 0) {   // what differed from it loads over Init, the rest of it is gone
+    preset = default_preset();
+    said.push_back("its preset (" + std::to_string(saved.preset) + ") is not in this build, so this is " + kBank[preset].name + " with the sound's own changes");
+  }
   if (document) {   // the menu shows the entry of that name, else the one it was on, and the sound is the document's either way
     preset = wanted_preset(s);
     for (int i = 0; i < kBankSize; ++i)
@@ -4250,6 +4244,7 @@ bool restore_text(Plugin& s, const std::string& text) {
     s.applied = sound;
     (void)preset_values(s, preset);
     apply_sound(s, sound, mod.get(), said);
+    if (read.removed) said.push_back(std::to_string(read.removed) + " values of the blade engine were dropped: this build has no blades, so it can sound different");
     for (const preview::sound::Notes* notes : {&read.tables, &read.defaulted, &read.adjusted, &read.unknown}) said.insert(said.end(), notes->list.begin(), notes->list.end());
     std::snprintf(line, sizeof line, "state loaded: sound document %d", read.version);
   } else {
@@ -4263,10 +4258,13 @@ bool restore_text(Plugin& s, const std::string& text) {
       if (on && !bank_uses(preset, start)) loaded[std::size_t(start.row)] = start.engine;   // what that sound played; a newer chunk names its own over it
     }
     for (std::size_t m = 0; m < t.all.size(); ++m) s.shadow[m].store(loaded[m], std::memory_order_relaxed);
+    std::size_t gone = 0;
     for (const auto& [id, v] : saved.values) {
       const int m = manifest_index(id);
+      gone += m < 0;
       if (m >= 0 && !t.all[std::size_t(m)]->reserved) s.shadow[m].store(std::clamp(v, 0.0, 1.0), std::memory_order_relaxed);
     }
+    if (gone) said.push_back(std::to_string(gone) + " values of rows this build no longer has (the blade engine's) were dropped");
     load_morph(s, preset, loaded, saved.morph);
     load_glide(s, preset);   // a chunk of this kind names neither glide nor routes, so they are its preset's
     double velocity[2];      // but a route's velocity amount is the chunk's own row, in the corner that leads

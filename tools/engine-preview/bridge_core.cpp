@@ -676,16 +676,7 @@ std::string observe_json(const FrameInputs& in, const Want& want) {
         }
         out += ']';
       }
-      out += ",\"blades\":[";
-      for (int b = 0; o < 2 && b < 2; ++b) {   // Osc 3 has no blades
-        if (b) out += ',';
-        out += "{\"pos\":";
-        put_float(out, v.window_position[o][b]);
-        out += ",\"width\":";
-        put_float(out, v.window_width[o][b]);
-        out += '}';
-      }
-      out += "]}";
+      out += ",\"blades\":[]}";   // the blades left the engine; GUI 3's page still reads the list
     }
     out += "]}";
   }

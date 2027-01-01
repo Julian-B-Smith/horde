@@ -10,6 +10,7 @@
 //                                                             saved sound keeps what it holds for it (scope.h)
 // The must-fail builds are named in that order; each has to miss its own row.
 #define main short_probe_main
+#include <set>
 #include "short_probe.cpp"
 #undef main
 
@@ -95,7 +96,7 @@ void work_on(Host& h, bool morph) {
 // the output stage held down, both kinds of source on the engine and on the effects, and a depth of a route's own.
 void everything(Host& h) {
   Patch p;
-  p.preset = 0;
+  p.preset = 1;
   put(h, p);
   h.activate();
   Events e;
@@ -175,7 +176,7 @@ std::string routed(const std::string& from, bool before = true) {
 // Test 1, 7 and 9: no two share both velocity rows, their routes and their glide.
 Audio over_three(const char* path, const std::string& text, bool& same_bytes) {
   if (!open_factory(path)) return {};
-  const Audio a = over(0, text), b = over(6, text), c = over(8, text);
+  const Audio a = over(1, text), b = over(7, text), c = over(9, text);
   same_bytes = !a.l.empty() && same(a, b) && same(a, c);
   return a;
 }
@@ -185,7 +186,7 @@ Audio over_three(const char* path, const std::string& text, bool& same_bytes) {
 // its own (WT-16), one factor a corner, which the pad's middle gives; the other places are then judged by it.
 void put_four_tables(Host& h) {
   Patch p;
-  p.preset = 4;   // Test 5: dry
+  p.preset = 5;   // Test 5: dry
   put(h, p);
   Json doc, none;
   std::string error;
@@ -403,11 +404,11 @@ void check_tables(const char* clap, char** plants) {   // plants: this check's f
   }
   open_factory(clap);
 }
-int tests_in_bank(Host& h) {   // how many test patches stand before the factory bank in this build
-  int n = 0;
-  for (; n < bank_size(h); ++n)
-    if (patch_of(h, std::to_string(n)).name.rfind("Test ", 0) != 0) break;
-  return n;
+// What the plug-in told the page of the last load.
+std::string load_notes(Host& h) {
+  const std::string frame = h.bridge->frame(h.plugin);
+  const std::size_t at = frame.find("\"load\":");
+  return at == std::string::npos ? "" : frame.substr(at, 2000);
 }
 std::string slurp(const char* path) {
   std::ifstream f(path, std::ios::binary);
@@ -460,7 +461,7 @@ void check_scope(const char* ruled, const char* ledger) {
   say("scope", wrong.empty() && given == open.size() && kept == given && given == scope.find("keep")->items.size(), "the engine's host parameters", wrong.empty() ? fmt("%zu, the kept rows by their own ids", given) : "not kept, or renumbered:" + wrong);
 
   Patch p;
-  p.preset = 3;
+  p.preset = 4;
   put(h, p);
   h.activate();
   work_on(h, true);   // the morph on, which every kind of edit needs
@@ -517,6 +518,7 @@ void check_scope(const char* ruled, const char* ledger) {
 
   // The entries a player starts from: an oscillator one leaves off in every corner starts there too, and stays there when it
   // is switched on, saved and opened again. One that an entry uses keeps what it was made with.
+  const auto table_at = [](Json& d, int corner, const std::string& slot) { const Json* at = d.find("corners")->items[std::size_t(corner)].find("tables")->find(slot); return at ? at->find("name")->text : std::string(); };
   const auto text_at = [](Json& d, int corner, const std::string& key) { const Json* at = d.find("corners")->items[std::size_t(corner)].find("params")->find(key); return at ? at->text : std::string(); };
   int idle = 0, used = 0, size = 0;
   std::string off_even;
@@ -529,16 +531,16 @@ void check_scope(const char* ruled, const char* ledger) {
     preview::sound::parse(document(entry), back, error, true);
     for (const char* osc : {"osc1", "osc2", "osc3"}) {
       bool on = false, even = true;
-      for (int k = 0; k < 4; ++k) on = on || text_at(back, k, std::string(osc) + ".on") != "off", even = even && text_at(back, k, std::string(osc) + ".distribution") == "even";
+      for (int k = 0; k < 4; ++k) on = on || text_at(back, k, std::string(osc) + ".on") != "off", even = even && text_at(back, k, std::string(osc) + ".distribution") == "even" && table_at(back, k, std::string(osc) + ".table") == "Sine to saw" && text_at(back, k, std::string(osc) + ".tablePos") == "1";
       if (on) ++used;
       else if (++idle; !even) off_even += fmt(" %d/%s", i, osc);
     }
   }
-  say("scope", idle > size && used >= size - 1 && off_even.empty(), "every bank entry's unused oscillators start at even", off_even.empty() ? fmt("%d of them, in %d entries; %d in use are left alone", idle, size, used) : "not:" + off_even.substr(0, 200));
+  say("scope", idle > size && used >= size - 1 && off_even.empty(), "every bank entry's unused oscillators start on the saw, at even", off_even.empty() ? fmt("%d of them, in %d entries; %d in use are left alone", idle, size, used) : "not:" + off_even.substr(0, 200));
   const auto third = [&](Host& x) { return x.bridge->engine_v(x.plugin, closed["osc3.distribution"]); };
   Host on, reopened, chunk;
   Patch q;
-  q.preset = 3;
+  q.preset = 4;
   put(on, q);
   Events e;
   e.param(open["osc3.on"], 1);
@@ -548,9 +550,67 @@ void check_scope(const char* ruled, const char* ledger) {
   reopened.load(on.save()), reopened.activate();
   // The text builds before the document wrote names what differs from the entry, which was the engine's default there: a third
   // oscillator it has on was heard at JP-8000, and still is.
-  const bool read = chunk.load(fmt("horde-engine-preview 2\npreset 3\n%u 1\n", unsigned(open["osc3.on"])));
+  const bool read = chunk.load(fmt("horde-engine-preview 2\npreset 1003\n%u 1\n", unsigned(open["osc3.on"])));
   chunk.activate();
   say("scope", third(on) == 0 && third(reopened) == 0 && read && third(chunk) == 0.25, "osc 3 switched on in one", fmt("plays %.2f, saved and reopened %.2f; in a project from the older text %.2f", third(on), third(reopened), third(chunk)));
+}
+
+// What a player meets first, and what the blades left behind.
+void check_start() {
+  Json doc;
+  std::string error;
+  Host fresh, init;
+  Patch p = patch_of(init, "0");
+  put(init, p);
+  const std::string text = document(init);
+  say("start", p.name == "Init" && document(fresh) == text, "a new instance holds the first entry, Init", p.name);
+  preview::sound::parse(text, doc, error, true);
+  std::string wrong;
+  for (Json& corner : doc.find("corners")->items) {
+    const auto is = [&](const char* key, const char* value) { Json* at = corner.find("params")->find(key); if (!at || at->text != value) wrong += std::string(" ") + key + "=" + (at ? at->text : "?"); };
+    is("osc1.on", "on"), is("osc2.on", "off"), is("osc3.on", "off"), is("sub.on", "off"), is("noise.on", "off"), is("osc1.unison", "1"), is("osc1.tablePos", "1"), is("osc1.driftDepth", "0"), is("osc1.distribution", "even");
+    is("filter1.type", "Off"), is("filter2.type", "Off");
+    if (corner.find("tables")->find("osc1.table")->find("name")->text != "Sine to saw") wrong += " table";
+  }
+  if (Json* rack = doc.find("rack"))
+    for (Json& slot : rack->items)
+      for (Json& corner : slot.find("corners")->items)
+        if (Json* on = corner.find("on"); on && on->text == "true") wrong += " " + slot.find("module")->text;
+  if (!doc.find("mod")->find("routes")->items.empty()) wrong += " routes";
+  say("start", wrong.empty() && peak_of(heard(init)) > 0.01, "Init: one saw member, no effect, no mapping, no drift", wrong.empty() ? "in all four corners, and it sounds" : "not:" + wrong);
+
+  // A sound from before the blades left: their values are dropped and the load says how many, the rest of it is as it was.
+  const std::string key = "\"osc1.detune\": ";
+  std::string old = text;
+  int put_in = 0;
+  for (std::size_t at = 0; (at = old.find(key, at)) != std::string::npos; ++put_in) {
+    const std::string more = "\"osc1.blade1.cut\": 0.5, \"osc2.blade2.on\": \"on\", \"osc1.baseWave\": \"square\", ";
+    old.insert(at, more), at += more.size() + key.size();
+  }
+  Host blades;
+  const bool in = blades.load(old);
+  const std::string said = load_notes(blades);
+  say("start", put_in == 4 && in && said.find("12 values of the blade engine were dropped") != std::string::npos && document(blades) == text, "a sound with blade values", "loads without the 12, and says so");
+  // A project from the older text names its entry by number, and 0 to 82 were blade presets.
+  Host gone;
+  const bool read = gone.load("horde-engine-preview 2\npreset 12\n");
+  const std::string told = load_notes(gone);
+  say("start", read && told.find("not in this build") != std::string::npos && document(gone) == text, "a project on a preset that left", "opens on Init, and says so");
+
+  // Every step of a host's choice has a name of its own.
+  std::string same_name, types;
+  int choices = 0;
+  clap_param_info_t info{};
+  for (std::uint32_t i = 0; i < init.params->count(init.plugin); ++i) {
+    if (!init.params->get_info(init.plugin, i, &info) || info.id >= 0xA00000 || !(info.flags & CLAP_PARAM_IS_ENUM) || std::string(info.name).ends_with(".table")) continue;
+    std::set<std::string> names;
+    char name[64];
+    for (int k = 0; k <= int(info.max_value); ++k) names.insert(init.params->value_to_text(init.plugin, info.id, k, name, sizeof name) ? name : "");
+    ++choices;
+    if (int(names.size()) != int(info.max_value) + 1) same_name += std::string(" ") + info.name;
+    if (std::string(info.name).starts_with("filter") && std::string(info.name).ends_with(".type")) types += fmt(" %d", int(info.max_value) + 1);
+  }
+  say("start", same_name.empty() && types == " 6 6", "a host's choices", same_name.empty() ? fmt("%d rows, each step its own name; filter types:%s", choices, types) : "one name twice:" + same_name);
 }
 
 #ifndef SOUND_PROBE_MAIN   // preset_probe.cpp includes this file for its host and its sounds
@@ -584,6 +644,7 @@ int SOUND_PROBE_MAIN(int argc, char** argv) {
   if (argc == 5 && mode == "--scope") {
     if (!open_factory(argv[2])) return 2;
     check_scope(argv[3], argv[4]);
+    check_start();
     std::printf(failures ? "sound probe, scope: RED, %d failed\n" : "sound probe, scope: GREEN\n", failures);
     return failures ? 1 : 0;
   }
@@ -607,7 +668,7 @@ int SOUND_PROBE_MAIN(int argc, char** argv) {
     std::string note;
     if (!put(a, p)) { unlike += " " + std::to_string(i); continue; }
     const std::string text = document(a, &note);
-    if (i == 0) first = text;
+    if (i == 1) first = text;   // Test 1: effects and routes, where Init has none
     largest = std::max(largest, text.size());
     if (!note.empty()) notes += " " + std::to_string(i) + " (" + note + ")";
     if (!b.load(text) || document(b) != text) moved += " " + std::to_string(i);
@@ -619,7 +680,7 @@ int SOUND_PROBE_MAIN(int argc, char** argv) {
   say("presets", unlike.empty(), "loaded: the same samples", unlike);
 
   for (bool morph : {false, true})
-    for (int preset : {0, 7, 24, size - 1}) {
+    for (int preset : {1, 8, 25, size - 1}) {
       const std::string what = std::string("preset ") + std::to_string(preset) + (morph ? ", worked on, morphing" : ", worked on");
       Host a;
       Patch p;
@@ -678,10 +739,10 @@ int SOUND_PROBE_MAIN(int argc, char** argv) {
   }
 
   // A change of preset still on its way: the save is that preset's document.
-  for (int to : {5, size - 1}) {
+  for (int to : {6, size - 1}) {
     Host a, b;
     Patch p;
-    p.preset = 0;
+    p.preset = 1;
     put(a, p);
     a.activate();
     silence(a, 0.05);
@@ -728,7 +789,7 @@ int SOUND_PROBE_MAIN(int argc, char** argv) {
       for (const char* part : {"\"made-up\"", "\"shape.bend\": [3.5, 0.25]", "\"xyz\"", "\"quality\": [2, 1]", "\"made.up\": [12, 0.5]", "\"Glass Choir\"", "\"later\""})
         if (text.find(part) == std::string::npos) all = false, what += std::string(" ") + part;
       Patch p;
-      p.preset = 3;
+      p.preset = 4;
       put(h, p);
       if (document(h).find("made-up") != std::string::npos) all = false, what += " (still there after another preset)";
       return all;
@@ -748,7 +809,7 @@ int SOUND_PROBE_MAIN(int argc, char** argv) {
   {
     Host h;
     Patch p;
-    p.preset = 12;
+    p.preset = 13;
     put(h, p);
     const std::string held = document(h);
     int taken = 0;
@@ -762,7 +823,7 @@ int SOUND_PROBE_MAIN(int argc, char** argv) {
   {
     Host a, b;
     Patch p;
-    p.preset = tests_in_bank(a) + 4;
+    p.preset = 5;   // Test 5: dry, as a text that old says of every effect
     put(a, p);
     double at = 0;
     const int level = int(a.id("osc1.level"));
@@ -772,7 +833,7 @@ int SOUND_PROBE_MAIN(int argc, char** argv) {
     a.activate();
     std::vector<float> l(kBlock), r(kBlock);
     a.process(e, l.data(), r.data(), kBlock);
-    const bool loads = b.load(fmt("horde-engine-preview 2\npreset %d\n%d 0.33\n", p.preset - tests_in_bank(b), level));
+    const bool loads = b.load(fmt("horde-engine-preview 2\npreset %d\n%d 0.33\n", 999 + p.preset, level));
     say("old text", loads && document(a) == document(b) && same(heard(a), heard(b)), "a build before the document", loads ? "restored: the same sound as that preset with that edit" : "refused");
   }
 
@@ -784,7 +845,7 @@ int SOUND_PROBE_MAIN(int argc, char** argv) {
     bool alike = false, twin = false;
     const Audio a = over_three(argv[1], text, alike);
     say("over", alike && peak_of(a) > 0.001, "a sound with both routes and a spring, over three running presets", "the same samples");
-    say("over", !same(a, over(0, first)), "control", "without those routes and that glide it reads as different");
+    say("over", !same(a, over(1, first)), "control", "without those routes and that glide it reads as different");
     bool as_table = false;
     const Audio now = over_three(argv[1], routed(first, false), as_table);
     say("over", as_table && same(a, now), "the same routes as the document writes them now", fmt("%.1f dB from the older form's", difference_db(a, now)));

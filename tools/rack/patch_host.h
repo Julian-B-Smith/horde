@@ -2,7 +2,8 @@
 // A slot whose module plays one of its own whole patches, not only a set of keys. The rack saves numbers per key; such a
 // module's sound is a structure, so the slot also keeps ONE opaque text of it, which only the module reads.
 //
-// - THE PICK is an ordinary stepped key of the module (PatchHost::patch_key): host-visible, saved, morphed by nothing.
+// - THE PICK is a stepped key of the module (PatchHost::patch_key): saved, undoable, morphed by nothing, and no automation
+//   target (KeyRow::automate): a new patch is built on the main thread, so it sounds at no fixed time.
 // - THE TEXT is horde's frame around the module's own bytes: "<frame version> <pick> <bytes>". It names the pick it is
 //   the sound of, so a text left over from another pick (sound_document.h's carry_rack keeps the last one it was given)
 //   is never played for it: the pick then wins, and the load says so.

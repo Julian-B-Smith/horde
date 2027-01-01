@@ -59,7 +59,7 @@ constexpr const char* kScript = R"JS(
   }));
   function counts(v, from, to) {   // the members a value means, the same number in the other range
     var any = false;
-    ['osc1.unison', 'osc2.unison'].forEach(function (k) { if (v && typeof v[k] === 'number' && from !== to) { v[k] = Math.min(Math.round(v[k] * (from - 1)), to - 1) / (to - 1); any = true; } });
+    ['osc1.unison', 'osc2.unison', 'osc3.unison'].forEach(function (k) { if (v && typeof v[k] === 'number' && from !== to) { v[k] = Math.min(Math.round(v[k] * (from - 1)), to - 1) / (to - 1); any = true; } });
     return any;
   }
   // Every message is numbered; the bridge answers with the last number it applied, so these reuse the page's latest.
@@ -125,7 +125,7 @@ constexpr const char* kScript = R"JS(
       pass(f); onFrame(f);
     };
     window.GUI3_WT.bind({
-      name: 'None plays the base wave. Sync ratio and Bend are not built yet',
+      name: 'None plays a sine. Sync ratio and Bend are not built yet',
       tables: function () { return tables; },
       corners: function (o) { return corner.map(function (c) { return String(Math.min(Math.round(c[key(o, 'table')] * STEPS), tables.length - 1)); }); },
       onTable: function (o, c, id) { put(c, key(o, 'table'), (+id) / STEPS); },

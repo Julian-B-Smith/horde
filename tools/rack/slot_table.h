@@ -47,6 +47,7 @@ struct KeyRow {
   Cls cls = Cls::Morph;
   KeyLaw law;
   bool mod = false;            // the overlay's mod flag (X114 (b))
+  bool automate = true;        // false: saved and chosen, and no host's automation target (its change lands at no fixed time)
   double def = 0;              // units
   std::vector<std::string> labels;   // a stepped key's options, from the manifest's `values`
   std::uint32_t host_id = 0;   // the ledger's

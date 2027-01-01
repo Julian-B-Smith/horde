@@ -286,7 +286,7 @@ int main() {
     want.osc[1] = false;
     check(has(observe_json(in, want), "]},null,null]"), "an oscillator `want` didn't name rides as null");
     want.osc[2] = true;
-    check(has(observe_json(in, want), ",null,{\"R\":0") && has(observe_json(in, want), "\"phases\":[0,0.75]") && has(observe_json(in, want), "\"blades\":[]}]"), "Osc 3, asked for, carries its members and no blades");
+    check(has(observe_json(in, want), ",null,{\"R\":0") && has(observe_json(in, want), "\"phases\":[0,0.75]") && has(observe_json(in, want), "\"blades\":[]}]"), "Osc 3, asked for, carries its members");
     check(has(plain, "\"osc3\":{\"peak\":-3"), "Osc 3's meter rides beside the others");
     const Message asks = parse_message("{\"type\":\"want\",\"seq\":10,\"osc\":[1,3,4]}", keys);
     check(asks.want.osc[0] && !asks.want.osc[1] && asks.want.osc[2], "`want` names Osc 1 to 3");

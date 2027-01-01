@@ -1,6 +1,6 @@
 // B645: measures the demo bank, since nobody here can listen. Built on demand (preview-demo-render), never by build.sh
 // or ./verify.
-//   preview-demo-render <data/bank/presets.json> <demo_bank.json> <out dir> [--only <name>] [--target <LUFS>] [--runs <n>]
+//   preview-demo-render <demo_bank.json> <out dir> [--only <name>] [--target <LUFS>] [--runs <n>]
 // For each demo it renders, through a fresh engine and the clean room's resolver driven as the plug-in drives them (the
 // corners, D.2's settings and the modes at sample 0, then spans cut at every control interval):
 // - each corner on its own (the pad on it, the morph on): the chord 60 64 67 71 at velocity 0.85 held 3 s, as OU-2's
@@ -11,7 +11,8 @@
 // K-weighting, ungated, as OU-2), DC, non-finite samples, the quietest 10 ms window while notes are held, spectral
 // centroid and brightness, the cost of each 512-sample block (thread CPU against its 11.6 ms, the least of --runs runs,
 // 3 by default, which must also render identical audio), and each corner's
-// out.level move to the target loudness with a peak of at most -1 dBFS (--target, the factory bank's median).
+// out.level move to the target loudness with a peak of at most -1 dBFS (--target, level.h's by default). A demo's modulation is
+//   the plug-in's, so it is not in these renders.
 // Deterministic audio (fixed notes, fixed blocks, no clock read in the render); the CPU figures are measurements.
 #include <time.h>
 
@@ -31,6 +32,7 @@
 #include "demo_bank.h"
 #include "flush_to_zero.h"
 #include "horde_engine.h"
+#include "level.h"
 #include "morph_core.h"
 
 namespace {
@@ -102,25 +104,6 @@ Render render(const preview::demo::Demo& d, const std::vector<int>& keys, double
     const std::uint32_t id = m.key == "osc1.ratios" ? horde::kRatiosKeyId[0] : m.key == "osc2.ratios" ? horde::kRatiosKeyId[1] : horde::find_param(m.key)->id;
     res->set_key(id, mode, m.count == 2 ? horde::KeyCount::Two : m.count == 4 ? horde::KeyCount::Four : horde::KeyCount::AsMorph, 0);
   }
-  // B.1's routes, as the plug-in plays them (preview_plugin.cpp, play_routes): at each control-interval boundary, per
-  // sounding voice, an offset in v of octaves x one octave in v x the voice's ENV k level x its velocity factor, summed per
-  // key, sent only when it changed (a fresh start clears it). The envelopes' velocity rows are read once from corner A, as
-  // the plug-in reads them when it builds the preset's engine.
-  struct Target { int env; std::uint32_t id; double scale; };
-  std::vector<Target> targets;
-  for (const auto& route : d.routes) {
-    const horde::ParamInfo* p = horde::find_param(route.key);
-    const double octave = p->law == horde::Law::LogOffZone ? 0.99 / std::log2(p->hi / 0.004) : 1.0 / std::log2(p->hi / p->lo);
-    targets.push_back({route.env, p->id, route.octaves * octave});
-  }
-  double env_velocity[2] = {0, 0};
-  for (int k = 0; k < 2; ++k) {
-    const horde::ParamInfo* p = horde::find_param(k == 0 ? "env2.velocity" : "env3.velocity");
-    env_velocity[k] = horde::value_of(*p, e->param_v(p->id));
-  }
-  std::vector<std::uint64_t> counter(64, 0);
-  std::vector<std::vector<std::pair<std::uint32_t, double>>> sent(64);
-
   Point at = fixed_corner >= 0 ? kCorner[fixed_corner] : path(0);
   res->set_position(at.x, at.y, 0);
 
@@ -177,34 +160,6 @@ Render render(const preview::demo::Demo& d, const std::vector<int>& keys, double
           }
         }
         std::stable_sort(events.begin(), events.end(), [](const horde::Event& a, const horde::Event& b) { return a.sample < b.sample; });
-        if (!targets.empty() && clock % ci == 0) {
-          horde::VoiceView view;
-          for (int i = 0; i < std::min(e->voice_count(), 64); ++i) {
-            if (!e->observe_voice(i, view) || !view.sounding) continue;
-            if (counter[std::size_t(i)] != view.note_counter) counter[std::size_t(i)] = view.note_counter, sent[std::size_t(i)].clear();
-            std::vector<std::pair<std::uint32_t, double>> sum;
-            for (const Target& t : targets) {
-              const double row = env_velocity[t.env - 2];
-              const double add = t.scale * view.env_levels[t.env - 1] * (1 - row + row * view.velocity);
-              auto it = std::find_if(sum.begin(), sum.end(), [&](const auto& x) { return x.first == t.id; });
-              if (it == sum.end()) sum.emplace_back(t.id, add);
-              else it->second += add;
-            }
-            for (const auto& [id, value] : sum) {
-              auto& last = sent[std::size_t(i)];
-              auto it = std::find_if(last.begin(), last.end(), [&](const auto& x) { return x.first == id; });
-              if (it != last.end() && it->second == value) continue;
-              if (it == last.end()) last.emplace_back(id, value);
-              else it->second = value;
-              horde::Event ev;
-              ev.type = horde::EventType::VoiceOffset;
-              ev.sample = 0;
-              ev.note_id = view.note_id, ev.param_id = id, ev.value = value;
-              events.push_back(ev);
-            }
-          }
-          std::stable_sort(events.begin(), events.end(), [](const horde::Event& a, const horde::Event& b) { return a.sample < b.sample; });
-        }
         e->process(events.data(), events.size(), nullptr, 0, l + pos, r + pos, int(span));
         pos += span;
         clock += span;
@@ -250,44 +205,7 @@ std::size_t nonfinite(const Render& x) {
   return n;
 }
 
-// BS.1770-4's K-weighting at 44.1 kHz (the filters' analog prototypes, bilinear), as OU-2 reads it: ungated, the mean of
-// 400 ms blocks hopping 100 ms over [0, seconds).
-double lufs(const Render& x, double seconds) {
-  const double pi = 3.14159265358979323846;
-  double K = std::tan(pi * 1681.974450955533 / kRate), Q = 0.7071752369554196;
-  const double Vh = std::pow(10.0, 3.999843853973347 / 20), Vb = std::pow(Vh, 0.4996667741545416);
-  double a0 = 1 + K / Q + K * K;
-  const double pb[3] = {(Vh + Vb * K / Q + K * K) / a0, 2 * (K * K - Vh) / a0, (Vh - Vb * K / Q + K * K) / a0};
-  const double pa[3] = {1, 2 * (K * K - 1) / a0, (1 - K / Q + K * K) / a0};
-  K = std::tan(pi * 38.13547087602444 / kRate), Q = 0.5003270373238773;
-  a0 = 1 + K / Q + K * K;
-  const double rb[3] = {1, -2, 1};
-  const double ra[3] = {1, 2 * (K * K - 1) / a0, (1 - K / Q + K * K) / a0};
-  const std::size_t n = std::min(x.l.size(), std::size_t(seconds * kRate));
-  std::vector<double> sq(n, 0.0);
-  for (const auto* ch : {&x.l, &x.r}) {
-    double s1[2] = {0, 0}, s2[2] = {0, 0};
-    for (std::size_t i = 0; i < n; ++i) {
-      const double in = (*ch)[i];
-      const double y1 = pb[0] * in + s1[0];
-      s1[0] = pb[1] * in - pa[1] * y1 + s1[1];
-      s1[1] = pb[2] * in - pa[2] * y1;
-      const double y2 = rb[0] * y1 + s2[0];
-      s2[0] = rb[1] * y1 - ra[1] * y2 + s2[1];
-      s2[1] = rb[2] * y1 - ra[2] * y2;
-      sq[i] += y2 * y2;
-    }
-  }
-  const std::size_t win = std::size_t(0.4 * kRate), hop = std::size_t(0.1 * kRate);
-  double sum = 0;
-  int blocks = 0;
-  for (std::size_t s = 0; s + win <= n; s += hop, ++blocks) {
-    double m = 0;
-    for (std::size_t i = s; i < s + win; ++i) m += sq[i];
-    sum += m / double(win);
-  }
-  return blocks ? -0.691 + 10 * std::log10(sum / blocks) : -999;
-}
+double lufs(const Render& x, double seconds) { return preview::level::lufs(x.l, x.r, seconds); }
 
 // The quietest 10 ms window (mid of L and R, RMS, dBFS) in [from, to) seconds.
 double quietest(const Render& x, double from, double to) {
@@ -470,21 +388,19 @@ std::string json_of(const std::string& file, const Measured& m) {
 }  // namespace
 
 int main(int argc, char** argv) {
-  if (argc < 4) { std::fprintf(stderr, "usage: preview-demo-render <presets.json> <demo_bank.json> <out dir> [--only <name>] [--target <LUFS>]\n"); return 2; }
+  if (argc < 3) { std::fprintf(stderr, "usage: preview-demo-render <demo_bank.json> <out dir> [--only <name>] [--target <LUFS>] [--runs <n>]\n"); return 2; }
   std::string only;
-  double target = NAN;
-  for (int i = 4; i + 1 < argc; i += 2) {
+  double target = preview::level::kBankLufs;
+  for (int i = 3; i + 1 < argc; i += 2) {
     if (!std::strcmp(argv[i], "--only")) only = argv[i + 1];
     if (!std::strcmp(argv[i], "--target")) target = std::atof(argv[i + 1]);
     if (!std::strcmp(argv[i], "--runs")) g_runs = std::max(1, std::atoi(argv[i + 1]));
   }
   auto slurp = [](const char* path) { std::ifstream in(path); std::stringstream s; s << in.rdbuf(); return s.str(); };
-  std::vector<horde::BankPreset> factory;
-  if (!horde::translate_bank(slurp(argv[1]), factory)) { std::fprintf(stderr, "no factory bank\n"); return 1; }
   std::vector<preview::demo::Demo> demos;
   std::string error;
-  if (!preview::demo::read(slurp(argv[2]), factory, demos, error)) { std::fprintf(stderr, "%s\n", error.c_str()); return 1; }
-  const std::string dir = argv[3];
+  if (!preview::demo::read(slurp(argv[1]), demos, error)) { std::fprintf(stderr, "%s\n", error.c_str()); return 1; }
+  const std::string dir = argv[2];
   std::string all = "[\n";
   bool first = true;
   int failures = 0;
@@ -560,7 +476,7 @@ int main(int argc, char** argv) {
       (row.cls == horde::ParamClass::Morphable ? morphable : structural)++;
     }
     entry += ",\"supersaw\":" + num(supersaw) + ",\"morphable_rows_moving\":" + std::to_string(morphable) + ",\"structural_rows_moving\":" + std::to_string(structural) +
-             ",\"bass\":" + (d.bass ? "true" : "false") + ",\"routes\":" + std::to_string(d.routes.size());
+             ",\"bass\":" + (d.bass ? "true" : "false") + ",\"mod\":" + (d.mod.empty() ? "false" : "true");
     for (int c = 0; c < 4; ++c) lows.push_back({d.name, d.bass, c, corner[c].low_frac});
     entry += ",\"unison\":[[" + std::to_string(unison[0][0]) + "," + std::to_string(unison[0][1]) + "," + std::to_string(unison[0][2]) + "," +
              std::to_string(unison[0][3]) + "],[" + std::to_string(unison[1][0]) + "," + std::to_string(unison[1][1]) + "," + std::to_string(unison[1][2]) +

@@ -59,6 +59,7 @@ Schema build(const std::vector<const horde::ParamInfo*>& rows, const std::vector
   }
   if (auto engine = horde::make_engine())   // its texts before any state: what a document that names none gets
     for (int o = 0; o < 2; ++o) s.texts.push_back({o == 0 ? "osc1.ratios" : "osc2.ratios", engine->ratios(o), horde::kRatiosMaxBytes});
+  s.removed = horde::removed_row;
   for (int i = 0; i <= tables::count(); ++i) {
     Table t;
     t.name = tables::text(i);

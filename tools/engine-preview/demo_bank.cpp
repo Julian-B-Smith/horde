@@ -160,7 +160,7 @@ bool apply(horde::Engine& e, const ValueView& rows, bool corner, std::string& wh
 
 }  // namespace
 
-bool read(std::string_view json, const std::vector<horde::BankPreset>& factory, std::vector<Demo>& out, std::string& error) {
+bool read(std::string_view json, std::vector<Demo>& out, std::string& error) {
   out.clear();
   choc::value::Value doc;
   try {
@@ -178,8 +178,6 @@ bool read(std::string_view json, const std::vector<horde::BankPreset>& factory, 
     d.name = std::string(p["name"].getString());
     for (const Demo& other : out)
       if (other.name == d.name) { error = d.name + ": named twice"; return false; }
-    for (const auto& f : factory)
-      if (f.name == d.name) { error = d.name + ": a factory preset has this name"; return false; }
     if (p.hasObjectMember("description") && p["description"].isString()) d.description = std::string(p["description"].getString());
     double x;
     if (p.hasObjectMember("render") && p["render"].isObject()) {
@@ -209,35 +207,9 @@ bool read(std::string_view json, const std::vector<horde::BankPreset>& factory, 
       }
     }
 
-    // B.1's routes, only in the forms B.1 makes (horde_engine.h): ENV 2 or 3 to a blade's cut, cutHz or width.
-    if (p.hasObjectMember("routes")) {
-      const ValueView rs = p["routes"];
-      for (std::uint32_t i = 0; rs.isArray() && i < rs.size(); ++i) {
-        const ValueView r = rs[i];
-        Route route;
-        double env = 0;
-        if (!r.isObject() || !r.hasObjectMember("env") || !r.hasObjectMember("key") || !r.hasObjectMember("octaves") || !number_of(r["env"], env) || (env != 2 && env != 3) || !r["key"].isString() || !number_of(r["octaves"], route.octaves)) {
-          error = d.name + ": route " + std::to_string(i) + " is not {env 2 or 3, key, octaves}";
-          return false;
-        }
-        route.env = int(env);
-        route.key = std::string(r["key"].getString());
-        const auto ends = [&](const std::string& tail) { return route.key.size() > tail.size() && route.key.compare(route.key.size() - tail.size(), tail.size(), tail) == 0; };
-        const bool blade = route.key.find(".blade1.") != std::string::npos || route.key.find(".blade2.") != std::string::npos;
-        if (!horde::find_param(route.key) || !blade || !(ends(".cut") || ends(".cutHz") || ends(".width"))) {
-          error = d.name + ": route to " + route.key + ": B.1 routes reach only a blade's cut, cutHz or width";
-          return false;
-        }
-        d.routes.push_back(route);
-      }
-    }
-
-    const horde::BankPreset* base = nullptr;
-    if (p.hasObjectMember("base") && p["base"].isString()) {
-      for (const auto& f : factory)
-        if (f.name == p["base"].getString()) base = &f;
-      if (!base) { error = d.name + ": no factory preset " + std::string(p["base"].getString()); return false; }
-    }
+    if (p.hasObjectMember("mod")) d.mod = choc::json::toString(p["mod"]);
+    for (const char* gone : {"routes", "base"})   // the blade engine's: a route to a blade, a factory preset to start from
+      if (p.hasObjectMember(gone)) { error = d.name + ": no `" + gone + "` any more"; return false; }
     if (!p.hasObjectMember("corners") || !p["corners"].isArray() || p["corners"].size() != 4) { error = d.name + ": corners is not four objects"; return false; }
     const bool level_in_common = p.hasObjectMember("common") && p["common"].isObject() && p["common"].hasObjectMember("out.level");
     for (int c = 0; c < 4; ++c) {
@@ -246,10 +218,6 @@ bool read(std::string_view json, const std::vector<horde::BankPreset>& factory, 
       if (!level_in_common && !(corner.isObject() && corner.hasObjectMember("out.level"))) { error = where + ": no out.level (demo_bank.h)"; return false; }
       auto e = horde::make_engine();
       if (!e || !e->prepare(44100, 64)) { error = "no engine"; return false; }
-      if (base) {
-        const horde::LoadReport r = e->load_state(base->state);
-        if (!r.ok) { error = where + ": the base doesn't load: " + r.error; return false; }
-      }
       if (p.hasObjectMember("common")) {
         std::string common = d.name + " common";
         if (!apply(*e, p["common"], false, common, error)) return false;
@@ -280,6 +248,7 @@ bool read_tests(std::string_view json, std::vector<TestPatch>& out, std::string&
     t.name = std::string(p["name"].getString());
     if (p.hasObjectMember("glide") && !number_of(p["glide"], t.glide_s)) { error = t.name + ": glide"; return false; }
     if (p.hasObjectMember("trim") && !number_of(p["trim"], t.trim_db)) { error = t.name + ": trim"; return false; }
+    if (p.hasObjectMember("mod")) t.mod = choc::json::toString(p["mod"]);
     if (p.hasObjectMember("glideAlways")) t.glide_always = p["glideAlways"].getWithDefault<bool>(false);
     if (p.hasObjectMember("moves")) {
       const ValueView moves = p["moves"];
@@ -320,6 +289,7 @@ bool read_tests(std::string_view json, std::vector<TestPatch>& out, std::string&
     if (!e || !e->prepare(44100, 64)) { error = "no engine"; return false; }
     std::string where = t.name;
     if (!apply(*e, p["rows"], false, where, error)) return false;
+    if (p.hasObjectMember("ratios") && !e->set_ratios(0, p["ratios"].getWithDefault<std::string>(""))) { error = t.name + ": ratios"; return false; }
     t.state = e->save_state();
     if (p.hasObjectMember("corners")) {
       if (!p["corners"].isArray() || p["corners"].size() != 4) { error = t.name + ": corners is not four objects"; return false; }

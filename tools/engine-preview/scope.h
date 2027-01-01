@@ -10,6 +10,7 @@
 #include <vector>
 
 #include "horde_engine.h"
+#include "tables.h"
 
 namespace preview::scope {
 
@@ -27,7 +28,8 @@ inline constexpr std::string_view kBaked[] = {
     "noise.pitch", "noise.spread", "noise.lfsrKeytrack",
     "filter#.ring",
 };
-// The old engine's own, which leave with it.
+// The blade engine's, which left the engine with it: closed by name still, so none comes back open, and their ids stay
+// retired (host_ids.lock.json).
 inline constexpr std::string_view kBlades[] = {
     "osc#.blade#.*", "osc#.baseWave", "osc#.quantize", "osc#.stacking", "osc#.upperHears", "osc#.collisionPitch", "osc#.collisionBite",
 };
@@ -55,7 +57,20 @@ inline bool closed(std::size_t manifest_index) {
 }
 inline bool closed(const horde::ParamInfo& p) { return p.reserved || closed(std::string_view(p.key)); }
 
-// What a sound that names no value for a row starts it at, where that isn't the engine's default: `v`, or -1.
-inline double start_v(std::string_view key) { return matches(key, "osc#.distribution") ? 0 : -1; }   // "even", not the engine's JP-8000
+// What a sound that names no value for a row starts it at, where that isn't the engine's default: `v`, or -1. Every
+// oscillator starts as Init's: a saw (the engine starts on a sine), its members spread evenly (the engine: JP-8000).
+inline constexpr std::string_view kStartTable = "Sine to saw";   // its last frame is the saw
+inline double start_v(const horde::ParamInfo& p) {
+  const std::string_view key = p.key;
+  if (matches(key, "osc#.distribution")) return 0;
+  if (matches(key, "osc#.tablePos")) return 1;
+  if (matches(key, "osc#.table"))
+    for (int i = 1; i <= tables::count(); ++i)
+      if (kStartTable == tables::text(i)) return double(i) / double(p.steps - 1);
+  return -1;
+}
+
+// How many values of a stepped row a player has: the engine gives a filter's type room for types to come.
+inline int choices(const horde::ParamInfo& p) { return matches(p.key, "filter#.type") ? std::min(6, int(p.steps)) : int(p.steps); }
 
 }  // namespace preview::scope

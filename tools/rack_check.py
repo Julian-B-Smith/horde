@@ -299,10 +299,6 @@ def part_d(choc):
     cmd = ["cmake", "-S", str(ROOT / "tools/engine-preview"), "-B", str(b), "-G", "Unix Makefiles", "-DHORDE_PREVIEW_RTSAN=ON", f"-DCMAKE_CXX_COMPILER={cxx}", f"-DCMAKE_OBJCXX_COMPILER={cxx}", f"-DCMAKE_C_COMPILER={cc}",
            f"-DCMAKE_OBJC_COMPILER={cc}", f"-DCMAKE_OSX_SYSROOT={sdk}", f"-DHORDE_ENGINE2_DIR={export / 'engine2'}", f"-DHORDE_LIBS_DIR={libs}",
            f"-DHORDE_PREVIEW_BUILD_LABEL=engine {short}"] + [f"-D{var}={path}" for var, path in trees().items()]
-    # The bank C levelled on this commit, when C has built it: the same data, minutes not spent levelling it again.
-    bank = out / f"build-{short}" / "generated/bank_embedded.inc"
-    if bank.is_file():
-        cmd.append(f"-DHORDE_PREVIEW_BANK_INC={bank}")
     if run(cmd, BUILD / "preview-rtsan.configure.log") != 0:
         print(f"D  RED: configure failed (see {BUILD}/preview-rtsan.configure.log)")
         return False, None

@@ -234,6 +234,7 @@ class Fields {
     if (!v) throw Damage{at(name) + " is missing"};
     return want(*v, Json::Number, at(name)).number();
   }
+  std::size_t drop(bool (*gone)(std::string_view)) { return gone ? std::erase_if(left_, [&](const auto& m) { return gone(m.first); }) : 0; }
   std::string at(const std::string& name) const { return where_.empty() ? name : where_ + "." + name; }
   void rest(Unknown& keep, Notes& said) {
     if (HORDE_SOUND_PLANTED(kForgetUnknown)) return;
@@ -288,6 +289,7 @@ void read_values(const Json* object, const Schema& schema, bool per_corner, cons
     if (!v) rep.defaulted.add(f.at(k.name) + " = " + shown(k, k.def));
     out[k.name] = v ? read_value(k, *v, f.at(k.name), rep) : k.def;
   }
+  rep.removed += f.drop(schema.removed);
   f.rest(unknown, rep.unknown);
 }
 
@@ -450,6 +452,7 @@ void read_sound(const Json& doc, const Schema& schema, Sound& s, Report& rep) {
     for (const Key& k : schema.keys) if (k.per_corner) take(k.name);
     for (const TextKey& k : schema.texts) take(k.name);
     for (const auto& [slot, table] : schema.table_slots) take(slot);   // a table is chosen per corner, so it morphs as a key does
+    (void)m.drop(schema.removed);   // how a value that is gone followed the morph
     m.rest(s.unknown_morph, rep.unknown);
   }
   if (const Json* rack = f.take("rack"))

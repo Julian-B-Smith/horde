@@ -68,7 +68,7 @@ int main(int argc, char** argv) {
   {
     Host h, other;   // two instances on one folder, one playing, one not yet activated
     Patch p;
-    p.preset = 3;
+    p.preset = 4;
     put(h, p), put(other, p);
     h.activate();
     (void)ask(h, "\"type\":\"library\",\"op\":\"list\""), (void)ask(other, "\"type\":\"library\",\"op\":\"list\"");
@@ -106,7 +106,7 @@ int main(int argc, char** argv) {
                           Kind{"a waypoint law", "\"type\":\"waypointLaw\",\"law\":\"tin\",\"clamp\":false"},
                           Kind{"a lock", "\"type\":\"lock\",\"key\":\"osc1.detune\",\"offsets\":null"},
                           Kind{"a save into a corner", "\"type\":\"save\",\"index\":3"},
-                          Kind{"a factory preset", "\"type\":\"preset\",\"index\":7"}}) {
+                          Kind{"a factory preset", "\"type\":\"preset\",\"index\":8"}}) {
       (void)ask(h, kLoad);   // the same start for each, whatever the last one did
       const std::string was = sound_of(h);
       g_said.clear();

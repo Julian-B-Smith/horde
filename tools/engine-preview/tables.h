@@ -50,7 +50,7 @@ inline std::vector<horde::ParamInfo> page_rows(const std::vector<const horde::Pa
   for (const auto* p : all) {
     if (is_new_row(p->key)) continue;
     out.push_back(*p);
-    if (!std::strcmp(p->key, "osc1.unison") || !std::strcmp(p->key, "osc2.unison")) out.back().steps = kPageUnison, out.back().hi = kPageUnison;
+    if (std::string_view(p->key).ends_with(".unison")) out.back().steps = kPageUnison, out.back().hi = kPageUnison;
   }
   return out;
 }

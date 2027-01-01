@@ -133,7 +133,7 @@ Json parsed(const std::string& text) {
 std::vector<int> with_mod(int& tests) {   // the test patches that carry a table of their own
   Host h;
   std::vector<int> out;
-  for (tests = 0; patch_of(h, std::to_string(tests)).name.rfind("Test ", 0) == 0; ++tests) {
+  for (tests = 1; patch_of(h, std::to_string(tests)).name.rfind("Test ", 0) == 0; ++tests) {
     put(h, preset(tests));
     Json d = parsed(document(h));
     for (Json& r : d.find("mod")->find("routes")->items)
@@ -392,7 +392,7 @@ void cpu(const char* path) {
       Host h;
       Events first;
       first.param(h.id("Preset"), 1);
-      put(h, preset(1));   // Test 2: five members, no routes of its own once they are taken out
+      put(h, preset(2));   // Test 2: five members, no routes of its own once they are taken out
       Json d = parsed(document(h));
       if (Json* mod = d.find("mod")) mod->find("routes")->items.clear();
       for (Json& c : d.find("corners")->items) if (Json* old = c.find("routes")) old->items.clear();
@@ -432,12 +432,12 @@ int main(int argc, char** argv) {
   if (!hook_works()) return 2;
   int tests = 0;
   const std::vector<int> own = with_mod(tests);
-  say("tests", own.size() >= 4, "test patches with routes from more than envelopes", fmt("%zu of %d", own.size(), tests));
+  say("tests", own.size() >= 4, "test patches with routes from more than envelopes", fmt("%zu of %d", own.size(), tests - 1));
 
   // The page's messages.
   {
     Host h;
-    put(h, preset(1));
+    put(h, preset(2));
     h.activate();
     page(h, "\"type\":\"hello\"");
     const auto held = [&](const std::string& text) { return document(h).find(text) != std::string::npos; };
@@ -469,7 +469,7 @@ int main(int argc, char** argv) {
   {
     std::string deaf;
     Host h;
-    put(h, preset(1));
+    put(h, preset(2));
     h.activate();
     wire_up(h, false);
     const std::string text = document(h);
@@ -485,7 +485,7 @@ int main(int argc, char** argv) {
     say("heard", !same(whole, piece(h, text, 0, 90)) && same(whole, piece(h, text, 0, 120)), "a synced LFO follows the host's tempo", "");
   }
   std::vector<int> all = own;
-  for (int more : {1, 4, 11, tests + 20}) all.push_back(more);   // poly, mono with bank routes, the pad, the factory bank
+  for (int more : {2, 5, 12, tests + 1, tests + 4}) all.push_back(more);   // poly, mono with moves, the pad, a demo with routes, one without
   for (int at : all) {
     std::string name;
     { Host h; name = patch_of(h, std::to_string(at)).name; }
@@ -507,7 +507,7 @@ int main(int argc, char** argv) {
   // Every way a table reaches the audio thread, watched.
   {
     Host h;
-    put(h, preset(1));
+    put(h, preset(2));
     h.activate();
     (void)play(h, kNote, kBlock);
     allocations = 0;
@@ -538,7 +538,7 @@ int main(int argc, char** argv) {
   // Damaged: refused whole.
   {
     Host h;
-    put(h, preset(own.empty() ? 0 : own[0]));
+    put(h, preset(own.empty() ? 1 : own[0]));
     const std::string held = document(h);
     Json d = parsed(held);
     d.find("mod")->find("routes")->items.push_back(parsed("{\"source\":3}"));
@@ -552,7 +552,7 @@ int main(int argc, char** argv) {
     const auto loaded = [&] { Host h; return h.load(text) ? piece(h, "", 0) : Audio{}; };
     {
       Host h;
-      put(h, preset(1));
+      put(h, preset(2));
       h.activate();
       wire_up(h, false);
       text = document(h);

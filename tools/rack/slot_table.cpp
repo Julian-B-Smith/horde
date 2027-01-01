@@ -212,6 +212,7 @@ SlotTable build_slot_table(const std::vector<ModuleSource>& modules, const std::
       else if (okeys.isObject() && okeys.hasObjectMember(k.address.c_str())) {
         word = text(okeys[k.address.c_str()], "law");
         overlay_mod = flag(okeys[k.address.c_str()], "mod");
+        k.automate = !okeys[k.address.c_str()].hasObjectMember("automate") || flag(okeys[k.address.c_str()], "automate");
       }
       if (word.empty()) { why = k.address + " has no law: neither its manifest nor tools/rack/law/" + src.key + ".json gives one"; break; }
       k.mod = p.hasObjectMember("mod") ? flag(p, "mod") : overlay_mod;

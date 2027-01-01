@@ -8,8 +8,6 @@
 #   each hosted module's tree, read only, and HORDE_FOUNDATIONS_DIR: the variables tools/rack/modules.json names (below)
 #   HORDE_PREVIEW_RTSAN   ON: B718's RealtimeSanitizer build alone (below; tools/rack_check.py part D configures it with
 #                         the sanitizer compiler): no wrapper, no plug-in formats, no SDK download
-#   HORDE_PREVIEW_BANK_INC  an already levelled bank_embedded.inc from this same engine commit, copied instead of levelled
-#                         again (minutes); part D passes part C's
 cmake_minimum_required(VERSION 3.20)
 # 13.3, not 11.0 as before B710: a hosted module's core (B710's) writes numbers with std::to_chars for double (no locale,
 # no allocation, any thread), which libc++ offers from macOS 13.3. Lowering only that module's target would leave a
@@ -159,49 +157,33 @@ add_custom_target(preview_page DEPENDS ${PAGE_H})
 # EXCLUDE_FROM_ALL: the engine's suite and test builds stay unbuilt; only the two libraries below link here.
 add_subdirectory(${HORDE_ENGINE2_DIR} ${CMAKE_BINARY_DIR}/engine2 EXCLUDE_FROM_ALL)
 
-# The levelled bank, generated once per engine export (level_bank takes minutes, and a host can't wait for it), and
-# B645's demo bank after it (demo_bank.json: four corners and the morph's settings per preset).
-add_executable(gen_bank gen_bank.cpp demo_bank.cpp morph_core.cpp)
-target_include_directories(gen_bank PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${PREVIEW_CHOC_DIR})
-target_link_libraries(gen_bank PRIVATE horde_engine2_bank)
-set(BANK_INC ${CMAKE_BINARY_DIR}/generated/bank_embedded.inc)
-if(HORDE_PREVIEW_BANK_INC)
-  add_custom_command(OUTPUT ${BANK_INC}
-    COMMAND ${CMAKE_COMMAND} -E make_directory ${CMAKE_BINARY_DIR}/generated
-    COMMAND ${CMAKE_COMMAND} -E copy ${HORDE_PREVIEW_BANK_INC} ${BANK_INC}
-    DEPENDS ${HORDE_PREVIEW_BANK_INC}
-    COMMENT "Copying the bank already levelled on this engine commit")
-else()
-add_custom_command(OUTPUT ${BANK_INC}
-  COMMAND ${CMAKE_COMMAND} -E make_directory ${CMAKE_BINARY_DIR}/generated
-  COMMAND nice -n 10 $<TARGET_FILE:gen_bank> ${HORDE_ENGINE2_DIR}/data/bank/presets.json ${CMAKE_CURRENT_SOURCE_DIR}/demo_bank.json ${BANK_INC}
-  DEPENDS gen_bank ${HORDE_ENGINE2_DIR}/data/bank/presets.json ${CMAKE_CURRENT_SOURCE_DIR}/demo_bank.json
-  COMMENT "Levelling the bank")
-endif()
-# The test patches (test_bank.json), which a wavetable build puts in front of the bank and opens on (ADR-439). Generated
-# apart, from the levelled bank, so changing one never levels the bank again; empty where they are off.
+# The sounds it comes with (bank.h): Init and the test patches (test_bank.json), levelled as they are written, which a host
+# can't wait for, and B645's demos after them (demo_bank.json: four corners and the morph's settings per preset). Apart, so
+# trying a demo levels nothing again.
 # The modulation (ADR-439 A3): the mapping core and the shell's side of it, in every target with preview_plugin.cpp.
 set(MOD_SRC mod_patch.cpp ${HORDE_REPO_ROOT}/tools/mapping/mapping.cpp)
-option(HORDE_PREVIEW_TEST_PATCHES "Put test_bank.json's patches in front of the bank" OFF)
+foreach(gen gen_bank gen_tests)
+  add_executable(${gen} ${gen}.cpp ${MOD_SRC} sound_document.cpp glide_voice.cpp demo_bank.cpp morph_core.cpp)
+  target_include_directories(${gen} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${HORDE_REPO_ROOT}/tools ${HORDE_REPO_ROOT}/src ${PREVIEW_CHOC_DIR})
+  target_link_libraries(${gen} PRIVATE horde_engine2)
+endforeach()
+set(BANK_INC ${CMAKE_BINARY_DIR}/generated/bank_embedded.inc)
 set(TEST_INC ${CMAKE_BINARY_DIR}/generated/test_embedded.inc)
-if(HORDE_PREVIEW_TEST_PATCHES)
-  if(EXISTS ${TEST_INC})   # the empty one an OFF configure of this tree wrote is newer than what the rule below reads
-    file(STRINGS ${TEST_INC} none REGEX "kTestSize = 0;")
-    if(none)
-      file(REMOVE ${TEST_INC})
-    endif()
-  endif()
-  add_executable(gen_tests gen_tests.cpp ${MOD_SRC} sound_document.cpp glide_voice.cpp demo_bank.cpp morph_core.cpp ${BANK_INC})
-  target_include_directories(gen_tests PRIVATE ${CMAKE_BINARY_DIR}/generated ${CMAKE_CURRENT_SOURCE_DIR} ${HORDE_REPO_ROOT}/tools ${HORDE_REPO_ROOT}/src ${PREVIEW_CHOC_DIR})
-  target_link_libraries(gen_tests PRIVATE horde_engine2_bank)
-  add_custom_command(OUTPUT ${TEST_INC}
-    COMMAND nice -n 10 $<TARGET_FILE:gen_tests> ${CMAKE_CURRENT_SOURCE_DIR}/test_bank.json ${TEST_INC}
-    DEPENDS gen_tests ${CMAKE_CURRENT_SOURCE_DIR}/test_bank.json
-    COMMENT "Levelling the test patches")
+# The preview build is smoke.cpp's, whose checks need a dry bank it knows; horde, the product, carries the test patches.
+if(HORDE_PRODUCT)
+  set(TEST_JSON ${CMAKE_CURRENT_SOURCE_DIR}/test_bank.json)
 else()
-  file(CONFIGURE OUTPUT ${TEST_INC} @ONLY
-       CONTENT "static const EmbeddedPreset kTests[] = {{\"\", \"\", nullptr, 0, 0, false}};\nstruct TestGlide { int param; double units; };\nstatic const TestGlide* const kTestGlides[] = {nullptr};\nstatic const char* const kTestMods[] = {\"\"};\ninline constexpr int kTestSize = 0;\n")
+  set(TEST_JSON ${CMAKE_CURRENT_SOURCE_DIR}/smoke_bank.json)
 endif()
+file(MAKE_DIRECTORY ${CMAKE_BINARY_DIR}/generated)
+add_custom_command(OUTPUT ${BANK_INC}
+  COMMAND nice -n 10 $<TARGET_FILE:gen_bank> ${CMAKE_CURRENT_SOURCE_DIR}/demo_bank.json ${BANK_INC}
+  DEPENDS gen_bank ${CMAKE_CURRENT_SOURCE_DIR}/demo_bank.json
+  COMMENT "Writing the demos")
+add_custom_command(OUTPUT ${TEST_INC}
+  COMMAND nice -n 10 $<TARGET_FILE:gen_tests> ${TEST_JSON} ${TEST_INC}
+  DEPENDS gen_tests ${TEST_JSON}
+  COMMENT "Levelling the test patches")
 add_custom_target(bank_embedded DEPENDS ${BANK_INC} ${TEST_INC})
 
 if(HORDE_PREVIEW_WEBVIEW)
@@ -230,7 +212,7 @@ endforeach()
 string(APPEND PREVIEW_TEST_BANK_FX "fx.end\\n")
 file(WRITE ${CMAKE_BINARY_DIR}/generated/test_bank_fx.inc
      "// Generated by tools/engine-preview/CMakeLists.txt for preview-testfx (B714 S2 round 3). Do not edit.\n"
-     "constexpr const char* kTestBankFxPreset = \"Glass horde pad\";\n"
+     "constexpr const char* kTestBankFxPreset = \"Smoke pad\";\n"
      "constexpr const char* kTestBankFx = \"${PREVIEW_TEST_BANK_FX}\";\n")
 
 # B718: the RealtimeSanitizer build (tools/rack_check.py part D configures it with the sanitizer compiler, so the engine
@@ -260,7 +242,7 @@ if(HORDE_PREVIEW_RTSAN)
   add_executable(preview-rtsan-smoke smoke.cpp morph_core.cpp glide_voice.cpp)
   add_dependencies(preview-rtsan-smoke bank_embedded)
   target_include_directories(preview-rtsan-smoke PRIVATE ${CMAKE_BINARY_DIR}/generated ${CMAKE_CURRENT_SOURCE_DIR} ${HORDE_REPO_ROOT}/tools ${HORDE_REPO_ROOT}/shared ${HORDE_REPO_ROOT}/src ${PREVIEW_CHOC_DIR})
-  target_link_libraries(preview-rtsan-smoke PRIVATE clap horde_engine2_bank)
+  target_link_libraries(preview-rtsan-smoke PRIVATE clap horde_engine2)
   target_compile_definitions(preview-rtsan-smoke PRIVATE HORDE_PREVIEW_SMOKE_RTSAN)
   target_compile_options(preview-rtsan-smoke PRIVATE -fsanitize=realtime -g -fno-omit-frame-pointer)
   target_link_options(preview-rtsan-smoke PRIVATE -fsanitize=realtime)
@@ -562,7 +544,7 @@ add_executable(preview-smoke smoke.cpp morph_core.cpp glide_voice.cpp)
 add_dependencies(preview-smoke bank_embedded)
 # choc for its JSON reader alone (B711): the hello reply's test-row descriptors are read as JSON, not by string search.
 target_include_directories(preview-smoke PRIVATE ${CMAKE_BINARY_DIR}/generated ${CMAKE_CURRENT_SOURCE_DIR} ${HORDE_REPO_ROOT}/tools ${HORDE_REPO_ROOT}/shared ${HORDE_REPO_ROOT}/src ${PREVIEW_CHOC_DIR})
-target_link_libraries(preview-smoke PRIVATE clap horde_engine2_bank)
+target_link_libraries(preview-smoke PRIVATE clap horde_engine2)
 
 # What tools/short_check.py drives (ADR-439): only the plug-in's own interface, so it links nothing of the engine.
 add_executable(preview-short-probe short_probe.cpp)
@@ -624,7 +606,7 @@ target_compile_definitions(preview-bridge-test PRIVATE "HORDE_PREVIEW_FIXTURES=\
 add_executable(preview-frames-dump frames_dump.cpp)
 add_dependencies(preview-frames-dump bank_embedded)
 target_include_directories(preview-frames-dump PRIVATE ${CMAKE_BINARY_DIR}/generated ${CMAKE_CURRENT_SOURCE_DIR})
-target_link_libraries(preview-frames-dump PRIVATE clap horde_engine2_bank)
+target_link_libraries(preview-frames-dump PRIVATE clap horde_engine2)
 
 # B642's drop-out probe: holds a chord while the pad moves over four corners, times every block and looks for gaps.
 # preview-morph-wholespan is its measurement build: the morph's events ride in the host's whole span (not cut at every
@@ -647,7 +629,7 @@ target_link_libraries(preview-morph-hole PRIVATE horde_engine2)
 # differ. It reads demo_bank.json through the same reader as gen_bank, so it measures what the plug-in embeds.
 add_executable(preview-demo-render demo_render.cpp demo_bank.cpp morph_core.cpp)
 target_include_directories(preview-demo-render PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${HORDE_REPO_ROOT}/shared ${PREVIEW_CHOC_DIR})
-target_link_libraries(preview-demo-render PRIVATE horde_engine2_bank)
+target_link_libraries(preview-demo-render PRIVATE horde_engine2)
 
 # The root build's VST3 host drive (tools/vst3_save_bench.cpp: CFBundle, bundleEntry, the factory, initialize, setState
 # with no component handler or, --handler-first, after one, then every value read through the controller), built here on demand, against this tree's own VST3 SDK, so tools/vst3_restore_order_check.py

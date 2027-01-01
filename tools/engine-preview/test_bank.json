@@ -1,6 +1,9 @@
 {
-  "_about": "The test patches a wavetable build opens on (gen_tests.cpp, ADR-439), until the factory bank is voiced for tables. Rows are the engine's keys, in their units or option names, over its defaults; blades stay off. glide in seconds, trim in dB off the levelled Level (so an eight-note chord peaks under -6 dBFS). glideSet: glide_voice.h's settings by name, in units or option names, over glide's. moves: an envelope on a table's position, per note, amount 1 the whole table. corners: a pad patch's own rows at A to D over `rows`, and morph: its settings (demo_bank.json's). fx: \"<slot> <module>\", its keys in units. mod: routes, LFOs and macros in the saved sound's own form (mod_patch.h); a row left out is at its default.",
+  "_about": "Init, then the test patches (gen_tests.cpp, ADR-439), until the factory bank is voiced. Init stays first: it is what a new instance plays, one saw with no effect, no mapping and no drift, and a saved song numbers the tests from it (bank.h). Rows are the engine's keys, in their units or option names, over its defaults. glide in seconds, trim in dB off the levelled Level (so an eight-note chord peaks under -6 dBFS). glideSet: glide_voice.h's settings by name, in units or option names, over glide's. moves: an envelope on a table's position, per note, amount 1 the whole table. corners: a pad patch's own rows at A to D over `rows`, and morph: its settings (demo_bank.json's). fx: \"<slot> <module>\", its keys in units. mod: routes, LFOs and macros in the saved sound's own form (mod_patch.h); a row left out is at its default.",
   "patches": [
+    {"name": "Init",
+     "rows": {"voice.polyphony": 8, "osc1.table": "Sine to saw", "osc1.tablePos": 1, "osc1.unison": 1, "osc1.distribution": "even", "osc1.driftDepth": 0}},
+
     {"name": "Test 1 Vowel choir",
      "rows": {"voice.polyphony": 8, "osc1.table": "Vowel", "osc1.tablePos": 0.1, "osc1.unison": 6, "osc1.detune": 0.16, "osc1.distribution": "Gaussian", "osc1.coupling": 0.12, "osc1.driftDepth": 7, "osc1.driftRate": 0.35, "osc1.phaseRandom": 100, "osc1.width": 0.9,
               "env1.attack": 0.45, "env1.decay": 2, "env1.sustain": 0.85, "env1.release": 1.4,

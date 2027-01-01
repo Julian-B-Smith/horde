@@ -240,8 +240,8 @@ struct NoteSlot {
 
 // What one `observe` is built from. Section 3 pins its decoded shape:
 //   {sounding, voices: [{level, env: [4 stages], notes: {key, vel, gate}, osc: [{R, psi, frame, phases, levels,
-//    blades: [{pos, width}]}]}], meters: {osc1, osc2, sub, noise, osc3, out: {peak, clip}, slots: [..] (B714)},
-//    latches: {clip, nonFinite},     Osc 3 is the third of `osc`, null until asked for, with no blades
+//    blades: []}]}], meters: {osc1, osc2, sub, noise, osc3, out: {peak, clip}, slots: [..] (B714)},
+//    latches: {clip, nonFinite},     Osc 3 is the third of `osc`, null until asked for. `blades` is empty: they left the engine
 //    counters: {IF-9's}}
 // plus, only when want.summed asks (B632; section 3 has no shape for it, so this is the simplest): summed: {rate,
 // samples: [..]}, the plug-in's own output, mono ((L + R) / 2), the newest window, every 16th sample.
