@@ -8,6 +8,20 @@
    "to": "dde27f8c80e59a26f0bf5d120d231bcd83cbc422",
    "adr": "ADR-438",
    "migration": "ADR-438"
+  },
+  {
+   "field": "base:tools/engine-preview/demo_bank.json",
+   "from": "2ab3a3cde4e0a1715d2310ad0d6ed4abdff1449654b8935906f9aa2261b71bda",
+   "to": "915fc941dbea63d3d9274a46a00184a83ce5720655d955f2df12cfaeda980899",
+   "adr": "ADR-439",
+   "migration": "ADR-439"
+  },
+  {
+   "field": "base:tools/engine-preview/test_bank.json",
+   "from": "45a1057b9146d01bcc86b80000f3d4f5ff3157de1e8cf5a25f013dae6250a3fc",
+   "to": "312a6f9760b386ce02e33b618cc0baeb1205dc7a7fcdd8e8d727e1cbb86fce81",
+   "adr": "ADR-439",
+   "migration": "ADR-439"
   }
  ],
  "defaults": {

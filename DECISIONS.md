@@ -16090,6 +16090,17 @@ ADR-432 (the human's four rulings by poll, 2026-12-16; the lead's PR #1585) hand
 
 **FX device (ADR-254):** the pad, the limiter and Sluice's slot are the rack's or the shell's shared part, so it gets them. **CPU:** 18,071 instructions a sample at 8 voices on the median sound, 51,468 on the heaviest. **State:** as above; no migration rewrites a project.
 
+**Amendment A9 (the human, 2027-01-02): the four check changes of the joined build.** "Go for it. Once I've had a chance to play with it I can decide whether to bring anything back in." It answers the lead's question, "Do you approve all four check changes in the table, and should I install build 47 over build 43 now that Live is closed, keeping 43 as a backup?" The four:
+
+- **Starting sounds:** `tools/engine-preview/demo_bank.json` and `tools/engine-preview/test_bank.json` hold new sounds (A7, A8). **Migration:** a project saved as horde (new)'s sound document holds the sound itself and doesn't move. An older save names its sound and stores only the changes to it, so on a re-voiced one it plays the new sound under those changes, and the load says so.
+- **Test limits:** 21 new files' limits are registered, and `tools/engine-preview/smoke.cpp` gains five; none of its old ones moved.
+- **Weakened checks:** one import-order note in `tools/sound_document_check.py`, and two tools that say why `./verify` doesn't run them: `tools/rack/manifest_from_pin.py` and `tools/short_check.py`, which needs a built plug-in.
+- **Build settings:** four new test programs' compile flags are pinned.
+
+Not approved by this, and still red outside `./verify`: the click check, and the engine suite's 7.3, 7.5, 7.6 and 9.2. They wait for the human's ears.
+
+**FX device (ADR-254):** none. **CPU:** none. **State:** as the first bullet says.
+
 ## GUI-100 — Inside the plug-in, GUI 3 is the 1.0 page: the approved scope's controls only, from a layer over the shell's data (2026-12-31)
 
 The lead asked for this page on 2026-12-31 (ADR-439), from the scope sheet the human approved that day. The layout choices below are this session's readings, for the human to change once they have played it.
