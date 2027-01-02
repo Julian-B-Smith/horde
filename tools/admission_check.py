@@ -14,15 +14,16 @@ The SLOT rows wait for the shell (B398) and are listed in the report as such, ne
 A6 tests 4-6, A7, A13, A14, A16. CPU is never a gate (ADR-187 §8, RS-8.3): A10's one timing is a
 reported figure.
 
-    tools/admission_check.py [--module scape|kiln-eq|kiln-drive|mangle]
+    tools/admission_check.py [--module scape|kiln-eq|kiln-drive|mangle|bulwark-limiter|bulwark-comp|echo]
 
 With no argument (what ./verify full calls) EVERY module below is run, in order: Scape, Kiln's EQ,
-Kiln's drive (B605, ADR-351), Mangle (B726, Mangle seq 8). Each is judged on its own and the run is
+Kiln's drive (B605, ADR-351), Mangle (B726, Mangle seq 8), Bulwark's limiter and compressor, Echo. Each is judged on its own and the run is
 RED if any one is.
 
 THE MODULE'S TREE is located at run time, never committed: $HORDE_SCAPE_DIR, else
 ~/Documents/Claude/synthetic-worlds/Scape; $HORDE_KILN_DIR, else ~/Documents/Claude/synthetic-worlds/Kiln;
-$HORDE_MANGLE_DIR, else ~/Documents/Claude/synthetic-worlds/Mangle (all expanded here). A missing tree prints SKIPPED for that module and does not fail the run:
+$HORDE_MANGLE_DIR, else ~/Documents/Claude/synthetic-worlds/Mangle; $HORDE_BULWARK_DIR and $HORDE_ECHO_DIR likewise (all
+expanded here). A missing tree prints SKIPPED for that module and does not fail the run:
 nothing was measured, and nothing says GREEN (the convention of tools/rtsan_check.py). When only
 SOME modules are skipped, the last stdout line and the `KIT-GATE skipped:` receipt line name the
 modules that were not measured and the ones that were: a green run beside a skip is a partial
@@ -113,6 +114,7 @@ HARNESS_SRC = os.path.join(ROOT, "tools", "admission")
 BUDGETS = os.path.join(HARNESS_SRC, "state_budgets.json")   # A19's figures (ADR-401, B701)
 # A19's plants that judge patch text: they run only where the figure counts patch text (Ctx::counts)
 PATCH_TEXT_PLANTS = ("patch-text-over", "preset-text-over")
+OWN_COUNT_PLANTS = ("own-over",)   # and those that judge a count the adapter gives (counts: own)
 
 # Kiln's sources and the harness's, for naming a sanitizer report's frame (both Kiln modules)
 KILN_SOURCES = ("eq.cpp", "eq_design.cpp", "drive.cpp", "drive_dsp.cpp", "manifest.cpp", "patch.cpp", "eq.h", "drive.h",
@@ -121,6 +123,8 @@ KILN_SOURCES = ("eq.cpp", "eq_design.cpp", "drive.cpp", "drive_dsp.cpp", "manife
 MANGLE_SOURCES = ("classic_crush.cpp", "engine.cpp", "modes.cpp", "period_lock.cpp", "mangle_module.cpp", "manifest.cpp",
                   "patch.cpp", "classic_crush_impl.h", "engine_impl.h", "period_lock_impl.h", "mangle_module_impl.h",
                   "harness.cpp", "mangle_adapter.cpp", "plants.h")
+
+BULWARK_SOURCES = ("abi.h", "limiter.h", "compressor.h", "state.h", "ramp.h", "meters.h", "harness.cpp", "bulwark_adapter.cpp", "plants.h")
 
 MODULES = {
     "scape": {
@@ -171,6 +175,39 @@ MODULES = {
         "needs_foundations": True,
         "sources": MANGLE_SOURCES,
     },
+    # Bulwark's two faces share one build and one budget row; Bulwark and Echo ship no manifest in the shape A1 reads, so
+    # A1's text half judges horde's transcription of it (tools/rack/manifests/), the one the rack reads.
+    "bulwark-limiter": {
+        "name": "Bulwark limiter",
+        "env": "HORDE_BULWARK_DIR",
+        "rev_env": "HORDE_BULWARK_REV",
+        "default": "~/Documents/Claude/synthetic-worlds/Bulwark",
+        "marker": os.path.join("core", "include", "bulwark", "abi.h"),
+        "cmake_var": "HORDE_BULWARK_DIR",
+        "build": "bulwark",
+        "budget": "bulwark",
+        "sources": BULWARK_SOURCES,
+    },
+    "bulwark-comp": {
+        "name": "Bulwark compressor",
+        "env": "HORDE_BULWARK_DIR",
+        "rev_env": "HORDE_BULWARK_REV",
+        "default": "~/Documents/Claude/synthetic-worlds/Bulwark",
+        "marker": os.path.join("core", "include", "bulwark", "abi.h"),
+        "cmake_var": "HORDE_BULWARK_DIR",
+        "build": "bulwark",
+        "budget": "bulwark",
+        "sources": BULWARK_SOURCES,
+    },
+    "echo": {
+        "name": "Echo",
+        "env": "HORDE_ECHO_DIR",
+        "rev_env": "HORDE_ECHO_REV",
+        "default": "~/Documents/Claude/synthetic-worlds/Echo",
+        "marker": os.path.join("core", "include", "echo", "engine.h"),
+        "cmake_var": "HORDE_ECHO_DIR",
+        "sources": ("engine.h", "state.h", "params.h", "ftz.h", "harness.cpp", "echo_adapter.cpp", "plants.h"),
+    },
 }
 
 FOUNDATIONS = {
@@ -204,6 +241,7 @@ LINE = re.compile(r"^(FAIL|NOTE|DETAIL|ROW) (A\d+)(?: (\S+))? :: (.*)$")
 def ruled_budget(module):
     """-> (bytes, row) of the module's ruled per-corner figure in tools/admission/state_budgets.json,
     or (None, reason). Read on every call, so the table is the one place a figure lives."""
+    module = MODULES.get(module, {}).get("budget", module)   # two faces of one module share its row
     try:
         with open(BUDGETS, encoding="utf-8") as f:
             row = json.load(f)["modules"][module]
@@ -492,6 +530,8 @@ def run_module(module):
         what = rest.removeprefix(":: ")
         if pid in PATCH_TEXT_PLANTS and brow.get("counts") != "patch-text":
             continue   # the row judges no patch text for this module (its figure counts something else)
+        if pid in OWN_COUNT_PLANTS and brow.get("counts") != "own":
+            continue
         rc, pout, perr = harness(exe, module, tree, "--plant", pid, "--rows", prow, "--no-readings")
         clean = set(rows.get(prow, {}).get("fails", {}))
         planted = parse(pout).get(prow, {"fails": {}})["fails"] if rc == 0 else {}

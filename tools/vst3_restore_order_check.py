@@ -186,7 +186,7 @@ def cache_args(tree):
     """-D for every HORDE_* and FETCHCONTENT_SOURCE_DIR_* entry of the patched tree's cache: the control is configured
     as that tree was (engine export, libs, module trees, page, SDK sources), but for its label and its bank."""
     text = (tree / "CMakeCache.txt").read_text(encoding="utf-8", errors="replace")
-    out = [f"-D{k}={v}" for k, v in CARRIED.findall(text) if k not in ("HORDE_PREVIEW_BANK_INC", "HORDE_PREVIEW_BUILD_LABEL")]
+    out = [f"-D{k}={v}" for k, v in CARRIED.findall(text) if k != "HORDE_PREVIEW_BUILD_LABEL"]
     libs = dict(CARRIED.findall(text)).get("HORDE_LIBS_DIR")
     return out, pathlib.Path(libs) if libs else None
 
@@ -471,13 +471,10 @@ def configure_control(tree, errs):
     plant an interrupted run left in its preview-impl is stripped first (plant_impl)."""
     args, libs = cache_args(tree)
     CONTROL.mkdir(parents=True, exist_ok=True)
-    bank = tree / "generated/bank_embedded.inc"
     # No build type here, as rack_check's part D: tools/engine-preview/CMakeLists.txt defaults to Release itself, as
     # the patched tree (build.sh's Release) is built.
     cfg = ["cmake", "-S", str(cwp.ROOT / "tools/engine-preview"), "-B", str(CONTROL), "-G", "Unix Makefiles",
            "-DHORDE_PREVIEW_BUILD_LABEL=unpatched-wrapper control"] + args
-    if bank.is_file():
-        cfg.append(f"-DHORDE_PREVIEW_BANK_INC={bank}")   # the bank part C levelled: the same data, not levelled again
     log = rack_check.BUILD / "vst3-control.configure.log"
     if rack_check.run(cfg, log) != 0:
         errs.append(f"the control did not configure ({log})")

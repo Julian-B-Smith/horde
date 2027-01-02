@@ -25,6 +25,8 @@
 #include <ctime>
 #include <fstream>
 #include <iterator>
+#include <optional>
+#include <random>
 #include <sstream>
 #include <string>
 #include <thread>
@@ -36,8 +38,12 @@
 #include "bank.h"
 #include "bridge_ext.h"
 #include "flush_to_zero.h"
+#include "glide_voice.h"
+#include "manifest/manifest.h"
 #include "horde_engine.h"
+#include "scope.h"
 #include "morph_core.h"
+#include "product_identity.h"
 #include "state_dump.h"
 #include "choc/text/choc_JSON.h"
 
@@ -145,6 +151,16 @@ bool heard_push(const clap_output_events_t* l, const clap_event_header_t* h) {
   return true;
 }
 
+// The bank's entries and the demos carry no FX; most of the test patches carry a reverb, and a build that has them opens
+// on the first. So a check that needs a dry rack asks for an entry with none, never for entry 0.
+bool wet(int preset) { return *kBank[preset].fx != 0; }
+int dry_entry(int not_a = -1, int not_b = -1) {
+  for (int i = 0; i < kBankSize; ++i)
+    if (!wet(i) && i != not_a && i != not_b) return i;
+  return 0;
+}
+
+const char* before_master = nullptr;   // --migration's reference, whose bridge ends before master_in
 struct Loaded {
   // B714 S2: a preset change loads the preset's FX, dry for every bank entry (RS-6.15), where it used to keep them. A
   // check written before S2 that sets slots up and then changes preset (fresh() below) turns this on, and every rack
@@ -155,6 +171,9 @@ struct Loaded {
   // S2 round 6: the re-send is held to the rack it replaces, not only to its host values: a save's fx lines after the
   // re-send block (units at %.17g) must equal those before the change (HeldFx, checked in main with its control).
   bool hold_fx = false;
+  // The master stage is left out of a check's path unless it asks (preview_bridge_ext::master_in): these checks hold the
+  // plug-in to the engine's samples and to slots they switch, and the stage delays every sound. master_checks hears it.
+  bool master = false;
   void* library = nullptr;
   const clap_plugin_t* plugin = nullptr;
   const clap_plugin_params_t* params = nullptr;
@@ -178,6 +197,8 @@ struct Loaded {
     if (!factory || factory->get_plugin_count(factory) != 1) return false;
     plugin = factory->create_plugin(factory, &kHost, factory->get_plugin_descriptor(factory, 0)->id);
     if (!plugin || !plugin->init(plugin)) return false;
+    const auto* bridge = static_cast<const preview_bridge_ext*>(plugin->get_extension(plugin, kPreviewBridgeExt));
+    if (bridge && path != before_master) bridge->master_in(plugin, master);
     params = static_cast<const clap_plugin_params_t*>(plugin->get_extension(plugin, CLAP_EXT_PARAMS));
     state = static_cast<const clap_plugin_state_t*>(plugin->get_extension(plugin, CLAP_EXT_STATE));
     if (params && state_dump_dir()) {   // B745: this build's host parameters, so the check can map a chunk's row ids
@@ -234,6 +255,23 @@ int lines_apart(const std::string& a, const std::string& b) {
   return int(d.size());
 }
 
+// The trip guard (trip_guard.h) mutes past +6 dBFS and stays muted, so a render that trips it silences the checks after
+// it, some of which compare two silences and pass. Every block played here is watched instead: a trip is red
+// (trip_verdict, at the end) unless it falls inside a HotRender, and one of those clears the mute it earned.
+// Off for a build made before the guard, whose bridge has no such call (--migration's reference).
+bool watch_trips = false, hot_render = false;
+std::vector<std::string> unplanned_trips;
+void watch_trip(const clap_plugin_t* plugin) {
+  if (!watch_trips || hot_render) return;
+  const auto* bridge = static_cast<const preview_bridge_ext*>(plugin->get_extension(plugin, kPreviewBridgeExt));
+  const std::string why = bridge ? bridge->trip(plugin) : "";
+  if (why.empty()) return;
+  if (unplanned_trips.empty() || unplanned_trips.back() != why) {   // muted from here on, so every later block says it again
+    std::printf("     the trip guard muted a render that isn't meant to be hot: %s\n", why.c_str());
+    unplanned_trips.push_back(why);
+  }
+}
+
 void process(const clap_plugin_t* plugin, Events& events, float* l, float* r, std::uint32_t frames, Heard* heard = nullptr) {
   HeldFx compare{nullptr, nullptr, {}, {}};
   for (std::size_t i = 0; i < held_fx.size(); ++i) {
@@ -274,33 +312,55 @@ void process(const clap_plugin_t* plugin, Events& events, float* l, float* r, st
       if (!held_differed++) held_first_difference = "before:\n" + compare.before + "after:\n" + fx_lines(now);
     }
   }
+  watch_trip(plugin);
 }
+
+// A render that may rightly pass the trip guard's limit. On its way out it clears the mute, as the user would, so the
+// next render is judged on its own sound.
+struct HotRender {
+  const clap_plugin_t* plugin;
+  explicit HotRender(const clap_plugin_t* p) : plugin(p) { hot_render = true; }
+  ~HotRender() {
+    const auto* bridge = static_cast<const preview_bridge_ext*>(plugin->get_extension(plugin, kPreviewBridgeExt));
+    if (bridge && *bridge->trip(plugin)) {
+      std::printf("     the trip guard muted a render that is meant to be hot, cleared: %s\n", bridge->trip(plugin));
+      bridge->trip_clear(plugin);
+      Events none;
+      float l[64], r[64];
+      process(plugin, none, l, r, 64);   // the audio thread takes a clear at its next block
+    }
+    hot_render = false;
+  }
+};
 
 constexpr std::int16_t kChord[4] = {60, 64, 67, 71};
 constexpr double kVelocity = 0.85;
 constexpr std::uint32_t kFrames = 44100 * 2, kOff = 44100 * 3 / 2;   // 2 s, released at 1.5 s
 
-// The rack's host parameters on an instance: every one that is none of the engine's rows, Preset or the morph pair.
+// The rack's host parameters on an instance: every one that is none of the engine's rows, Preset, the morph pair or the
+// glide's.
 bool engine_or_shell_id(clap_id id) {
-  if (id == 0xB00001 || id == 0xA00001 || id == 0xA00002) return true;
+  if (id == 0xB00001 || id == 0xA00001 || id == 0xA00002 || (id >= 0xA80000 && id < 0xB00000)) return true;   // the last, the glide's
   for (std::size_t i = 0; i < horde::manifest_size(); ++i)
     if (horde::manifest_param(i).id == id) return true;
   return false;
 }
-std::vector<std::pair<clap_id, double>> rack_values_off_default(Loaded& p) {
+std::vector<std::pair<clap_id, double>> rack_values(Loaded& p, bool at_default_too) {
   std::vector<std::pair<clap_id, double>> out;
   const std::uint32_t n = p.params->count(p.plugin);
   for (std::uint32_t i = 0; i < n; ++i) {
     clap_param_info_t info{};
     double v = 0;
-    if (p.params->get_info(p.plugin, i, &info) && !engine_or_shell_id(info.id) && p.params->get_value(p.plugin, info.id, &v) && v != info.default_value)
+    if (p.params->get_info(p.plugin, i, &info) && !engine_or_shell_id(info.id) && p.params->get_value(p.plugin, info.id, &v) &&
+        (at_default_too || v != info.default_value))
       out.emplace_back(info.id, v);
   }
   return out;
 }
 
 // Chooses the preset and lets the "main thread" build it, so the next block is a fresh engine's first. On an instance
-// that holds its FX (Loaded::hold_fx), that block sends its rack values again, after the load.
+// that holds its FX (Loaded::hold_fx), that block sends its rack values again, after the load: those off their defaults,
+// or every one where the preset's own FX would show through.
 // `after_first`: rack values set as host events once the intermediate preset's engine is taken (S2 round 4). That
 // intermediate change is a patch load of its own since S2, so without them `preset` always loads over a rack the
 // intermediate preset has just made dry, and a check that `preset`'s load replaces the FX it finds sees nothing of it.
@@ -314,13 +374,17 @@ struct AtLoad {
   int loads = 0, missed = 0;
 } at_load;
 void fresh(Loaded& p, int preset, const std::vector<std::pair<clap_id, double>>* after_first = nullptr) {
-  const std::vector<std::pair<clap_id, double>> held = p.hold_fx ? rack_values_off_default(p) : std::vector<std::pair<clap_id, double>>{};
+  const std::vector<std::pair<clap_id, double>> held = p.hold_fx ? rack_values(p, wet(preset)) : std::vector<std::pair<clap_id, double>>{};
   std::string before;
   if (p.hold_fx && save_to(p, before)) before = fx_lines(before);
   // Through another preset first: only a change builds an engine, and the offline render starts at a fresh engine's
   // clock 0, so replaying on the engine already loaded would differ for the wrong reason (its clock has moved on).
   float silent[2][64];
-  const int steps[2] = {preset == 0 ? 1 : 0, preset};
+  // Another than the one it plays now, too: choosing that again changes nothing, and a chord still held would be faded
+  // straight into the render.
+  double now = -1;
+  p.params->get_value(p.plugin, 0xB00001, &now);
+  const int steps[2] = {dry_entry(preset, int(now)), preset};
   for (int step = 0; step < 2; ++step) {
     Events choose;
     choose.param(0xB00001, steps[step]);
@@ -349,6 +413,19 @@ void fresh(Loaded& p, int preset, const std::vector<std::pair<clap_id, double>>*
   if (!held.empty()) held_fx.push_back(HeldFx{p.plugin, &p, held, before});
 }
 
+// An instance on a dry entry, whatever preset the build opens on.
+bool open_dry(Loaded& p, const char* path) {
+  if (!p.open(path)) return false;
+  const bool hold = p.hold_fx;
+  p.hold_fx = false;
+  fresh(p, dry_entry());
+  Events none;
+  float l[64], r[64];
+  process(p.plugin, none, l, r, 64);   // the block that takes the entry's engine, and with it its (dry) FX
+  p.hold_fx = hold;
+  return true;
+}
+
 // play()'s render from what the instance holds now, with no preset change before it: kFrames in `blocks`, the chord
 // released at kOff, so release and tail are compared too (the state round trip's render since main; S2 round 5).
 std::vector<float> play_here(Loaded& p, const std::vector<std::uint32_t>& blocks) {
@@ -370,6 +447,16 @@ std::vector<float> play_here(Loaded& p, const std::vector<std::uint32_t>& blocks
   return interleaved;
 }
 
+// Where two renders part and by how much, for a red line.
+std::string parted(const std::vector<float>& a, const std::vector<float>& b) {
+  long first = -1, last = -1;
+  double most = 0;
+  for (std::size_t i = 0; i < std::min(a.size(), b.size()); ++i)
+    if (a[i] != b[i]) first = first < 0 ? long(i / 2) : first, last = long(i / 2), most = std::max(most, std::fabs(double(a[i]) - b[i]));
+  char t[128];
+  std::snprintf(t, sizeof t, ", frames %ld to %ld, at most %.1f dBFS", first, last, 20 * std::log10(most));
+  return t;
+}
 // Plays the chord from the fresh engine's first sample.
 // `after_first`: as fresh's.
 std::vector<float> play(Loaded& p, int preset, const std::vector<std::uint32_t>& blocks,
@@ -405,10 +492,11 @@ void reactivate(Loaded& p, double rate = 44100, std::uint32_t max = 512) {
 }
 
 // ---- 10.3's glide, written again here from tests/wasm/item15b.mjs, not taken from the plug-in --------------------
-// A gliding note moves from `from` to f along ln f(t) = ln f + (ln from - ln f) e^(-3t/T). The plug-in carries a moving
-// pitch through IF-2's float stream, so the reference rounds each run value through float the same way, and a run ends
-// at the first sample whose float value is the note's own float pitch, where one event at f exactly takes over (the
-// render harness ends its double runs within 1e-9 of ln f, which a float can't resolve). The law is unchanged.
+// A gliding note moves from `from` to f along ln f(t) = ln f + (ln from - ln f) e^(-3t/T). glide_voice.h draws that curve
+// as straight lines between ticks 16 samples apart, so the plug-in is held to it within kGlideCents, not to the sample;
+// the lines themselves are held to the sample by offline(), which feeds the engine the same class's pitches.
+constexpr double kGlideCents = 0.14;
+double cents(double a, double b) { return std::fabs(1200 * std::log2(a / b)); }
 struct RefNote { long at = 0; double f = 0, from = 0; };   // from 0: on pitch
 double ref_twelve_tet(int key) { return 440 * std::pow(2.0, (key - 69) / 12.0); }
 double ref_law(const RefNote& n, long sample, double rate, double glide_s) {
@@ -416,14 +504,6 @@ double ref_law(const RefNote& n, long sample, double rate, double glide_s) {
   const double t = double(sample - n.at) / rate;
   return std::exp(std::log(n.f) + (std::log(n.from) - std::log(n.f)) * std::exp(-3 * t / glide_s));
 }
-// The pitch a note's voice reads at `sample`, as the plug-in feeds it: the float-rounded law, then f exactly.
-double ref_played(const RefNote& n, long sample, double rate, double glide_s) {
-  if (!n.from) return n.f;
-  for (long k = n.at; k <= sample; ++k)
-    if (float(ref_law(n, k, rate, glide_s)) == float(n.f)) return n.f;
-  return double(float(ref_law(n, sample, rate, glide_s)));
-}
-
 // The smoke chord's notes as 10.3 glides them: all four start at sample 0, each after the first gliding from the one
 // before it (held, so it glides; round 49), the first on pitch.
 std::vector<RefNote> chord_glides(int preset) {
@@ -440,6 +520,7 @@ std::vector<RefNote> chord_glides(int preset) {
   return notes;
 }
 
+// The engine alone: a preset's mapping is the plug-in's, so a mapped one differs from it.
 std::vector<float> offline(int preset) {
   struct Timed { long sample; std::string text; };
   std::vector<Timed> events;
@@ -448,21 +529,32 @@ std::vector<float> offline(int preset) {
     std::snprintf(line, sizeof line, "{\"sample\":0,\"time_s\":0,\"type\":\"note_on\",\"note_id\":%d,\"channel\":0,\"key\":%d,\"velocity\":%.17g}", k + 1, kChord[k], kVelocity);
     events.push_back({0, line});
   }
+  // The bank's glide through the plug-in's own class (its laws have a check of their own), each pitch held to 10.3 here.
   const std::vector<RefNote> glides = chord_glides(preset);
-  for (int k = 0; k < 4; ++k) {
-    const RefNote& n = glides[std::size_t(k)];
-    if (!n.from) continue;
-    std::string run = "{\"sample\":0,\"time_s\":0,\"type\":\"note_pitch\",\"note_id\":" + std::to_string(k + 1) + ",\"rate\":44100,\"hz_per_sample\":[";
-    long end = 0;
-    for (; end < long(kFrames); ++end) {
-      const float hz = float(ref_law(n, end, 44100, kBank[preset].glide_s));
-      if (hz == float(n.f)) break;
-      std::snprintf(line, sizeof line, "%s%.17g", end ? "," : "", double(hz));
-      run += line;
+  if (kBank[preset].glide_s > 0) {
+    preview::GlideVoices glide;
+    glide.prepare(44100, int(kFrames));
+    glide.set(preview::kLaw, 3);
+    glide.set(preview::kLagMs, kBank[preset].glide_s * 1000 / 3);
+    glide.set(preview::kChord, 1);
+    glide.begin();
+    for (int k = 0; k < 4; ++k) glide.note_on(0, k + 1, 0, kChord[k]);
+    glide.finish(kFrames);
+    double worst = 0;
+    for (const preview::PitchStream& x : glide.streams()) {
+      std::string run;
+      for (long i = 0; i < long(kFrames) && !std::isnan(x.hz[i]); ++i) {
+        worst = std::max(worst, cents(x.hz[i], ref_law(glides[std::size_t(x.id - 1)], i, 44100, kBank[preset].glide_s)));
+        std::snprintf(line, sizeof line, "%s%.17g", i ? "," : "", double(x.hz[i]));
+        run += line;
+      }
+      if (!run.empty()) events.push_back({0, "{\"sample\":0,\"time_s\":0,\"type\":\"note_pitch\",\"note_id\":" + std::to_string(x.id) + ",\"rate\":44100,\"hz_per_sample\":[" + run + "]}"});
     }
-    events.push_back({0, run + "]}"});
-    std::snprintf(line, sizeof line, "{\"sample\":%ld,\"time_s\":%.17g,\"type\":\"note_pitch\",\"note_id\":%d,\"hz\":%.17g}", end, end / 44100.0, k + 1, n.f);
-    if (end < long(kFrames)) events.push_back({end, line});
+    for (const preview::PitchEvent& e : glide.events()) {
+      std::snprintf(line, sizeof line, "{\"sample\":%u,\"time_s\":%.17g,\"type\":\"note_pitch\",\"note_id\":%d,\"hz\":%.17g}", e.sample, e.sample / 44100.0, e.id, e.hz);
+      events.push_back({long(e.sample), line});
+    }
+    check(!glide.streams().empty() && worst <= kGlideCents, std::string(kBank[preset].name) + ": the chord's glide is 10.3's within " + std::to_string(worst) + " cents");
   }
   for (int k = 0; k < 4; ++k) {
     std::snprintf(line, sizeof line, "{\"sample\":%u,\"time_s\":1.5,\"type\":\"note_off\",\"note_id\":%d,\"channel\":0,\"key\":%d}", kOff, k + 1, kChord[k]);
@@ -472,16 +564,10 @@ std::vector<float> offline(int preset) {
   std::string phrase = "{\"events\":[";
   for (std::size_t i = 0; i < events.size(); ++i) phrase += (i ? "," : "") + events[i].text;
   phrase += "]}";
-  std::string routes = "[";
-  for (int r = 0; r < kBank[preset].n_routes; ++r) {
-    std::snprintf(line, sizeof line, "%s{\"env\":%d,\"key\":\"%s\",\"octaves\":%.17g}", r ? "," : "", kBank[preset].routes[r].env, kBank[preset].routes[r].key, kBank[preset].routes[r].octaves);
-    routes += line;
-  }
-  routes += "]";
   std::vector<float> out(2 * kFrames);
   int rc = -1;
   // The plug-in runs under flush-to-zero (RT-4), so the reference must too, or tails could differ in subnormals.
-  horde2::underFlushToZero([&] { rc = horde_offline_render(kBank[preset].state, phrase.c_str(), routes.c_str(), 44100, out.data(), kFrames); });
+  horde2::underFlushToZero([&] { rc = horde_offline_render(kBank[preset].state, phrase.c_str(), 44100, out.data(), kFrames); });
   if (rc != 0) { std::printf("offline render refused: %d\n", rc); ++failures; }
   return out;
 }
@@ -571,19 +657,20 @@ int voices_for_chord(const clap_plugin_t* plugin, const preview_bridge_ext* brid
   return sounding;
 }
 
-// The full-row mapping audit: every non-reserved row set through the bridge to a v unlike its current one must read
-// back that exact v in the engine and in the next frame's params. A stepped row goes to its last option and its first
-// (first then last when it already sits on the last). Returns the keys that failed.
+// The full-row mapping audit: every row scope.h leaves open set through the bridge to a v unlike its current one must read
+// back that exact v in the engine and in the next frame's params. A stepped row goes to the last option a player has
+// (scope.h, choices()) and its first (first then last when it already sits on the last). Returns the keys that failed.
 std::vector<std::string> audit_rows(const clap_plugin_t* plugin, const preview_bridge_ext* bridge, long long& seq, int& passed) {
   std::vector<std::string> failed;
   passed = 0;
   bridge->frame(plugin);   // whatever was pending goes now, so each frame below carries only the row just set
   for (std::size_t i = 0; i < horde::manifest_size(); ++i) {
     const horde::ParamInfo& row = horde::manifest_param(i);
-    if (row.reserved) continue;
+    if (preview::scope::closed(row)) continue;
     const double now = bridge->engine_v(plugin, row.id);
     std::vector<double> targets;
-    if (row.law == horde::Law::Step && row.steps > 1) targets = now == 1.0 ? std::vector<double>{0.0, 1.0} : std::vector<double>{1.0, 0.0};
+    const double last = row.steps > 1 ? double(preview::scope::choices(row) - 1) / double(row.steps - 1) : 1.0;
+    if (row.law == horde::Law::Step && row.steps > 1) targets = now == last ? std::vector<double>{0.0, last} : std::vector<double>{last, 0.0};
     else targets = {now == 0.375 ? 0.625 : 0.375};
     bool ok = true;
     for (double v : targets) {
@@ -673,10 +760,10 @@ void chord_run(const clap_plugin_t* plugin, const preview_bridge_ext* bridge, in
   release_and_wait(plugin, {{8101, 60}, {8102, 64}, {8103, 67}});
 }
 
-// The first sample where `seen` and `want` differ, or -1.
+// The first sample where `seen` is further than kGlideCents from `want`, or -1.
 long first_miss(const std::vector<double>& seen, const std::vector<double>& want) {
   for (std::size_t k = 0; k < seen.size(); ++k)
-    if (!(seen[k] == want[k])) return long(k);
+    if (!(cents(seen[k], want[k]) <= kGlideCents)) return long(k);
   return -1;
 }
 
@@ -691,7 +778,7 @@ std::vector<std::string> audit_host(const clap_plugin_t* plugin, const clap_plug
   // The engine rows only: Preset is first, and morph.x and morph.y (B639) reach the resolver, never the engine, so their
   // own check holds them (host_xy). The rack's keys (B714) come after them and have checks of their own.
   int engine_rows = 0;
-  for (std::size_t i = 0; i < horde::manifest_size(); ++i) engine_rows += horde::manifest_param(i).reserved ? 0 : 1;
+  for (std::size_t i = 0; i < horde::manifest_size(); ++i) engine_rows += preview::scope::closed(horde::manifest_param(i)) ? 0 : 1;
   const std::uint32_t n = std::uint32_t(1 + engine_rows);
   for (std::uint32_t i = 1; i < n; ++i) {
     clap_param_info_t info{}, target{};
@@ -708,7 +795,7 @@ std::vector<std::string> audit_host(const clap_plugin_t* plugin, const clap_plug
       Events e;
       e.param(target.id, host);
       block_of(plugin, e, 256);
-      const double v = stepped ? host / info.max_value : host;
+      const double v = stepped ? host / double(horde::manifest_param(std::size_t(horde::param_index(info.id))).steps - 1) : host;   // not the host's own top: a filter's type stops short of its row's
       double back = -1;
       params->get_value(plugin, info.id, &back);
       ok = ok && bridge->engine_v(plugin, info.id) == v && back == host && param_in(bridge->frame(plugin), info.name) == v;
@@ -776,7 +863,7 @@ void morph_reset(const clap_plugin_t* plugin, const preview_bridge_ext* bridge, 
   post(plugin, bridge, seq, "\"type\":\"position\",\"x\":0,\"y\":0");
   post(plugin, bridge, seq, "\"type\":\"modes\",\"modes\":{},\"counts\":{}");
   post(plugin, bridge, seq, "\"type\":\"waypoints\",\"key\":\"osc1.detune\",\"points\":[]");
-  post(plugin, bridge, seq, "\"type\":\"lock\",\"key\":\"osc1.baseWave\",\"offsets\":null");
+  post(plugin, bridge, seq, "\"type\":\"lock\",\"key\":\"osc1.octave\",\"offsets\":null");
   post(plugin, bridge, seq, "\"type\":\"waypointLaw\",\"law\":\"tps\",\"clamp\":true");
 }
 std::string num17(double v) {
@@ -784,11 +871,10 @@ std::string num17(double v) {
   std::snprintf(b, sizeof b, "%.17g", v);
   return b;
 }
-// The test's corners: osc1.detune (Morphable, lin), out.level (Morphable, dB) and osc1.baseWave (Structural, in
-// osc 1's kernel group) apart in every corner, everything else the preset's.
+// The test's corners: osc1.detune (Morphable, lin), out.level (Morphable, dB) and osc1.octave (Structural) apart in every corner, everything else the preset's.
 struct Corners { double detune[4], level[4], wave[4]; };
 Corners test_corners() {
-  const horde::ParamInfo* wave = horde::find_param("osc1.baseWave");
+  const horde::ParamInfo* wave = horde::find_param("osc1.octave");
   const double n = wave && wave->steps > 1 ? double(wave->steps - 1) : 1;
   Corners c{};
   for (int k = 0; k < 4; ++k) {
@@ -801,7 +887,7 @@ Corners test_corners() {
   return c;
 }
 std::string corner_values(const Corners& c, int k) {
-  return "{\"osc1.detune\":" + num17(c.detune[k]) + ",\"out.level\":" + num17(c.level[k]) + ",\"osc1.baseWave\":" + num17(c.wave[k]) + "}";
+  return "{\"osc1.detune\":" + num17(c.detune[k]) + ",\"out.level\":" + num17(c.level[k]) + ",\"osc1.octave\":" + num17(c.wave[k]) + "}";
 }
 void post_corners(const clap_plugin_t* plugin, const preview_bridge_ext* bridge, long long& seq, const Corners& c) {
   for (int k = 0; k < 4; ++k) post(plugin, bridge, seq, "\"type\":\"corner\",\"index\":" + std::to_string(k) + ",\"values\":" + corner_values(c, k));
@@ -907,16 +993,16 @@ bool load_from(Loaded& p, const std::string& text) {
 // A four-corner patch through the state: set up at (0.25, 0.75) under Blend, saved, another preset played, loaded back.
 // Returns the engine's osc1.detune after the load (the corners, the settings and the position all decide it); `before`
 // is what it read before the save, `chunk` the saved text. With `pins` (B639) osc1.detune also holds a waypoint at the
-// pad's centre and the law is TIN with Clamp off, and osc1.baseWave a region lock: version 4's state.
+// pad's centre and the law is TIN with Clamp off, and osc1.octave a region lock: version 4's state.
 constexpr double kPin = 0.9375;   // dyadic, like the corners
 double through_state(Loaded& p, const preview_bridge_ext* bridge, long long& seq, int preset, int other, double* before, std::string* chunk,
                      bool pins = false) {
   *before = blend_at(p, bridge, seq, preset, 0.25, 0.75);
-  post(p.plugin, bridge, seq, "\"type\":\"modes\",\"modes\":{\"osc1.baseWave\":\"quantum\"},\"counts\":{\"out.level\":2}");
+  post(p.plugin, bridge, seq, "\"type\":\"modes\",\"modes\":{\"osc1.octave\":\"quantum\"},\"counts\":{\"out.level\":2}");
   if (pins) {
     post(p.plugin, bridge, seq, "\"type\":\"waypoints\",\"key\":\"osc1.detune\",\"points\":[{\"x\":0.5,\"y\":0.5,\"v\":" + num17(kPin) + "}]");
     post(p.plugin, bridge, seq, "\"type\":\"waypointLaw\",\"law\":\"tin\",\"clamp\":false");
-    post(p.plugin, bridge, seq, "\"type\":\"lock\",\"key\":\"osc1.baseWave\",\"offsets\":[0.5,-0.25,0.125]");
+    post(p.plugin, bridge, seq, "\"type\":\"lock\",\"key\":\"osc1.octave\",\"offsets\":[0.5,-0.25,0.125]");
   }
   blocks_of(p.plugin, 1, 256);
   if (pins) *before = bridge->engine_v(p.plugin, horde::find_param("osc1.detune")->id);
@@ -1006,7 +1092,7 @@ OverrunLines overrun_lines(const char* clap, int preset) {
     q.plugin->stop_processing(q.plugin);
     q.plugin->deactivate(q.plugin);   // writes the session log
     q.plugin->destroy(q.plugin);
-    const std::string list = "ls " + std::string(home) + "/Library/Logs/horde-engine-preview/session-*.tsv 2>/dev/null";
+    const std::string list = "ls " + std::string(home) + "/Library/Logs/" + preview::identity::kIdentity.logFolder + "/session-*.tsv 2>/dev/null";
     std::string path;
     if (FILE* ls = popen(list.c_str(), "r")) {
       char line[1024];
@@ -1126,6 +1212,7 @@ std::vector<float> fade_offline(int preset) {
           ev.sample = std::uint32_t(m.sample - clock);
           if (m.kind == horde::MorphEvent::Kind::Param) ev.type = horde::EventType::Param, ev.param_id = m.param_id, ev.value = m.value, ev.landing = m.landing;
           else if (m.kind == horde::MorphEvent::Kind::Level) ev.type = horde::EventType::MorphLevel, ev.integer = m.source, ev.value = m.value;
+          else if (m.kind == horde::MorphEvent::Kind::Tables) ev.type = horde::EventType::TableBlend, ev.integer = m.osc, ev.tables = &m.tables, ev.landing = m.landing;
           else if (m.kind == horde::MorphEvent::Kind::Ratios) { e->set_ratios(m.osc, m.text); continue; }   // at the span's start: its boundary
           else continue;
           events.push_back(ev);
@@ -1167,6 +1254,12 @@ std::vector<std::pair<std::string, double>> pairs_of(const std::string& object) 
 // A demo loaded through the page's preset message, read in the frame that completes the load, where the page adopts
 // every corner (device.js, adopt): corner A's row count, how many rows of each other corner differ from A's, whether
 // the morph is on, and the four corner objects as sent.
+// The rows a frame carries: every row the engine plays, the closed ones too, since a page's copy of a sound holds the sound.
+int frame_rows() {
+  int n = 0;
+  for (std::size_t i = 0; i < horde::manifest_size(); ++i) n += horde::manifest_param(i).reserved ? 0 : 1;
+  return n;
+}
 struct DemoLoad { int rows_a = 0, apart[4] = {}; bool on = false; std::string corner[4]; };
 DemoLoad demo_load(Loaded& p, const preview_bridge_ext* bridge, long long& seq, int demo) {
   post(p.plugin, bridge, seq, "\"type\":\"want\",\"osc\":[],\"members\":false,\"morph\":true");
@@ -1202,16 +1295,16 @@ std::vector<float> factory_after_demo(Loaded& p, const preview_bridge_ext* bridg
 // loads corners B to D reads every corner as A), its morph comes back through a saved chunk, and a factory preset loaded
 // after it still plays bit for bit as the engine's offline render (the control: a load that fills corner A only keeps
 // the demo's other corners, and the pad between them is heard).
-void demo_checks(const char* clap, const char* plant, const char* plant_map, int factory, int engine_rows) {
+void demo_checks(const char* clap, const char* plant, const char* plant_map, int factory) {
   int first = -1, demos = 0;
   bool placed = true;
   for (int i = 0; i < kBankSize; ++i) {
     const bool demo = kBank[i].morph != nullptr;
     if (demo && first < 0) first = i;
     demos += demo;
-    placed = placed && demo == (i >= kFactorySize) && (!demo || !std::strncmp(kBank[i].name, "Demo (morph): ", 14));
+    placed = placed && demo == (i >= kFirstDemo) && (!demo || !std::strncmp(kBank[i].name, "Demo (morph): ", 14));
   }
-  check(first == kFactorySize && demos > 0 && placed, "the demo bank follows the factory bank: " + std::to_string(kFactorySize) + " factory presets, then " +
+  check(!std::strcmp(kBank[0].name, "Init") && first == kFirstDemo && demos > 0 && placed, "Init is first, and the demos follow the dry presets: " + std::to_string(kFirstDemo) + " of them, then " +
                                                           std::to_string(demos) + " named \"Demo (morph): ...\"");
   if (first < 0) return;
   Loaded p;
@@ -1223,14 +1316,15 @@ void demo_checks(const char* clap, const char* plant, const char* plant_map, int
   bool all = true;
   std::string detail;
   DemoLoad first_load;
-  for (int d = first; d < kBankSize; ++d) {
+  for (int d = 0; d < kBankSize; ++d) {
+    if (!kBank[d].morph) continue;
     const DemoLoad l = demo_load(p, bridge, seq, d);
     if (d == first) first_load = l;
-    const bool ok = l.rows_a == engine_rows && l.apart[1] > 0 && l.apart[2] > 0 && l.apart[3] > 0 && l.on;
+    const bool ok = l.rows_a == frame_rows() && l.apart[1] > 0 && l.apart[2] > 0 && l.apart[3] > 0 && l.on;
     all = all && ok;
-    detail += std::string(d == first ? "" : ", ") + std::to_string(l.apart[1]) + "/" + std::to_string(l.apart[2]) + "/" + std::to_string(l.apart[3]) + (ok ? "" : " (!)");
+    detail += std::string(detail.empty() ? "" : ", ") + std::to_string(l.apart[1]) + "/" + std::to_string(l.apart[2]) + "/" + std::to_string(l.apart[3]) + (ok ? "" : " (!)");
   }
-  check(all, "every demo loads with the morph on and corners B, C and D apart from A, in the frame that completes the load (rows apart: " + detail + ")");
+  check(all, "every demo, and every test patch with corners, loads with the morph on and corners B, C and D apart from A, in the frame that completes the load (rows apart: " + detail + ")");
 
   // Through a saved chunk: the demo, another preset, the chunk back; a hello then resends every corner.
   (void)demo_load(p, bridge, seq, first);
@@ -1262,7 +1356,7 @@ void demo_checks(const char* clap, const char* plant, const char* plant_map, int
       long long qs = 0;
       (void)send_until_acked(q.plugin, qb, qs, "\"type\":\"hello\"");
       const DemoLoad l = demo_load(q, qb, qs, first);
-      check(l.rows_a == engine_rows && l.apart[1] == 0 && l.apart[2] == 0 && l.apart[3] == 0,
+      check(l.rows_a == frame_rows() && l.apart[1] == 0 && l.apart[2] == 0 && l.apart[3] == 0,
             "control: a loader that fills all four corners with A reads every corner as A");
     }
     q.plugin->stop_processing(q.plugin);
@@ -1322,6 +1416,8 @@ struct SlotKey {
   double min = 0, max = 1, def = 0;
   bool stepped = false;
   std::vector<std::string> labels;
+  int steps = 0;   // the option count of a stepped key whose options have no names
+  double last() const { return double(labels.empty() ? steps : int(labels.size())) - 1; }
 };
 struct SlotDesc {
   int n = 0;
@@ -1334,8 +1430,8 @@ struct SlotDesc {
 struct RackHello {
   std::string frame, rule;
   bool read = false;
-  std::vector<Descriptor> aliases;
-  std::vector<SlotDesc> slots;
+  std::vector<Descriptor> aliases, mods;   // mods: the LFOs' rows and the macros, no slot's
+  std::vector<SlotDesc> slots, master;   // master: the device's fixed last stage, at most one, which no slot check drives
   std::vector<std::string> refused;
 };
 
@@ -1347,9 +1443,9 @@ double v_by_law(const std::string& law, double lo, double hi, double u) {
 }
 double host_form(const SlotKey& k, double u) {
   const double v = v_by_law(k.stepped ? "lin" : k.law, k.min, k.max, u);
-  return k.stepped ? std::round(v * double(k.labels.size() - 1)) : v;
+  return k.stepped ? std::round(v * k.last()) : v;
 }
-double host_max(const SlotKey& k) { return k.stepped ? double(k.labels.size() - 1) : 1.0; }
+double host_max(const SlotKey& k) { return k.stepped ? k.last() : 1.0; }
 
 RackHello rack_hello(Loaded& p, const preview_bridge_ext* bridge, long long& seq) {
   RackHello h;
@@ -1365,7 +1461,9 @@ RackHello rack_hello(Loaded& p, const preview_bridge_ext* bridge, long long& seq
       if (r.hasObjectMember("law")) k.law = std::string(r["law"].getString());
       if (r.hasObjectMember("unit")) k.unit = std::string(r["unit"].getString());
       if (r.hasObjectMember("min")) k.min = r["min"].get<double>(), k.max = r["max"].get<double>(), k.def = r["default"].get<double>();
+      else if (r.hasObjectMember("default")) k.def = r["default"].get<double>();   // a switch that starts on
       if (r.hasObjectMember("stepped")) k.stepped = r["stepped"].getBool();
+      if (r.hasObjectMember("steps")) k.steps = int(r["steps"].get<double>());
       if (r.hasObjectMember("labels"))
         for (std::uint32_t i = 0; i < r["labels"].size(); ++i) k.labels.emplace_back(r["labels"][i].getString());
       return k;
@@ -1386,7 +1484,7 @@ RackHello rack_hello(Loaded& p, const preview_bridge_ext* bridge, long long& seq
       sd.on.labels = {"off", "on"};
       sd.on.name = sd.name + " on";
       for (std::uint32_t k = 0; k < d["keys"].size(); ++k) sd.keys.push_back(key_of(d["keys"][k]));
-      h.slots.push_back(sd);
+      (d.hasObjectMember("master") ? h.master : h.slots).push_back(sd);
     }
     const auto preview = doc["hello"]["preview"];
     h.rule = std::string(preview["value"].getString());
@@ -1403,7 +1501,7 @@ RackHello rack_hello(Loaded& p, const preview_bridge_ext* bridge, long long& seq
       d.stepped = r["stepped"].getBool();
       if (r.hasObjectMember("labels"))
         for (std::uint32_t k = 0; k < r["labels"].size(); ++k) d.labels.emplace_back(r["labels"][k].getString());
-      h.aliases.push_back(d);
+      (d.key.rfind("lfo", 0) == 0 || d.key.rfind("macro", 0) == 0 ? h.mods : h.aliases).push_back(d);
     }
     h.read = true;
   } catch (const std::exception&) {}
@@ -1417,7 +1515,8 @@ RackHello rack_hello(Loaded& p, const preview_bridge_ext* bridge, long long& seq
 // Every slot's switch and key, as the page's audit drives them: v is the host value's place on its host range.
 std::vector<Descriptor> slot_descriptors(const RackHello& h) {
   std::vector<Descriptor> out;
-  for (const SlotDesc& s : h.slots)
+  for (const auto* list : {&h.slots, &h.master})
+   for (const SlotDesc& s : *list)
     for (int k = -1; k < int(s.keys.size()); ++k) {
       const SlotKey& key = k < 0 ? s.on : s.keys[std::size_t(k)];
       Descriptor d;
@@ -1425,7 +1524,7 @@ std::vector<Descriptor> slot_descriptors(const RackHello& h) {
       d.name = key.name;
       d.id = key.id;
       d.max = host_max(key);
-      d.def = k < 0 ? 0 : host_form(key, key.def);
+      d.def = k < 0 ? key.def : host_form(key, key.def);
       d.stepped = key.stepped;
       d.labels = key.labels;
       out.push_back(d);
@@ -1433,11 +1532,12 @@ std::vector<Descriptor> slot_descriptors(const RackHello& h) {
   return out;
 }
 const SlotKey* slot_key(const RackHello& h, clap_id id) {
-  for (const SlotDesc& s : h.slots) {
-    if (s.on.id == id) return &s.on;
-    for (const SlotKey& k : s.keys)
-      if (k.id == id) return &k;
-  }
+  for (const auto* list : {&h.slots, &h.master})
+    for (const SlotDesc& s : *list) {
+      if (s.on.id == id) return &s.on;
+      for (const SlotKey& k : s.keys)
+        if (k.id == id) return &k;
+    }
   return nullptr;
 }
 // The host value a page's v names: the convention the reply states, written again here from its rule.
@@ -1451,11 +1551,13 @@ double host_of(const Descriptor& d, double v) {
 }
 // Each slot key against the plug-in's CLAP parameter of the same id, and every rack host parameter described once.
 // Returns the first difference ("" for none).
+constexpr int kModRows = 4 * 17 + 8, kModHost = 4 * 6 + 8;   // MS-40: an LFO's rate, sync, division, triplet, dotted and retrig, and the macros
 std::string descriptor_miss(Loaded& p, const RackHello& h, int engine_rows) {
   const std::uint32_t n = p.params->count(p.plugin);
   const std::vector<Descriptor> rows = slot_descriptors(h);
-  if (int(n) - (1 + engine_rows + 2) != int(rows.size()))
-    return "the host has " + std::to_string(int(n) - (1 + engine_rows + 2)) + " rack parameters, hello.slots describes " + std::to_string(rows.size());
+  const int others = 1 + engine_rows + 2 + (preview::kGlideParams - preview::kLaw) + kModHost;   // Preset, the engine's rows, the morph's pair, the glide's, the modulation's
+  if (int(n) - others != int(rows.size()))
+    return "the host has " + std::to_string(int(n) - others) + " rack parameters, hello.slots describes " + std::to_string(rows.size());
   for (const Descriptor& d : rows) {
     clap_param_info_t info{};
     bool found = false;
@@ -1488,6 +1590,21 @@ std::string descriptor_miss(Loaded& p, const RackHello& h, int engine_rows) {
     if (!found || a.name != info.name) return a.key + ": the alias names no host parameter of its id and name";
     if (!a.plain && (a.max != info.max_value || a.def != info.default_value)) return a.key + ": a host-form alias whose range or default is not its parameter's";
   }
+  int mod_host = 0;
+  for (const Descriptor& m : h.mods) {
+    clap_param_info_t info{};
+    bool found = false;
+    for (std::uint32_t i = 0; i < n && !found; ++i) found = p.params->get_info(p.plugin, i, &info) && info.id == m.id;
+    if (!found) continue;   // the page alone sets it
+    ++mod_host;
+    if (m.name != info.name || m.max != info.max_value || m.def != info.default_value || m.stepped != ((info.flags & CLAP_PARAM_IS_STEPPED) != 0)) return m.key + ": not its host parameter's name, range, default or stepping";
+    for (std::size_t k = 0; m.stepped && k < m.labels.size(); ++k) {
+      char text[64] = "";
+      p.params->value_to_text(p.plugin, m.id, double(k), text, sizeof text);
+      if (m.labels[k] != text) return m.key + ": label " + m.labels[k] + " where the host reads " + text;
+    }
+  }
+  if (int(h.mods.size()) != kModRows || mod_host != kModHost) return "hello.preview describes " + std::to_string(h.mods.size()) + " rows of the modulation, the host has " + std::to_string(mod_host);
   return "";
 }
 // One message, run with blocks whose output events are recorded, until it is acknowledged; the acknowledging frame.
@@ -1618,7 +1735,7 @@ double energy_between(const std::vector<float>& x, double from_s, double to_s) {
 // The session logs under `home`, read whole.
 std::string logs_under(const std::string& home) {
   std::string all;
-  const std::string list = "cat " + home + "/Library/Logs/horde-engine-preview/session-*.tsv 2>/dev/null";
+  const std::string list = "cat " + home + "/Library/Logs/" + preview::identity::kIdentity.logFolder + "/session-*.tsv 2>/dev/null";
   if (FILE* f = popen(list.c_str(), "r")) {
     char buf[4096];
     for (std::size_t got; (got = std::fread(buf, 1, sizeof buf, f)) > 0;) all.append(buf, got);
@@ -1634,6 +1751,30 @@ std::string scratch_home() {
   return home;
 }
 
+// No render but a HotRender tripped the guard. Its control: a burst planted on an instance of its own is seen.
+void trip_verdict(const char* clap) {
+  std::string named;
+  for (const auto& t : unplanned_trips) named += "; " + t;
+  check(unplanned_trips.empty(), "no render but those meant to be hot tripped the trip guard (" + std::to_string(unplanned_trips.size()) + named + ")");
+  unplanned_trips.clear();
+  Loaded p;
+  const preview_bridge_ext* bridge = p.open(clap) ? bridge_of(p) : nullptr;
+  if (bridge) {
+    Events none;
+    float l[64], r[64];
+    process(p.plugin, none, l, r, 64);
+    const bool quiet = unplanned_trips.empty();
+    bridge->plant_output(p.plugin, 10, 64);
+    std::printf("     planted, for the control:\n");
+    process(p.plugin, none, l, r, 64);
+    check(quiet && unplanned_trips.size() == 1, "control: a planted burst outside them is seen, and nothing before it");
+  } else {
+    check(false, "control: the plug-in didn't open for the planted burst");
+  }
+  close_instance(p);
+  unplanned_trips.clear();
+}
+
 // The generated checks, on one build. `label` names it in the report ("default", "test configuration").
 void rack_checks(const char* clap, const char* norack, const char* rack_idle, const char* plant_map, const char* droptest, const char* label,
                  int engine_rows) {
@@ -1643,7 +1784,7 @@ void rack_checks(const char* clap, const char* norack, const char* rack_idle, co
   // S2 loads the rack dry: `p` holds its FX across that change (Loaded::hold_fx), so these hear the slots they set, as
   // on main before S2. Each has a control that reads the slots on.
   p.hold_fx = true;
-  check(p.open(clap), tag + "the plug-in loads");
+  check(open_dry(p, clap), tag + "the plug-in loads");
   const preview_bridge_ext* bridge = bridge_of(p);
   if (!bridge) return;
   long long seq = 0;
@@ -1692,7 +1833,7 @@ void rack_checks(const char* clap, const char* norack, const char* rack_idle, co
     }
     if (droptest) {
       Loaded q;
-      const auto* qb = q.open(droptest) ? bridge_of(q) : nullptr;
+      const auto* qb = open_dry(q, droptest) ? bridge_of(q) : nullptr;
       long long qs = 0;
       const RackHello qh = qb ? rack_hello(q, qb, qs) : RackHello{};
       const std::vector<Descriptor> qrows = slot_descriptors(qh);
@@ -1736,8 +1877,13 @@ void rack_checks(const char* clap, const char* norack, const char* rack_idle, co
         std::vector<int> all;
         for (std::size_t s = 0; s < h.slots.size(); ++s) all.push_back(int(s));
         only_on(p, h, all);
-        const int ran_on = find_preset("Trance jitter");
-        const std::vector<float> ran = play(p, ran_on, {128}), plain = play(ref, ran_on, {128});
+        const int ran_on = find_preset("Smoke lead");
+        std::vector<float> ran;
+        {
+          HotRender hot(p.plugin);   // every slot at once, at whatever the key audit left
+          ran = play(p, ran_on, {128});
+        }
+        const std::vector<float> plain = play(ref, ran_on, {128});
         bool all_on = !h.slots.empty();
         for (const SlotDesc& s : h.slots) {
           double v = 0;
@@ -1751,26 +1897,29 @@ void rack_checks(const char* clap, const char* norack, const char* rack_idle, co
       }
       const auto t0 = std::chrono::steady_clock::now();
       int identical = 0, loud = 0, first_bad = -1;
+      std::string by;
       for (int i = 0; i < kBankSize; ++i) {
         const std::vector<float> a = play(p, i, {128}), b = play(ref, i, {128});
         identical += a == b;
         loud += peak(a) > 0;
-        if (a != b && first_bad < 0) first_bad = i;
+        if (a != b && first_bad < 0) first_bad = i, by = parted(a, b);
       }
       std::printf("     %s, every slot off%s: %d presets played twice in %.0f s\n", label, pass ? " after each ran" : "", kBankSize,
                   std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count());
       check(identical == kBankSize, tag + "every slot off" + (pass ? " (after each has run)" : "") + ": every preset (" + std::to_string(kBankSize) +
-                                        ") is bit-identical to the build with no rack module" + (first_bad >= 0 ? " (first difference: " + std::string(kBank[first_bad].name) + ")" : ""));
+                                        ") is bit-identical to the build with no rack module" + (first_bad >= 0 ? " (first difference: " + std::string(kBank[first_bad].name) + by + "; " + std::to_string(kBankSize - identical) + " in all)" : ""));
       check(loud >= kLoudPresetsThreshold, tag + "control: most of them make sound, so identical is not the silence of two dead builds (" + std::to_string(loud) + ")");
     }
     // Reported, never gating (ADR-347): what the slots cost here, on this machine under its load now.
     {
-      const int preset = find_preset("Trance jitter");
+      const int preset = find_preset("Smoke lead");
       std::vector<float> heard[2];
       const auto cost = [&](bool on) {
         std::vector<int> which;
         for (std::size_t s = 0; on && s < h.slots.size(); ++s) which.push_back(int(s));
         only_on(p, h, which);
+        std::optional<HotRender> hot;
+        if (on) hot.emplace(p.plugin);
         const auto t0 = std::chrono::steady_clock::now();
         heard[on] = play(p, preset, {512});
         return std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
@@ -1790,7 +1939,7 @@ void rack_checks(const char* clap, const char* norack, const char* rack_idle, co
     // count), and the build that cuts the idle path reads silence there.
     {
       int quick = -1;
-      for (const char* name : {"Blade pluck", "Crunch horde", "Trance jitter", "Wobble jaw", "Glass horde pad"}) {
+      for (const char* name : {"Smoke pluck", "Smoke crunch", "Smoke lead", "Smoke bass", "Smoke pad"}) {
         const int i = find_preset(name);
         if (i < 0) continue;
         const std::vector<float> a = play_tail(ref, i);
@@ -1856,7 +2005,7 @@ void rack_checks(const char* clap, const char* norack, const char* rack_idle, co
       }
     }
     Loaded src, q, plain;
-    const int preset = find_preset("Trance jitter");
+    const int preset = find_preset("Smoke lead");
     check(src.open(clap), tag + "a fresh instance for the round trip loads");
     if (src.plugin) fresh(src, preset);   // the rack at its defaults, so the chunk is saved on the preset played below
     if (src.plugin) set_hosts(src, fixture);
@@ -1895,6 +2044,110 @@ void rack_checks(const char* clap, const char* norack, const char* rack_idle, co
     close_instance(plain);
   }
   close_instance(p);
+}
+
+// ---- B438: the device's fixed last stage, as the player hears it (every other check leaves it out: Loaded::master) ------
+// Its description, its latency told to the host, a quiet patch passed sample for sample, a loud one held under its
+// ceiling, off no louder than the input and still in time, and its settings the device's: a preset change leaves them, a
+// project carries them.
+double sample_peak(const std::vector<float>& x) {
+  double most = 0;
+  for (float v : x) most = std::max(most, std::fabs(double(v)));
+  return most;
+}
+void master_checks(const char* clap) {
+  Loaded with, without;
+  with.master = true;
+  if (!open_dry(with, clap) || !open_dry(without, clap)) { check(false, "master stage: two instances open"); return; }
+  const preview_bridge_ext* bridge = bridge_of(with);
+  long long seq = 0;
+  const RackHello h = rack_hello(with, bridge, seq);
+  const auto* latency = static_cast<const clap_plugin_latency_t*>(with.plugin->get_extension(with.plugin, CLAP_EXT_LATENCY));
+  const std::uint32_t late = latency ? latency->get(with.plugin) : 0;
+  check(h.master.size() == 1 && h.master[0].on.def == 1 && late > 0 && late < 44100 / 100,
+        "master stage: hello.slots gives one, on by default, and the host is told its latency, under 10 ms (" + std::to_string(late) + " samples at 44100 Hz)");
+  if (h.master.size() != 1 || !late) return;
+  // How far the stage's output is from its input, `late` samples earlier.
+  const auto apart = [&](const std::vector<float>& out, const std::vector<float>& in) {
+    double most = 0;
+    for (std::size_t i = 2 * std::size_t(late); i < out.size(); ++i) most = std::max(most, std::fabs(double(out[i]) - double(in[i - 2 * late])));
+    return most;
+  };
+  int quiet = 0, moved = 0, loudest = -1;
+  double most = 0, worst = 0;
+  std::vector<float> loud_in;
+  hot_render = true;   // the bank's loudest may be loud: a mute shows as a chord that is cut, below
+  const double ceiling = std::pow(10.0, -1.0 / 20);   // the stage's default
+  for (int i = 0; i < kBankSize; ++i) {
+    if (wet(i)) continue;
+    const std::vector<float> in = play(without, i, {128});
+    const double peak_in = sample_peak(in);
+    if (peak_in > most) most = peak_in, loudest = i, loud_in = in;
+    if (peak_in == 0 || peak_in > 0.5 * ceiling) continue;   // well under, so no peak between samples reaches it either
+    if (quiet == 12) continue;
+    ++quiet;
+    const double d = apart(play(with, i, {128}), in);
+    moved += d > 0;
+    worst = std::max(worst, d);
+  }
+  check(quiet > 0 && worst <= 1e-7, "master stage: a patch well under the ceiling passes unchanged but for the latency (" + std::to_string(quiet) + " presets, " +
+                                        std::to_string(moved) + " differ at all, by at most " + num17(worst) + ")");
+  std::printf("     master stage: the bank's loudest chord peaks at %.2f dBFS (%s)\n", 20 * std::log10(most), loudest < 0 ? "none" : kBank[loudest].name);
+  const std::vector<float> held = play(with, loudest, {128});
+  std::printf("     master stage: that chord leaves it at %.2f dBFS\n", 20 * std::log10(sample_peak(held)));
+  check(most > ceiling && sample_peak(held) <= ceiling * 1.0001 && sample_peak(held) > 0.5 * ceiling,
+        "master stage: the bank's loudest chord, over the ceiling without it, is held at it");
+  set_hosts(with, {{h.master[0].on.id, 0}});
+  blocks_of(with.plugin, 4, 512);   // past its fade out
+  const std::vector<float> off = play(with, loudest, {128});   // through a preset change, which must leave the switch
+  double now = NAN;
+  with.params->get_value(with.plugin, h.master[0].on.id, &now);
+  check(now == 0 && apart(off, loud_in) <= 1e-7 && latency->get(with.plugin) == late,
+        "master stage: switched off, and through a preset change since, the sound is its input again at the same latency (" + num17(apart(off, loud_in)) + ")");
+  // Each slot on, its output gain at the top, under the loudest chord: the stage holds it, and the synth isn't muted. The
+  // control is the same without the stage, where some of them must mute, or this proves nothing.
+  std::string muted_with;
+  int muted_without = 0, tried = 0;
+  double hottest = 0;
+  for (Loaded* p : {&with, &without}) {
+    set_hosts(*p, {{h.master[0].on.id, 1}});
+    blocks_of(p->plugin, 8, 512);   // past its fade in: until then the level is still the sound's own
+    for (const SlotDesc& s : h.slots) {
+      const auto k = std::find_if(s.keys.begin(), s.keys.end(), [](const SlotKey& q) { return q.key.ends_with("io.outGain"); });
+      if (k == s.keys.end()) continue;
+      fresh(*p, loudest);
+      set_hosts(*p, {{s.on.id, 1}, {k->id, host_max(*k)}});
+      const double most_here = sample_peak(play_here(*p, {128}));
+      const bool muted = *bridge_of(*p)->trip(p->plugin);
+      if (p == &with) {
+        ++tried;
+        hottest = std::max(hottest, most_here);
+        if (muted) muted_with += " " + s.name;
+      } else {
+        muted_without += muted;
+      }
+      if (muted) bridge_of(*p)->trip_clear(p->plugin);
+      set_hosts(*p, {{s.on.id, 0}, {k->id, host_form(*k, k->def)}});
+    }
+  }
+  check(tried > 0 && muted_with.empty() && hottest <= ceiling * 1.0001 && muted_without > 0,
+        "master stage: an effect's output gain at its top is held at the ceiling, never muted (" + std::to_string(tried) + " slots, " + std::to_string(muted_without) +
+            " mute without the stage" + (muted_with.empty() ? "" : "; muted:" + muted_with) + ")");
+  hot_render = false;
+  // Every key a step from its default, kept by a preset change and carried by a save.
+  std::vector<std::pair<clap_id, double>> set;
+  for (const SlotKey& k : h.master[0].keys) set.emplace_back(k.id, k.stepped ? (host_form(k, k.def) == 1 ? 0 : 1) : (host_form(k, k.def) == 0.375 ? 0.625 : 0.375));
+  set.emplace_back(h.master[0].on.id, 0);
+  set_hosts(with, set);
+  fresh(with, dry_entry(loudest));
+  const int after_preset = values_apart(with, set);
+  std::string saved;
+  Loaded again;
+  const bool carried = save_to(with, saved) && again.open(clap) && values_apart(again, set) > 0 && load_from(again, saved) && values_apart(again, set) == 0;
+  check(after_preset == 0 && carried, "master stage: a preset change leaves its settings alone, and a project carries them (it was at its defaults before the load)");
+  close_instance(again);
+  close_instance(with);
+  close_instance(without);
 }
 
 // ---- B714 S2: a patch load replaces the FX (RS-6.15; ADR-410 ruling 2; ADR-411's Q18 (a), X115 (a)) -----------------
@@ -2254,7 +2507,7 @@ int save_while_waiting(const char* path, int preset, int other, bool stopped) {
   // The fx lines alone, not the whole save: `during` is made while a preset change is due and not yet built, whose
   // engine values a save writes from the shadow, the old preset's under the new index (ADR-418 H4). The stage that fixes
   // H4 (a save writes what the plug-in has been sent, r2) makes this comparison whole.
-  const bool same = lines_of(during, "preset ") == "preset " + std::to_string(other) + "\n" && fx_lines(during) == fx_lines(after) &&
+  const bool same = lines_of(during, "preset ") == "preset " + std::to_string(chunk_of_preset(other)) + "\n" && fx_lines(during) == fx_lines(after) &&
                     lines_of(after, "preset ") == lines_of(during, "preset ");
   return dry && same ? 1 : 0;
 }
@@ -2467,7 +2720,7 @@ int second_change_run(const char* path, int preset, int other, int third, Second
   // engine values a save writes from the shadow, the old preset's under the new index (ADR-418 H4). The stage that fixes
   // H4 (a save writes what the plug-in has been sent, r2) makes this comparison whole.
   if (mode == Second::Save)
-    ok = ok && saved && lines_of(during, "preset ") == "preset " + std::to_string(third) + "\n" && fx_lines(during) == fx_lines(after);
+    ok = ok && saved && lines_of(during, "preset ") == "preset " + std::to_string(chunk_of_preset(third)) + "\n" && fx_lines(during) == fx_lines(after);
   close_instance(a);
   return ok ? 1 : 0;
 }
@@ -2628,7 +2881,8 @@ int page_load_deactivate_run(const char* path, int preset, int other) {
 // S2 round 8 (a reviewer's hypothesis: "the first activation adopts the default preset's dry patch over a rack value
 // an inactive flush set before it"). An instance only initialised; an inactive flush switches the first slot on and
 // sets its first non-Device continuous key at 0.8125 (late_key); then its FIRST activation, and blocks. The values the
-// flush set are the later event: they survive the activation, every other slot off, and a save carries them. The rack's
+// flush set are the later event: they survive the activation, every other slot as the opening preset has it, and a save
+// carries them. The rack's
 // ids come from a second instance's hello (an instance never active has had no block to drain the page's hello).
 // 1: so; 0: not; -1: no run.
 int first_activation_run(const char* path) {
@@ -2641,6 +2895,8 @@ int first_activation_run(const char* path) {
   }
   long long seq = 0;
   const RackHello h = rack_hello(ref, bridge, seq);
+  std::vector<double> opening(h.slots.size());   // each switch as the opening preset has it: a test patch opens on a reverb
+  for (std::size_t i = 0; i < h.slots.size(); ++i) ref.params->get_value(ref.plugin, h.slots[i].on.id, &opening[i]);
   close_instance(ref);
   const SlotKey* key = late_key(h, 0);
   if (!key || h.slots.size() < 2) {
@@ -2666,7 +2922,7 @@ int first_activation_run(const char* path) {
     return v;
   };
   bool ok = live && reads(h.slots[0].on.id) == 1 && reads(key->id) == kLate;
-  for (std::size_t i = 1; i < h.slots.size(); ++i) ok = ok && reads(h.slots[i].on.id) == 0;
+  for (std::size_t i = 1; i < h.slots.size(); ++i) ok = ok && reads(h.slots[i].on.id) == opening[i];
   std::string saved;
   ok = ok && save_to(a, saved) && has(saved, "\nfx.on " + std::to_string(h.slots[0].n) + " 0 1\n");
   close_instance(a);
@@ -3087,7 +3343,7 @@ int first_flush_guard_run(const char* path, int preset, Guard mode) {
     fixture = s2_fixture(h);
     fresh(ref, preset);
     set_hosts(ref, fixture);
-    if (!save_to(ref, chunk) || !has(chunk, "\nfx.on ") || lines_of(chunk, "preset ") != "preset " + std::to_string(preset) + "\n" ||
+    if (!save_to(ref, chunk) || !has(chunk, "\nfx.on ") || lines_of(chunk, "preset ") != "preset " + std::to_string(chunk_of_preset(preset)) + "\n" ||
         !state_only(a, chunk)) {
       close_instance(ref);
       a.plugin->destroy(a.plugin);
@@ -3185,7 +3441,7 @@ FrameTexts texts_in(Loaded& p, const preview_bridge_ext* bridge, long long& seq)
 // Restored: a host restore of that save into another instance, built, then the reactivation there (the restored
 // chunk's work survives too). MorphOn (stage A review round 2): Live's edits, then the morph on with a non-default law
 // and glide, the pad between corners (host automation of morph.x and morph.y), a waypoint on osc1.detune, a region
-// lock on osc1.baseWave, a key mode and a count, so the reactivation's fresh resolver has the whole morph system to
+// lock on osc1.octave, a key mode and a count, so the reactivation's fresh resolver has the whole morph system to
 // rebuild. In every mode the frame's corner texts and heard texts after the reactivation must equal those before it
 // (texts_in: state the save comparison cannot see). `rate` and `max`: the reactivation's (and the reference's)
 // activation, 44100 and 512 or a host's other rate and buffer. Controls: the first save holds every edit (so the
@@ -3231,9 +3487,9 @@ int reactivation_keeps_edits_run(const char* path, int preset, Rework mode, doub
   // subject and on the unedited control alike, so the control differs from the subject by the edits alone.
   const auto morph_system = [](Loaded& p, const preview_bridge_ext* b, long long& n) {
     post(p.plugin, b, n, "\"type\":\"morph\",\"settings\":{\"morph.on\":1,\"morph.law\":0.25,\"morph.glide\":0.0625}");
-    post(p.plugin, b, n, "\"type\":\"modes\",\"modes\":{\"osc1.baseWave\":\"quantum\"},\"counts\":{\"out.level\":2}");
+    post(p.plugin, b, n, "\"type\":\"modes\",\"modes\":{\"osc1.octave\":\"quantum\"},\"counts\":{\"out.level\":2}");
     post(p.plugin, b, n, "\"type\":\"waypoints\",\"key\":\"osc1.detune\",\"points\":[{\"x\":0.5,\"y\":0.5,\"v\":0.9375}]");
-    post(p.plugin, b, n, "\"type\":\"lock\",\"key\":\"osc1.baseWave\",\"offsets\":[0.5,-0.25,0.125]");
+    post(p.plugin, b, n, "\"type\":\"lock\",\"key\":\"osc1.octave\",\"offsets\":[0.5,-0.25,0.125]");
     const bool acked = !send_until_acked(p.plugin, b, n, "\"type\":\"waypointLaw\",\"law\":\"tin\",\"clamp\":false").empty();
     pad_to(p, 0.3125, 0.6875);
     return acked;
@@ -3321,11 +3577,11 @@ int reactivation_keeps_edits_run(const char* path, int preset, Rework mode, doub
 // audible (v 1: the setting's last option), and the hand-over (MO-20) gives the engine corner D's sound, that text
 // included. Then deactivate, activate (`rate`, `max`), play the chord. Kept: the frame's heard texts and corner texts
 // after the reactivation equal those before it, and the heard text before it is kOtherText (the control: the sound's
-// text is not the preset's, so a reset is visible). Heard: the render differs from a never-activated instance
-// restoring the save made before the reactivation, which loses the sound's texts (the save skips that corner: r5's
-// later stage), so the texts the reactivation kept are heard, not only read. `preset` is Clockwork (the call site's),
-// the one entry whose own osc1 text is another, and whose blades play it: on a preset whose texts nothing plays the
-// render cannot hear a reset (measured: Trance jitter's render was the same either way).
+// text is not the preset's, so a reset is visible). The render is a never-activated instance's
+// that restores the save made before the reactivation, sample for sample, though that save loses the sound's texts (it
+// skips that corner: r5's later stage): the engine carries a text but plays none since the blades left it. Should a text
+// be played again, this goes red, and the render has to tell the two apart as it did. `preset` is Smoke ratios (the call
+// site's), the one entry whose own osc1 text is another.
 // preview-plant-reactivation-resets-texts (the kept build before this round, which gave the audible corner the
 // preset's texts) and preview-plant-reactivation-resets must fail it. 1: so; 0: not; -1: no run.
 constexpr const char* kOtherText = "1, 5/4, 3/2";
@@ -3374,15 +3630,15 @@ int reactivation_keeps_texts_run(const char* path, int preset, double rate = 441
   const bool control = before.read && before.heard.rfind(other, 0) == 0;
   const bool texts_read = before.read && after.read, kept = texts_read && before.corners == after.corners && before.heard == after.heard;
   const bool same_save = ran && first == second;   // blind to the texts (the audible corner is skipped), held anyway
-  const bool texts_heard = ran && !heard.empty() && !textless.empty() && heard != textless && peak(heard) > 0;
-  std::printf("     reactivation (the morph off on a corner whose texts are not the preset's, at %.0f Hz, %u frames) on %s: the sound's heard text is the corner's %d, the frame's corner and heard texts read %d and kept %d, the save after it byte-identical %d, the render apart from a restore of that save, which loses the texts, %d\n",
-              rate, max, path, control, texts_read, kept, same_save, texts_heard);
+  const bool same_sound = ran && !heard.empty() && heard == textless && peak(heard) > 0;
+  std::printf("     reactivation (the morph off on a corner whose texts are not the preset's, at %.0f Hz, %u frames) on %s: the sound's heard text is the corner's %d, the frame's corner and heard texts read %d and kept %d, the save after it byte-identical %d, the render a restore's of that save, which loses the texts nothing plays, %d\n",
+              rate, max, path, control, texts_read, kept, same_save, same_sound);
   if (texts_read && !kept)
     std::printf("       texts before: %s %s\n       texts after:  %s %s\n", before.corners.c_str(), before.heard.c_str(), after.corners.c_str(), after.heard.c_str());
   close_instance(a);
   close_instance(ref);
   if (!ran || !texts_read || !control) return -1;
-  return kept && same_save && texts_heard ? 1 : 0;
+  return kept && same_save && same_sound ? 1 : 0;
 }
 
 // R4 AND H3: AN INSTANCE HOLDS THE DEFAULT PRESET FROM ITS CREATION. A save from an instance never activated and never
@@ -3791,7 +4047,7 @@ int restore_resync_run(const char* path, int preset, Drain how, bool restore) {
 }
 
 // A save racing an audio-thread Preset change (S2 round 9, reviewer finding: the save read the wanted preset once for
-// the chunk's index and again for its FX, and the count a third time). On preview-testfx, whose Glass horde pad carries
+// the chunk's index and again for its FX, and the count a third time). On preview-testfx, whose Smoke pad carries
 // FX: `dry` built and playing, then a save whose seam (preview_bridge_ext::save_seam, right after the save's one read of
 // the preset and the count) runs an audio block that changes Preset to `wet`. That change is later than the save: the
 // chunk names `dry` and carries its dry FX, no slot on. 1: so; 0: not; -1: no run (the seam never ran).
@@ -3822,7 +4078,7 @@ int save_race_run(const char* path, int dry, int wet) {
   const bool saved = save_to(a, chunk);
   bridge->save_seam(a.plugin, nullptr, nullptr);
   main_if_asked(a);
-  bool ok = !h.slots.empty() && saved && lines_of(chunk, "preset ") == "preset " + std::to_string(dry) + "\n";
+  bool ok = !h.slots.empty() && saved && lines_of(chunk, "preset ") == "preset " + std::to_string(chunk_of_preset(dry)) + "\n";
   for (const SlotDesc& sd : h.slots)
     for (int c = 0; c < 4; ++c) ok = ok && !has(chunk, "\nfx.on " + std::to_string(sd.n) + " " + std::to_string(c) + " 1\n");
   // Its own control, in the run: the change in the seam did land, so the chunk is not simply a save with no change.
@@ -4134,11 +4390,12 @@ struct S2Plants { const char* keeps; const char* stale; const char* shadow_wins;
 void preset_load_checks(const char* clap, const char* norack, const S2Plants& plants) {
   const char* keeps = plants.keeps;
   const char* stale = plants.stale;
-  const int preset = find_preset("Trance jitter"), other = find_preset("Glass horde pad") >= 0 ? find_preset("Glass horde pad") : 0;
+  const int preset = find_preset("Smoke lead"), other = find_preset("Smoke pad") >= 0 ? find_preset("Smoke pad") : 0;
   struct Run {
     bool ran = false, fixture_took = false, switches_off = false, keys_default = false, devices_kept = false, chunk_dry = false, devices_saved = false;
     bool restored = false, restored_plays = false, restore_heard = false, bank_dry = false;
     int devices = 0, identical = 0, loud = 0, first_bad = -1, presets = 0;
+    std::string by, restored_by;   // where the first of them parts, and the restored chord, for a red line
     int demo = -1;   // the plant's few: one sounding demo, loaded over the fixture too (S2 round 4), and whether it matched
     bool demo_same = false;
     int at_loads = 0, at_missed = 0;   // fresh's read-back of the fixture at each entry's load (S2 round 5; AtLoad)
@@ -4147,12 +4404,13 @@ void preset_load_checks(const char* clap, const char* norack, const S2Plants& pl
   // `bank`: how many bank entries the dry-load comparison plays (every one for the clean build; a few for the plant).
   const auto run = [&](const char* path, int bank) {
     Run out;
-    Loaded a, ref;
+    Loaded a, ref, clean;
     a.hold_fx = false;
     const preview_bridge_ext* bridge = a.open(path) ? bridge_of(a) : nullptr;
-    if (!bridge || !norack || !ref.open(norack)) {
+    if (!bridge || !norack || !ref.open(norack) || !clean.open(clap)) {
       close_instance(a);
       close_instance(ref);
+      close_instance(clean);
       return out;
     }
     long long seq = 0;
@@ -4206,25 +4464,35 @@ void preset_load_checks(const char* clap, const char* norack, const S2Plants& pl
     const bool b_loaded = b.open(path) && load_from(b, with_fx), dry_loaded = dry.open(norack) && load_from(dry, with_fx);
     const std::vector<float> fresh_back = b_loaded ? chord_here(b) : std::vector<float>{}, dry_back = dry_loaded ? chord_here(dry) : std::vector<float>{};
     out.restored_plays = b_loaded && back == fresh_back;
+    if (!out.restored_plays) out.restored_by = parted(back, fresh_back);
     out.restore_heard = dry_loaded && peak(back) > 0 && back != dry_back;
     close_instance(b);
     close_instance(dry);
-    // The whole bank: each entry loaded over the fixture is the build with no rack module, bit for bit. The fixture is
+    // What an entry loaded over the fixture must play: the build with no rack module, or for a test patch with FX of its
+    // own the plug-in where it loads over a dry rack (the Device keys as the fixture has them, since a load keeps those).
+    std::vector<std::pair<clap_id, double>> devices;
+    for (const SlotDesc& s : h.slots)
+      for (const SlotKey& k : s.keys)
+        for (const auto& [id, v] : fixture)
+          if (id == k.id && k.cls == "device") devices.emplace_back(id, v);
+    set_hosts(clean, devices);
+    const auto alone = [&](int i) { return play(wet(i) ? clean : ref, i, {128}); };
+    // The whole bank: each entry loaded over the fixture plays that, bit for bit. The fixture is
     // set again after fresh's intermediate preset (S2 round 4): that change loads its own patch, dry, so without it
     // every entry but the first two loaded over a rack already dry.
     const auto t0 = std::chrono::steady_clock::now();
     at_load = AtLoad{&fixture, a.plugin};
     for (int i = 0; i < kBankSize && out.presets < bank; ++i) {
       set_hosts(a, fixture);
-      const std::vector<float> x = play(a, i, {128}, &fixture), y = play(ref, i, {128});
+      const std::vector<float> x = play(a, i, {128}, &fixture), y = alone(i);
       if (peak(y) <= 0 && bank < kBankSize) continue;   // the plant's few: only entries that sound, so a difference can show
       ++out.presets;
       out.identical += x == y;
       out.loud += peak(y) > 0;
-      if (x != y && out.first_bad < 0) out.first_bad = i;
+      if (x != y && out.first_bad < 0) out.first_bad = i, out.by = parted(x, y);
     }
-    for (int i = kFactorySize; i < kBankSize && bank < kBankSize && out.demo < 0; ++i) {   // the plant's few: a demo too
-      const std::vector<float> x = play(a, i, {128}, &fixture), y = play(ref, i, {128});
+    for (int i = kFirstDemo; i < kBankSize && bank < kBankSize && out.demo < 0; ++i) {   // the plant's few: a demo too
+      const std::vector<float> x = play(a, i, {128}, &fixture), y = alone(i);
       if (peak(y) <= 0) continue;
       out.demo = i;
       out.demo_same = x == y;
@@ -4242,6 +4510,7 @@ void preset_load_checks(const char* clap, const char* norack, const S2Plants& pl
     out.bank_dry = out.presets > 0 && out.identical == out.presets;
     close_instance(a);
     close_instance(ref);
+    close_instance(clean);
     return out;
   };
   const Run c = run(clap, kBankSize);
@@ -4256,10 +4525,10 @@ void preset_load_checks(const char* clap, const char* norack, const S2Plants& pl
   check(c.chunk_dry, "S2: a save after the preset change carries the new patch's FX, dry: no switch on, no key off its default but a Device key's");
   check(c.devices_saved, "S2: ... and it carries every Device key the change kept, as the chunk before it did (its fx.device lines)");
   check(c.restored, "S2: a chunk with FX, a preset change, then the chunk again: every switch and key is back as saved");
-  check(c.restored_plays, "S2: ... and it plays what a fresh instance loading that chunk plays, bit for bit");
+  check(c.restored_plays, "S2: ... and it plays what a fresh instance loading that chunk plays, bit for bit" + c.restored_by);
   check(c.restore_heard, "control: the restored FX are heard (the build with no rack module, loading the same chunk, plays otherwise)");
-  check(c.bank_dry, "S2: every bank entry (" + std::to_string(c.presets) + ") loaded over the fixture is bit-identical to the build with no rack module" +
-                        (c.first_bad >= 0 ? " (first difference: " + std::string(kBank[c.first_bad].name) + ")" : ""));
+  check(c.bank_dry, "S2: every bank entry (" + std::to_string(c.presets) + ") loaded over the fixture is bit-identical to the build with no rack module, or with FX of its own to itself over a dry rack" +
+                        (c.first_bad >= 0 ? " (first difference: " + std::string(kBank[c.first_bad].name) + c.by + "; " + std::to_string(c.presets - c.identical) + " in all)" : ""));
   check(c.at_loads == c.presets + 1 && c.at_missed == 0,
         "S2: the fixture is on the rack when each of those entries, and the preset change above, loads (" + std::to_string(c.at_missed) + " of " +
             std::to_string(c.at_loads) + " found it gone), so their dry checks hear each entry's own load");
@@ -4348,12 +4617,12 @@ void preset_load_checks(const char* clap, const char* norack, const S2Plants& pl
       check(false, "the build whose reactivation loads the preset again was not given, so its control did not run");
   }
   // ADR-418 H1, the sound's texts (stage A review round 2): read in the frame and heard in the render, never the save.
-  const int clockwork = find_preset("Clockwork");
+  const int clockwork = find_preset("Smoke ratios");
   for (const Reactivation r : {Reactivation{Rework::Live, 44100, 512}, Reactivation{Rework::Live, 48000, 128}}) {
     const std::string at = r.rate == 44100 ? "" : " at 48000 Hz and 128 frames";
     check(clockwork >= 0 && reactivation_keeps_texts_run(clap, clockwork, r.rate, r.max) == 1,
           "S2: a deactivation and activation" + at +
-              " with the morph off on a corner whose ratios text is not the preset's keeps the sound's texts: the frame's corner and heard texts are as before, and the chord is not the one a restore of the save (which skips that corner) plays");
+              " with the morph off on a corner whose ratios text is not the preset's keeps the sound's texts: the frame's corner and heard texts are as before, and the chord is the one a restore of the save plays");
     for (const char* plant : {plants.reactivation_resets_texts, plants.reactivation_resets}) {
       const std::string which = plant == plants.reactivation_resets_texts ? "the build whose kept build gives the audible corner the preset's texts"
                                                                           : "the build whose reactivation loads the preset again";
@@ -4365,7 +4634,7 @@ void preset_load_checks(const char* clap, const char* norack, const S2Plants& pl
   }
   // ADR-418 H2: a preset loaded while inactive is the patch a load while active makes, byte for byte.
   {
-    const int demo = kFactorySize < kBankSize ? kFactorySize : -1, factory = other, def = find_preset("Trance jitter");
+    const int demo = kFirstDemo < kBankSize ? kFirstDemo : -1, factory = other, def = find_preset("Init");
     struct Case { Via via; int from, to; const char* what; };
     const Case cases[] = {{Via::Page, demo, factory, "a factory preset after a demo"}, {Via::Host, demo, factory, "a factory preset after a demo"},
                           {Via::Window, demo, factory, "a factory preset after a demo"}, {Via::Page, factory, demo, "a demo"},
@@ -4455,8 +4724,7 @@ void preset_load_checks(const char* clap, const char* norack, const S2Plants& pl
   }
   // A second preset change while the first one's slot waits: a save, and a deactivation, take the latest change's patch.
   {
-    int third = 0;
-    while (third == preset || third == other) ++third;
+    const int third = dry_entry(preset, other);
     check(second_change_run(clap, preset, other, third, Second::Save) == 1,
           "S2: a save made after a second preset change, while the first one's built slot waits, writes the second's patch: its index, its (dry) FX, the value set after it and not the one before, as the save after both swaps");
     if (plants.save_ignores_due)
@@ -4508,8 +4776,7 @@ void preset_load_checks(const char* clap, const char* norack, const S2Plants& pl
     check(false, "the build whose first activation loads its preset's FX regardless was not given, so its control did not run");
   // A second change between the build's read of the preset and its read of the count: nothing set after it is lost.
   {
-    int third = 0;
-    while (third == preset || third == other) ++third;
+    const int third = dry_entry(preset, other);
     check(build_race_run(clap, preset, other, third) == 1,
           "S2: a second preset change made between a build's read of the wanted preset and its read of the count of changes: a rack value set after the second change survives both swaps (the survival is the evidence; late_lost stays 0 too, though it does not count this fault)");
     if (plants.forget_own_count)
@@ -4663,7 +4930,7 @@ void preset_load_checks(const char* clap, const char* norack, const S2Plants& pl
   }
   // A save racing an audio-thread Preset change writes one consistent patch (one read of the preset and its count).
   if (plants.testfx) {
-    const int wet = find_preset("Glass horde pad");
+    const int wet = find_preset("Smoke pad");
     check(save_race_run(plants.testfx, preset, wet) == 1,
           "S2: a save that an audio-thread Preset change interrupts right after its read of the preset writes that preset's index with that preset's own (dry) FX, never another's");
     if (plants.save_reads_twice)
@@ -4693,10 +4960,10 @@ void preset_load_checks(const char* clap, const char* norack, const S2Plants& pl
       check(false, "the build whose reload after a restore keeps the restore's shadow was not given, so its control did not run");
   }
   // The bank's own fx text, staged and adopted (preview-testfx; every product entry is dry today).
-  const int entry = find_preset("Glass horde pad");
+  const int entry = find_preset("Smoke pad");
   if (plants.testfx) {
     const BankFxRun f = bank_fx_run(plants.testfx, norack, entry, preset);
-    check(f.ran && f.on && f.keys_default, "S2: a bank entry with FX (the test build's Glass horde pad) loads them: every slot on, every key at its default");
+    check(f.ran && f.on && f.keys_default, "S2: a bank entry with FX (the test build's Smoke pad) loads them: every slot on, every key at its default");
     check(f.ran && f.saved_on, "S2: ... a save then carries every slot on");
     check(f.ran && f.heard, "S2: ... it plays otherwise than the build with no rack module");
     check(f.ran && f.on_at_load && f.dry_after, "S2: ... and a change to a dry entry, made while every slot is still on, turns every slot off again");
@@ -4752,7 +5019,7 @@ void module_behaviour_checks(const char* clap, const char* norack, const char* r
   // what a load does: the S2 checks (preset_load_checks) hear that.
   Loaded p, ref;
   p.hold_fx = true;
-  const preview_bridge_ext* bridge = p.open(clap) ? bridge_of(p) : nullptr;
+  const preview_bridge_ext* bridge = open_dry(p, clap) ? bridge_of(p) : nullptr;
   if (!bridge || !norack || !ref.open(norack)) {
     check(false, "module behaviour: the plug-in or the build with no rack module was not given, so these checks did not run");
     close_instance(p);
@@ -4767,7 +5034,7 @@ void module_behaviour_checks(const char* clap, const char* norack, const char* r
   if (const SlotDesc* filter = slot_named(h, "fxfilter")) {
     int bright = -1;
     double best = 0;
-    for (const char* name : {"Trance jitter", "Glass horde pad", "Crunch horde", "Wobble jaw"}) {
+    for (const char* name : {"Smoke lead", "Smoke pad", "Smoke crunch", "Smoke bass"}) {
       const int i = find_preset(name);
       if (i < 0) continue;
       const std::vector<float> a = play(ref, i, {128});
@@ -4804,7 +5071,7 @@ void module_behaviour_checks(const char* clap, const char* norack, const char* r
   // The reverb (Scape): a hall, and its tail after the engine has fallen silent.
   if (const SlotDesc* reverb = slot_named(h, "scape")) {
     int quick = -1;
-    for (const char* name : {"Blade pluck", "Crunch horde", "Trance jitter", "Wobble jaw", "Glass horde pad"}) {
+    for (const char* name : {"Smoke pluck", "Smoke crunch", "Smoke lead", "Smoke bass", "Smoke pad"}) {
       const int i = find_preset(name);
       if (i < 0) continue;
       const std::vector<float> a = play_tail(ref, i);
@@ -4824,7 +5091,7 @@ void module_behaviour_checks(const char* clap, const char* norack, const char* r
       Loaded cut;
       cut.hold_fx = true;
       std::vector<float> cut_wet;
-      if (rack_idle && cut.open(rack_idle)) {
+      if (rack_idle && open_dry(cut, rack_idle)) {
         set_units(cut, key_of(h, "scape", "verb.mix"), 0.5);
         set_units(cut, key_of(h, "scape", "verb.decay"), 6);
         cut_wet = play_tail(cut, quick, {reverb->on.id}, every);
@@ -4842,7 +5109,7 @@ void module_behaviour_checks(const char* clap, const char* norack, const char* r
       // rack never sends a value (rack.cpp's no-values plant: Scape plays its own defaults, mix 0.35), which must miss.
       Loaded deaf;
       deaf.hold_fx = true;
-      const bool have_deaf = novalues && deaf.open(novalues);
+      const bool have_deaf = novalues && open_dry(deaf, novalues);
       check(have_deaf, "the build whose rack sends no value loads (the deaf control of the two checks below)");
       const auto mix0 = [&](Loaded& l) {
         set_units(l, key_of(h, "scape", "verb.mix"), 0);
@@ -4874,7 +5141,8 @@ void module_behaviour_checks(const char* clap, const char* norack, const char* r
 
 // ---- Every slot at its corner through the plug-in, and the rack under flush-to-zero (B660's plug-in-level check) ----
 // The adapter's stress probe isn't the host's to read, so the corner here is hello.slots': each slot alone, every
-// value of its stepped keys crossed, every continuous key at the top of its range but the slot's I/O pair (left at
+// value of its stepped keys crossed (over kEveryCombo of them, as an equaliser's bands: each value alone, at most
+// kAlone of one key's, then kDraws seeded draws of all the keys at once: rack_test's sweep, with fewer draws), every continuous key at the top of its range but the slot's I/O pair (left at
 // 0 dB: the corner is the module's, not a +24 dB gain stage), through the brightest smoke chord and its tail. Each run
 // is finite and sounds (peak > 0), and no slot ran a block outside flush-to-zero (its meters' `unflushed`, rack.h),
 // held against the build that calls the rack outside the scope (preview_plugin.cpp's no-ftz plant), which must count.
@@ -4888,7 +5156,7 @@ std::uint64_t unflushed_in(const std::string& frame) {
   return n;
 }
 void corner_checks(const char* clap, const char* noftz) {
-  struct Run { bool finite = true, sounds = true, held = true; std::size_t subnormal = 0; std::uint64_t unflushed = 0; int runs = 0; std::string bad; };
+  struct Run { bool finite = true, sounds = true, held = true; std::size_t subnormal = 0; std::uint64_t unflushed = 0; int runs = 0, late = 0; std::string bad; };
   const auto sweep = [](const char* path) {
     Run out;
     Loaded probe;
@@ -4897,35 +5165,79 @@ void corner_checks(const char* clap, const char* noftz) {
     const RackHello h = bridge ? rack_hello(probe, bridge, seq) : RackHello{};
     close_instance(probe);
     out.finite = out.sounds = !h.slots.empty();
-    const int preset = find_preset("Trance jitter");
+    const int preset = find_preset("Smoke lead");
     std::vector<clap_id> every;
     for (const SlotDesc& s : h.slots) every.push_back(s.on.id);
     for (const SlotDesc& s : h.slots) {
       std::vector<const SlotKey*> steps;
-      std::size_t combos = 1;
+      constexpr std::size_t kEveryCombo = 64, kAlone = 24, kDraws = 16;
+      const auto options = [](const SlotKey& k) { return std::size_t(k.last()) + 1; };
+      double product = 1;   // of up to 65536 options a key, so not a size_t
       for (const SlotKey& k : s.keys)
-        if (k.stepped) steps.push_back(&k), combos *= k.labels.size();
-      for (std::size_t c = 0; c < combos; ++c) {
+        if (k.stepped) steps.push_back(&k), product *= double(options(k));
+      std::vector<std::vector<std::size_t>> corners;   // each run's option of each stepped key
+      if (product <= double(kEveryCombo)) {
+        for (std::size_t c = 0; c < std::size_t(product); ++c) {
+          std::size_t rest = c;
+          corners.emplace_back();
+          for (const SlotKey* k : steps) corners.back().push_back(rest % options(*k)), rest /= options(*k);
+        }
+      } else {
+        std::vector<std::size_t> usual;
+        for (const SlotKey* k : steps) usual.push_back(std::size_t(host_form(*k, k->def)));
+        corners.push_back(usual);
+        for (std::size_t i = 0; i < steps.size(); ++i) {
+          const std::size_t n = options(*steps[i]), shown = std::min(n, kAlone);
+          for (std::size_t o = 0; o < shown; ++o) {
+            corners.push_back(usual);
+            corners.back()[i] = shown < 2 ? 0 : o * (n - 1) / (shown - 1);
+          }
+        }
+        std::mt19937 draw(714);   // the standard fixes its sequence, so every run draws the same
+        for (std::size_t d = 0; d < kDraws; ++d) {
+          corners.emplace_back();
+          for (const SlotKey* k : steps) corners.back().push_back(draw() % options(*k));
+        }
+      }
+      for (const std::vector<std::size_t>& chosen : corners) {
         Loaded p;   // one instance per run: a corner's tail never rings into the next
         // play_tail changes preset first, which since S2 loads the rack dry: hold the corner across it (Loaded::hold_fx),
         // as on main before S2, so the run plays the corner, not the defaults (S2 round 3; its control is `held` below).
         p.hold_fx = true;
-        if (!p.open(path)) { out.finite = false; continue; }
+        if (!open_dry(p, path)) { out.finite = false; continue; }
         std::vector<std::pair<clap_id, double>> corner;
         std::string label = "fx/" + std::to_string(s.n) + " " + s.module;
-        std::size_t rest = c;
         for (const SlotKey& k : s.keys) {
           if (k.stepped) continue;
           const bool io = k.key.find("/io.") != std::string::npos;
           corner.emplace_back(k.id, io ? host_form(k, k.def) : 1.0);
         }
-        for (const SlotKey* k : steps) {
-          corner.emplace_back(k->id, double(rest % k->labels.size()));
-          label += " " + k->key.substr(k->key.rfind('/') + 1) + "=" + k->labels[rest % k->labels.size()];
-          rest /= k->labels.size();
+        for (std::size_t i = 0; i < steps.size(); ++i) {
+          const SlotKey& k = *steps[i];
+          corner.emplace_back(k.id, double(chosen[i]));
+          label += " " + k.key.substr(k.key.rfind('/') + 1) + "=" + (k.labels.empty() ? std::to_string(chosen[i]) : k.labels[chosen[i]]);
         }
         set_hosts(p, corner);
-        const std::vector<float> y = play_tail(p, preset, {s.on.id}, every);
+        // A gain or a feedback at its top is meant to be hot: such a run may reach the trip guard, which then clears.
+        hot_render = std::any_of(s.keys.begin(), s.keys.end(), [](const SlotKey& k) {
+          return !k.stepped && k.key.find("/io.") == std::string::npos && ((k.unit == "dB" && k.max > 0) || (k.unit == "%" && k.max > 100));
+        });
+        std::vector<float> y = play_tail(p, preset, {s.on.id}, every);
+        if (!(peak(y) > 0)) {   // all wet, and the longest delay is longer than the render: this combination at the keys' defaults
+          Loaded q;
+          q.hold_fx = true;
+          if (open_dry(q, path)) {
+            std::vector<std::pair<clap_id, double>> usual = corner;
+            for (auto& [id, v] : usual)
+              for (const SlotKey& k : s.keys)
+                if (k.id == id && !k.stepped) v = host_form(k, k.def);
+            set_hosts(q, usual);
+            y = play_tail(q, preset, {s.on.id}, every);
+            ++out.late;
+          }
+          close_instance(q);
+        }
+        hot_render = false;
         for (const auto& [id, v] : corner) {
           double got = NAN;
           out.held = out.held && p.params->get_value(p.plugin, id, &got) && got == v;
@@ -4947,7 +5259,7 @@ void corner_checks(const char* clap, const char* noftz) {
     return out;
   };
   const Run clean = sweep(clap);
-  std::printf("     corner sweep through the plug-in: %d runs, %zu subnormal output samples, %llu slot blocks outside flush-to-zero\n", clean.runs, clean.subnormal,
+  std::printf("     corner sweep through the plug-in: %d runs (%d silent at the top, played at the defaults too), %zu subnormal output samples, %llu slot blocks outside flush-to-zero\n", clean.runs, clean.late, clean.subnormal,
               (unsigned long long)clean.unflushed);
   check(clean.runs > 0 && clean.finite && clean.sounds, "every slot at its corner, every value of its stepped keys (" + std::to_string(clean.runs) +
                                                             " runs): finite and sounding" + (clean.bad.empty() ? "" : " (first not: " + clean.bad + ")"));
@@ -4981,11 +5293,11 @@ bool idle_cost(const char* clap) {
   for (const Config& c : {Config{"Weir and Scape", true, true}, Config{"Weir alone", true, false}, Config{"Scape alone", false, true}}) {
     Loaded p;
     p.hold_fx = true;
-    if (!p.open(clap)) { std::printf("idle cost: %s does not load\n", clap); return false; }
+    if (!open_dry(p, clap)) { std::printf("idle cost: %s does not load\n", clap); return false; }
     const std::vector<std::pair<clap_id, double>> settings = {{0xA00010, c.weir ? 1.0 : 0.0}, {0xA00011, 0}, {0xA00012, cutoff_x}, {0xA00013, 1},
                                                               {0xA00014, 1}, {0xA00015, 1}, {0xA00016, c.scape ? 1.0 : 0.0}};
     set_hosts(p, settings);
-    fresh(p, find_preset("Blade pluck") >= 0 ? find_preset("Blade pluck") : 0);
+    fresh(p, find_preset("Smoke pluck") >= 0 ? find_preset("Smoke pluck") : 0);
     bool as_set = true;
     constexpr std::uint32_t kBlockFrames = 512;
     constexpr double kSeconds = 180;
@@ -5041,7 +5353,7 @@ const Migration kMigrations[] = {
 };
 // The chunk loaded into a fresh instance, then a chord held for 1.5 s (never released: the engine never idles, so the
 // render is the sounding path alone), interleaved.
-std::vector<float> migrated_render(const char* clap, const std::string& chunk, bool* loaded) {
+std::vector<float> migrated_render(const char* clap, const std::string& chunk, bool* loaded, int keys = 4) {
   Loaded p;
   *loaded = p.open(clap) && load_from(p, chunk);
   std::vector<float> out;
@@ -5051,7 +5363,7 @@ std::vector<float> migrated_render(const char* clap, const std::string& chunk, b
   for (std::uint32_t pos = 0; pos < kN; pos += 512) {
     Events e;
     if (pos == 0)
-      for (int k = 0; k < 4; ++k) e.note(true, 0, k + 1, kChord[k], kVelocity);
+      for (int k = 0; k < keys; ++k) e.note(true, 0, k + 1, kChord[k], kVelocity);
     process(p.plugin, e, l.data() + pos, r.data() + pos, std::min<std::uint32_t>(512, kN - pos));
   }
   for (std::uint32_t i = 0; i < kN; ++i) out.push_back(l[i]), out.push_back(r[i]);
@@ -5067,7 +5379,7 @@ std::string sha256_of(const std::vector<float>& x) {
 }
 std::string migration_chunk(const Migration& m) {
   char text[400];
-  std::snprintf(text, sizeof text, m.body, find_preset("Trance jitter"));
+  std::snprintf(text, sizeof text, m.body, chunk_of_preset(find_preset("Smoke lead")));
   return text;
 }
 
@@ -5077,6 +5389,7 @@ std::string migration_chunk(const Migration& m) {
 // modules and the rack keeps double, so the difference is MEASURED and printed, never judged against a tolerance (1 (c)).
 // Without one, the committed goldens (fixtures/migration-goldens.json) are held where they were made on this engine.
 void migration_checks(const char* clap, const char* reference, const std::string& engine) {
+  before_master = reference;
   for (const Migration& m : kMigrations) {
     const std::string chunk = migration_chunk(m);
     Loaded p;
@@ -5105,7 +5418,10 @@ void migration_checks(const char* clap, const char* reference, const std::string
       }
       std::printf("     migration %s against the pre-B714 build: max |difference| %.9g, RMS %.9g, over %zu samples (peak %.6g)\n", m.name, max_abs,
                   std::sqrt(sum / double(ours.size())), ours.size(), peak(theirs));
-      if (m.one_module) check(ours == theirs, std::string("migration ") + m.name + ": one module on, bit-identical to the pre-B714 build");
+      // Held on one note. The chord is only measured: since the shell's own glide its later voices start a phase away, with
+      // no effect on too (DECISIONS.md, ADR-439 A4), so it says nothing of the rack.
+      if (m.one_module)
+        check(migrated_render(clap, chunk, &ok, 1) == migrated_render(reference, chunk, &ref_ok, 1), std::string("migration ") + m.name + ": one module on, a note is bit-identical to the pre-B714 build's");
       continue;
     }
     // The goldens: the hashes `smoke --migration <this clap> <reference clap>` printed against a build of main, held in
@@ -5170,8 +5486,8 @@ void host_session_log_checks(const char* clap) {
   std::string at_second_save, at_close;
   bool saved_active = false;
   if (open) {
-    std::size_t first = 0;   // the first host-visible engine row (a reserved one is no host parameter)
-    while (first + 1 < horde::manifest_size() && horde::manifest_param(first).reserved) ++first;
+    std::size_t first = 0;   // the first host-visible engine row (scope.h)
+    while (first + 1 < horde::manifest_size() && preview::scope::closed(horde::manifest_param(first))) ++first;
     const horde::ParamInfo& row = horde::manifest_param(first);
     double v = 0;
     p.params->get_value(p.plugin, row.id, &v);
@@ -5332,7 +5648,7 @@ int rtsan_drive(const char* path) {
   }
   long long seq = 0;
   const RackHello hello = rack_hello(p, bridge, seq);   // main thread: the page's hello, before the schedule
-  const int wet = find_preset("Glass horde pad"), dry = find_preset("Trance jitter");
+  const int wet = find_preset("Smoke pad"), dry = find_preset("Smoke lead");
   if (hello.slots.size() < 2 || wet < 0 || dry < 0 || wet == dry) {
     std::printf("preview_rtsan: RED, the schedule cannot run (%zu slots, wet entry %d, dry entry %d)\n", hello.slots.size(), wet, dry);
     close_instance(p);
@@ -5343,7 +5659,7 @@ int rtsan_drive(const char* path) {
   // S2 round 9 (reviewer finding: the schedule never ran these audio-thread paths): the morph on and moving under host
   // automation of the pad, with the page's heard sets asked for; a pitch bend on a held note; the window's Save and
   // Corner edits, waypoints, their law and a lock, each drained by an audio block.
-  int morph_heard = 0, bends_heard = 0, saves_drained = 0, corners_drained = 0, pins_heard = 0, locks_drained = 0;
+  int morph_heard = 0, bends_heard = 0, saves_drained = 0, corners_drained = 0, pins_heard = 0, locks_drained = 0, routes_drained = 0;
   int page_loads = 0, page_reloads = 0;   // S2 round 10: the page's own preset load and reload (page_load)
   int page_dropped = 0;   // S2 round 12: a page load that arrived before a state restore, dropped at its drain (ADR-417 r3)
   const clap_id pad_x = host_id(p, "morph.x"), pad_y = host_id(p, "morph.y");
@@ -5516,12 +5832,22 @@ int rtsan_drive(const char* path) {
       const double plain = bridge->engine_v(p.plugin, detune->id);
       post(p.plugin, bridge, seq, "\"type\":\"waypoints\",\"key\":\"osc1.detune\",\"points\":[{\"x\":0.5,\"y\":0.5,\"v\":0.9375}]");
       post(p.plugin, bridge, seq, "\"type\":\"waypointLaw\",\"law\":\"tin\",\"clamp\":false");
-      post(p.plugin, bridge, seq, "\"type\":\"lock\",\"key\":\"osc1.baseWave\",\"offsets\":[0.5,-0.25,0.125]");
+      post(p.plugin, bridge, seq, "\"type\":\"lock\",\"key\":\"osc1.octave\",\"offsets\":[0.5,-0.25,0.125]");
       const long long lock_seq = seq;
       h.blocks_of(2, 256);
       const double bent = bridge->engine_v(p.plugin, detune->id);
       pins_heard += bent != plain && std::fabs(bent - 0.9375) < std::fabs(plain - 0.9375);
       locks_drained += ack_of(bridge->frame(p.plugin)) >= lock_seq;
+      // A route made, one on an effect's key, and both taken out: each is an edit of the table on the audio thread.
+      post(p.plugin, bridge, seq, "\"type\":\"route\",\"op\":\"set\",\"source\":\"lfo1\",\"target\":\"osc1.pan\",\"depth\":0.2");
+      post(p.plugin, bridge, seq, "\"type\":\"route\",\"op\":\"set\",\"source\":\"macro1\",\"target\":\"fx/1/fxfilter.cutoff\",\"depth\":0.2");
+      const long long route_seq = seq;
+      h.blocks_of(2, 256);
+      const std::string routed = bridge->frame(p.plugin);
+      routes_drained += ack_of(routed) >= route_seq && routed.find("\"osc1.pan\"") != std::string::npos && routed.find("\"fx/1/fxfilter.cutoff\"") != std::string::npos;
+      post(p.plugin, bridge, seq, "\"type\":\"route\",\"op\":\"remove\",\"source\":\"lfo1\",\"target\":\"osc1.pan\"");
+      post(p.plugin, bridge, seq, "\"type\":\"route\",\"op\":\"remove\",\"source\":\"macro1\",\"target\":\"fx/1/fxfilter.cutoff\"");
+      h.blocks_of(1, 64);
       morph_reset(p.plugin, bridge, seq);
       post(p.plugin, bridge, seq, "\"type\":\"want\",\"osc\":[1,2],\"members\":false");
       h.blocks_of(2, 256);
@@ -5531,13 +5857,13 @@ int rtsan_drive(const char* path) {
               "%d stale loads refused, %d waiting loads taken at deactivation, %d reactivations, %llu late sets lost\n",
               (unsigned long long)h.blocks, (unsigned long long)h.flushes, wet_adopted, dry_adopted, late_replayed, window_loads, stale_refused,
               waiting_deactivated, reactivated, (unsigned long long)bridge->late_lost(p.plugin));
-  std::printf("preview_rtsan: the morph on at a corner %d, a bend heard %d, saves drained %d, corner edits drained %d, waypoints heard %d, locks drained %d\n",
-              morph_heard, bends_heard, saves_drained, corners_drained, pins_heard, locks_drained);
+  std::printf("preview_rtsan: the morph on at a corner %d, a bend heard %d, saves drained %d, corner edits drained %d, waypoints heard %d, locks drained %d, routes drained %d\n",
+              morph_heard, bends_heard, saves_drained, corners_drained, pins_heard, locks_drained, routes_drained);
   std::printf("preview_rtsan: the page's preset loads drained %d, its reloads drained %d, its loads dropped for a later restore %d\n", page_loads, page_reloads,
               page_dropped);
   const bool whole = wet_adopted == 2 && dry_adopted == 2 && late_replayed == 4 && window_loads == 2 && stale_refused == 2 && waiting_deactivated == 2 &&
                      reactivated == 2 && bridge->late_lost(p.plugin) == 0 && morph_heard == 2 && bends_heard == 2 && saves_drained == 2 && corners_drained == 2 &&
-                     pins_heard == 2 && locks_drained == 2 && page_loads == 2 && page_reloads == 2 && page_dropped == 2;
+                     pins_heard == 2 && locks_drained == 2 && routes_drained == 2 && page_loads == 2 && page_reloads == 2 && page_dropped == 2;
   close_instance(p);
   std::printf("preview_rtsan: %s\n", whole ? "the schedule ran whole" : "RED, a step of the schedule did not do what it is there to exercise");
   return whole ? 0 : 1;
@@ -5560,6 +5886,7 @@ int main(int argc, char** argv) {
                 "                    <plant-restore-no-rescan>]]]]]]]]]]]\n"
                 "       smoke --migration <clap> <reference clap of main, before B714>\n"
                 "       smoke --rack <clap> [<plant-norack> [<plant-rack-idle>]]     the rack's generated checks alone\n"
+                "       smoke --slots <clap> <plant-norack> <plant-rack-idle> <plant-rack-novalues> <plant-rack-noftz>\n"
                 "       smoke --hello <clap> <out.json>                              the frame answering a hello, written whole\n");
     return 2;
   }
@@ -5612,10 +5939,34 @@ int main(int argc, char** argv) {
     if (!mkdtemp(home)) return 2;
     setenv("HOME", home, 1);
     mkdir((std::string(home) + "/Library").c_str(), 0755);
+    watch_trips = true;
     int engine_rows = 0;
-    for (std::size_t i = 0; i < horde::manifest_size(); ++i) engine_rows += horde::manifest_param(i).reserved ? 0 : 1;
+    for (std::size_t i = 0; i < horde::manifest_size(); ++i) engine_rows += preview::scope::closed(horde::manifest_param(i)) ? 0 : 1;
     rack_checks(argv[2], argc > 3 ? argv[3] : nullptr, argc > 4 ? argv[4] : nullptr, nullptr, nullptr, "default", engine_rows);
+    trip_verdict(argv[2]);
     return verdict("engine-preview rack");
+  }
+  if (!std::strcmp(argv[1], "--slots")) {   // what each hosted module does, and every slot at its corner, alone (a quicker loop)
+    if (argc < 7) return 2;
+    char home[] = "/tmp/engine-preview-slots-XXXXXX";
+    if (!mkdtemp(home)) return 2;
+    setenv("HOME", home, 1);
+    mkdir((std::string(home) + "/Library").c_str(), 0755);
+    watch_trips = true;
+    module_behaviour_checks(argv[2], argv[3], argv[4], argv[5]);
+    corner_checks(argv[2], argv[6]);
+    trip_verdict(argv[2]);
+    return verdict("engine-preview slots");
+  }
+  if (!std::strcmp(argv[1], "--master")) {   // B438: the master stage's checks alone, on one build
+    if (argc < 3) return 2;
+    char home[] = "/tmp/engine-preview-master-XXXXXX";
+    if (!mkdtemp(home)) return 2;
+    setenv("HOME", home, 1);
+    mkdir((std::string(home) + "/Library").c_str(), 0755);
+    watch_trips = true;
+    master_checks(argv[2]);
+    return verdict("engine-preview master stage");
   }
   if (!std::strcmp(argv[1], "--migration")) {   // B714: the old chunks against a build of main, measured (critic finding 1)
     if (argc < 4) return 2;
@@ -5632,6 +5983,7 @@ int main(int argc, char** argv) {
   setenv("HOME", home, 1);
   std::string logs = std::string(home) + "/Library";
   mkdir(logs.c_str(), 0755);
+  watch_trips = true;
 
   Loaded p;
   check(p.open(argv[1]), "the plug-in loads and activates through its CLAP interface");
@@ -5640,7 +5992,7 @@ int main(int argc, char** argv) {
   const std::uint32_t n_params = p.params->count(p.plugin);
   std::printf("     %u host parameters\n", n_params);
   int engine_rows = 0;
-  for (std::size_t i = 0; i < horde::manifest_size(); ++i) engine_rows += horde::manifest_param(i).reserved ? 0 : 1;
+  for (std::size_t i = 0; i < horde::manifest_size(); ++i) engine_rows += preview::scope::closed(horde::manifest_param(i)) ? 0 : 1;
   // B632 (ADR-370): every engine row is a host parameter, past Live's 64, whose panel then fills from the window.
   // B639 (IF-11): and the morph's position, morph.x and morph.y, last.
   // B714: and the rack's keys after them, every slot's switch and keys (the rack checks hold them to hello.slots).
@@ -5648,7 +6000,7 @@ int main(int argc, char** argv) {
   // B711, B714: a frame that completes a load carries the rack's keys too, by MO-28's names and the pre-B714 aliases;
   // how many aliases is read from the hello reply below.
   int test_rows = rack_keys;
-  check(rack_keys > 0, "every non-reserved engine row is a host parameter, plus Preset, morph.x and morph.y, then the rack's keys (" + std::to_string(rack_keys) + ")");
+  check(rack_keys > 0, "every engine row the scope leaves open is a host parameter, plus Preset, morph.x and morph.y, then the rack's keys (" + std::to_string(rack_keys) + ")");
   {
     clap_param_info_t xi{}, yi{};
     check(p.params->get_info(p.plugin, std::uint32_t(1 + engine_rows), &xi) && p.params->get_info(p.plugin, std::uint32_t(2 + engine_rows), &yi) &&
@@ -5662,10 +6014,32 @@ int main(int argc, char** argv) {
     std::uint32_t k = 1;
     for (std::size_t i = 0; i < horde::manifest_size(); ++i) {
       const horde::ParamInfo& row = horde::manifest_param(i);
-      if (row.reserved) continue;
+      if (preview::scope::closed(row)) continue;
       same = same && p.params->get_info(p.plugin, k++, &row_info) && row_info.id == row.id && !std::strcmp(row_info.name, row.key);
     }
     check(same, "each host parameter carries its engine row's own id and key, so automation survives the manifest growing");
+    // A stepped row reads as a player says it, never as the host's index: its option's name, or the number the engine
+    // plays. Held to the manifest's own option text and range, and typed back.
+    int stepped = 0, options = 0, wrong = 0;
+    for (std::size_t i = 0; i < horde::manifest_size(); ++i) {
+      const horde::ParamInfo& row = horde::manifest_param(i);
+      if (preview::scope::closed(row) || row.law != horde::Law::Step || row.steps < 2 || std::strstr(row.key, ".table")) continue;   // a table row is wider than its set, so the last name repeats
+      ++stepped;
+      const char* names = horde::param_text(horde::param_index(row.id)).options;
+      options += names != nullptr;
+      std::istringstream in(names ? names : "");
+      for (int k = 0; k < preview::scope::choices(row); k += names ? 1 : 1 + int(row.steps) / 100) {   // a filter's type stops at the last one there is
+        std::string want;
+        const bool named = names && std::getline(in, want, '|');
+        char text[128] = "";
+        double back = -1;
+        const bool ok = p.params->value_to_text(p.plugin, row.id, k, text, sizeof text) && p.params->text_to_value(p.plugin, row.id, text, &back) && back == k &&
+                        (named ? want == text : std::fabs(std::strtod(text, nullptr) - (row.lo + k * (row.hi - row.lo) / double(row.steps - 1))) < 1e-4);
+        if (!ok && !wrong++) std::printf("     %s at index %d reads '%s'\n", row.key, k, text);
+      }
+    }
+    check(stepped > 20 && options > 5 && stepped > options && wrong == 0, "every stepped row (" + std::to_string(stepped) + ", " + std::to_string(options) +
+                                                                          " with option names) reads as its option's name or its real number, and reads back when typed");
   }
   clap_param_info_t info;
   check(p.params->get_info(p.plugin, 0, &info) && !std::strcmp(info.name, "Preset"), "the first parameter is Preset");
@@ -5678,7 +6052,7 @@ int main(int argc, char** argv) {
   const horde::ParamInfo* page_row = nullptr;
   for (std::size_t i = 0; i < horde::manifest_size() && !page_row; ++i) {
     const horde::ParamInfo& row = horde::manifest_param(i);
-    if (!row.reserved && row.law == horde::Law::Lin) page_row = &row;
+    if (!preview::scope::closed(row) && row.law == horde::Law::Lin) page_row = &row;
   }
   check(page_row != nullptr, "the engine has a continuous row to set from the page");
   {
@@ -5690,10 +6064,18 @@ int main(int argc, char** argv) {
     one_block(p.plugin);
     std::string frame = bridge->frame(p.plugin);
     try {
-      test_rows = rack_keys + int(choc::json::parse(frame)["hello"]["preview"]["rows"].size());
+      // The rows hello describes. An alias is a second key beside its host row's own; an LFO's rate or a macro has one key,
+      // which the host's rows have counted already.
+      const auto parsed = choc::json::parse(frame);
+      for (const auto row : parsed["hello"]["preview"]["rows"]) {
+        const auto key = row["key"].getWithDefault<std::string>("");
+        double value;
+        const bool mod = key.rfind("lfo", 0) == 0 || key.rfind("macro", 0) == 0;
+        test_rows += !mod || !p.params->get_value(p.plugin, clap_id(row["id"].getWithDefault<std::int64_t>(0)), &value);
+      }
     } catch (const std::exception&) {}
-    check(ack_of(frame) == 1 && params_rows(frame) == engine_rows + test_rows,
-          "the frame that acknowledges hello carries every engine row (" + std::to_string(engine_rows) + ") and every test row (" + std::to_string(test_rows) + ")");
+    check(ack_of(frame) == 1 && params_rows(frame) == frame_rows() + test_rows,
+          "the frame that acknowledges hello carries every engine row (" + std::to_string(frame_rows()) + ") and every test row (" + std::to_string(test_rows) + ")");
     check(has(frame, "\"hello\":{\"build\":\"engine ") && has(frame, "\"presets\":{\"names\":[") && has(frame, "\"params\":{") &&
               has(frame, "\"plugin\":{\"build\":\"engine ") && !has(frame, "\"voices\":4"),
           "after hello the snapshot carries the build label, the presets and every engine row, and no Voices");
@@ -5734,7 +6116,7 @@ int main(int argc, char** argv) {
     std::string missed;
     for (const char* type : kTypes) {
       std::string message = "{\"type\":\"" + std::string(type) + "\",\"seq\":" + std::to_string(++seq);
-      if (!std::strcmp(type, "preset")) message += ",\"index\":" + std::to_string(find_preset("Trance jitter"));
+      if (!std::strcmp(type, "preset")) message += ",\"index\":" + std::to_string(find_preset("Smoke lead"));
       if (!std::strcmp(type, "plugin")) message += ",\"voices\":4";
       if (!std::strcmp(type, "want")) message += ",\"osc\":[1,2],\"members\":false";
       bridge->receive(p.plugin, (message + "}").c_str());
@@ -5759,7 +6141,7 @@ int main(int argc, char** argv) {
     // A preset LOAD: acknowledged only once its engine plays, in a frame carrying every row of that engine.
     double was = -1;
     p.params->get_value(p.plugin, 0xB00001, &was);
-    const int other = (int(was) + 7) % kFactorySize;
+    const int other = (int(was) + 7) % kFirstDemo;
     bridge->receive(p.plugin, ("{\"type\":\"preset\",\"seq\":1000,\"index\":" + std::to_string(other) + "}").c_str());
     one_block(p.plugin);   // the audio thread applies the message: Preset moves, and the old path would ack here
     double now = -1;
@@ -5769,7 +6151,7 @@ int main(int argc, char** argv) {
           "control: the message applied but its engine not yet live, no frame acknowledges the load or carries rows");
     one_block(p.plugin);   // the swap
     const std::string loaded = bridge->frame(p.plugin);
-    check(ack_of(loaded) == 1000 && params_rows(loaded) == engine_rows + test_rows && has(loaded, "\"index\":" + std::to_string(other) + "}"),
+    check(ack_of(loaded) == 1000 && params_rows(loaded) == frame_rows() + test_rows && has(loaded, "\"index\":" + std::to_string(other) + "}"),
           "once the new engine plays, one frame acknowledges the preset with every row and its index");
     check(param_in(loaded, page_row->key) == bridge->engine_v(p.plugin, page_row->id), "and its rows are the new engine's own values");
     check(params_rows(bridge->frame(p.plugin)) == 0, "the next frame carries no rows: nothing changed");
@@ -5788,7 +6170,7 @@ int main(int argc, char** argv) {
       one_block(p.plugin);
       reload = bridge->frame(p.plugin);
     }
-    check(ack_of(reload) == 1002 && params_rows(reload) == engine_rows + test_rows && param_in(reload, page_row->key) == preset_v &&
+    check(ack_of(reload) == 1002 && params_rows(reload) == frame_rows() + test_rows && param_in(reload, page_row->key) == preset_v &&
               bridge->engine_v(p.plugin, page_row->id) == preset_v,
           "reloading the playing preset brings back its own values, in the engine and in the frame");
   }
@@ -5802,16 +6184,10 @@ int main(int argc, char** argv) {
     check(zero, "no notes, exact silence (OU-4)");
   }
 
-  int routed = -1;
-  for (int i = 0; i < kBankSize && routed < 0; ++i) {
-    for (int r = 0; r < kBank[i].n_routes; ++r) {
-      if (kBank[i].routes[r].octaves != 0) { routed = i; break; }
-    }
-  }
-  check(routed >= 0, "the bank has a preset with blade-envelope routes");
-  std::printf("     routed preset: %s\n", routed >= 0 ? kBank[routed].name : "none");
+  const int routed = find_preset("Smoke mapped");
+  check(routed >= 0 && *kBank[routed].mod, "the bank has a dry preset with a mapping");
 
-  std::vector<int> presets = {find_preset("Trance jitter"), find_preset("Glass horde pad"), find_preset("Crunch horde"), find_preset("Wobble jaw"), routed};
+  std::vector<int> presets = {find_preset("Smoke lead"), find_preset("Smoke pad"), find_preset("Smoke crunch"), find_preset("Smoke bass"), find_preset("Init")};
   for (int preset : presets) {
     if (preset < 0) { check(false, "a named preset is missing from the bank"); continue; }
     const auto reference = offline(preset);
@@ -5822,6 +6198,8 @@ int main(int argc, char** argv) {
     const auto uneven = play(p, preset, {64, 97, 1, 256, 33});
     check(first_difference(uneven, reference) == uneven.size(), std::string(kBank[preset].name) + ": the same under uneven blocks (DT-2)");
   }
+
+  if (routed >= 0) check(first_difference(play(p, routed, {128}), offline(routed)) != 2 * kFrames, "a preset's mapping is heard: it isn't the engine's render without it");
 
   // Must-fail: the comparison can see a wrong sound.
   {
@@ -5906,7 +6284,7 @@ int main(int argc, char** argv) {
       // A polyphony chosen by hand and saved stands through a load, below the cap and above it.
       for (int count : {6, 12}) {
         char chunk[160];
-        std::snprintf(chunk, sizeof chunk, "horde-engine-preview 2\npreset %d\n%u %.17g\n", above, polyphony->id, v_of_count(*polyphony, count));
+        std::snprintf(chunk, sizeof chunk, "horde-engine-preview 2\npreset %d\n%u %.17g\n", chunk_of_preset(above), polyphony->id, v_of_count(*polyphony, count));
         struct Buffer { std::string text; std::size_t read = 0; } buffer{chunk};
         clap_istream_t is{&buffer, [](const clap_istream_t* s, void* data, std::uint64_t size) -> std::int64_t {
           auto* b = static_cast<Buffer*>(s->ctx);
@@ -5961,9 +6339,9 @@ int main(int argc, char** argv) {
   }
 
   // ---- Pitch bend and the bank's glide (B632) ----
-  const int glider = find_preset("Trance jitter");
+  const int glider = find_preset("Smoke lead");
   const double glide_s = glider >= 0 ? kBank[glider].glide_s : 0;
-  check(glider >= 0 && glide_s > 0, "Trance jitter carries a glide time from B.1 (" + std::to_string(glide_s) + " s)");
+  check(glider >= 0 && glide_s > 0, "Smoke lead carries a glide time from B.1 (" + std::to_string(glide_s) + " s)");
   {
     (void)send_until_acked(p.plugin, bridge, seq, "\"type\":\"preset\",\"index\":" + std::to_string(glider));   // a fresh engine: nothing to glide from
     double centred = NAN, sounding = NAN;
@@ -5984,14 +6362,14 @@ int main(int argc, char** argv) {
     const RefNote wrong{1000, ref_twelve_tet(67), ref_law(a, 1000, rate, glide_s)};   // from the first note, not the latest
     std::vector<double> want, linear, from_wrong;
     for (int k = 0; k < kSamples; ++k) {
-      want.push_back(ref_played(c, 1000 + k, rate, glide_s));
-      from_wrong.push_back(ref_played(wrong, 1000 + k, rate, glide_s));
+      want.push_back(ref_law(c, 1000 + k, rate, glide_s));
+      from_wrong.push_back(ref_law(wrong, 1000 + k, rate, glide_s));
       const double x = std::min(1.0, (k / rate) / glide_s);
       linear.push_back(double(float(c.from + (c.f - c.from) * x)));
     }
     const long miss = first_miss(seen, want);
     std::printf("     glide: C (67) from B (64, gliding from 60) over %d samples: first difference %ld; %.6f Hz -> %.6f Hz\n", kSamples, miss, seen.front(), seen.back());
-    check(miss < 0, "a note glides by 10.3's law, sample for sample, from the most recently started note");
+    check(miss < 0, "a note glides by 10.3's law, every sample within " + std::to_string(kGlideCents) + " cents, from the most recently started note");
     check(first_miss(seen, linear) >= 0, "control: a linear glide reads as different");
     check(first_miss(seen, from_wrong) >= 0, "control: a glide from the wrong note (the first, not the latest) reads as different");
 
@@ -6003,9 +6381,9 @@ int main(int argc, char** argv) {
     const RefNote n3{0, ref_twelve_tet(67), ref_law(n2, 0, rate, glide_s)};
     std::vector<double> want1, want2, want3;
     for (int k = 0; k < 2000; ++k) {
-      want1.push_back(ref_played(n1, k, rate, glide_s));
-      want2.push_back(ref_played(n2, k, rate, glide_s));
-      want3.push_back(ref_played(n3, k, rate, glide_s));
+      want1.push_back(ref_law(n1, k, rate, glide_s));
+      want2.push_back(ref_law(n2, k, rate, glide_s));
+      want3.push_back(ref_law(n3, k, rate, glide_s));
     }
     check(first_miss(chord[0], want1) < 0 && first_miss(chord[1], want2) < 0 && first_miss(chord[2], want3) < 0,
           "a chord: its first note on pitch, each later note gliding from the one before it (round 49)");
@@ -6060,14 +6438,14 @@ int main(int argc, char** argv) {
     check(has(bridge->frame(p.plugin), "\"sounding\":false"), "and once its tail has ended, no sound again");
   }
   // ---- The morph (B636): GUI 3's Morph page drives the clean room's own resolver, whose events reach the engine ----
-  if (horde::find_param("osc1.detune") && horde::find_param("osc1.baseWave") && horde::find_param("out.level")) {
+  if (horde::find_param("osc1.detune") && horde::find_param("osc1.octave") && horde::find_param("out.level")) {
     long long mseq = 30000;
     const Corners corners = test_corners();
     const int preset = presets[0];
     // The fade's offline side plays no routes and no glide (one note), so it takes a smoke preset without routes.
     int fade_preset = -1;
     for (int i : presets)
-      if (fade_preset < 0 && i >= 0 && kBank[i].n_routes == 0) fade_preset = i;
+      if (fade_preset < 0 && i >= 0 && !*kBank[i].mod) fade_preset = i;
 
     // Morph off is the plug-in as it was: corners B to D and the position are silent and frozen (D.2, ADR-319).
     {
@@ -6191,12 +6569,12 @@ int main(int argc, char** argv) {
       check(!has(morph_of(bridge->frame(p.plugin)), "\"settings\":{"), "the settings ride only when they changed");
 
       const long long modes_seq = mseq + 1;
-      post(p.plugin, bridge, mseq, "\"type\":\"modes\",\"modes\":{\"osc1.baseWave\":\"quantum\"},\"counts\":{\"out.level\":2}");
+      post(p.plugin, bridge, mseq, "\"type\":\"modes\",\"modes\":{\"osc1.octave\":\"quantum\"},\"counts\":{\"out.level\":2}");
       check(ack_of(bridge->frame(p.plugin)) < modes_seq, "control: before a block runs, the modes message isn't acknowledged");
       blocks_of(p.plugin, 1, 256);
       frame = bridge->frame(p.plugin);
       m = morph_of(frame);
-      check(ack_of(frame) >= modes_seq && has(m, "\"modes\":{\"osc1.baseWave\":\"quantum\"}") && has(m, "\"counts\":{\"out.level\":2}"),
+      check(ack_of(frame) >= modes_seq && has(m, "\"modes\":{\"osc1.octave\":\"quantum\"}") && has(m, "\"counts\":{\"out.level\":2}"),
             "modes: acknowledged, and the frame carries each key's mode and count");
 
       const double before = bridge->engine_v(p.plugin, horde::find_param("osc1.detune")->id);
@@ -6250,7 +6628,7 @@ int main(int argc, char** argv) {
       // A frame carries only what changed since the page last heard it; a hello is a LOAD and resends everything.
       post(p.plugin, bridge, mseq, "\"type\":\"want\",\"osc\":[],\"members\":false,\"morph\":true");
       const std::string m = morph_of(send_until_acked(p.plugin, bridge, mseq, "\"type\":\"hello\""));
-      check(number_after(m, "x") == 0.25 && number_after(m, "y") == 0.75 && has(m, "\"modes\":{\"osc1.baseWave\":\"quantum\"}") &&
+      check(number_after(m, "x") == 0.25 && number_after(m, "y") == 0.75 && has(m, "\"modes\":{\"osc1.octave\":\"quantum\"}") &&
                 number_after(corner_in(m, 2), "osc1.detune") == corners.detune[2],
             "and the frame shows the loaded corners, position and modes");
       check(chunk.size() < 8192, "the four-corner chunk stays small");
@@ -6273,7 +6651,7 @@ int main(int argc, char** argv) {
       post(p.plugin, bridge, mseq, "\"type\":\"want\",\"osc\":[],\"members\":false,\"morph\":true");
       const std::string pm = morph_of(send_until_acked(p.plugin, bridge, mseq, "\"type\":\"hello\""));
       check(has(pm, "\"waypoints\":{\"osc1.detune\":[[0.5,0.5,0.9375]]}") && has(pm, "\"waypointLaw\":{\"law\":\"tin\",\"clamp\":false}") &&
-                has(pm, "\"locks\":{\"osc1.baseWave\":[0.5,-0.25,0.125]}"),
+                has(pm, "\"locks\":{\"osc1.octave\":[0.5,-0.25,0.125]}"),
             "and the frame shows them");
       post(p.plugin, bridge, mseq, "\"type\":\"want\",\"osc\":[1,2],\"members\":false");
       post(p.plugin, bridge, mseq, "\"type\":\"want\",\"osc\":[1,2],\"members\":false");
@@ -6281,14 +6659,14 @@ int main(int argc, char** argv) {
       blocks_of(p.plugin, 1, 256);
     }
   } else {
-    check(false, "the engine lacks osc1.detune, osc1.baseWave or out.level: the morph's checks did not run");
+    check(false, "the engine lacks osc1.detune, osc1.octave or out.level: the morph's checks did not run");
   }
 
   // The log the human's Live sessions leave for the lead.
   p.plugin->on_main_thread(p.plugin);
   p.plugin->stop_processing(p.plugin);
   p.plugin->deactivate(p.plugin);
-  const std::string log_dir = std::string(home) + "/Library/Logs/horde-engine-preview";
+  const std::string log_dir = std::string(home) + "/Library/Logs/" + preview::identity::kIdentity.logFolder;
   const std::string list = "ls " + log_dir + "/session-*.tsv > /dev/null 2>&1";
   check(std::system(list.c_str()) == 0, "the session log is written");
   // Must read above zero: the silent blocks above were skipped. The control is the plant, which never goes silent
@@ -6310,7 +6688,7 @@ int main(int argc, char** argv) {
               std::to_string(o.still) + " still) and both unison counts as the engine holds them");
   }
 
-  demo_checks(argv[1], argc > 2 ? argv[2] : nullptr, argc > 3 ? argv[3] : nullptr, presets[1], engine_rows);
+  demo_checks(argv[1], argc > 2 ? argv[2] : nullptr, argc > 3 ? argv[3] : nullptr, presets[1]);
 
   if (argc > 2) {
     const OverrunLines dropped = overrun_lines(argv[2], presets[0]);
@@ -6319,7 +6697,7 @@ int main(int argc, char** argv) {
     check(plant.open(argv[2]), "the plant build loads");
     const auto heard = play(plant, routed, {128});
     const auto reference = offline(routed);
-    check(first_difference(heard, reference) != heard.size(), "control: a build with no routes misses the routed preset's render");
+    check(first_difference(heard, reference) == heard.size(), "control: a build that plays no mapping is the engine's render on the mapped preset");
     const auto* plant_bridge = static_cast<const preview_bridge_ext*>(plant.plugin->get_extension(plant.plugin, kPreviewBridgeExt));
     if (plant_bridge && polyphony) {
       long long plant_seq = 0;
@@ -6341,7 +6719,7 @@ int main(int argc, char** argv) {
             "control: a chunk that forgets the morph loads without it (the plant's morph worked before the save)");
       int fade_preset = -1;
       for (int i : presets)
-        if (fade_preset < 0 && i >= 0 && kBank[i].n_routes == 0) fade_preset = i;
+        if (fade_preset < 0 && i >= 0 && !*kBank[i].mod) fade_preset = i;
       if (fade_preset >= 0) {
         const Fade dropped = fade_plugin(plant, plant_bridge, plant_seq, fade_preset);
         const std::vector<float> offline_fade = fade_offline(fade_preset);
@@ -6455,5 +6833,7 @@ int main(int argc, char** argv) {
     check(false, "the planted-branch build was not given, so acceptance (1)'s must-fail control did not run");
   }
 
+  master_checks(argv[1]);
+  trip_verdict(argv[1]);
   return verdict("engine-preview smoke");
 }

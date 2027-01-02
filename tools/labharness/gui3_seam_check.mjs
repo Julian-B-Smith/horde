@@ -117,6 +117,9 @@
  *                frame without presets keeps the last; the feed comes from an engine frame and never from the stub's MOCK
  *                meters; and shell-data's manifest_hash equals one recomputed here, in JS with C's %.17g, from the rows
  *                (the generator writes it in Python: two oracles, and the bridge's C++ is the third)
+ *   gone         GUI-100 A3: a row this engine hasn't got is never sent, in a set or a corner message
+ *   touches      GUI-100 A2, on ReplayTransport: a drag over several rows is one begin and one end a row, around its values, and a
+ *                Morph pad drag one on each axis with its last position inside; a batch (Randomize) touches nothing;
  *   morphbridge  GUI-59, the plug-in's morph (B636, B639), on ReplayTransport: with morph off an edit is a `set` (the control);
  *                with morph on no resolved value goes as a set, and a corner edit is one `corner` message carrying only what
  *                changed; Scatter and its undo send B to D and not A; Save current sound is a `save`, and the corner the
@@ -471,6 +474,9 @@ function suite(W) {
     ok(d.shown(cont.key) === .9 && d.heard(cont.key) !== .9, 'an engine-originated change was not shown');
     d.set(cont.key, .45);
     ok(d.shown(cont.key) === d.heard(cont.key) && e.getParam(cont.key) === d.heard(cont.key) && d.fromEngine().length === 0, 'the user\u2019s write did not take the key back');
+    // The same write again, after the host moved it: what we hold hasn't changed, what is heard has (a switch the host turned off, then pressed in the window).
+    e.setParam(cont.key, .9); t.publish(); const kept = d.history().past.length; d.set(cont.key, .45);
+    ok(d.shown(cont.key) === d.heard(cont.key) && e.getParam(cont.key) === d.heard(cont.key) && d.fromEngine().length === 0 && d.history().past.length === kept, 'writing the value we hold over an engine-originated one did nothing');
     const other = firstOf(r => r.law === 'lin' && r.class === 'M' && r.key !== cont.key);
     d.begin('drag', other.key); d.set(other.key, .3); e.setParam(other.key, .8); t.publish();
     ok(d.shown(other.key) === d.heard(other.key) && d.shown(other.key) !== .8, 'a snapshot overwrote the value being dragged (' + d.shown(other.key) + ')');
@@ -1110,6 +1116,27 @@ function suite(W) {
     ok(DATA.manifest_hash === hx, 'shell-data’s manifest_hash ' + DATA.manifest_hash + ' is not the rows’ ' + hx);
   };
 
+  T.touches = () => {
+    const loadF = { params: Object.fromEntries(host.map(r => [r.key, r.default_v])) }, t = ENG.ReplayTransport([loadF, loadF], { rows }), d = DEV.create(DATA, t, { seed: 5, adopt: true });
+    d.hello(DATA.manifest_hash); t.tick(0); t.tick(40);
+    const [a, b] = host.filter(r => r.class === 'M' && r.law === 'lin').map(r => r.key), said = n => t.sent.slice(n).filter(m => m.type === 'gesture' || m.type === 'set' || m.type === 'position').map(m => m.type === 'gesture' ? m.phase + ':' + m.key : m.type).join(' ');
+    let n = t.sent.length; d.begin('Pad', [a, b]); d.set(a, .21); d.set(a, .22); d.set(a, .23); d.end();
+    ok(said(n) === `begin:${a} begin:${b} set set set end:${a} end:${b}`, 'a drag that names two rows sent ' + said(n));
+    n = t.sent.length; d.begin('Picture', []); d.set(b, .31); d.set(b, .32); d.set(a, .33); d.set(a, .34); d.end();
+    ok(said(n) === `begin:${b} set set begin:${a} set set end:${b} end:${a}`, 'a drag that finds its rows as it goes sent ' + said(n));
+    n = t.sent.length; d.begin('Draw'); d.set(a, .41); d.set(b, .42); d.end(); ok(said(n) === 'set set', 'a batch that asks for no touch sent ' + said(n));
+    n = t.sent.length; d.padTouch(true); ok(said(n) === '', 'the Morph pad was touched with morph off'); d.setMorph({ on: true });
+    n = t.sent.length; d.padTouch(true); d.padTouch(true); d.setMorph({ x: .2, y: .3 }); d.setMorph({ x: .4, y: .5 }); d.padTouch(false); d.padTouch(false);
+    const last = t.sent.filter(m => m.type === 'position').pop(); ok(said(n) === 'begin:morph.x begin:morph.y position position end:morph.x end:morph.y' && last.x === .4 && last.y === .5, 'a Morph pad drag sent ' + said(n) + ', its last position ' + JSON.stringify(last));
+  };
+  T.gone = () => {
+    const [a, b] = host.filter(r => r.class === 'M' && r.law === 'lin').map(r => r.key), lacks = rows.map(r => r.key === a ? { ...r, gone: true, optional: true } : r);
+    const loadF = { params: Object.fromEntries(host.filter(r => r.key !== a).map(r => [r.key, r.default_v])) }, t = ENG.ReplayTransport([loadF, loadF], { rows: lacks }), d = DEV.create({ ...DATA, params: lacks }, t, { seed: 5, adopt: true });
+    d.hello(DATA.manifest_hash); t.tick(0); t.tick(40); const named = k => t.sent.filter(m => (m.type === 'set' || m.type === 'corner') && k in m.values).map(m => m.type);
+    d.set(a, .31); d.set(b, .32); const sets = named(b).length; d.setMorph({ on: true }); [a, b].forEach(k => d.set(k, .62, { corner: 2 })); d.scatter(7);
+    ok(sets > 0 && named(b).includes('corner'), 'a row the engine has never went out, so this test sees nothing');
+    ok(!named(a).length, 'a row the engine hasn\u2019t got went out in ' + named(a).join(' '));
+  };
   T.morphbridge = () => {
     const loadF = { params: Object.fromEntries(host.map(r => [r.key, r.default_v])) };
     const t = ENG.ReplayTransport([loadF, loadF], { rows }), d = DEV.create(DATA, t, { seed: 5, adopt: true }), after = n => t.sent.slice(n);
@@ -1188,6 +1215,13 @@ const PLANTS = [
   ['observe', 'stub', 'E.observe = function () {', 'E.observe = function () { refused++;'],
   ['history', 'device', 'var b = cur.before; cur = p;', 'var b = cur.after; cur = p;'],
   // GUI-59: a resolved value goes as a set; no corner goes; a stale frame's corner is adopted; morph off's sets go before it; the replay hosts nothing; the save never settles
+  ['gone', 'device', "if (by[k].gone) return;", ''],
+  ['gone', 'device', "if (r.gone || (r.target", "if ((r.target"],
+  ['touches', 'device', "      touch(key);\n", ''],
+  ['touches', 'device', "tx.held.indexOf(key) >= 0) return;", "false) return;"],
+  ['touches', 'device', "(tx.held || []).forEach(", "[].forEach("],
+  ['touches', 'device', "if (!on) flushPosition();", ""],
+  ['touches', 'device', "(on && !st.morphOn)) return;", "false) return;"],
   ['morphbridge', 'device', "if (HOST && st.morphOn && by[k].class !== 'D' && (by[k].target || 'engine') === 'engine') return;", ''],
   ['morphbridge', 'device', 'if (HOST && loaded) { syncCorners(); syncPins(); }', ''],
   ['morphbridge', 'device', "r = by[k]; if (!r || r.class === 'D' || (cornerSeq[c][k] !== undefined && ack < cornerSeq[c][k])) continue;", "r = by[k]; if (!r || r.class === 'D') continue;"],
@@ -1227,6 +1261,7 @@ const PLANTS = [
   ['mapdrop', 'device', "if (!r || r.law === 'step' || (r.target === 'resolver') || ((r.target || 'engine') === 'engine' && !r.pv))", 'if (!r)'],
   ['mapdrop', 'device', '      if (res.ok) { var k = pending.indexOf(src);', '      { var k = pending.indexOf(src);'],
   ['sync', 'device', 'if (sentSeq[k] !== undefined && s.ack < sentSeq[k]) continue;', ''],
+  ['sync', 'device', 'if (key in fromEngine && fromEngine[key] !== v) { send([key]); changed(); }\n        return v;', 'return v;'],
   // slice 6 (map mode, the Set tab, the envelope summary). The session's list never reaches the device; a mapping written
   // with the wrong polarity; a gesture that is no history step; a push during the drag; a removal the device never learns
   // of; a MAP button that only switches on; a refused mapping the session keeps; a page switch that turns MAP off; a

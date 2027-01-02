@@ -18,6 +18,8 @@
 #include <utility>
 #include <vector>
 
+#include "bridge_ext.h"
+
 namespace {
 int failures = 0;
 void check(bool ok, const char* what) {
@@ -123,16 +125,27 @@ void web_window(const clap_plugin_t* plugin, const clap_plugin_params_t* params,
   pump(0.5);
   check(run(wk, "return String(__shot.frames > 3 && __shot.withParams === 0);") == "true",
         "once a frame has landed, frames carry params only when a row changed");
+  // GUI 3's page alone: it says when its rows are not this engine's, above everything else it draws. Its own hello is
+  // answered once a block has run.
+  if (run(wk, "return String(!!document.querySelector('.bridge-banner:not(.load-note)'));") == "true") {
+    const char* const shown = "!document.querySelector('.bridge-banner:not(.load-note)').hidden";
+    block(plugin, false);
+    check(wait_for(wk, "__shot.hello", 5) && !wait_for(wk, shown, 1), "the page's own hello is answered, and it finds its rows to be this engine's: no mismatch banner");
+    page_send(wk, "{type: 'hello', seq: 9000, manifest_hash: 'another'}");
+    block(plugin, false);
+    check(wait_for(wk, shown, 4), "control: a page of other rows shows it");
+    run(wk, "__shot.withParams = 0; __shot.presets = __shot.hello = null; return 'ok';");   // the checks below count from here
+  }
   // Seqs well above the page's own, so its acks and ours can't be confused.
   page_send(wk, "{type: 'hello', seq: 9001}");
   page_send(wk, "{type: 'want', seq: 9002, osc: [1, 2], members: true, cycles: false}");
   block(plugin, false);
   check(wait_for(wk, "__shot.frames > 3 && __shot.presets && __shot.hello", 5), "frames reach the page at the timer's pace");
   check(run(wk, "return String(__shot.withParams > 0);") == "true", "control: after a hello, a frame carries every row again");
-  // The 83 factory presets, then B645's demo bank, each named "Demo (morph): ...", none before the 84th.
-  check(run(wk, "var n = __shot.presets.names, d = n.slice(83); return String(n.length > 83 && n.slice(0, 83).every(function (x) { return x.indexOf('Demo (morph): ') !== 0; }) && "
-                "d.every(function (x) { return x.indexOf('Demo (morph): ') === 0; }));") == "true",
-        "the snapshot lists the 83 factory presets, then the demo bank");
+  // Init, this build's own presets, then B645's demo bank, each named "Demo (morph): ...", and none of those before it.
+  check(run(wk, "var demo = function (x) { return x.indexOf('Demo (morph): ') === 0; }, n = __shot.presets.names, at = n.findIndex(demo); "
+                "return String(n[0] === 'Init' && at > 1 && n.slice(at).every(demo));") == "true",
+        "the snapshot lists Init, the presets, then the demo bank");
   const std::string build = run(wk, "return __shot.hello.build;");
   std::printf("     build label in the hello reply: %s\n", build.c_str());
   check(build.rfind("engine ", 0) == 0, "the hello reply carries the build label");
@@ -205,11 +218,29 @@ void web_window(const clap_plugin_t* plugin, const clap_plugin_params_t* params,
     double hx = -1;
     params->get_value(plugin, px, &hx);
     check(px != CLAP_INVALID_ID && on_x == touch && on_y == touch && hx == 1, "a pad touch from the page reaches the host as a gesture on morph.x and on morph.y");
+    // GN-71: a drag holds one touch open on each axis, so a host recording by touch hears one press and one release around
+    // every value.
+    host_heard.clear();
+    page_send(wk, "{type: 'gesture', seq: 9014, key: 'morph.x', phase: 'begin'}");
+    page_send(wk, "{type: 'gesture', seq: 9015, key: 'morph.y', phase: 'begin'}");
+    page_send(wk, "{type: 'position', seq: 9016, x: 0.9, y: 0.1}");
+    page_send(wk, "{type: 'position', seq: 9017, x: 0.8, y: 0.2}");
+    page_send(wk, "{type: 'position', seq: 9018, x: 1, y: 0}");
+    page_send(wk, "{type: 'gesture', seq: 9019, key: 'morph.x', phase: 'end'}");
+    page_send(wk, "{type: 'gesture', seq: 9020, key: 'morph.y', phase: 'end'}");
+    block(plugin, false);
+    on_x.clear(), on_y.clear();
+    for (const auto& [type, id] : host_heard) {
+      if (id == px) on_x.push_back(type);
+      if (id == py) on_y.push_back(type);
+    }
+    const std::vector<std::uint16_t> drag = {CLAP_EVENT_PARAM_GESTURE_BEGIN, CLAP_EVENT_PARAM_VALUE, CLAP_EVENT_PARAM_VALUE, CLAP_EVENT_PARAM_VALUE, CLAP_EVENT_PARAM_GESTURE_END};
+    check(on_x == drag && on_y == drag, "a drag on the pad reaches the host as one touch on each axis, around all of its values");
   }
-  page_send(wk, "{type: 'morph', seq: 9014, settings: {'morph.on': 0}}");
-  page_send(wk, "{type: 'want', seq: 9015, osc: [1, 2], members: true, cycles: false}");
+  page_send(wk, "{type: 'morph', seq: 9021, settings: {'morph.on': 0}}");
+  page_send(wk, "{type: 'want', seq: 9022, osc: [1, 2], members: true, cycles: false}");
   block(plugin, false);
-  check(wait_for(wk, "__shot.last.ack >= 9015 && !__shot.last.morph", 3), "control: morph off again, and without want.morph no morph member");
+  check(wait_for(wk, "__shot.last.ack >= 9022 && !__shot.last.morph", 3), "control: morph off again, and without want.morph no morph member");
 
   for (int i = 0; i < 40; ++i) block(plugin, i == 0);
   check(wait_for(wk, "__shot.last.observe.sounding && Array.isArray(__shot.last.observe.voices[0].osc[0].phases)", 3),
@@ -231,6 +262,38 @@ void web_window(const clap_plugin_t* plugin, const clap_plugin_params_t* params,
     [image release];
   }
   check(data && [data writeToFile:[NSString stringWithUTF8String:png] atomically:YES], "the picture is saved");
+}
+
+// The trip guard's strip, in whichever window is built: hidden while sound passes, it says what muted the output, and its
+// own Clear button brings the sound back. `png`: the strip as drawn.
+void trip_strip(const clap_plugin_t* plugin, NSView* content, const std::string& png) {
+  const auto* bridge = static_cast<const preview_bridge_ext*>(plugin->get_extension(plugin, kPreviewBridgeExt));
+  const auto clear_button = [&]() -> NSButton* {
+    NSMutableArray* buttons = [NSMutableArray array];
+    collect<NSButton>(content, buttons);
+    for (NSButton* b in buttons) if ([b.title isEqualToString:@"Clear"]) return b;
+    return nil;
+  };
+  NSButton* clear = clear_button();
+  check(clear != nil && clear.superview.hidden, "the trip guard's strip is in the window, hidden while sound passes");
+  if (!clear) return;
+  bridge->plant_output(plugin, 2000, 2000);   // past what the guard before the master limiter allows
+  for (int i = 0; i < 20; ++i) block(plugin, false);
+  pump(0.4);
+  NSMutableArray* labels = [NSMutableArray array];
+  collect<NSTextField>(clear.superview, labels);
+  bool says = false;
+  for (NSTextField* f in labels) says = says || [f.stringValue containsString:@"Output muted: "];
+  check(!clear.superview.hidden && says && NSEqualRects(NSIntersectionRect(content.bounds, clear.superview.frame), clear.superview.frame),
+        "a planted burst shows it, whole, with what happened");
+  check([content.subviews indexOfObject:clear.superview] == content.subviews.count - 1 || clear.superview.superview != content, "above everything else in the window");
+  NSBitmapImageRep* rep = [clear.superview bitmapImageRepForCachingDisplayInRect:clear.superview.bounds];
+  [clear.superview cacheDisplayInRect:clear.superview.bounds toBitmapImageRep:rep];
+  [[rep representationUsingType:NSBitmapImageFileTypePNG properties:@{}] writeToFile:[NSString stringWithUTF8String:png.c_str()] atomically:YES];
+  [clear performClick:nil];
+  block(plugin, false);
+  pump(0.3);
+  check(clear.superview.hidden && !*bridge->trip(plugin), "pressing Clear hides it and ends the mute");
 }
 }  // namespace
 
@@ -279,10 +342,12 @@ int main(int argc, char** argv) {
       collect<NSSlider>(window.contentView, sliders);
       std::printf("     %lu menus, %lu sliders\n", (unsigned long)popups.count, (unsigned long)sliders.count);
       NSPopUpButton* preset = nil;
-      // The 83 factory presets and B645's demo bank after them; Polyphony's menu has 64.
-      for (NSPopUpButton* b in popups) if (b.numberOfItems > 83 && !preset) preset = b;
-      check(preset != nil && [[preset itemAtIndex:83].title hasPrefix:@"Demo (morph): "] && ![[preset itemAtIndex:82].title hasPrefix:@"Demo (morph): "],
-            "the preset menu lists the 83 factory presets, then the demo bank");
+      for (NSPopUpButton* b in popups) if (!preset && [[b itemAtIndex:0].title isEqualToString:@"Init"]) preset = b;
+      NSInteger demo = 1;
+      while (preset && demo < preset.numberOfItems && ![[preset itemAtIndex:demo].title hasPrefix:@"Demo (morph): "]) ++demo;
+      bool rest = preset && demo > 1 && demo < preset.numberOfItems;
+      for (NSInteger i = demo; rest && i < preset.numberOfItems; ++i) rest = [[preset itemAtIndex:i].title hasPrefix:@"Demo (morph): "];
+      check(rest, "the preset menu lists Init, the presets, then the demo bank");
 
       // Must-fail by construction: the value starts elsewhere, so only the window's action can make this read 5.
       double before = -1, after = -1;
@@ -318,6 +383,9 @@ int main(int argc, char** argv) {
       check([png writeToFile:[NSString stringWithUTF8String:argv[2]] atomically:YES], "the picture is saved");
       (void)info;
     }
+
+    const std::string shot = argv[2];
+    trip_strip(plugin, window.contentView, shot.substr(0, shot.rfind('.')) + "-muted.png");
 
     gui->hide(plugin);
     gui->destroy(plugin);

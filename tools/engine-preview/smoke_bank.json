@@ -1,0 +1,38 @@
+{
+  "_about": "The bank the preview build carries in place of the test patches (test_bank.json's form), for smoke.cpp, which names these: what it holds the plug-in to is the engine's own render, and the engine plays no effect and no mapping, so each is dry, but for the one it asks a mapping of. Init is the product's. Never in a build a player gets.",
+  "patches": [
+    {"name": "Init",
+     "rows": {"voice.polyphony": 8, "osc1.table": "Sine to saw", "osc1.tablePos": 1, "osc1.unison": 1, "osc1.distribution": "even", "osc1.driftDepth": 0}},
+
+    {"name": "Smoke lead", "glide": 0.06,
+     "rows": {"voice.polyphony": 8, "osc1.table": "Sine to saw", "osc1.tablePos": 1, "osc1.unison": 7, "osc1.detune": 0.2, "osc1.distribution": "JP-8000", "osc1.phaseRandom": 100, "osc1.driftDepth": 9, "osc1.driftRate": 0.6,
+              "osc2.on": "on", "osc2.table": "Pulse width", "osc2.tablePos": 0.3, "osc2.octave": 1, "mix.osc2": -9,
+              "env1.attack": 0.003, "env1.decay": 0.5, "env1.sustain": 0.7, "env1.release": 0.3}},
+
+    {"name": "Smoke pad",
+     "rows": {"voice.polyphony": 8, "osc1.table": "Vowel", "osc1.tablePos": 0.4, "osc1.unison": 5, "osc1.detune": 0.14, "osc1.coupling": 0.3, "osc1.driftDepth": 6,
+              "osc2.on": "on", "osc2.table": "Organ", "osc2.tablePos": 0.5, "mix.osc2": -6, "filter1.type": "LP", "filter1.cutoff": 5000, "filter1.keytrack": 0.4,
+              "env1.attack": 0.25, "env1.decay": 1.5, "env1.sustain": 0.8, "env1.release": 0.9}},
+
+    {"name": "Smoke crunch", "trim": -12,
+     "rows": {"voice.polyphony": 8, "osc1.table": "Hard sync", "osc1.tablePos": 0.7, "osc1.unison": 9, "osc1.detune": 0.3, "osc1.wt.sync": 2.5, "sub.on": "on", "noise.on": "on", "mix.noise": -12,
+              "env1.attack": 0.001, "env1.decay": 0.3, "env1.sustain": 0.8, "env1.release": 0.12}},
+
+    {"name": "Smoke bass",
+     "rows": {"voice.polyphony": 8, "osc1.table": "FM", "osc1.tablePos": 0.4, "osc1.octave": -1, "osc1.unison": 2, "osc1.wt.bend": 0.3, "sub.on": "on", "filter1.type": "BP", "filter1.cutoff": 900, "filter1.resonance": 0.4,
+              "env1.attack": 0.002, "env1.decay": 0.4, "env1.sustain": 0.7, "env1.release": 0.2}},
+
+    {"name": "Smoke pluck",
+     "rows": {"voice.polyphony": 8, "osc1.table": "Comb", "osc1.tablePos": 0.3, "osc1.unison": 3, "osc1.detune": 0.1, "env1.attack": 0.001, "env1.decay": 0.25, "env1.sustain": 0, "env1.release": 0.08}},
+
+    {"name": "Smoke ratios", "ratios": "1, 3/2, 2, 5/2",
+     "rows": {"voice.polyphony": 8, "osc1.table": "Sine to saw", "osc1.tablePos": 0.6, "osc1.unison": 6, "osc1.detuneLaw": "harmonic", "osc1.detune": 0.3, "env1.release": 0.2}},
+
+    {"name": "Smoke sixteen",
+     "rows": {"voice.polyphony": 16, "osc1.table": "Pulse width", "osc1.tablePos": 0.2, "osc1.unison": 4, "env1.release": 0.2}},
+
+    {"name": "Smoke mapped",
+     "rows": {"voice.polyphony": 8, "osc1.table": "Sine to saw", "osc1.tablePos": 0.2, "osc1.unison": 2, "filter1.type": "LP", "filter1.cutoff": 700, "env2.decay": 0.4, "env2.sustain": 0.1, "env1.release": 0.2},
+     "mod": {"routes": [{"source": "env2", "target": "filter1.cutoff", "corners": {"A": {"depth": 0.4, "polarity": "unipolar"}, "B": {"depth": 0.4, "polarity": "unipolar"}, "C": {"depth": 0.4, "polarity": "unipolar"}, "D": {"depth": 0.4, "polarity": "unipolar"}}}]}}
+  ]
+}

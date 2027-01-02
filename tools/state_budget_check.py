@@ -282,13 +282,14 @@ def rule_driver(drv, table):
     drv.subprocess = types.SimpleNamespace(run=fake_run)
     try:
         for key in drv.MODULES:
-            if key not in table:
+            row = drv.MODULES[key].get("budget", key)   # two faces of one module share its row
+            if row not in table:
                 errs.append(f"admission module {key!r} has no row in state_budgets.json")
                 continue
             seen.clear()
             drv.harness("/nonexistent/admission_harness", key, "/nonexistent/tree", "--rows", "A19")
             cmd = seen[0] if seen else []
-            for flag, want in (("--budget", str(table[key]["bytes"])), ("--counts", table[key].get("counts"))):
+            for flag, want in (("--budget", str(table[row]["bytes"])), ("--counts", table[row].get("counts"))):
                 i = cmd.index(flag) if flag in cmd else -1
                 if i < 0 or i + 1 >= len(cmd) or cmd[i + 1] != want:
                     errs.append(f"admission_check.harness() for {key!r} does not pass {flag} {want} (passed: "
@@ -301,10 +302,11 @@ def rule_driver(drv, table):
 def driver_without_row(drv, table, key):
     """admission_check with a table lacking `key`: -> (figure it reads, the harness command it builds)."""
     seen = []
+    row = drv.MODULES[key].get("budget", key)
     real_sp, real_b = drv.subprocess, drv.BUDGETS
     with tempfile.TemporaryDirectory() as tmp:
         alt = pathlib.Path(tmp) / "state_budgets.json"
-        alt.write_text(json.dumps({"modules": {k: r for k, r in table.items() if k != key}}), encoding="utf-8")
+        alt.write_text(json.dumps({"modules": {k: r for k, r in table.items() if k != row}}), encoding="utf-8")
         drv.BUDGETS = str(alt)
         drv.subprocess = types.SimpleNamespace(
             run=lambda cmd, **_: seen.append(list(cmd)) or types.SimpleNamespace(returncode=0, stdout="", stderr=""))

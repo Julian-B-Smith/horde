@@ -15993,3 +15993,154 @@ ADR-432 (the human's four rulings by poll, 2026-12-16; the lead's PR #1585) hand
 **Migration: none is needed, and why.** The fix is the only engine file that differs between the two commits, so the settings table, the defaults and the bank are the same bytes. The two kept migration renders play bit for bit on the new commit, and `./verify full` holds them there from now on. A patch that met the fault played silence and now sounds.
 
 **FX device (ADR-254):** none; the fix is in an oscillator. **CPU:** none expected from one assignment made conditional; not measured. **State:** as above.
+
+## ADR-439 — Build horde as one instrument: the clean room ends, the wavetable joins the engine now, a 5-minute check per change, and the cut list for 1.0 (2026-12-28)
+
+**The human, 2026-12-28:** "yes, I approve the plan, start building". It answers this question, asked in the lead's words: "Do you approve ending the clean room, combining the wavetable and engine in the private engine repo, switching to a 5-minute check per change with a nightly full one, and moving the listed items (Windows, the built-in Arp, the full intent bus, ORBITAL, the Kuramoto LFO, 2-D random, true stereo, microtuning, the Random page and looping FM) to after 1.0?" The plan came from their request of 2026-12-26 to step back and propose against the design spec, not the plan map.
+
+1. **The clean room ends.** The engine keeps its spec, suite and history; the wall between its builder, its test author and the lead is gone. Whoever builds a feature writes its tests, and one fresh reader checks each large feature. Amends ADR-223 item 2, ADR-247, ADR-278, ADR-422 and ADR-424 Q0.
+2. **The wavetable joins the engine now, in the private engine repo.** The separate wavetable repo stays as it is, as history. The engine is not published by this ruling; ADR-219 (GPL at 1.0) stands and is settled at release. Amends ADR-385 rulings 1 and 3, ADR-421 rulings 1 to 3 and 6, ADR-423 and ADR-435 ruling 4 (the joined plug-in is what the tracer was for).
+3. **The test plug-in becomes the product,** under a new name and id beside the old one, so projects saved with the preview keep opening.
+4. **A short check of about 5 minutes per change; the full one nightly and before a release.** Privacy, saves, clicks, loudness, bad numbers, audio-thread safety and CPU stay on every change. Until the nightly runs, the lead runs the full check by hand once a day. Per-change traces, rows and ledger entries pause until 1.0; a decision or a change to saved work still gets an entry here. Amends ADR-393 ruling 2, the charter's "done", and ADR-435 ruling 2: a feature states its CPU cost, and an unexplained rise over 3 % is red.
+5. **After 1.0:** Windows; the built-in Arp; the full intent bus (eight plain macros instead); ORBITAL, the Kuramoto LFO and the 2-D random; true stereo; microtuning; the Random page; FM that loops back between oscillators (3 into 2 into 1, self-feedback and noise stay). Amends the placements in ADR-190 (platform, A5, A8, A9), ADR-264, ADR-371 MQ12, ADR-385 A1, ADR-425 R3 and ADR-431 ruling 2.
+6. **Blades leave last,** once nothing uses them. Until then the 83 old presets prove that the settings speed-up changes no sound. Amends ADR-424 Q1.
+
+**Stop lines, told to the human the same day:** the wavetable isn't playing in Live by the end of the first day, or one oscillator times over 10 % of an M3 core at 8 voices.
+
+**Not decided here:** 64 frames (ADR-421 A7) stands until measured in the joined engine; free wiring between effects stays planned for 1.0 (ADR-410); the module cutoff date.
+
+**FX device (ADR-254):** the rack stays its own part, so the device's path is unchanged. **CPU:** read at 8 and 16 voices beside every build. **State:** a new plug-in id with its own saved format; nothing saved by the preview or the legacy plug-in changes.
+
+**Amendment A1 (the human, 2026-12-29): "use the demo's glide, and yes, rename it 'horde (new)'".** Two answers to the lead's two questions.
+
+1. **Glide after a detached chord follows the demo.** `From` is asked at every note, not once for a chord. So a chord struck with nothing held starts its first note on pitch, and the later ones glide from the chord before: C E G released, then F A C, gives F on pitch and A and C from G. Before this, A and C slid from the new F. It settles what ADR-348 and GUI-92 left open for `From` = held in poly, chord 0. Chord 1, the rule the bank's presets were voiced with, is unchanged. **State:** no stored value changes; a sound already saved with poly glide on, `From` = held and chord 0 plays detached chords the new way.
+2. **The new plug-in shows as "horde (new)"** in a host's list, in CLAP, VST3 and AU, until the legacy plug-in is gone. Only the shown name changes: the ids, file names and folders stay, so projects saved with it keep opening. The identity check no longer allows any two of the plug-ins to show one name.
+
+**FX device (ADR-254):** none. **CPU:** none; one comparison moved.
+
+**Amendment A2 (the lead's build, 2026-12-30): the third oscillator and a table in each corner are saved.** `osc3.*`, `mix.osc3`, `oscN.tableSpread` and `oscN.tableLaw` are host parameters under the engine's own append-only ids, and members of the saved sound; each corner's `tables` gains an `osc3.table`.
+
+- **Migration: none.** A project saved before holds none of these, so it opens with the third oscillator off, the spread at 0 and the law linear, which is how it played.
+- **A build from before today** that opens a newer project plays it without them and carries them through its own save (ADR-418).
+- **A host's reset now restarts the morph with the engine.** Before, a stopped transport or a sample-rate change took the pad's fades (and now its table blend) away until the pad next moved.
+- **Three more test patches** stand in front of the factory bank, so the Preset parameter's number for a factory preset moves by three. Saved projects name their preset and don't move; automation of Preset itself, in a project made with a test build, does.
+
+**FX device (ADR-254):** none. **CPU:** no preset costs more than in build 18 (median 0.6 % fewer instructions a sample); at 8 voices the three-oscillator patch runs 27,100 instructions a sample, 8.8 % of a core.
+
+**Amendment A3 (the lead's build, 2026-12-30): routes, four LFOs and eight macros play, and are saved.** The mapping core (`tools/mapping`, ADR-425 R1) replaces the shell's own envelope routes. Sources: ENV 1 to 4, velocity, key, channel pressure, MPE, the wheel (CC 1), pitch bend, a random value per note, four LFOs and eight macros. Targets: every continuous per-voice engine row, the LFOs' own settings and another route's depth. A route has a depth, polarity and curve per morph corner.
+
+- **Saved** as the sound document's `mod` member (MS-36, `mod_patch.h`): every route, every LFO setting per corner, each drawn shape, the seeds, the macros. A route this build can't use is kept and written back. A damaged `mod` refuses the whole load.
+- **Host parameters:** each LFO's rate, sync, division, triplet, dotted and retrigger, and the eight macros: 32 new ids from 0xA90000, append-only. A rate set by the host or the page sets the corner that sounds, or all four while the morph is on.
+- **Migration.** A save from before has no `mod`: each corner's envelope routes become table routes at the amounts they played, and it sounds as it did. A new save holds no corner routes, so **a build from before today opens it without its routes**.
+- **A route's velocity amount is a route of its own now**, onto that route's depth. Editing `env2.velocity` or `env3.velocity` after a load no longer changes a route, which it never did until the next load.
+- **The factory bank is unchanged:** 111 of 112 presets are the same samples through the plug-in. Test 9 differs by -56 dB: a note that re-strikes a mono voice now reads the envelope where it stands (MS-42), not 0, for its first tick.
+- **Four more test patches** (14 to 17), so the Preset parameter's number for a factory preset moves by four, as in A2.
+- **Not here:** routes onto the effects are kept, saved and shown, and move nothing until the rack takes modulation (one function, `rack_offset`); MS-28's exempt keys; Quantize on pitch routes; per-sample routes (MS-41).
+
+**FX device (ADR-254):** the core is host-free and its table, ids and saved text carry over. **CPU:** instructions a sample through the whole plug-in, five-member patch, with 0, 1, 16 and 64 routed rows: 18,115, 19,818, 27,839 and 40,456 at 8 voices; 29,444, 32,096, 47,751 and 71,601 at 16. With no route it is 2.7 % less than the build before.
+
+**Amendment A4 (the lead's build, 2026-12-30): what a second reading of the plug-in found, on engine 9fd74a5.**
+
+- **A patch starts where its pad stands.** With the morph on, a build, a restart or a host's reset now puts every row, table blend and source level at the pad's place before the first note. Before, the first 20 to 50 ms slid there from the first corner. The engine takes a source's morph level at once when it is marked `landing`, as it already took a row or a table blend; that is an addition to IF-12, which `specs/SPEC-ENGINE.md` doesn't yet say.
+- **A pad moved while nothing sounds** gives the same next note at every block size, for the engine's rows and for the LFOs.
+- **A crash, found while checking these:** a host's reset during the glide of a morph just switched off, then the morph on again, wrote past the end of the host's audio buffer.
+- **A note under 5 ms over eight ringing tails** no longer sticks (engine 254c071).
+- **Kept as intended: chords on presets that glide from note to note differ from the installed build by a phase.** The shell's own glide (ADR-348, wired 2026-12-29) steps every 16 samples. On the one measured in full its pitch is within 0.07 cents of the old one and ends on the same note. Of the installed build's 107 presets, 90 play a four-note chord differently, at a median of -52 dB and a worst of -17 dB; the installed build against itself, one oscillator tuned 0.0001 cents away, differs by as much as -21 dB. `glide_voice_check` holds the pitch.
+- **Migration: none.** Nothing stored changes. A sound saved with the morph on and the pad off the first corner loses the slide at its first note.
+
+**FX device (ADR-254):** the start and the clock rules hold for any host of the resolver, so its shell needs them too. **CPU:** none while notes sound (within 0.1 % at 8 voices, in 40 cases); a silent instance with the morph on and a route takes 200 more instructions a sample. **State:** as above.
+
+**Amendment A5 (the lead's build, 2026-12-30): routes move the effects.**
+
+- **A route's target may be an effect's continuous key**, at a depth of its own in each corner. The rack runs up to each control tick at which such a value changes and takes it there, so the sound is the same at every block size and while an effect rings on in silence. The moved value is laid over the stored one and never saved. A loaded sound starts with none of the last one's.
+- **Not targets:** a switch, a stepped key, a slot's own gains, and every key of the output stage, which is the device's and not the patch's.
+- **A host's automation of an effect lands on its own sample**, switches and the output stage's keys too. Until later the same day it landed at the start of the host's block, so an export, or another buffer size, played another sound. A set automated before this is heard up to a block later than it was, where it was drawn. The cutoff moved every 32 samples costs 6 % more instructions than when it stands still (12,550 against 11,740 a sample; 11,844 before); one that stands still costs what it did.
+- **A patch whose effects stand still** takes the path it took: one run of the rack a block.
+- **A VST3 host that asks for the latency while the plug-in is inactive** is told to restart only when the latency it was told is wrong. The wrapper asked at every activation (`libs/patches/clap-wrapper-vst3-latency-inactive.patch`).
+- **An older save with one effect on** plays a note bit for bit as the build of 2026-12-28 did. Its chords differ, by A4's glide and not by the effect: they differ as much with every effect off. The direct comparison (`preview-smoke --migration`) is held on one note since.
+- **Test patches:** the effects' six are Tests 18 to 23; Tests 24 and 25 are routes onto effects.
+- **Migration: none.** A build before this one keeps a route onto an effect and plays without it.
+
+**FX device (ADR-254):** the routes, the ticks and the refusals are the rack's and the mapping core's, so its shell gets them by the same three calls. **CPU:** in the build's report. **State:** none new.
+
+**Amendment A6 (the human, 2026-12-30): "yes, keep the held bass note".** When every voice is in use, a repeated key takes its own quietest tail before any note still held. VO-2 contradicted itself: a held key is never taken ahead of a tail, and a repeated note never reuses its own sounding voice unless no other exists. The first line wins. **The order now:** faded voices, other keys' tails (quietest first), the key's own tails, held notes (oldest first), the key's own held voices. At a full cap (VO-4) a repeat over its own tails sounds and is not refused. Before, 38 of 109 sounds cut a held bass key under 24 strikes of one higher key. A note held only by the pedal still counts as a tail. **Owed:** `specs/SPEC-ENGINE.md` VO-2's last sentence still says the old rule; it is a protected file.
+
+**FX device (ADR-254):** none, it has no voices. **CPU:** none. **State:** nothing stored changes; an existing project that runs out of voices can keep a held note it used to lose.
+
+**Amendment A7 (the human, 2026-12-31): the 1.0 scope.** "Let's do it" answers this question, in the lead's words: "Do you approve this list with your edits, the deeper effect settings behind a "More" button, a feature freeze once everything is wired, and moving the remaining listed features to the first update?"
+
+- **408 of 551 controls stay.** The engine's part is a file, `tools/engine-preview/scope.json` (146 rows kept, 133 baked, 136 blade rows gone); every effect setting on the page stays. Nothing is added outside the list before 1.0.
+- **Kept against the lead's suggestion:** onset lock and dissolve, gravity, the deeper LFO settings, every deeper effect setting, and Sluice.
+- **Baked:** a control left off the list is hidden in the page, in the host's list and to routes. Its code and its stored value stay, so an older project keeps the value it saved.
+- **To the first update:** FM and self-feedback, noise into an oscillator, effect order and free wiring (ADR-410's placement moves), effect settings per corner, wavetable import and freeze, and Shriek.
+- **Not settled:** Sluice is private and horde is GPL at 1.0 (ADR-219), so shipping both together needs the human's licence decision.
+
+**FX device (ADR-254):** the effects keep their settings, so its list is the rack's own. **CPU:** none by itself. **State:** no stored value is removed by the scope.
+
+**Amendment A8 (the lead's build, 2027-01-01): what the joined plug-in changes for a saved project or a host, on engine cd80a2c.**
+
+- **The blade settings are gone,** and a project that holds some opens without them; the load says how many were left out. Every sound that used blades was re-voiced on tables or dropped, so **the Preset parameter's numbers mean other sounds than before**. Saved projects name their preset and don't move; automation of Preset does.
+- **Sluice is a slot of the rack** when the plug-in is built with its private source. Its patch choice is saved and undone, and is chosen from the page, not automated by a host.
+- **A drag on a pad is one touch to the host** on each axis, begin to end, where each step was a touch of its own (GN-71).
+- **A limiter switched on in silence works from the next sound's first sample.** Before, the first loud attack passed it and the output guard muted the synth.
+- **A host's automation is heard while the morph is on.** Before, on a sound with the morph on, it moved nothing.
+- **The limiter's Volume runs straight from −24 to 0 dB,** which is how the rack plays it; the page now reads and resets it so. Before, a reset on the page sent −12 dB while it read 0. **Owed:** the human's ruling of 2026-10-04 (B438, `docs/proposals/module-io-gain.md` A1) also makes its bottom silent, and the rack stops at −24 dB.
+- **Noise switched off while a note sounds is silent within 5 ms.** It took about 45 ms to fall 26 dB, and never stopped.
+- **A spread swarm of 4 to 9 members is as bright on the left as on the right.** With 4, 6 or 8, mirrored pairs read one place in the table.
+
+**FX device (ADR-254):** the pad, the limiter and Sluice's slot are the rack's or the shell's shared part, so it gets them. **CPU:** 18,071 instructions a sample at 8 voices on the median sound, 51,468 on the heaviest. **State:** as above; no migration rewrites a project.
+
+**Amendment A9 (the human, 2027-01-02): the four check changes of the joined build.** "Go for it. Once I've had a chance to play with it I can decide whether to bring anything back in." It answers the lead's question, "Do you approve all four check changes in the table, and should I install build 47 over build 43 now that Live is closed, keeping 43 as a backup?" The four:
+
+- **Starting sounds:** `tools/engine-preview/demo_bank.json` and `tools/engine-preview/test_bank.json` hold new sounds (A7, A8). **Migration:** a project saved as horde (new)'s sound document holds the sound itself and doesn't move. An older save names its sound and stores only the changes to it, so on a re-voiced one it plays the new sound under those changes, and the load says so.
+- **Test limits:** 21 new files' limits are registered, and `tools/engine-preview/smoke.cpp` gains five; none of its old ones moved.
+- **Weakened checks:** one import-order note in `tools/sound_document_check.py`, and two tools that say why `./verify` doesn't run them: `tools/rack/manifest_from_pin.py` and `tools/short_check.py`, which needs a built plug-in.
+- **Build settings:** four new test programs' compile flags are pinned.
+
+Not approved by this, and still red outside `./verify`: the click check, and the engine suite's 7.3, 7.5, 7.6 and 9.2. They wait for the human's ears.
+
+**FX device (ADR-254):** none. **CPU:** none. **State:** as the first bullet says.
+
+## GUI-100 — Inside the plug-in, GUI 3 is the 1.0 page: the approved scope's controls only, from a layer over the shell's data (2026-12-31)
+
+The lead asked for this page on 2026-12-31 (ADR-439), from the scope sheet the human approved that day. The layout choices below are this session's readings, for the human to change once they have played it.
+
+1. **One layer, `docs/design/gui3/play.js`,** rewrites the shell's data before it draws, only when the plug-in's bridge is there. The kept keys, names and slots come from `play-rows.js`, which `play_rows.py` generates from the scope and the plug-in's row list. The shell names no parameter.
+2. **A baked row has no control anywhere:** not on a page, in the Morph field, in Randomize, as a mapping target or in the ring's gestures. The device keeps its value and never edits it.
+3. **Three oscillators,** each with its table, position, spread, blend, sync, softness, asymmetry and bend, and a table for each corner while Morph is on. The blades' waveform, carpet and voice map are gone; the ring and the wavetable viewer stay.
+4. **Route is one picker over a source's three sends** (Filter 1, Filter 2, Both, Out). Any other mix of levels lights no pill and is written out as "Mixed".
+5. **An effect is a card:** its switch and main knobs on the face, the rest behind More (the human approved More). The cards run in the rack's order (its `chain` numbers).
+6. **The preset strip** holds save, save as, rename, delete to the Trash, undelete, favourites, undo and redo, in the plug-in's own messages. A taken name offers Replace.
+7. **X and Y are no longer sources,** so Main's pad has no axis chips. ENV 4 and the Arp, Ledger and History pages leave with the scope.
+
+8. **Every page's main knobs are in the first view** at the plug-in's 980 x 720, Morph on and off. An oscillator's pictures stand beside its knobs in one column; an LFO's main controls stand over its drawn shape and its travel controls under it; a source's card on the Dashboard shows its envelope as the picture alone.
+9. **An edit to a mapping whose depth differs by corner moves all four corners by as much,** each stopping at its limit, as one undo step, and the amount reads as a range "by corner". Picking another polarity sets it at every corner.
+
+**A1 (2026-12-31, the lead's brief for the join).**
+1. **Sluice's card** is its patch, an X/Y pad, and small knobs for X, Y, dry/wet, width, time and tune; sync, dotted, triplet, mix override and the two gains are behind More. Its rows are generated from horde's own manifest of it. Its patch names and their number come only from the plug-in's `hello`, and none is written in this repository.
+2. **An effect the build lacks says "Not in this build"** and its card holds nothing to press. `hello`'s slot list decides, for every effect.
+3. **The page sends `library/list` after `hello`** and when the preset list opens: until a first library message the plug-in's presets and undo are off.
+
+**A2 (2027-01-01, the lead's review of the joined build).** **A drag is one touch to the host on every row it writes:** one begin and one end a row, with every value between them. An effect's pad and the Morph pad touch both axes from the press. The envelope, the phase ring and the wavetable viewer touch a row when it first moves. A press on the Morph pad that may be a pin, a waypoint or a boundary touches nothing until the puck moves. The plug-in acts on the Morph pad's touch since 4212990b (GN-71).
+
+**A3 (2027-01-01, the lead's review of the joined build; page text only, no behaviour).** **The 1.0 page speaks to a player.** The lab page keeps the spec's text.
+- **The info box** says what a control does in one or two plain sentences, its value and default, and when it does nothing. It shows no row key, class, law or clause. The sentences are in `docs/design/gui3/play-words.js`, one for every control and section on every page.
+- **Ring** says it is heard only near the top of Resonance, above about 97 %.
+- **ENV 2 and ENV 3 Velocity** say that a mapped envelope's depth from velocity is set when the sound loads. The behaviour is unchanged.
+- **The sub's Pulse** plays as a square at its starting width, so the Wave choices leave it out until a sound uses it. Every index stays, so saved sounds are unaffected.
+- **High quality's cost** stands beside the switch on the Set page.
+- **Random, Set and the notices** use plain words. The shared components' own wording is swapped by the page, because their file is a vendored copy.
+- **Rows the 1.0 engine hasn't got** (the blades') are no longer sent: the page's first corner messages named them, and the plug-in listed them as refused.
+- **Left as it was:** the banner for a page and an engine from different builds, which still names hashes and rows. Only a broken build shows it.
+
+**A4 (2027-01-01, the lead's check of every A3 sentence against the code).** 28 entries were wrong or incomplete and are corrected in `play-words.js`. Where A3 differs, this stands.
+- **An envelope's Velocity (ENV 1, 2 and 3)** says it doesn't change a mapping of that envelope. A3's "set when the sound loads" was wrong: a mapping made on the page never takes this knob's value.
+- **High quality** says only that it uses more CPU. A3's figure was measured on the old blade engine.
+- **The Set page** says that choosing a factory sound sets Polyphony and Quality. Whether it should is the human's open question.
+- **The morph step's Triplets and Dotted** filter its Division menu as an LFO's do, keeping the chosen row and every index.
+- **Idle states:** Spread isn't drawn while Blend is spectral log, nor Distance unless Glide is on spring (GUI-21: hidden, not greyed). Temperature, Cohesion and Seed always are: they pick the corner for switches and menus in Blend and Stepped too.
+- **The limiter's Volume** follows the rack: 0 dB at the top and −24 dB at the bottom. The page had 0 dB at the middle, so resetting the knob would have turned the output down 12 dB while it read 0 dB.
+
+**Limit:** the page can't edit one corner's depth alone, and a route onto another route's depth is kept but not shown (GN-70). gui3.html opened on its own, and the demo, keep the old page.
+
+**FX device (ADR-254):** the effect cards read only the slot list and the row data, so its shell can use them as they are; the preset strip needs the same `library` messages there. **State:** none new; the page stores nothing of its own.

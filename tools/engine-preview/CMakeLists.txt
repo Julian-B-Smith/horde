@@ -4,11 +4,10 @@
 #   HORDE_ENGINE2_DIR   the exported engine2/ directory (required)
 #   HORDE_LIBS_DIR      libs/ with clap, clap-wrapper and choc (default: this repo's)
 #   HORDE_PREVIEW_WEBVIEW, HORDE_PREVIEW_PAGE   the window (below)
+#   HORDE_PRODUCT       ON: the plug-in is horde, the product (ADR-439), not the preview: the identity block below
 #   each hosted module's tree, read only, and HORDE_FOUNDATIONS_DIR: the variables tools/rack/modules.json names (below)
 #   HORDE_PREVIEW_RTSAN   ON: B718's RealtimeSanitizer build alone (below; tools/rack_check.py part D configures it with
 #                         the sanitizer compiler): no wrapper, no plug-in formats, no SDK download
-#   HORDE_PREVIEW_BANK_INC  an already levelled bank_embedded.inc from this same engine commit, copied instead of levelled
-#                         again (minutes); part D passes part C's
 cmake_minimum_required(VERSION 3.20)
 # 13.3, not 11.0 as before B710: a hosted module's core (B710's) writes numbers with std::to_chars for double (no locale,
 # no allocation, any thread), which libc++ offers from macOS 13.3. Lowering only that module's target would leave a
@@ -27,6 +26,25 @@ if(NOT HORDE_ENGINE2_DIR)
 endif()
 set(HORDE_REPO_ROOT ${CMAKE_CURRENT_SOURCE_DIR}/../..)
 set(HORDE_LIBS_DIR ${HORDE_REPO_ROOT}/libs CACHE PATH "libs/ with clap and clap-wrapper")
+
+# ---- identity block (product_identity.h holds what the code reads; tools/product_identity_check.py holds the two together)
+# The file name is mindlathe-horde because the legacy plug-in's bundles are already called horde.
+option(HORDE_PRODUCT "build horde, the product (ADR-439), instead of the engine preview" OFF)
+if(HORDE_PRODUCT)
+  add_compile_definitions(HORDE_PRODUCT)
+  set(PREVIEW_OUTPUT_NAME "mindlathe-horde")
+  set(PREVIEW_BUNDLE_ID "com.mindlathe.horde")
+  set(PREVIEW_AU_MANUFACTURER "Mndl")   # every new Mindlathe plug-in's (B398)
+  set(PREVIEW_AU_SUBTYPE "Hord")
+  set(PREVIEW_DISPLAY_NAME "horde (new)")
+else()
+  set(PREVIEW_OUTPUT_NAME "horde-engine-preview")
+  set(PREVIEW_BUNDLE_ID "com.mindlathe.horde-engine-preview")
+  set(PREVIEW_AU_MANUFACTURER "LfTk")
+  set(PREVIEW_AU_SUBTYPE "HsEp")   # its own, so Live can't confuse it with any other horde AU
+  set(PREVIEW_DISPLAY_NAME "horde ENGINE PREVIEW")
+endif()
+# ---- end identity block
 
 option(HORDE_PREVIEW_RTSAN "B718: the RealtimeSanitizer build of the shell alone" OFF)
 # The same pinned SDK commits as the main build's CMakeLists.txt, and for the same reason: clap-wrapper's own download
@@ -59,7 +77,8 @@ if(NOT HORDE_PREVIEW_RTSAN)
   set(PREVIEW_CLAP_WRAPPER_PATCHES
       ${HORDE_REPO_ROOT}/libs/patches/clap-wrapper-vst3-rescan-null-handler.patch
       ${HORDE_REPO_ROOT}/libs/patches/clap-wrapper-auv2-state-uninitialized.patch
-      ${HORDE_REPO_ROOT}/libs/patches/clap-wrapper-auv2-uninit-param-carry.patch)
+      ${HORDE_REPO_ROOT}/libs/patches/clap-wrapper-auv2-uninit-param-carry.patch
+      ${HORDE_REPO_ROOT}/libs/patches/clap-wrapper-vst3-latency-inactive.patch)
   execute_process(COMMAND ${CMAKE_COMMAND} -DSRC=${HORDE_LIBS_DIR}/clap-wrapper -DOUT=${PREVIEW_CLAP_WRAPPER_DIR}
                           "-DPATCH=${PREVIEW_CLAP_WRAPPER_PATCHES}" -P ${HORDE_REPO_ROOT}/libs/patches/apply_patch.cmake
                   RESULT_VARIABLE PREVIEW_CLAP_WRAPPER_RC)
@@ -76,6 +95,17 @@ endif()
 # or what tools/gui3_inline.py writes from docs/design/gui3.
 option(HORDE_PREVIEW_WEBVIEW "host GUI 3's page in a web view (OFF: the AppKit window)" ON)
 set(HORDE_PREVIEW_PAGE ${CMAKE_CURRENT_SOURCE_DIR}/standin_page.html CACHE FILEPATH "the page the web view shows")
+
+# The stand-in's heading names the preview; the product's window says its own name.
+if(HORDE_PRODUCT AND HORDE_PREVIEW_PAGE STREQUAL "${CMAKE_CURRENT_SOURCE_DIR}/standin_page.html")
+  file(READ ${HORDE_PREVIEW_PAGE} standin)
+  string(REPLACE "horde ENGINE PREVIEW" "${PREVIEW_DISPLAY_NAME}" standin "${standin}")
+  set(PREVIEW_PAGE ${CMAKE_BINARY_DIR}/generated/standin_page.html)
+  file(CONFIGURE OUTPUT ${PREVIEW_PAGE} CONTENT "${standin}" @ONLY)   # rewritten only when it changed
+  set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${HORDE_PREVIEW_PAGE})
+else()
+  set(PREVIEW_PAGE ${HORDE_PREVIEW_PAGE})
+endif()
 
 # choc as the main build compiles it: the vendored copy with libs/patches applied, never the bare submodule (the root
 # CMakeLists.txt's HS_CHOC_PATCHES, in the same order; tools/choc_patch_check.py guards that list). The patches touch
@@ -119,37 +149,45 @@ find_package(Python3 REQUIRED COMPONENTS Interpreter)
 set(PAGE_H ${CMAKE_BINARY_DIR}/generated/preview_page.h)
 add_custom_command(OUTPUT ${PAGE_H}
   COMMAND ${CMAKE_COMMAND} -E make_directory ${CMAKE_BINARY_DIR}/generated
-  COMMAND ${Python3_EXECUTABLE} ${HORDE_REPO_ROOT}/tools/embed_file.py ${HORDE_PREVIEW_PAGE} ${PAGE_H} kPreviewPage
-  DEPENDS ${HORDE_PREVIEW_PAGE} ${HORDE_REPO_ROOT}/tools/embed_file.py
+  COMMAND ${Python3_EXECUTABLE} ${HORDE_REPO_ROOT}/tools/embed_file.py ${PREVIEW_PAGE} ${PAGE_H} kPreviewPage
+  DEPENDS ${PREVIEW_PAGE} ${HORDE_REPO_ROOT}/tools/embed_file.py
   COMMENT "Embedding the page")
 add_custom_target(preview_page DEPENDS ${PAGE_H})
 
 # EXCLUDE_FROM_ALL: the engine's suite and test builds stay unbuilt; only the two libraries below link here.
 add_subdirectory(${HORDE_ENGINE2_DIR} ${CMAKE_BINARY_DIR}/engine2 EXCLUDE_FROM_ALL)
 
-# The levelled bank, generated once per engine export (level_bank takes minutes, and a host can't wait for it), and
-# B645's demo bank after it (demo_bank.json: four corners and the morph's settings per preset).
-add_executable(gen_bank gen_bank.cpp demo_bank.cpp morph_core.cpp)
-target_include_directories(gen_bank PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${PREVIEW_CHOC_DIR})
-target_link_libraries(gen_bank PRIVATE horde_engine2_bank)
+# The sounds it comes with (bank.h): Init and the test patches (test_bank.json), levelled as they are written, which a host
+# can't wait for, and B645's demos after them (demo_bank.json: four corners and the morph's settings per preset). Apart, so
+# trying a demo levels nothing again.
+# The modulation (ADR-439 A3): the mapping core and the shell's side of it, in every target with preview_plugin.cpp.
+set(MOD_SRC mod_patch.cpp ${HORDE_REPO_ROOT}/tools/mapping/mapping.cpp)
+foreach(gen gen_bank gen_tests)
+  add_executable(${gen} ${gen}.cpp ${MOD_SRC} sound_document.cpp glide_voice.cpp demo_bank.cpp morph_core.cpp)
+  target_include_directories(${gen} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${HORDE_REPO_ROOT}/tools ${HORDE_REPO_ROOT}/src ${PREVIEW_CHOC_DIR})
+  target_link_libraries(${gen} PRIVATE horde_engine2)
+endforeach()
 set(BANK_INC ${CMAKE_BINARY_DIR}/generated/bank_embedded.inc)
-if(HORDE_PREVIEW_BANK_INC)
-  add_custom_command(OUTPUT ${BANK_INC}
-    COMMAND ${CMAKE_COMMAND} -E make_directory ${CMAKE_BINARY_DIR}/generated
-    COMMAND ${CMAKE_COMMAND} -E copy ${HORDE_PREVIEW_BANK_INC} ${BANK_INC}
-    DEPENDS ${HORDE_PREVIEW_BANK_INC}
-    COMMENT "Copying the bank already levelled on this engine commit")
+set(TEST_INC ${CMAKE_BINARY_DIR}/generated/test_embedded.inc)
+# The preview build is smoke.cpp's, whose checks need a dry bank it knows; horde, the product, carries the test patches.
+if(HORDE_PRODUCT)
+  set(TEST_JSON ${CMAKE_CURRENT_SOURCE_DIR}/test_bank.json)
 else()
-add_custom_command(OUTPUT ${BANK_INC}
-  COMMAND ${CMAKE_COMMAND} -E make_directory ${CMAKE_BINARY_DIR}/generated
-  COMMAND nice -n 10 $<TARGET_FILE:gen_bank> ${HORDE_ENGINE2_DIR}/data/bank/presets.json ${CMAKE_CURRENT_SOURCE_DIR}/demo_bank.json ${BANK_INC}
-  DEPENDS gen_bank ${HORDE_ENGINE2_DIR}/data/bank/presets.json ${CMAKE_CURRENT_SOURCE_DIR}/demo_bank.json
-  COMMENT "Levelling the bank")
+  set(TEST_JSON ${CMAKE_CURRENT_SOURCE_DIR}/smoke_bank.json)
 endif()
-add_custom_target(bank_embedded DEPENDS ${BANK_INC})
+file(MAKE_DIRECTORY ${CMAKE_BINARY_DIR}/generated)
+add_custom_command(OUTPUT ${BANK_INC}
+  COMMAND nice -n 10 $<TARGET_FILE:gen_bank> ${CMAKE_CURRENT_SOURCE_DIR}/demo_bank.json ${BANK_INC}
+  DEPENDS gen_bank ${CMAKE_CURRENT_SOURCE_DIR}/demo_bank.json
+  COMMENT "Writing the demos")
+add_custom_command(OUTPUT ${TEST_INC}
+  COMMAND nice -n 10 $<TARGET_FILE:gen_tests> ${TEST_JSON} ${TEST_INC}
+  DEPENDS gen_tests ${TEST_JSON}
+  COMMENT "Levelling the test patches")
+add_custom_target(bank_embedded DEPENDS ${BANK_INC} ${TEST_INC})
 
 if(HORDE_PREVIEW_WEBVIEW)
-  set(PREVIEW_WINDOW preview_webview.mm)
+  set(PREVIEW_WINDOW preview_webview.mm table_page.cpp)
   set(PREVIEW_WINDOW_LIBS "-framework AppKit" "-framework WebKit")
 else()
   set(PREVIEW_WINDOW preview_gui.mm)
@@ -174,7 +212,7 @@ endforeach()
 string(APPEND PREVIEW_TEST_BANK_FX "fx.end\\n")
 file(WRITE ${CMAKE_BINARY_DIR}/generated/test_bank_fx.inc
      "// Generated by tools/engine-preview/CMakeLists.txt for preview-testfx (B714 S2 round 3). Do not edit.\n"
-     "constexpr const char* kTestBankFxPreset = \"Glass horde pad\";\n"
+     "constexpr const char* kTestBankFxPreset = \"Smoke pad\";\n"
      "constexpr const char* kTestBankFx = \"${PREVIEW_TEST_BANK_FX}\";\n")
 
 # B718: the RealtimeSanitizer build (tools/rack_check.py part D configures it with the sanitizer compiler, so the engine
@@ -188,10 +226,10 @@ file(WRITE ${CMAKE_BINARY_DIR}/generated/test_bank_fx.inc
 #                                 schedule that drives a build under it
 if(HORDE_PREVIEW_RTSAN)
   foreach(t preview-rtsan preview-rtsan-plant-swap-alloc)
-    add_library(${t} MODULE preview_plugin.cpp bridge_core.cpp morph_core.cpp preview_gui.mm preview_entry.cpp)
+    add_library(${t} MODULE preview_plugin.cpp ${MOD_SRC} glide_voice.cpp sound_document.cpp sound_rows.cpp preset_library.cpp preset_session.cpp bridge_core.cpp morph_core.cpp preview_gui.mm preview_entry.cpp)
     add_dependencies(${t} bank_embedded)
     target_compile_definitions(${t} PRIVATE "HORDE_PREVIEW_BUILD_LABEL=\"${HORDE_PREVIEW_BUILD_LABEL}, RealtimeSanitizer\"" HORDE_PREVIEW_TEST_BANK_FX)
-    target_include_directories(${t} PRIVATE ${CMAKE_BINARY_DIR}/generated ${CMAKE_CURRENT_SOURCE_DIR} ${HORDE_REPO_ROOT}/shared ${PREVIEW_CHOC_DIR})
+    target_include_directories(${t} PRIVATE ${CMAKE_BINARY_DIR}/generated ${CMAKE_CURRENT_SOURCE_DIR} ${HORDE_REPO_ROOT}/tools ${HORDE_REPO_ROOT}/shared ${HORDE_REPO_ROOT}/src ${PREVIEW_CHOC_DIR})
     target_link_libraries(${t} PRIVATE clap horde_engine2 preview_rack_modules "-framework AppKit")
     target_compile_options(${t} PRIVATE -fsanitize=realtime -g -fno-omit-frame-pointer)
     # Homebrew LLVM emits Objective-C selector stubs (objc_msgSendClass$...) the Command Line Tools' linker cannot
@@ -201,37 +239,39 @@ if(HORDE_PREVIEW_RTSAN)
     set_target_properties(${t} PROPERTIES PREFIX "" SUFFIX ".clap")
   endforeach()
   target_compile_definitions(preview-rtsan-plant-swap-alloc PRIVATE HORDE_PREVIEW_PLANT_SWAP_ALLOC)
-  add_executable(preview-rtsan-smoke smoke.cpp morph_core.cpp)
+  add_executable(preview-rtsan-smoke smoke.cpp morph_core.cpp glide_voice.cpp)
   add_dependencies(preview-rtsan-smoke bank_embedded)
-  target_include_directories(preview-rtsan-smoke PRIVATE ${CMAKE_BINARY_DIR}/generated ${CMAKE_CURRENT_SOURCE_DIR} ${HORDE_REPO_ROOT}/shared ${PREVIEW_CHOC_DIR})
-  target_link_libraries(preview-rtsan-smoke PRIVATE clap horde_engine2_bank)
+  target_include_directories(preview-rtsan-smoke PRIVATE ${CMAKE_BINARY_DIR}/generated ${CMAKE_CURRENT_SOURCE_DIR} ${HORDE_REPO_ROOT}/tools ${HORDE_REPO_ROOT}/shared ${HORDE_REPO_ROOT}/src ${PREVIEW_CHOC_DIR})
+  target_link_libraries(preview-rtsan-smoke PRIVATE clap horde_engine2)
   target_compile_definitions(preview-rtsan-smoke PRIVATE HORDE_PREVIEW_SMOKE_RTSAN)
   target_compile_options(preview-rtsan-smoke PRIVATE -fsanitize=realtime -g -fno-omit-frame-pointer)
   target_link_options(preview-rtsan-smoke PRIVATE -fsanitize=realtime)
   return()
 endif()
 
-add_library(preview-impl STATIC preview_plugin.cpp bridge_core.cpp morph_core.cpp ${PREVIEW_WINDOW})
+add_library(preview-impl STATIC preview_plugin.cpp ${MOD_SRC} glide_voice.cpp sound_document.cpp sound_rows.cpp preset_library.cpp preset_session.cpp bridge_core.cpp morph_core.cpp ${PREVIEW_WINDOW})
 # build.sh passes which engine commit and which build this is; the window, the log and the description show it.
 set(HORDE_PREVIEW_BUILD_LABEL "engine unknown, build 0" CACHE STRING "")
-target_compile_definitions(preview-impl PUBLIC "HORDE_PREVIEW_BUILD_LABEL=\"${HORDE_PREVIEW_BUILD_LABEL}\"")
+# In a file, not a flag: build.sh counts every build, and a changed flag would recompile every source.
+file(CONFIGURE OUTPUT ${CMAKE_BINARY_DIR}/generated/build_label.h CONTENT "#define HORDE_PREVIEW_BUILD_LABEL \"${HORDE_PREVIEW_BUILD_LABEL}\"\n")
+target_compile_definitions(preview-impl PRIVATE HORDE_PREVIEW_LABEL_FILE)
 add_dependencies(preview-impl bank_embedded preview_page)
-target_include_directories(preview-impl PUBLIC ${CMAKE_BINARY_DIR}/generated ${CMAKE_CURRENT_SOURCE_DIR} ${HORDE_REPO_ROOT}/shared ${PREVIEW_CHOC_DIR})
+target_include_directories(preview-impl PUBLIC ${CMAKE_BINARY_DIR}/generated ${CMAKE_CURRENT_SOURCE_DIR} ${HORDE_REPO_ROOT}/tools ${HORDE_REPO_ROOT}/shared ${HORDE_REPO_ROOT}/src ${PREVIEW_CHOC_DIR})
 target_link_libraries(preview-impl PUBLIC clap clap-wrapper-extensions horde_engine2 preview_rack_modules ${PREVIEW_WINDOW_LIBS})
 
 make_clapfirst_plugins(
   TARGET_NAME horde-engine-preview
   IMPL_TARGET preview-impl
-  OUTPUT_NAME "horde-engine-preview"
+  OUTPUT_NAME "${PREVIEW_OUTPUT_NAME}"
   ENTRY_SOURCE "preview_entry.cpp"
-  BUNDLE_IDENTIFIER "com.mindlathe.horde-engine-preview"
+  BUNDLE_IDENTIFIER "${PREVIEW_BUNDLE_ID}"
   BUNDLE_VERSION ${PROJECT_VERSION}
   COPY_AFTER_BUILD FALSE
   PLUGIN_FORMATS CLAP VST3 AUV2
   ASSET_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/assets
   AUV2_MANUFACTURER_NAME "Mindlathe"
-  AUV2_MANUFACTURER_CODE "LfTk"
-  AUV2_SUBTYPE_CODE "HsEp"   # its own, so Live can't confuse it with any other horde AU
+  AUV2_MANUFACTURER_CODE "${PREVIEW_AU_MANUFACTURER}"
+  AUV2_SUBTYPE_CODE "${PREVIEW_AU_SUBTYPE}"
   AUV2_INSTRUMENT_TYPE "aumu")
 
 # macOS: the wrapper leaves a signature that doesn't verify, and Live's scanner skips such a bundle without a log line.
@@ -359,6 +399,9 @@ endforeach()
 # ADR-418 stage A review round 15 (load_on_its_way's reload half had no test that failed without it):
 #   preview-plant-reload-passes-drain  the drain stops only at a preset change on its way, not at a page reload of the
 #                        preset playing, so edits after the reload land on the engine its build replaces, alone
+# glide_probe.cpp's (2026-12-29), for a note the engine refuses, which the product's engine never does:
+#   preview-plant-capped  the retired Voices limit of 4 put back, alone: no fault, only what makes the engine refuse notes
+#   preview-plant-refused-rings  the same limit, and a refused note never told to the glide, which then hears it ring for good
 foreach(plant preview-plant preview-plant-map preview-plant-morph preview-plant-norack preview-plant-rack-idle
               preview-plant-silent-refusal preview-plant-droptest preview-plant-rack-noftz preview-plant-rack-novalues
               preview-plant-preset-keeps-fx preview-plant-stale-fx preview-plant-shadow-wins preview-plant-inactive-no-rescan
@@ -373,11 +416,13 @@ foreach(plant preview-plant preview-plant-map preview-plant-morph preview-plant-
               preview-plant-first-flush-empty-loads preview-plant-reactivation-resets preview-plant-inactive-load-no-morph
               preview-plant-reactivation-resets-texts preview-plant-restore-no-rescan preview-plant-edit-beats-restore
               preview-plant-save-no-drain preview-plant-edits-before-swap preview-plant-restore-no-resync
-              preview-plant-reload-passes-drain)
-  add_library(${plant} MODULE preview_plugin.cpp bridge_core.cpp morph_core.cpp preview_gui.mm preview_entry.cpp)
+              preview-plant-reload-passes-drain preview-plant-bank-velocity preview-plant-bank-routes
+              preview-plant-bank-glide preview-plant-drop-unknown-fx preview-plant-drop-tables preview-plant-reset-leaves-morph preview-plant-capped preview-plant-refused-rings
+              preview-plant-mod-block preview-plant-fx-block preview-plant-fx-stays preview-plant-fx-host-early preview-plant-start-glides preview-plant-idle-early preview-plant-one-clock preview-plant-host-edit-refused)
+  add_library(${plant} MODULE preview_plugin.cpp ${MOD_SRC} glide_voice.cpp sound_document.cpp sound_rows.cpp preset_library.cpp preset_session.cpp bridge_core.cpp morph_core.cpp preview_gui.mm preview_entry.cpp)
   add_dependencies(${plant} bank_embedded)
   target_compile_definitions(${plant} PRIVATE "HORDE_PREVIEW_BUILD_LABEL=\"${HORDE_PREVIEW_BUILD_LABEL}\"")
-  target_include_directories(${plant} PRIVATE ${CMAKE_BINARY_DIR}/generated ${CMAKE_CURRENT_SOURCE_DIR} ${HORDE_REPO_ROOT}/shared ${PREVIEW_CHOC_DIR})
+  target_include_directories(${plant} PRIVATE ${CMAKE_BINARY_DIR}/generated ${CMAKE_CURRENT_SOURCE_DIR} ${HORDE_REPO_ROOT}/tools ${HORDE_REPO_ROOT}/shared ${HORDE_REPO_ROOT}/src ${PREVIEW_CHOC_DIR})
   target_link_libraries(${plant} PRIVATE clap horde_engine2 "-framework AppKit")
   if(plant STREQUAL "preview-plant-norack")
     target_link_libraries(${plant} PRIVATE preview_rack_none)
@@ -442,6 +487,26 @@ target_compile_definitions(preview-plant-save-no-drain PRIVATE HORDE_PREVIEW_PLA
 target_compile_definitions(preview-plant-edits-before-swap PRIVATE HORDE_PREVIEW_PLANT_EDITS_BEFORE_SWAP)
 target_compile_definitions(preview-plant-restore-no-resync PRIVATE HORDE_PREVIEW_PLANT_RESTORE_NO_RESYNC)
 target_compile_definitions(preview-plant-reload-passes-drain PRIVATE HORDE_PREVIEW_PLANT_RELOAD_PASSES_DRAIN)
+# sound_probe.cpp's: part of a restored sound taken from the bank entry it runs over, and a save that forgets an effect
+# this build lacks; a pad that never blends its corners' tables, a host's reset that leaves the morph behind, a start that
+# glides from the first corner to the pad, an engine skipped before the morph rests, and the
+# morph's events placed on the engine's clock when a reset has set the two apart.
+target_compile_definitions(preview-plant-bank-velocity PRIVATE HORDE_PREVIEW_PLANT_BANK_VELOCITY)
+target_compile_definitions(preview-plant-bank-routes PRIVATE HORDE_PREVIEW_PLANT_BANK_ROUTES)
+target_compile_definitions(preview-plant-bank-glide PRIVATE HORDE_PREVIEW_PLANT_BANK_GLIDE)
+target_compile_definitions(preview-plant-drop-unknown-fx PRIVATE HORDE_PREVIEW_PLANT_DROP_UNKNOWN_FX)
+target_compile_definitions(preview-plant-drop-tables PRIVATE HORDE_PREVIEW_PLANT_DROP_TABLES)
+target_compile_definitions(preview-plant-reset-leaves-morph PRIVATE HORDE_PREVIEW_PLANT_RESET_LEAVES_MORPH)
+target_compile_definitions(preview-plant-start-glides PRIVATE HORDE_PREVIEW_PLANT_START_GLIDES)
+target_compile_definitions(preview-plant-idle-early PRIVATE HORDE_PREVIEW_PLANT_IDLE_EARLY)
+target_compile_definitions(preview-plant-one-clock PRIVATE HORDE_PREVIEW_PLANT_ONE_CLOCK)
+target_compile_definitions(preview-plant-host-edit-refused PRIVATE HORDE_PREVIEW_PLANT_HOST_EDIT_REFUSED)   # sound_probe --host's
+target_compile_definitions(preview-plant-mod-block PRIVATE HORDE_PREVIEW_PLANT_MOD_BLOCK)   # mod_probe.cpp's
+target_compile_definitions(preview-plant-fx-block PRIVATE HORDE_PREVIEW_PLANT_FX_BLOCK)
+target_compile_definitions(preview-plant-fx-stays PRIVATE HORDE_PREVIEW_PLANT_FX_STAYS)
+target_compile_definitions(preview-plant-fx-host-early PRIVATE HORDE_PREVIEW_PLANT_FX_HOST_EARLY)
+target_compile_definitions(preview-plant-capped PRIVATE HORDE_PREVIEW_PLANT_VOICE_CAP)
+target_compile_definitions(preview-plant-refused-rings PRIVATE HORDE_PREVIEW_PLANT_VOICE_CAP HORDE_PREVIEW_PLANT_REFUSED_RINGS)
 # B714, acceptance (1): the TEST CONFIGURATION. The same preview_plugin.cpp and bridge_core.cpp, with the registry of
 # every modules.json entry (its test-only ones too: a module added by data alone) and the test module's own ledger block
 # beside the plug-in's. Never installed, never the plug-in. preview-plant-module-branch is the same build with one
@@ -457,32 +522,79 @@ math(EXPR preview_last "${preview_n} - 1")
 foreach(i RANGE ${preview_last})
   string(JSON k GET "${HORDE_RACK_MODULES_JSON}" modules ${i} key)
   string(JSON only GET "${HORDE_RACK_MODULES_JSON}" modules ${i} test_only)
-  list(APPEND PREVIEW_ALL_MODULES ${k})
+  horde_rack_wanted(wanted ${i})   # an optional module whose tree was not named is absent here too
+  if(wanted)
+    list(APPEND PREVIEW_ALL_MODULES ${k})
+  endif()
   if(only AND PREVIEW_BRANCH_MODULE STREQUAL "")
     string(JSON PREVIEW_BRANCH_MODULE GET "${HORDE_RACK_MODULES_JSON}" modules ${i} module)
   endif()
 endforeach()
 horde_rack_registry(preview_rack_testmods RACK preview_rack MODULES ${PREVIEW_ALL_MODULES} LEDGERS ${PREVIEW_TEST_LEDGERS})
 foreach(plant preview-testmods preview-plant-module-branch)
-  add_library(${plant} MODULE preview_plugin.cpp bridge_core.cpp morph_core.cpp preview_gui.mm preview_entry.cpp)
+  add_library(${plant} MODULE preview_plugin.cpp ${MOD_SRC} glide_voice.cpp sound_document.cpp sound_rows.cpp preset_library.cpp preset_session.cpp bridge_core.cpp morph_core.cpp preview_gui.mm preview_entry.cpp)
   add_dependencies(${plant} bank_embedded)
   target_compile_definitions(${plant} PRIVATE "HORDE_PREVIEW_BUILD_LABEL=\"${HORDE_PREVIEW_BUILD_LABEL}, test configuration\"")
-  target_include_directories(${plant} PRIVATE ${CMAKE_BINARY_DIR}/generated ${CMAKE_CURRENT_SOURCE_DIR} ${HORDE_REPO_ROOT}/shared ${PREVIEW_CHOC_DIR})
+  target_include_directories(${plant} PRIVATE ${CMAKE_BINARY_DIR}/generated ${CMAKE_CURRENT_SOURCE_DIR} ${HORDE_REPO_ROOT}/tools ${HORDE_REPO_ROOT}/shared ${HORDE_REPO_ROOT}/src ${PREVIEW_CHOC_DIR})
   target_link_libraries(${plant} PRIVATE clap horde_engine2 preview_rack_testmods "-framework AppKit")
   set_target_properties(${plant} PROPERTIES PREFIX "" SUFFIX ".clap")
 endforeach()
 target_compile_definitions(preview-plant-module-branch PRIVATE "HORDE_PREVIEW_PLANT_MODULE_BRANCH=\"${PREVIEW_BRANCH_MODULE}\"")
 
-add_executable(preview-smoke smoke.cpp morph_core.cpp)
+add_executable(preview-smoke smoke.cpp morph_core.cpp glide_voice.cpp)
 add_dependencies(preview-smoke bank_embedded)
 # choc for its JSON reader alone (B711): the hello reply's test-row descriptors are read as JSON, not by string search.
-target_include_directories(preview-smoke PRIVATE ${CMAKE_BINARY_DIR}/generated ${CMAKE_CURRENT_SOURCE_DIR} ${HORDE_REPO_ROOT}/shared ${PREVIEW_CHOC_DIR})
-target_link_libraries(preview-smoke PRIVATE clap horde_engine2_bank)
+target_include_directories(preview-smoke PRIVATE ${CMAKE_BINARY_DIR}/generated ${CMAKE_CURRENT_SOURCE_DIR} ${HORDE_REPO_ROOT}/tools ${HORDE_REPO_ROOT}/shared ${HORDE_REPO_ROOT}/src ${PREVIEW_CHOC_DIR})
+target_link_libraries(preview-smoke PRIVATE clap horde_engine2)
+
+# What tools/short_check.py drives (ADR-439): only the plug-in's own interface, so it links nothing of the engine.
+add_executable(preview-short-probe short_probe.cpp)
+target_include_directories(preview-short-probe PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+target_link_libraries(preview-short-probe PRIVATE clap)
+# The test patches' own measurements (test_bank.json), run by hand on a wavetable build.
+add_executable(preview-test-patch-probe EXCLUDE_FROM_ALL test_patch_probe.cpp)
+target_include_directories(preview-test-patch-probe PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+target_link_libraries(preview-test-patch-probe PRIVATE clap)
+
+# The glide through the built plug-in (glide_probe.cpp), run by hand with preview-plant-capped and preview-plant-refused-rings
+# after a change to it or to the shell's note path.
+add_executable(preview-glide-probe EXCLUDE_FROM_ALL glide_probe.cpp)
+target_include_directories(preview-glide-probe PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+target_link_libraries(preview-glide-probe PRIVATE clap)
+
+# The saved sound through the built plug-in (sound_probe.cpp), run by hand with its must-fail builds after a change to a save,
+# a load or a build of the engine.
+add_executable(preview-sound-probe EXCLUDE_FROM_ALL sound_probe.cpp sound_document.cpp)
+target_include_directories(preview-sound-probe PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+target_link_libraries(preview-sound-probe PRIVATE clap)
+
+# The user's presets and the undo history through the built plug-in (preset_probe.cpp), run by hand after a change to them.
+add_executable(preview-preset-probe EXCLUDE_FROM_ALL preset_probe.cpp sound_document.cpp)
+target_include_directories(preview-preset-probe PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+target_link_libraries(preview-preset-probe PRIVATE clap)
+
+# A slot that keeps its module's own patch, with and without that module (patch_probe.cpp), run by hand.
+add_executable(preview-patch-probe EXCLUDE_FROM_ALL patch_probe.cpp sound_document.cpp)
+target_include_directories(preview-patch-probe PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+target_link_libraries(preview-patch-probe PRIVATE clap)
+
+# The modulation through the built plug-in (mod_probe.cpp), run by hand with preview-plant-bank-routes, -mod-block,
+# -fx-block, -fx-stays and -fx-host-early after a change to its wiring, its save or the mapping core.
+add_executable(preview-mod-probe EXCLUDE_FROM_ALL mod_probe.cpp sound_document.cpp)
+target_include_directories(preview-mod-probe PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+target_link_libraries(preview-mod-probe PRIVATE clap)
+
+# The AU as a host makes it, and the plug-in destroyed under its open window; build.sh --play runs both.
+add_executable(preview-host-probe EXCLUDE_FROM_ALL host_probe.mm)
+target_link_libraries(preview-host-probe PRIVATE clap "-framework AppKit" "-framework AudioToolbox")
 
 # Opens the real window and moves its real controls: nothing else can read a window before the human opens it.
 add_executable(preview-gui-shot gui_shot.mm)
 target_include_directories(preview-gui-shot PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(preview-gui-shot PRIVATE clap "-framework AppKit" "-framework WebKit")
+add_executable(preview-table-window EXCLUDE_FROM_ALL table_window.mm)   # the page's table controls, run by hand
+target_include_directories(preview-table-window PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+target_link_libraries(preview-table-window PRIVATE clap "-framework AppKit" "-framework WebKit")
 
 # The bridge's pure half, headless (section 7's rows). It links the engine only for its manifest, and the rack's registry
 # for its slot table (the rack's keys on the page, the chunk's fx section and its migration).
@@ -495,16 +607,16 @@ target_compile_definitions(preview-bridge-test PRIVATE "HORDE_PREVIEW_FIXTURES=\
 add_executable(preview-frames-dump frames_dump.cpp)
 add_dependencies(preview-frames-dump bank_embedded)
 target_include_directories(preview-frames-dump PRIVATE ${CMAKE_BINARY_DIR}/generated ${CMAKE_CURRENT_SOURCE_DIR})
-target_link_libraries(preview-frames-dump PRIVATE clap horde_engine2_bank)
+target_link_libraries(preview-frames-dump PRIVATE clap horde_engine2)
 
 # B642's drop-out probe: holds a chord while the pad moves over four corners, times every block and looks for gaps.
 # preview-morph-wholespan is its measurement build: the morph's events ride in the host's whole span (not cut at every
 # control interval), so the probe's --pair can time the two side by side and hold their outputs bit for bit (DT-2).
 add_executable(preview-morph-probe morph_probe.cpp)
-add_library(preview-morph-wholespan MODULE preview_plugin.cpp bridge_core.cpp morph_core.cpp preview_gui.mm preview_entry.cpp)
+add_library(preview-morph-wholespan MODULE preview_plugin.cpp ${MOD_SRC} glide_voice.cpp sound_document.cpp sound_rows.cpp preset_library.cpp preset_session.cpp bridge_core.cpp morph_core.cpp preview_gui.mm preview_entry.cpp)
 add_dependencies(preview-morph-wholespan bank_embedded)
 target_compile_definitions(preview-morph-wholespan PRIVATE "HORDE_PREVIEW_BUILD_LABEL=\"${HORDE_PREVIEW_BUILD_LABEL}\"" HORDE_PREVIEW_PROBE_WHOLE_SPANS)
-target_include_directories(preview-morph-wholespan PRIVATE ${CMAKE_BINARY_DIR}/generated ${CMAKE_CURRENT_SOURCE_DIR} ${HORDE_REPO_ROOT}/shared ${PREVIEW_CHOC_DIR})
+target_include_directories(preview-morph-wholespan PRIVATE ${CMAKE_BINARY_DIR}/generated ${CMAKE_CURRENT_SOURCE_DIR} ${HORDE_REPO_ROOT}/tools ${HORDE_REPO_ROOT}/shared ${HORDE_REPO_ROOT}/src ${PREVIEW_CHOC_DIR})
 target_link_libraries(preview-morph-wholespan PRIVATE clap horde_engine2 preview_rack_modules "-framework AppKit")
 set_target_properties(preview-morph-wholespan PROPERTIES PREFIX "" SUFFIX ".clap")
 target_include_directories(preview-morph-probe PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
@@ -518,12 +630,13 @@ target_link_libraries(preview-morph-hole PRIVATE horde_engine2)
 # differ. It reads demo_bank.json through the same reader as gen_bank, so it measures what the plug-in embeds.
 add_executable(preview-demo-render demo_render.cpp demo_bank.cpp morph_core.cpp)
 target_include_directories(preview-demo-render PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${HORDE_REPO_ROOT}/shared ${PREVIEW_CHOC_DIR})
-target_link_libraries(preview-demo-render PRIVATE horde_engine2_bank)
+target_link_libraries(preview-demo-render PRIVATE horde_engine2)
 
 # The root build's VST3 host drive (tools/vst3_save_bench.cpp: CFBundle, bundleEntry, the factory, initialize, setState
 # with no component handler or, --handler-first, after one, then every value read through the controller), built here on demand, against this tree's own VST3 SDK, so tools/vst3_restore_order_check.py
 # can run it on this tree's wrapped VST3 and on its unpatched control in a worktree that has no build-release (B714 S2,
-# ADR-418 r7). Not in build.sh's target list: the human's preview build does not pay for it.
+# ADR-418 r7). A --play build also runs it as
+# --sound: save, reload and duplicate.
 if(APPLE AND TARGET base-sdk-vst3)
   add_executable(vst3_save_bench ${HORDE_REPO_ROOT}/tools/vst3_save_bench.cpp)
   target_link_libraries(vst3_save_bench PRIVATE base-sdk-vst3 clap "-framework CoreFoundation")

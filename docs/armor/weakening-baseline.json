@@ -75,6 +75,10 @@
     "tools/serve_labs_check.py": {
       "approved": "baseline 2026-10-08",
       "count": 2
+    },
+    "tools/sound_document_check.py": {
+      "approved": "ADR-439 A9",
+      "count": 1
     }
   },
   "unwired": {
@@ -100,6 +104,14 @@
     },
     "tools/measure_modsources.cpp": {
       "approved": "baseline 2026-10-08",
+      "count": 1
+    },
+    "tools/rack/manifest_from_pin.py": {
+      "approved": "ADR-439 A9",
+      "count": 1
+    },
+    "tools/short_check.py": {
+      "approved": "ADR-439 A9",
       "count": 1
     },
     "tools/test_table_check.py": {

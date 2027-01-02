@@ -14,10 +14,13 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <memory>
 #include <string>
 #include <vector>
 
 #include "preview_gui.h"
+#include "product_identity.h"
+#include "trip_banner.h"
 
 namespace {
 
@@ -45,6 +48,7 @@ struct GuiState {
   NSPopUpButton* polyphony = nil;
   NSTextField* readout = nil;
   std::vector<RowControls> rows;
+  std::unique_ptr<preview::TripBanner> banner;
   double preset_touched_at = 0, polyphony_touched_at = 0;
 };
 
@@ -128,6 +132,7 @@ void act_imp(id self, SEL, id sender) {
 void tick_imp(id self, SEL, id) {
   GuiState& g = *state_of(self);
   const double t = now();
+  g.banner->tick();
   const int preset = preview::preset(g.plugin);
   if (t - g.preset_touched_at > kTouchHoldSeconds && g.preset.indexOfSelectedItem != preset) [g.preset selectItemAtIndex:preset];
   const NSInteger voices = preview::polyphony(g.plugin) - preview::polyphony_lo();
@@ -184,7 +189,7 @@ void build(GuiState& g) {
   g.root.layer.backgroundColor = [NSColor colorWithSRGBRed:0.13 green:0.13 blue:0.15 alpha:1].CGColor;
 
   CGFloat y = kHeight - 34;
-  [g.root addSubview:make_label("horde ENGINE PREVIEW", NSMakeRect(kGutter, y, 300, 22), 15, NSColor.labelColor)];
+  [g.root addSubview:make_label(preview::identity::kIdentity.displayName, NSMakeRect(kGutter, y, 300, 22), 15, NSColor.labelColor)];
   [g.root addSubview:make_label(std::string(preview::build_label()) + " · oscillators only", NSMakeRect(kWidth - 336, y + 2, 320, 16), 11, NSColor.tertiaryLabelColor)];
   ((NSTextField*)g.root.subviews.lastObject).alignment = NSTextAlignmentRight;
 
@@ -259,6 +264,8 @@ void build(GuiState& g) {
   scroll.documentView = doc;
   [doc scrollPoint:NSMakePoint(0, doc_height)];
   [g.root addSubview:scroll];
+  g.banner = std::make_unique<preview::TripBanner>(g.plugin, kWidth);
+  g.banner->attach(g.root);
 
   tick_imp(g.target, @selector(tick:), nil);
   g.timer = [NSTimer timerWithTimeInterval:0.2 target:g.target selector:@selector(tick:) userInfo:nil repeats:YES];
@@ -283,10 +290,12 @@ bool gui_create(const clap_plugin_t* p, const char* api, bool is_floating) {
   return true;
 }
 void gui_destroy(const clap_plugin_t* p) {
+  if (!preview::plugin_lives(p)) return;   // the plug-in went first and took its window with it (plugin_destroy)
   void*& slot = preview::gui_slot(p->plugin_data);
   auto* g = static_cast<GuiState*>(slot);
   if (!g) return;
   [g->timer invalidate];   // first: the timer retains the target and would tick into freed state
+  g->banner.reset();
   [g->root removeFromSuperview];
   [g->root release];
   [g->target release];

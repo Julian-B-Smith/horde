@@ -38,7 +38,7 @@ LAWS = {"lin", "log", "step", "io", "io-cut"}
 
 
 def manifest_of(m):
-    if m.get("tree") is None:
+    if m.get("tree") is None or m.get("manifest_in_repo"):
         p = ROOT / m["manifest"]
         return (p.read_text(encoding="utf-8"), None) if p.is_file() else (None, "its in-repo manifest is missing")
     t = m["tree"]
@@ -65,6 +65,8 @@ def judge(key, man, over):
             fails.append(f"VALUES {key}: {a}'s law {e.get('law')!r} is none of {sorted(LAWS)}")
         if not isinstance(e.get("mod"), bool):
             fails.append(f"VALUES {key}: {a}'s mod is not true or false")
+        if not isinstance(e.get("automate", True), bool):
+            fails.append(f"VALUES {key}: {a}'s automate is not true or false")
         if not e.get("status"):
             fails.append(f"VALUES {key}: {a} carries no status (horde-interim, or why not)")
     for p in man.get("params", []):

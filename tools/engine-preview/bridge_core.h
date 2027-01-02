@@ -37,14 +37,17 @@ std::string manifest_hash(const std::vector<const horde::ParamInfo*>& rows);
 // than unknown).
 class KeyMap {
  public:
-  explicit KeyMap(std::vector<const horde::ParamInfo*> rows);
+  using Closed = bool (*)(const horde::ParamInfo&);   // rows no message may write, beyond the reserved
+  explicit KeyMap(std::vector<const horde::ParamInfo*> rows, Closed closed = nullptr);
   // The row's index in the list given, or -1.
   int find(std::string_view key) const;
   const horde::ParamInfo& row(int index) const { return *rows_[std::size_t(index)]; }
+  bool closed(int index) const { return row(index).reserved || (closed_ && closed_(row(index))); }
   int size() const { return int(rows_.size()); }
   const std::vector<const horde::ParamInfo*>& rows() const { return rows_; }
 
  private:
+  Closed closed_ = nullptr;
   std::vector<const horde::ParamInfo*> rows_;
   std::vector<int> by_key_;   // indices into rows_, sorted by key, for a binary search
 };
@@ -68,12 +71,13 @@ struct TestRow {
   bool stepped = false;
   std::vector<std::string> labels;     // stepped: one per option, min to max, as the host's text reads it
   std::string unit;                    // the unit its value is in ("" for none, or where labels name the options)
-  bool published = false;              // a pre-B714 key: listed in hello.preview
+  bool published = false;              // listed in hello.preview: a pre-B714 key, an LFO's row or a macro
   bool units = false;                  // the published value is in module units: the host value is law(units)
   rack::KeyLaw law;                    // the key's law, where `units`
 };
 constexpr std::string_view kTestPrefix = "preview.";
 constexpr std::string_view kRackPrefix = "fx/";
+constexpr std::string_view kGlidePrefix = "glide.";   // the glide's settings (glide_voice.h), which the engine doesn't have
 constexpr const char* kTestValueRule = "v = (host - min) / (max - min)";   // the descriptor states the convention
 double test_host(const TestRow& row, double v);   // v to the host value, clamped to the range, stepped rows rounded
 double test_v(const TestRow& row, double host);   // the host value to v
@@ -82,7 +86,8 @@ std::string test_rows_json(const std::vector<TestRow>& rows);   // {"value": kTe
 std::vector<TestRow> test_rows(const rack::SlotTable& table);
 // The host parameter's name for a slot's switch or key: "<module name> on", "<module name> <label>".
 std::string rack_param_name(const rack::SlotRow& row, int key);
-bool is_rack_key(std::string_view key);   // a key this TestKeys path owns: fx/... or preview....
+bool is_mod_key(std::string_view key);    // an LFO's row or a macro (mapping::row), which the engine doesn't have either
+bool is_rack_key(std::string_view key);   // a key this TestKeys path owns: fx/..., glide...., preview.... or one of those
 
 class TestKeys {
  public:
@@ -98,7 +103,7 @@ class TestKeys {
 
 // ---- messages from the page -------------------------------------------------------------------------------------
 struct Want {
-  bool osc[2] = {true, true};   // which oscillators' parts the page draws (want.osc names them 1 and 2)
+  bool osc[horde::kOscillators] = {true, true, false};   // which oscillators' parts the page draws: want.osc names them 1 to 3, and a page that names none knows two
   bool members = false;         // members' phases and levels
   bool cycles = false;          // GN-41's member cycles: the engine has none yet, so this slice never sends them
   bool summed = false;          // GN-4's summed output, the plug-in's own tap (B632): observe.summed
@@ -120,6 +125,8 @@ enum class Kind {
   Waypoints, // MO-21: one key's whole list of waypoints, `key` and `points` (B639)
   WaypointLaw,   // MO-21: the patch's waypoint law and its clamp, `law` and `clamp`
   Lock,      // MO-24: one key's region lock, `key` and `offsets`, or none (`has_offsets` false)
+  Route,     // one change of the modulation table; Shape, an LFO's points: both read from the text (mod_patch.h)
+  Shape,
   Held,      // rack, midi, clear, or a type nobody knows: acknowledged and dropped
   Invalid,   // unreadable, or no numeric seq: nothing to acknowledge
 };
@@ -133,12 +140,13 @@ struct Message {
   std::string error;                   // Invalid only
   struct Value { int row; double v; };  // row: a KeyMap index
   std::vector<Value> values;           // Set
-  std::vector<Value> test_values;      // Set, B711: row is a TestKeys index, v as the page sent it
+  std::vector<Value> test_values;      // Set and Corner, B711: row is a TestKeys index, v as the page sent it
   std::vector<std::string> unknown;    // keys the manifest lacks: reported, never sent
-  std::vector<std::string> reserved;   // reserved rows' keys: reported, never sent
+  std::vector<std::string> reserved;   // closed rows' keys: reported, never sent
   bool unknown_type = false;           // Held because nobody knows the type
   int gesture_row = -1;                // Gesture on an engine row, else -1 (then it reaches neither engine nor host)
   int gesture_test = -1;               // Gesture on a test row (B711): its TestKeys index, else -1
+  int gesture_pad = -1;                // Gesture on the morph pad's axis: 0 morph.x, 1 morph.y (GN-71), else -1
   bool gesture_begin = false;
   std::string gesture_key;
   Want want;                           // Want
@@ -198,6 +206,7 @@ struct LoadReport {
   int version = 0;          // the chunk's, 0 when there was none to read
   bool migrated = false;    // its module lines came through the legacy table
   std::string refused;      // why it was refused, "" when it was read
+  std::vector<std::string> notes;   // what of it this build could not take, one line each: an effect it lacks, above all
 };
 extern const char* const kStateMagic1;
 extern const char* const kStateMagic2;
@@ -210,7 +219,7 @@ std::string write_state(const SavedState& s);
 // False: refused, nothing is applied, and `report.refused` says why. `table` translates version 5 and 6 lines (none
 // given: they are read as no line).
 bool read_state(std::string_view text, SavedState& out, const rack::SlotTable* table = nullptr, LoadReport* report = nullptr);
-// The frame's `load` member: {version, migrated, refused?: {reason}}.
+// The frame's `load` member: {version, migrated, refused?: {reason}, notes?: [text]}.
 std::string load_json(const LoadReport& r);
 // The rows of `current` that differ from `loaded` (both indexed like `ids`), as (id, v).
 std::vector<std::pair<std::uint32_t, double>> differences(const std::vector<std::uint32_t>& ids, const std::vector<double>& current,
@@ -232,8 +241,8 @@ struct NoteSlot {
 
 // What one `observe` is built from. Section 3 pins its decoded shape:
 //   {sounding, voices: [{level, env: [4 stages], notes: {key, vel, gate}, osc: [{R, psi, frame, phases, levels,
-//    blades: [{pos, width}]}]}], meters: {osc1, osc2, sub, noise, out: {peak, clip}, slots: [..] (B714)},
-//    latches: {clip, nonFinite},
+//    blades: []}]}], meters: {osc1, osc2, sub, noise, osc3, out: {peak, clip}, slots: [..] (B714)},
+//    latches: {clip, nonFinite},     Osc 3 is the third of `osc`, null until asked for. `blades` is empty: they left the engine
 //    counters: {IF-9's}}
 // plus, only when want.summed asks (B632; section 3 has no shape for it, so this is the simplest): summed: {rate,
 // samples: [..]}, the plug-in's own output, mono ((L + R) / 2), the newest window, every 16th sample.
@@ -241,7 +250,7 @@ struct FrameInputs {
   const horde::GuiFrame* frame = nullptr;   // the engine's latest RC-8 frame, or null before its first
   bool engine_silent = true;                // OU-4, as the audio thread last saw it
   const NoteSlot* notes = nullptr;          // horde::kMaxVoices of them, by engine voice index
-  int unison[2] = {horde::kMaxMembers, horde::kMaxMembers};   // members to send per oscillator
+  int unison[horde::kOscillators] = {horde::kMaxMembers, horde::kMaxMembers, horde::kMaxMembers};   // members to send per oscillator
   bool out_tapped = false;                  // the plug-in's own output peak since the last frame, when it has one
   float out_peak = 0;
   const std::string* slot_meters = nullptr; // the rack's slots (rack/descriptor.h slot_meters_json): meters.slots
@@ -266,7 +275,7 @@ std::string observe_json(const FrameInputs& in, const Want& want);
 //    sets: [{group, voice, settings: [{id, target, heard}]}]   IF-10's heard setting set of every group that holds one,
 //                                        for the lowest sounding voice; every frame while one does (a 1.0 resolver
 //                                        sends no sets, ADR-377, so in 1.0 it stays empty)
-//    levels: [osc1, osc2, sub, noise],   IF-10's heard morph level of each source (MO-26), every frame (B639)
+//    levels: [osc1, osc2, sub, noise, osc3],   IF-10's heard morph level of each source (MO-26), every frame (B639)
 //    counters: {refusedWaypoints, refusedLocks, droppedInputs, droppedEvents},   the resolver's, every frame
 //    waypoints: {key: [[x, y, v], ...]}, waypointLaw: {law, clamp}, locks: {key: [dB, dC, dD]}   only when changed
 //   }
@@ -287,7 +296,7 @@ struct MorphFrame {
   const std::vector<std::pair<std::string, double>>* heard = nullptr;
   const std::string* texts = nullptr;                                 // two heard texts, or null
   const std::vector<HeardGroup>* sets = nullptr;
-  const double* levels = nullptr;                                     // four, or null
+  const double* levels = nullptr;                                     // one a source, or null
   const horde::ResolverCounters* counters = nullptr;
   const std::vector<std::pair<std::string, std::vector<horde::Waypoint>>>* waypoints = nullptr;   // keys holding any
   const horde::WaypointLaw* law = nullptr;                            // with `clamp`, or null: unchanged
@@ -303,6 +312,7 @@ struct Pieces {
   std::string morph;                                       // morph_json's output, or empty: no `morph` member
   const std::vector<std::pair<std::string, double>>* params = nullptr;   // key, v
   std::string events;                                      // a JSON array, or empty
+  std::string mod, mod_live, mod_refused;                  // the modulation: its whole table when it changed, what its sources read now, the last edit refused
   const std::vector<std::string>* preset_names = nullptr;
   int preset_index = -1;
   const std::string* plugin_build = nullptr;               // `plugin`: the build label

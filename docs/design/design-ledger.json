@@ -8048,6 +8048,21 @@
       "state": "ruled",
       "master_version": null,
       "note": "Demo only (GUI-78). demo-host.js GUI3_MAKE_BLENDABLE; page.py .mb-* CSS; the silent-partner table is GN-69 (ADR-432 (b)), mocked with the Resonator unproven."
+    },
+    {
+      "id": "gui100-play-page",
+      "adr": "GUI-100",
+      "clause": "inside the plug-in the shell is the 1.0 page: the approved scope's controls only, three oscillators, the Route picker, effect cards with More, the preset strip",
+      "port_tab": null,
+      "component": null,
+      "bundle": null,
+      "shell": "docs/design/gui3.html: function effectsPage(pg, el) {",
+      "lab": null,
+      "via": null,
+      "superseded_by": null,
+      "state": "ruled",
+      "master_version": null,
+      "note": "The layer is docs/design/gui3/play.js, on only when window.hordeNativeSend exists; its keys come from play-rows.js (play_rows.py). Checked in headless Chrome on a stand-in host, not yet in the plug-in."
     }
   ],
   "not_design": [
@@ -9328,6 +9343,10 @@
       "reason": "How the blade engine is retired (the human's poll of 2026-12-24): a fuzz, where it runs, a soak listed as a gap and old render records deleted are engine and test rulings, the lead's; nothing under docs/design/ changes."
     },
     {
+      "adr": "ADR-439",
+      "reason": "The build plan the human approved on 2026-12-28: where the engine is built, the check per change and what moves after 1.0 are process and scope rulings, the lead's; no element of the design master changes."
+    },
+    {
       "adr": "ADR-438",
       "reason": "The pinned engine commit moves to the one that holds the blade fix (2026-12-24): a test pin and a saved-default approval, the lead's; no setting, preset or control changes, and nothing under docs/design/ does."
     },
@@ -9601,6 +9620,11 @@
     "GUI-96": "none: demo only; the pictures read the engine as GUI-86 binds it",
     "GUI-95": [
       "GN-69"
+    ],
+    "GUI-100": [
+      "GN-68",
+      "GN-70",
+      "GN-71"
     ]
   },
   "audit_notes": [
@@ -9701,6 +9725,11 @@
     "GUI-98": "not bench: retired lab pages deleted (ADR-436); no page of the bench changes",
     "GUI-98 A1": "not bench: the second group of retired pages deleted; no page of the bench changes",
     "GUI-98 A2": "not bench: the blind listening pass page deleted; no page of the bench changes",
-    "GUI-99": "not bench: the carry records themselves"
+    "GUI-99": "not bench: the carry records themselves",
+    "GUI-100": "not bench: the plug-in's 1.0 page; no page of the bench changes",
+    "GUI-100 A1": "not bench: the plug-in's effect cards and preset messages; no page of the bench changes",
+    "GUI-100 A2": "not bench: how a drag is reported to the host; nothing on a page changes",
+    "GUI-100 A3": "not bench: the 1.0 page's own words for its controls, sections and notices; the bench keeps the spec's text",
+    "GUI-100 A4": "not bench: corrections to the 1.0 page's words, its idle states and the limiter's gain law"
   }
 }

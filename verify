@@ -261,6 +261,12 @@ fast() {
   # Self-calibrating (eighteen planted faults, each must read red with its own tag).
   # ~0.6 s. Added under ADR-180 §1. Its built-bundle and run-time halves are in `full`.
   python3 tools/test_identity_check.py || ok=1
+  # HORDE, ITS ENGINE PREVIEW AND THE LEGACY PLUG-IN ARE THREE PLUG-INS (ADR-439 ruling 3): no id, file name, AU code or
+  # folder is shared, and the shipped ones are frozen. Self-calibrating. ~0.1 s. Added under ADR-180 §1.
+  python3 tools/product_identity_check.py || ok=1
+  # THE OUTPUT'S TRIP GUARD (ADR-439): a runaway is muted and stays muted, a legal passage is untouched, at every block
+  # size. Host-free; builds and runs trip_guard_test.cpp, and nine broken copies that must read red. ~10 s. ADR-180 §1.
+  python3 tools/trip_guard_check.py || ok=1
   # EVERY FILE PINNED IN docs/armor/content-pins.md still IS its pinned blob (B419, L0073, B761).
   # ci.yml skips docs/** (paths-ignore), so a docs-only PR runs
   # only `verify fast` (docs.yml). B407 moved a pinned golden under docs/** and merged unseen.
@@ -357,6 +363,11 @@ fast() {
   # as HOLE; the clean room's IF-4 writer as REPORT. Must-fail plants for every rule and must-read-zero twins, every
   # run. Python only, a few seconds.
   python3 tools/state_contract_check.py || ok=1
+  # A SAVED SOUND COMES BACK EXACTLY (ADR-418 r5, B719; added under ADR-180 §1). tools/sound_document_check.py builds
+  # tools/engine-preview/sound_document.cpp and preset_library.cpp host-free (no engine, no submodule): 500 full
+  # documents there and back bit for bit, damage refused whole, a save unmoved by a changed bank, 20,000 damaged texts
+  # and the preset folder, under the address sanitizer; then nine must-fail plants, each red under its own tag.
+  tgate sound_document_check python3 tools/sound_document_check.py || ok=1
 
   # THE DESIGN CHAIN OF CUSTODY HOLDS (ADR-336, B595; added under ADR-180 §1). ruling → design master
   # (docs/design-system/master/, held to its VERSION hashes) → vendored bundle (docs/design/arp-face/,
@@ -1446,6 +1457,18 @@ full() {
   node tools/golden/gen_glide_goldens.mjs --selfcheck || return 1
   node tools/golden/gen_glide_goldens.mjs > /dev/null || return 1
   "$build_dir/glide_check" "$(dirname "$build_dir")/build-golden/glide" || return 1
+  # HORDE'S GLIDE (B504, tools/engine-preview/glide_voice.h): poly, mono and legato over those laws, driven with no host.
+  # Arrival in seconds at three rates, bit-identical at every block size, the spring's overshoot, the snap's rests, where
+  # a chord's glides start, no step at a start, steal, release or restrike, and nothing allocated; a control per group.
+  # Its cost row's time is printed, never judged. Added under ADR-180 §1.
+  "$build_dir/glide_voice_check" || return 1
+
+  # HORDE'S MAPPING CORE (ADR-425 R1, tools/mapping/mapping.h), driven with no host: every source, LFO shape and travel
+  # against its closed form, a note's values at its first sample, the song through a tempo change and a jump, bit-identical
+  # at nine block patterns, no step from an edit, nothing allocated. Then the core broken line by line, each copy of which must read red
+  # in the group named, and every check red for one. ~4 s, then ~40 s. Added under ADR-180 §1.
+  "$build_dir/mapping_check" || return 1
+  python3 tools/mapping_plants.py || return 1
 
   # Track E2 time-engine oracle: echo+room goldens (JS TimeLab live from
   # reference/swarmtime.html, noise=0) -> time_check (L0-1 parity + L0-19/20/21).

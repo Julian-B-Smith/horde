@@ -14,15 +14,33 @@ the system's fonts, as the legacy GUI does. Nothing else in GUI 3 reaches outsid
 and `url(#…)` names in-page SVG. gui3_browser_check loads the output under embed_file's policy, on recorded frames, and
 fails on any policy violation or uncaught error, so a new external reference fails there, not in a host.
 
+The page's manifest hash is taken again over the rows the engine still has. GUI 3's data holds the blade engine's 136 rows
+until SPEC-ENGINE section 5 drops them, and the hash is all the page tells the engine about its rows, so without this every
+window opened on a banner saying the page doesn't match, over nothing a player can act on. Any other difference still shows
+it: the list is the 1.0 scope's own (engine-preview/scope.json, `blades`), and gui_shot fails on a page with the banner up.
+
 `</script` inside a script is escaped, or it would end the inline block early.
 """
+import json
 import pathlib
 import re
 import sys
 
+import gen_gui3_controls
+
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 DESIGN = ROOT / "docs" / "design"
+SCOPE = ROOT / "tools" / "engine-preview" / "scope.json"
+DATA = re.compile(r"(window\.GUI3_DATA = )(\{.*\});\n", re.S)
 IMPORT = re.compile(r"@import\s+url\([^)]*\)\s*;?")
+
+
+def without_blades(script):
+    """shell-data.js with its manifest_hash over the rows the engine still has."""
+    data = json.loads(DATA.search(script).group(2))
+    gone = set(json.loads(SCOPE.read_text(encoding="utf-8"))["blades"])
+    kept = gen_gui3_controls.manifest_hash([r for r in data["params"] if r["key"] not in gone])
+    return script.replace(data["manifest_hash"], kept)
 
 
 def inline(design=DESIGN):
@@ -33,7 +51,10 @@ def inline(design=DESIGN):
         return "<style>\n" + text + "\n</style>"
 
     def js(m):
-        return "<script>\n" + (design / m.group(1)).read_text(encoding="utf-8").replace("</script", "<\\/script") + "\n</script>"
+        text = (design / m.group(1)).read_text(encoding="utf-8")
+        if m.group(1).endswith("shell-data.js"):
+            text = without_blades(text)
+        return "<script>\n" + text.replace("</script", "<\\/script") + "\n</script>"
 
     page = re.sub(r'<link rel="stylesheet" href="([^"]+)">', css, page)
     page = re.sub(r'<script src="([^"]+)"></script>', js, page)

@@ -446,7 +446,7 @@ def sibling_manifests(mods):
     """{module key: (manifest dict or None, why)}: in-tree ones from the file; a sibling's at its pin, read with git show."""
     out = {}
     for m in mods["modules"]:
-        if not m["tree"]:
+        if not m["tree"] or m.get("manifest_in_repo"):
             text = read(m["manifest"])
             out[m["key"]] = (json.loads(text), "in-tree") if text else (None, f"{m['manifest']} is missing")
             continue

@@ -34,12 +34,21 @@ void stats(void* plugin, int preset_index, double* mean_pct, double* worst_pct, 
 void edit(void* plugin, clap_id id, double host_value);
 
 void*& gui_slot(void* plugin);
+bool plugin_lives(const clap_plugin_t* p);   // false once it is destroyed: `p` is compared, never read
 const char* build_label();   // "engine <commit>, build <n>"
+
+// The trip guard (trip_guard.h): "" while sound passes, else what muted the output. Only trip_clear ends it, or, when
+// the user turned that on, the next preset load.
+const char* trip_text(void* plugin);
+void trip_clear(void* plugin);
+bool trip_clear_on_preset(void* plugin);
+void trip_set_clear_on_preset(void* plugin, bool on);
 
 // GUI 3's bridge (B628, bridge_core.h): a page message in, and the next snapshot out, valid until the next call.
 void bridge_receive(void* plugin, const char* json);
 const char* bridge_frame(void* plugin);
 void bridge_resend(void* plugin);   // the page knows nothing yet: the next frame carries everything again (no-op after a hello)
+void bridge_close(void* plugin);    // the window goes: no more frames until the next bridge_open
 void bridge_open(void* plugin);     // a new window, a new page: the session starts over
 
 }  // namespace preview

@@ -71,7 +71,8 @@ set(HS_CLAP_WRAPPER_DIR ${CMAKE_CURRENT_BINARY_DIR}/clap-wrapper-patched)
 set(HS_CLAP_WRAPPER_PATCHES
     ${CMAKE_CURRENT_SOURCE_DIR}/libs/patches/clap-wrapper-vst3-rescan-null-handler.patch
     ${CMAKE_CURRENT_SOURCE_DIR}/libs/patches/clap-wrapper-auv2-state-uninitialized.patch
-    ${CMAKE_CURRENT_SOURCE_DIR}/libs/patches/clap-wrapper-auv2-uninit-param-carry.patch)
+    ${CMAKE_CURRENT_SOURCE_DIR}/libs/patches/clap-wrapper-auv2-uninit-param-carry.patch
+    ${CMAKE_CURRENT_SOURCE_DIR}/libs/patches/clap-wrapper-vst3-latency-inactive.patch)
 execute_process(COMMAND ${CMAKE_COMMAND} -DSRC=${CMAKE_CURRENT_SOURCE_DIR}/libs/clap-wrapper
                         -DOUT=${HS_CLAP_WRAPPER_DIR} "-DPATCH=${HS_CLAP_WRAPPER_PATCHES}"
                         -P ${CMAKE_CURRENT_SOURCE_DIR}/libs/patches/apply_patch.cmake
@@ -877,6 +878,21 @@ add_executable(glide_check tools/glide_check.cpp)
 target_include_directories(glide_check PRIVATE src)
 if(NOT MSVC)
   target_compile_options(glide_check PRIVATE -O2)
+endif()
+
+# horde's glide for the test plug-in (B504): where glides start, their timing in seconds, the snap and the pitch the
+# engine is sent, at three rates and eight block-size patterns. The laws themselves are glide_check's.
+add_executable(glide_voice_check tools/glide_voice_check.cpp tools/engine-preview/glide_voice.cpp)
+target_include_directories(glide_voice_check PRIVATE src)
+if(NOT MSVC)
+  target_compile_options(glide_voice_check PRIVATE -O2)
+endif()
+
+# horde's mapping core (ADR-425 R1): routes, LFOs and what they send, against arithmetic of its own. Host-free.
+add_executable(mapping_check tools/mapping_check.cpp tools/mapping/mapping.cpp)
+target_include_directories(mapping_check PRIVATE tools)
+if(NOT MSVC)
+  target_compile_options(mapping_check PRIVATE -O2)
 endif()
 
 add_executable(cpu_bench tools/cpu_bench.cpp)

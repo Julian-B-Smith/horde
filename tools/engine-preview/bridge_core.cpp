@@ -12,6 +12,7 @@
 
 #include "choc/text/choc_JSON.h"
 #include "rack/descriptor.h"
+#include "utf8.h"
 
 namespace preview::bridge {
 
@@ -93,7 +94,8 @@ bool number_of(const choc::value::ValueView& v, double& out) {
 
 }  // namespace
 
-std::string quoted(std::string_view s) {
+std::string quoted(std::string_view text) {
+  const std::string s = clean_utf8(text);   // or the window drops the frame (utf8.h)
   std::string out = "\"";
   for (unsigned char c : s) {
     if (c == '"' || c == '\\') { out += '\\'; out += char(c); }
@@ -140,7 +142,7 @@ std::string sha256_hex(std::string_view bytes) {
 
 std::string manifest_hash(const std::vector<const horde::ParamInfo*>& rows) { return sha256_hex(manifest_text(rows)); }
 
-KeyMap::KeyMap(std::vector<const horde::ParamInfo*> rows) : rows_(std::move(rows)) {
+KeyMap::KeyMap(std::vector<const horde::ParamInfo*> rows, Closed closed) : closed_(closed), rows_(std::move(rows)) {
   by_key_.resize(rows_.size());
   for (std::size_t i = 0; i < rows_.size(); ++i) by_key_[i] = int(i);
   std::sort(by_key_.begin(), by_key_.end(), [&](int a, int b) { return std::strcmp(rows_[std::size_t(a)]->key, rows_[std::size_t(b)]->key) < 0; });
@@ -196,7 +198,8 @@ std::string test_rows_json(const std::vector<TestRow>& rows) {
 
 std::string rack_param_name(const rack::SlotRow& row, int key) { return rack::param_name(row, key); }
 
-bool is_rack_key(std::string_view key) { return key.substr(0, kTestPrefix.size()) == kTestPrefix || key.substr(0, kRackPrefix.size()) == kRackPrefix; }
+bool is_mod_key(std::string_view key) { return (key.starts_with("lfo") && key.size() > 5 && key[4] == '.') || key.starts_with("macro"); }
+bool is_rack_key(std::string_view key) { return key.starts_with(kTestPrefix) || key.starts_with(kRackPrefix) || key.starts_with(kGlidePrefix) || is_mod_key(key); }
 
 std::vector<TestRow> test_rows(const rack::SlotTable& table) {
   std::vector<TestRow> out;
@@ -301,7 +304,7 @@ Message parse_message(std::string_view json, const KeyMap& keys, const TestKeys*
         }
         const int row = keys.find(member.name);
         if (row < 0) m.unknown.emplace_back(member.name);
-        else if (keys.row(row).reserved) m.reserved.emplace_back(member.name);
+        else if (keys.closed(row)) m.reserved.emplace_back(member.name);
         else if (number_of(member.value, v)) m.values.push_back({row, v});
         else m.unknown.emplace_back(member.name);   // a value that isn't a finite number is as unusable as an unknown key
       }
@@ -317,17 +320,21 @@ Message parse_message(std::string_view json, const KeyMap& keys, const TestKeys*
       if (test >= 0 && phased) m.gesture_test = test;   // an unknown one goes nowhere, as on an unknown engine key
       return m;
     }
+    if (m.gesture_key == "morph.x" || m.gesture_key == "morph.y") {   // host parameters of the morph's, no engine row (B639)
+      if (phased) m.gesture_pad = m.gesture_key == "morph.y";
+      return m;
+    }
     const int row = keys.find(m.gesture_key);
     // A gesture on a key the engine lacks (a rack or midi row, or a typo) reaches neither the engine nor the host.
-    if (row >= 0 && !keys.row(row).reserved && phased) m.gesture_row = row;
+    if (row >= 0 && !keys.closed(row) && phased) m.gesture_row = row;
   } else if (m.type == "want") {
     m.kind = Kind::Want;
     if (doc.hasObjectMember("osc") && doc["osc"].isArray()) {
-      m.want.osc[0] = m.want.osc[1] = false;
+      for (bool& one : m.want.osc) one = false;
       const auto osc = doc["osc"];
       for (std::uint32_t i = 0; i < osc.size(); ++i) {
         double n = 0;
-        if (number_of(osc[i], n) && (n == 1 || n == 2)) m.want.osc[int(n) - 1] = true;
+        if (number_of(osc[i], n) && (n == 1 || n == 2 || n == 3)) m.want.osc[int(n) - 1] = true;
       }
     }
     if (doc.hasObjectMember("members") && doc["members"].isBool()) m.want.members = doc["members"].getBool();
@@ -364,7 +371,7 @@ Message parse_message(std::string_view json, const KeyMap& keys, const TestKeys*
       if (key == "osc1.ratios") return kRatiosKey[0];
       if (key == "osc2.ratios") return kRatiosKey[1];
       const int row = keys.find(key);
-      if (row >= 0 && keys.row(row).reserved) reserved = true;
+      if (row >= 0 && keys.closed(row)) reserved = true;
       return row;
     };
     const auto entry = [&](std::string_view key) -> Message::KeyMode* {
@@ -415,8 +422,12 @@ Message parse_message(std::string_view json, const KeyMap& keys, const TestKeys*
         const auto member = values.getObjectMemberAt(i);
         const int row = keys.find(member.name);
         double v = 0;
+        if (const int mod = tests && is_mod_key(member.name) ? tests->find(member.name) : -1; mod >= 0 && number_of(member.value, v)) {
+          m.test_values.push_back({mod, std::clamp(v, 0.0, 1.0)});   // an LFO's row has four corners, as an engine row does
+          continue;
+        }
         if (row < 0) m.unknown.emplace_back(member.name);
-        else if (keys.row(row).reserved) m.reserved.emplace_back(member.name);
+        else if (keys.closed(row)) m.reserved.emplace_back(member.name);
         else if (number_of(member.value, v)) m.values.push_back({row, std::clamp(v, 0.0, 1.0)});
         else m.unknown.emplace_back(member.name);
       }
@@ -433,7 +444,7 @@ Message parse_message(std::string_view json, const KeyMap& keys, const TestKeys*
       const std::string_view key = doc["key"].getString();
       const int row = key == "osc1.ratios" ? kRatiosKey[0] : key == "osc2.ratios" ? kRatiosKey[1] : keys.find(key);
       if (row == -1) m.unknown.emplace_back(key);
-      else if (row >= 0 && keys.row(row).reserved) m.reserved.emplace_back(key);
+      else if (row >= 0 && keys.closed(row)) m.reserved.emplace_back(key);
       else m.key = row;
     }
     if (m.kind == Kind::Waypoints) {
@@ -452,6 +463,10 @@ Message parse_message(std::string_view json, const KeyMap& keys, const TestKeys*
     } else {
       m.readable = !doc.hasObjectMember("offsets") || doc["offsets"].isVoid();   // null, or absent: no lock
     }
+  } else if (m.type == "route") {
+    m.kind = Kind::Route;
+  } else if (m.type == "shape") {
+    m.kind = Kind::Shape;
   } else if (m.type == "waypointLaw") {
     m.kind = Kind::WaypointLaw;
     const std::string law = doc.hasObjectMember("law") && doc["law"].isString() ? std::string(doc["law"].getString()) : "";
@@ -588,7 +603,8 @@ bool read_state(std::string_view text, SavedState& out, const rack::SlotTable* t
 std::string load_json(const LoadReport& r) {
   std::string out = "{\"version\":" + std::to_string(r.version) + ",\"migrated\":" + (r.migrated ? "true" : "false");
   if (!r.refused.empty()) out += ",\"refused\":{\"reason\":" + quoted(r.refused) + "}";
-  return out + "}";
+  for (std::size_t i = 0; i < r.notes.size(); ++i) out += (i ? "," : ",\"notes\":[") + quoted(r.notes[i]);
+  return out + (r.notes.empty() ? "}" : "]}");
 }
 
 std::vector<std::pair<std::uint32_t, double>> differences(const std::vector<std::uint32_t>& ids, const std::vector<double>& current,
@@ -641,7 +657,7 @@ std::string observe_json(const FrameInputs& in, const Want& want) {
       out += "null";
     }
     out += ",\"osc\":[";
-    for (int o = 0; o < 2; ++o) {
+    for (int o = 0; o < horde::kOscillators; ++o) {
       if (o) out += ',';
       if (!want.osc[o]) { out += "null"; continue; }
       out += "{\"R\":";
@@ -664,22 +680,14 @@ std::string observe_json(const FrameInputs& in, const Want& want) {
         }
         out += ']';
       }
-      out += ",\"blades\":[";
-      for (int b = 0; b < 2; ++b) {
-        if (b) out += ',';
-        out += "{\"pos\":";
-        put_float(out, v.window_position[o][b]);
-        out += ",\"width\":";
-        put_float(out, v.window_width[o][b]);
-        out += '}';
-      }
-      out += "]}";
+      out += ",\"blades\":[]}";   // the blades left the engine; GUI 3's page still reads the list
     }
     out += "]}";
   }
   out += "],\"meters\":{";
-  static const char* const kSources[4] = {"osc1", "osc2", "sub", "noise"};
-  for (int s = 0; s < 4; ++s) {
+  static const char* const kSources[] = {"osc1", "osc2", "sub", "noise", "osc3"};
+  static_assert(std::size(kSources) == horde::kSources, "a source without a name");
+  for (int s = 0; s < horde::kSources; ++s) {
     out += quoted(kSources[s]) + ":{\"peak\":";
     put_float(out, f ? f->meters.source[s].peak : 0.0f);
     out += ",\"clip\":";
@@ -769,7 +777,7 @@ std::string morph_json(const MorphFrame& m) {
   if (m.texts) out += ",\"texts\":[" + quoted(m.texts[0]) + ',' + quoted(m.texts[1]) + ']';
   if (m.levels) {
     out += ",\"levels\":[";
-    for (int s = 0; s < 4; ++s) {
+    for (int s = 0; s < horde::kSources; ++s) {
       if (s) out += ',';
       put_num(out, m.levels[s]);   // NaN reads as null: an engine without the morph level (horde_engine.h)
     }
@@ -844,6 +852,9 @@ std::string snapshot_json(const Pieces& p) {
     out += '}';
   }
   if (!p.events.empty()) out += ",\"events\":" + p.events;
+  if (!p.mod.empty()) out += ",\"mod\":" + p.mod;
+  if (!p.mod_live.empty()) out += ",\"modLive\":" + p.mod_live;
+  if (!p.mod_refused.empty()) out += ",\"modRefused\":" + p.mod_refused;
   if (p.preset_names) {
     out += ",\"presets\":{\"names\":";
     put_strings(out, *p.preset_names);

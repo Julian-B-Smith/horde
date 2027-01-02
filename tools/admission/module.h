@@ -20,7 +20,9 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <fstream>
 #include <functional>
+#include <iterator>
 #include <memory>
 #include <string>
 #include <string_view>
@@ -79,7 +81,8 @@ struct Patch {
 
 struct Meters { double inPeak = 0, outPeak = 0; bool inClip = false, outClip = false; };
 // RS-2.4 and RS-4.10: what the module declares about itself beyond its parameters.
-struct Declared { bool changesImage = false, changesLevel = false, morphPosition = false; };
+// macros: the module's patches carry macros (RS-5.1: a module may offer them; Echo and Bulwark's limiter offer none).
+struct Declared { bool changesImage = false, changesLevel = false, morphPosition = false, macros = true; };
 using Settings = std::vector<std::pair<std::string, double>>;
 
 class Module {
@@ -100,6 +103,10 @@ class Module {
   virtual int resolve(std::string_view address) const = 0;
   virtual bool setParam(int handle, double value) = 0;
   virtual double getParam(int handle) const = 0;   // the target
+
+  // The host's tempo and meter (ADR-420), called on the audio thread before the process() they hold for, and only when
+  // they change. A module with no synced time ignores them.
+  virtual void setTransport(double /*bpm*/, int /*num*/, int /*den*/) {}
 
   // ---- audio: stereo, planar, double; any n from min_block to max_block
   virtual void process(const Sample* inL, const Sample* inR, Sample* outL, Sample* outR, std::uint32_t n) = 0;
@@ -148,6 +155,21 @@ struct ModuleInfo {
   std::string name;
   std::function<std::unique_ptr<Module>()> make;
   std::vector<std::pair<std::string, std::string>> presets;   // (file name, text), sorted
+  // Each factory preset's bytes per corner, counted the module's own way, for a module whose ruled budget counts so
+  // (state_budgets.json `counts: own`, ADR-401 r1); with no presets, its worst case. Row A19 judges them.
+  std::vector<std::pair<std::string, std::size_t>> own;
 };
+
+// The manifest text of a module whose tree ships none in the shape the rack reads: horde's transcription, which the rack
+// itself reads. "" in a build that names no directory (the rack's, which has the file already).
+inline std::string transcribedManifest(const char* name) {
+#ifdef ADMISSION_MANIFEST_DIR
+  std::ifstream in(std::string(ADMISSION_MANIFEST_DIR "/") + name + ".json");
+  return {std::istreambuf_iterator<char>(in), {}};
+#else
+  (void)name;
+  return "";
+#endif
+}
 
 }  // namespace admission

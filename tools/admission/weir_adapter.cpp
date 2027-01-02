@@ -5,8 +5,8 @@
 // D-020) declares the keys; the operator around the filter is HORDE'S, authored here, and every reading below is
 // HORDE-INTERIM until Weir confirms it or ships its own operator (the lead's notice to Weir names each one):
 //   - fxfilter.mix is a dry/wet of the filter's output against its input, out = in x (1 - mix) + filtered x mix, in
-//     double, written exactly as the pre-B714 post_filter.h wrote it so a migrated patch plays the same bits. It is
-//     applied per block, unsmoothed, as before: the manifest's transition_s 0.005 for mix is not honoured yet.
+//     double, written exactly as the pre-B714 post_filter.h wrote it so a migrated patch plays the same bits. A move of
+//     it runs over the manifest's transition_s, 5 ms, sample by sample; what a reset or a load brings lands at once.
 //   - fxfilter.mode is the index 0..4 of the manifest's values, and Weir's own Params::mode is that + 1 (svf.h:78-79:
 //     0 is Weir's bypass, which the slot's on switch covers).
 //   - fxfilter.type has one value (SVF 12) and is a constant the slot never exposes; it is accepted and ignored.
@@ -91,13 +91,14 @@ class WeirModule final : public Module {
   bool prepare(double sr, std::uint32_t maxBlock) override {
     if (!svf_) svf_ = std::make_unique<weir::Svf12<>>();
     svf_->prepare(sr, int(maxBlock), kSmoothingSeconds);
-    dirty_ = true;
+    mixSteps_ = std::max(1, int(std::lround(kKeys[kMix].transition * sr)));
+    dirty_ = mixLands_ = true;
     return true;
   }
   // Weir's reset clears the state and makes the next setParams land at once: the values in hand land unramped.
   void reset() override {
     if (svf_) svf_->reset();
-    dirty_ = true;
+    dirty_ = mixLands_ = true;
   }
   foundations::OperatorProperties properties() const override {
     foundations::OperatorProperties p;
@@ -135,8 +136,11 @@ class WeirModule final : public Module {
     std::copy_n(inL, n, outL);
     std::copy_n(inR, n, outR);
     svf_->process(outL, outR, int(n));
-    const double mix = value_[kMix];
+    if (mixLands_) mix_ = mixTo_ = value_[kMix], mixLeft_ = 0, mixLands_ = false;
+    if (mixTo_ != value_[kMix]) mixTo_ = value_[kMix], mixLeft_ = mixSteps_;
     for (std::uint32_t i = 0; i < n; ++i) {
+      if (mixLeft_ > 0) mix_ = mixLeft_ == 1 ? mixTo_ : mix_ + (mixTo_ - mix_) / mixLeft_, --mixLeft_;
+      const double mix = mix_;
       outL[i] = inL[i] * (1.0 - mix) + outL[i] * mix;
       outR[i] = inR[i] * (1.0 - mix) + outR[i] * mix;
     }
@@ -170,7 +174,7 @@ class WeirModule final : public Module {
   }
   bool adoptStaged() override {
     std::copy(staged_, staged_ + kCount, value_);
-    dirty_ = true;
+    dirty_ = mixLands_ = true;
     return true;
   }
 
@@ -229,6 +233,9 @@ class WeirModule final : public Module {
   std::unique_ptr<weir::Svf12<>> svf_;
   double value_[kCount] = {}, staged_[kCount] = {};
   bool dirty_ = true;
+  bool mixLands_ = true;   // the next block starts at the mix in hand, with no way to go
+  double mix_ = 1, mixTo_ = 1;
+  int mixLeft_ = 0, mixSteps_ = 1;
 };
 
 }  // namespace

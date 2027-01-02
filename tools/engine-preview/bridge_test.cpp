@@ -217,13 +217,13 @@ int main() {
     f.sets = &sets;
     const std::string full = morph_json(f);
     check(has(full, "\"corners\":[{},{\"out.level\":0.5},{},{}]"), "a changed corner rides in its own place among four");
-    const double levels[4] = {1, 0.5, 0, NAN};
+    const double levels[horde::kSources] = {1, 0.5, 0, NAN, 0.25};
     horde::ResolverCounters counters;
     counters.refused_waypoints = 2;
     f.levels = levels;
     f.counters = &counters;
     const std::string with_levels = morph_json(f);
-    check(has(with_levels, "\"levels\":[1,0.5,0,null]") && has(with_levels, "\"counters\":{\"refusedWaypoints\":2,\"refusedLocks\":0"),
+    check(has(with_levels, "\"levels\":[1,0.5,0,null,0.25]") && has(with_levels, "\"counters\":{\"refusedWaypoints\":2,\"refusedLocks\":0"),
           "the heard levels ride per source (an engine without them reads null), and the resolver's counters");
     check(has(full, "\"sets\":[{\"group\":\"osc1/kernel\",\"voice\":2,\"settings\":[{\"id\":0,\"target\":0.25,\"heard\":0.5},{\"id\":1,\"target\":0.75,\"heard\":0.5}]}]"),
           "a heard set carries each setting's id, target and heard weight (IF-10)");
@@ -254,6 +254,11 @@ int main() {
     check(gesture.gesture_row < 0, "a gesture on a rack key reaches neither the engine nor the host");
     const Message ours = parse_message("{\"type\":\"gesture\",\"seq\":9,\"key\":\"out.level\",\"phase\":\"begin\"}", keys);
     check(ours.gesture_row >= 0 && ours.gesture_begin, "control: a gesture on an engine key does");
+    const Message px = parse_message("{\"type\":\"gesture\",\"seq\":10,\"key\":\"morph.x\",\"phase\":\"begin\"}", keys);
+    const Message py = parse_message("{\"type\":\"gesture\",\"seq\":11,\"key\":\"morph.y\",\"phase\":\"end\"}", keys);
+    const Message odd = parse_message("{\"type\":\"gesture\",\"seq\":12,\"key\":\"morph.y\",\"phase\":\"half\"}", keys);
+    check(px.gesture_pad == 0 && px.gesture_begin && py.gesture_pad == 1 && !py.gesture_begin && px.gesture_row < 0 && odd.gesture_pad < 0 && ours.gesture_pad < 0,
+          "a gesture on morph.x or morph.y is the pad's, by axis, and no engine row's");
   }
 
   // ---- frames carry only what `want` asked for, and silence claims no sound ------------------------------------
@@ -271,6 +276,9 @@ int main() {
     in.notes = notes;
     in.engine_silent = false;
     in.unison[0] = in.unison[1] = 3;
+    in.unison[2] = 2;
+    frame.voice[2].member_phase[2][1] = 0.75f;
+    frame.meters.source[horde::kSourceOsc3].peak = -3.0f;
     Want want;
     const std::string plain = observe_json(in, want);
     check(!has(plain, "\"phases\"") && !has(plain, "\"levels\""), "a frame carries no members when `want` didn't ask");
@@ -281,7 +289,12 @@ int main() {
     check(!has(members, "cycles"), "member cycles never ride in this slice, even when asked (GN-41)");
     check(has(members, "\"notes\":{\"key\":64,\"vel\":0.85,\"gate\":true}"), "a voice carries its note from the plug-in's own events");
     want.osc[1] = false;
-    check(has(observe_json(in, want), "]},null]"), "an oscillator `want` didn't name rides as null");
+    check(has(observe_json(in, want), "]},null,null]"), "an oscillator `want` didn't name rides as null");
+    want.osc[2] = true;
+    check(has(observe_json(in, want), ",null,{\"R\":0") && has(observe_json(in, want), "\"phases\":[0,0.75]") && has(observe_json(in, want), "\"blades\":[]}]"), "Osc 3, asked for, carries its members");
+    check(has(plain, "\"osc3\":{\"peak\":-3"), "Osc 3's meter rides beside the others");
+    const Message asks = parse_message("{\"type\":\"want\",\"seq\":10,\"osc\":[1,3,4]}", keys);
+    check(asks.want.osc[0] && !asks.want.osc[1] && asks.want.osc[2], "`want` names Osc 1 to 3");
     check(has(plain, "\"sounding\":true"), "control: a frame with a sounding voice while the engine plays says so");
     in.engine_silent = true;
     const std::string quiet = observe_json(in, Want{});
@@ -464,10 +477,12 @@ int main() {
     for (const TestRow& r : tests) published += r.published ? 1 : 0;
     check(same && published == table.aliases.size(), "one row per switch and key by MO-28's name, and one per ledger alias, each at its own host id (" + std::to_string(tests.size()) +
                                                           " rows, " + std::to_string(published) + " of them the pre-B714 keys)");
-    bool shaped = true;
+    // A count too long to name option by option (Echo's mod.seed, 0 to 65535) reads as its number.
+    const auto counts = [](const TestRow& r) { return r.labels.empty() && r.max - r.min > 255 && !r.published; };
+    std::string misshaped;
     for (const TestRow& r : tests)
-      shaped = shaped && (r.stepped ? int(r.labels.size()) == int(std::lround(r.max - r.min)) + 1 || r.units : r.labels.empty()) && r.min <= r.def && r.def <= r.max;
-    check(shaped, "each row carries its range and default, and a stepped one a label per option");
+      if (!((r.stepped ? int(r.labels.size()) == int(std::lround(r.max - r.min)) + 1 || r.units || counts(r) : r.labels.empty()) && r.min <= r.def && r.def <= r.max)) misshaped += " " + r.key + " (" + std::to_string(r.labels.size()) + " labels, " + std::to_string(r.min) + " to " + std::to_string(r.max) + ", default " + std::to_string(r.def) + ")";
+    check(misshaped.empty(), "each row carries its range and default, and a stepped one a label per option or a long count none" + misshaped);
     // The pre-B714 forms, data from the ledger: a host-form row (the old filter's) is the host value itself; a plain row
     // (the old Scape's) is lin in module units, reaching the host through the key's law.
     const int decay_at = tk.find("preview.scape.decay"), cutoff_at = tk.find("preview.filter.cutoff");

@@ -257,9 +257,9 @@ async function splashPart(chrome, base, eb, frames, red, slow) {
    names reach the preset bar and its next button sends `preset`; and the feed's gates change as frames
    play. The control: the same load with the replay frozen must show ONE set of gates, or the detector can't see frames advance. */
 /* The plug-in build's two steps (B628): gui3_inline.py, then embed_file.py's policy. Python, as the build is; a failure is red. */
-function embedPage() {
+function embedPage(swaps = []) {   // swaps: [text, text] pairs changed before the policy is written, for a page broken on purpose
   const tools = resolve(dirname(fileURLToPath(import.meta.url)), '..');
-  const r = spawnSync('python3', ['-c', 'import sys; sys.path.insert(0, sys.argv[1]); import gui3_inline, embed_file; sys.stdout.write(embed_file.with_csp(gui3_inline.inline()))', tools], { encoding: 'utf8', maxBuffer: 1 << 26 });
+  const r = spawnSync('python3', ['-c', 'import sys; sys.path.insert(0, sys.argv[1]); import json, gui3_inline, embed_file\nt = gui3_inline.inline()\nfor a, b in json.loads(sys.argv[2]):\n    assert t.count(a) == 1, "a plant no longer matches the page: " + a\n    t = t.replace(a, b)\nsys.stdout.write(embed_file.with_csp(t))', tools, JSON.stringify(swaps)], { encoding: 'utf8', maxBuffer: 1 << 26 });
   if (r.status !== 0) throw new Error('building the embedded page failed: ' + (r.stderr || '').trim().split('\n').slice(-1)[0]);
   return r.stdout;
 }
@@ -326,10 +326,16 @@ const NPROBE = `(async () => {
      which is which: the engine's beside "engine", the page's beside "page" (GUI-46 A3; it printed them swapped before). */
   const eng = 'e0e0e0e0e0e0beef', mine = window.GUI3_DATA.manifest_hash;
   window.hordeNativeSnapshot({ mismatch: { expected: eng, got: mine, keys: ['osc1.octave'] } }); await wait(150);
-  const b = document.querySelector('.bridge-banner'), bt = b ? b.textContent : '', shown = vis(b) && /osc1\\.octave/.test(bt);
+  const b = [...document.querySelectorAll('.bridge-banner')].find(x => !x.classList.contains('load-note')), bt = b ? b.textContent : '', shown = vis(b) && /osc1\\.octave/.test(bt);
   const sides = /engine\u2019s manifest hash e0e0e0e0e0e0/.test(bt) && bt.indexOf('page\u2019s ' + String(mine).slice(0, 12)) >= 0;
   window.hordeNativeSnapshot({ mismatch: null }); await wait(150);
-  return { plugin, chrome, top: win && Math.round(win.top), left: win && Math.round(win.left), w: win && Math.round(win.width), h: win && Math.round(win.height),
+  /* A project that asked for an effect this build lacks says so, a changed manifest doesn't, and the next clean load takes it away. */
+  const ln = document.querySelector('.load-note'), loads = async l => { window.hordeNativeSnapshot({ load: l }); await wait(150); return vis(ln) ? ln.textContent : ''; };
+  const lacks = await loads({ version: 7, migrated: false, notes: ['fx[gone]: this build hosts no such module; the sound plays without it', 'fx[a]: saved by manifest 1, loaded by 2; its keys load by address'] });
+  if (ln) ln.click(); const closed = !vis(ln);
+  const quiet = await loads({ version: 7, migrated: false, notes: ['fx[a]: saved by manifest 1, loaded by 2; its keys load by address'] }), refusal = await loads({ version: 9, migrated: false, refused: { reason: 'a newer version' } }), clean = await loads({ version: 7, migrated: false });
+  const load = (lacks.includes('fx[gone]') || lacks.includes('an effect this build doesn’t have (gone)')) && !lacks.includes('manifest') && closed && !quiet && refusal.includes('a newer version') && !clean;
+  return { plugin, chrome, load, top: win && Math.round(win.top), left: win && Math.round(win.left), w: win && Math.round(win.width), h: win && Math.round(win.height),
     first, hash: window.GUI3_DATA.manifest_hash, build, bar, shown, sides, bannerText: bt.slice(0, 160), gone: !vis(b) };
 })()`;
 /* GUI-73 (the human, build 13: "the main page having to scroll for the XYs"). In the plug-in the bridge dims what this engine can't act
@@ -349,12 +355,13 @@ const FIT = `(async () => {
     note: nr ? { text: note.textContent, inHeader: !!nav && nr.top >= nav.top - .5 && nr.bottom <= nav.bottom + .5, clash: others.filter(e => meet(R(e), nr)).map(e => (e.id || e.className || e.tagName).toString().slice(0, 24)) } : null,
     onPages: pages.querySelectorAll('.inert-note').length };
 })()`;
-function fitVerdict(f, control, red) {
+function fitVerdict(f, control, red, play) {   // play: the 1.0 page (GUI-100) dims nothing, so its header must carry no note
   if (!f) { red.push('Main fit (GUI-73): the plug-in-mode load never got far enough to measure Main'); return; }
   const bad = [];
   if (f.scroll > 0) bad.push(`its page area scrolls by ${f.scroll} px`);
   [['the morph pad', f.pad], ['the XY', f.xy]].forEach(([n, q]) => { if (!q) bad.push(n + ' is missing'); else if (!q.square || !q.inside) bad.push(`${n} is ${q.w} x ${q.h}${q.inside ? '' : ', not wholly inside the page'}`); });
-  if (!f.note) bad.push('the dimmed-controls note is missing from the header');
+  if (play) { if (f.note) bad.push('the header says some controls are dimmed ("' + f.note.text + '"), and the 1.0 page has none'); }
+  else if (!f.note) bad.push('the dimmed-controls note is missing from the header');
   else { if (!f.note.inHeader) bad.push('the note is outside the header'); if (f.note.clash.length) bad.push('the note meets ' + f.note.clash.join(', ')); }
   if (f.onPages) bad.push(f.onPages + ' note(s) still on a page');
   if (bad.length) red.push('Main fit (GUI-73), in plug-in mode: ' + bad.join('; '));
@@ -405,10 +412,214 @@ const PV_AFTER = mark => `(async () => {
   [...document.querySelectorAll('#pnav .pn-g')].find(b => b.textContent.trim() === 'History')?.click(); await wait(400);
   return { seq, shown: k ? k.getAttribute('aria-valuetext') : null, undo: undo() };
 })()`;
+/* GUI-100: inside the plug-in play.js turns the shell into the 1.0 page. NO_PLAY withholds the row list it needs, so the shell loads as it was
+   before: GUI-73's note and GUI-74's preview card are still asserted there, unchanged, and the 1.0 page's own assertions read red on it (control). */
+const NO_PLAY = "Object.defineProperty(window, 'HORDE_PLAY_ROWS', { value: null, writable: false });";
+const PLAY_LOOK = `(async () => {
+  const wait = ms => new Promise(r => setTimeout(r, ms)); [...document.querySelectorAll('#pnav .pn-g')].find(b => b.textContent.trim() === 'FX')?.click(); await wait(900);
+  const fx = document.getElementById('page-fx'), cards = [...fx.querySelectorAll('.play-fx > section')], scape = cards.find(c => c.getAttribute('aria-label') === 'FX · Scape'), rows = Object.fromEntries(GUI3_DATA.params.map(r => [r.key, r]));
+  const rest = scape && scape.querySelector('.play-rest'), more = scape && [...scape.querySelectorAll('button')].find(b => b.textContent === 'More'), shut = rest ? rest.offsetHeight : -1; if (more) more.click(); await wait(200); const opened = rest ? rest.offsetHeight : -1;
+  const kn = scape && scape.querySelector('[data-key$=".decay"] [role="slider"], [data-key$=".decay"][role="slider"]'); if (kn) kn.scrollIntoView({ block: 'center' }); await wait(200); const r = kn && kn.getBoundingClientRect();
+  const undo = document.querySelector('.play-presets [aria-label="Undo"]');
+  return { cards: cards.map(c => c.getAttribute('aria-label')), preview: document.querySelectorAll('[data-preview]').length, shut, opened, oscs: [1, 2, 3].filter(n => document.getElementById('page-osc' + n)).length,
+    off: [...new Set([...document.querySelectorAll('.page [data-key]')].map(e => e.dataset.key).filter(k => /blade/i.test(k) || (rows[k] && rows[k].baked)))], undo: undo ? !undo.disabled : null,
+    key: kn ? kn.closest('[data-key]').dataset.key : null, knob: r ? { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) } : null, mark: window.__sent.length };
+})()`;
+const PLAY_AFTER = (mark, key) => `(async () => {
+  const wait = ms => new Promise(r => setTimeout(r, ms)), seq = window.__sent.slice(${mark}).filter(m => m.type === 'gesture' || m.type === 'set').map(m => m.type === 'gesture' ? m.phase + ':' + m.key : 'set:' + Object.keys(m.values).join(','));
+  const k = () => { const e = document.querySelector('#page-fx [data-key="${key}"] [role="slider"], #page-fx [data-key="${key}"][role="slider"]'); return e ? e.getAttribute('aria-valuetext') : null; }, was = k(), undo = document.querySelector('.play-presets [aria-label="Undo"]'), can = undo ? !undo.disabled : null;
+  const last = window.__sent[window.__sent.length - 1].seq; window.hordeNativeSnapshot({ ack: last, params: { '${key}': 0.03 } }); await wait(300);
+  return { seq, was, shown: k(), undo: can };
+})()`;
+/* What only the plug-in can say (GUI-100 A1): which effects this build holds and a late one's option names, the user's presets, the undo's next
+   step. The card is read before the rack is described, with it, and with the module gone; the presets after a frame that names only the current one. */
+const PLAY_SAID = `(async () => {
+  const wait = ms => new Promise(r => setTimeout(r, ms)), say = async f => { window.hordeNativeSnapshot(Object.assign({ ack: window.__sent[window.__sent.length - 1].seq }, f)); await wait(300); };
+  const late = HORDE_PLAY_ROWS.slots.find(s => s.late), card = [...document.querySelectorAll('#page-fx .play-fx > section')].find(c => c.getAttribute('aria-label') === 'FX · ' + late.name), names = ['One', 'Two', 'Three', 'Four', 'Five'];
+  const read = () => ({ says: /Not in this build/.test(card.innerText), live: [...card.querySelectorAll('button, select, [role="slider"]')].filter(e => e.getClientRects().length).length, names: [...card.querySelectorAll('select')].map(s => [...s.options].map(o => o.text).join())[0] });
+  const pick = HORDE_PLAY_ROWS.rows.find(r => r.key.startsWith('fx/' + late.slot + '/') && /patch$/.test(r.key)).key, rack = slots => say({ hello: { build: 'stand-in', manifest_hash: GUI3_DATA.manifest_hash, slots: { refused: [], slots } } });
+  const unsaid = read(); await rack([{ slot: late.slot, module: late.module, usable: true, keys: [{ key: pick, labels: names }] }]); const here = read(), at = window.__sent.length, s = card.querySelector('select');
+  s.value = '3'; s.dispatchEvent(new Event('change', { bubbles: true })); await wait(200); const sent = window.__sent.slice(at).filter(m => m.type === 'set').map(m => m.values[pick]); await rack([]); const gone = read();
+  const asks = window.__sent.slice(0, 4).map(m => m.type + (m.op ? '/' + m.op : ''));
+  await say({ library: { presets: [{ name: 'Glass', author: '', favourite: false, readable: true, why: '' }], trash: [], current: { name: 'Glass', user: true, edited: false } }, history: { undo: { kind: 'library', key: '', label: 'Load Glass' }, redo: null } });
+  await say({ library: { current: { name: 'Glass', user: true, edited: true } } }); document.querySelector('#presetHost .pb-name').click(); await wait(200);
+  const list = (document.querySelector('.play-list') || {}).innerText || ''; return { unsaid, here, gone, sent, asks, order: [...document.querySelectorAll('#page-fx .play-fx > section')].map(c => c.getAttribute('aria-label').slice(5)).join(), rack: HORDE_PLAY_ROWS.slots.slice().sort((a, b) => a.chain - b.chain).map(s => s.name).join(),
+    listed: /Glass/.test(list), undo: document.querySelector('.play-presets [aria-label="Undo"]').title };
+})()`;
+/* The preset menu stands inside the device with no name cut short, and an LFO's Triplets and Dotted filter its Division menu (RC-7.4) in all
+   four combinations: real clicks on the switches, the chosen row kept when its switch goes off, and no division sent by a switch. */
+const BANK_NAMES = ((t, d) => t.patches.map(x => x.name).concat(d.presets.map(x => 'Demo (morph): ' + x.name)))(...['test_bank', 'demo_bank'].map(f => JSON.parse(readFileSync(join(ROOT, '../tools/engine-preview/' + f + '.json'), 'utf8'))));   // the names the plug-in sends
+const PLAY_MENUS = `(async () => {
+  const wait = ms => new Promise(r => setTimeout(r, ms)), say = async f => { window.hordeNativeSnapshot(Object.assign({ ack: window.__sent[window.__sent.length - 1].seq }, f)); await wait(250); };
+  await say({ presets: { names: ${JSON.stringify(BANK_NAMES)}, index: 0 } });
+  const bar = document.querySelector('#presetHost .pb-name'); if (!document.querySelector('.play-list')) { bar.click(); await wait(200); }
+  const list = document.querySelector('.play-list'), L = list && list.getBoundingClientRect(), W = document.getElementById('win').getBoundingClientRect();
+  const menu = list && { left: Math.round(L.left - W.left), right: Math.round(W.right - L.right), down: Math.round(W.bottom - L.bottom), names: list.querySelectorAll('.play-cols > :last-child .pb-item').length, side: list.scrollWidth - list.clientWidth,
+    cut: [...list.querySelectorAll('.pb-item')].filter(e => e.scrollWidth > e.clientWidth || e.getBoundingClientRect().right > W.right).map(e => e.textContent) };
+  if (list) bar.click();
+  [...document.querySelectorAll('#pnav .pn-g')].find(b => b.textContent.trim() === 'Mod')?.click(); await wait(500);
+  const lfos = []; for (const n of [1, 2, 3, 4]) {
+    const q = s => document.querySelector('#page-mod [data-key="lfo' + n + '.' + s + '"]'), src = [...document.querySelectorAll('#page-mod button, #page-mod [role="option"], #page-mod [role="tab"], #page-mod [tabindex]')].find(e => e.textContent.trim().startsWith('LFO ' + n));
+    if (!q('division') && src) { src.click(); await wait(300); }
+    const sel = q('division') && q('division').querySelector('select'), press = async s => { q(s).querySelector('button').click(); await wait(200); }, rows = () => [...sel.options].map(o => o.text).join();
+    if (!sel || !q('triplet') || !q('dotted')) { lfos.push({ n, missing: true }); continue; }
+    await say({ params: { ['lfo' + n + '.sync']: 1 } });
+    const at = window.__sent.length, none = rows(); await press('triplet'); const t = rows(); await press('dotted'); const both = rows(); await press('triplet'); const d = rows(); await press('dotted'); const back = rows();
+    const moved = window.__sent.slice(at).some(m => m.type === 'set' && ('lfo' + n + '.division') in m.values);
+    await press('triplet'); const one = [...sel.options].find(o => o.text === '1/8T'); if (one) { sel.value = one.value; sel.dispatchEvent(new Event('change', { bubbles: true })); await wait(200); }
+    const sets = window.__sent.filter(m => m.type === 'set' && ('lfo' + n + '.division') in m.values), sent = sets.length ? sets[sets.length - 1].values['lfo' + n + '.division'] : null;
+    await press('triplet'); const kept = sel.selectedOptions[0] && sel.selectedOptions[0].text, left = rows();
+    lfos.push({ n, none, t, d, both, back, moved, sent, kept, left });
+  }
+  // the morph step's own Division menu, under Stepped and Sync, set by its own controls and put back after
+  [...document.querySelectorAll('#pnav .pn-g')].find(b => b.textContent.trim() === 'Morph')?.click(); await wait(500);
+  const g = s => document.querySelector('#page-morph [data-key="morph.' + s + '"]'), radios = () => [...g('law').querySelectorAll('[role="radio"]')], law = async i => { radios()[i].click(); await wait(200); }, flip = async s => { g(s).querySelector('button').click(); await wait(200); };
+  const ms = g('stepDivision') && g('stepDivision').querySelector('select'); let step = { missing: true };
+  if (ms && g('stepTriplet') && g('stepDotted')) { const was = radios().findIndex(b => b.getAttribute('aria-checked') === 'true'), rows = () => [...ms.options].map(o => o.text).join(), D = 'morph.stepDivision';
+    await law(window.GUI3_DATA.params.find(r => r.key === 'morph.law').options.indexOf('Stepped')); await flip('stepSync'); const at = window.__sent.length, none = rows(); await flip('stepTriplet'); const t = rows(); await flip('stepDotted'); const both = rows(); await flip('stepTriplet'); const d = rows(); await flip('stepDotted'); const back = rows();
+    const moved = window.__sent.slice(at).some(m => m.type === 'morph' && D in m.settings), idle = g('stepDivision').classList.contains('idle');
+    await flip('stepTriplet'); const one = [...ms.options].find(o => o.text === '1/8T'); if (one) { ms.value = one.value; ms.dispatchEvent(new Event('change', { bubbles: true })); await wait(200); }
+    const sets = window.__sent.filter(m => m.type === 'morph' && D in m.settings), sent = sets.length ? sets[sets.length - 1].settings[D] : null; await flip('stepTriplet'); const kept = ms.selectedOptions[0] && ms.selectedOptions[0].text, left = rows();
+    step = { none, t, d, both, back, moved, sent, kept, left, idle }; await flip('stepSync'); await law(was); }
+  return { menu, lfos, step };
+})()`;
+const DIVS = ['1/32', '1/16T', '1/32D', '1/16', '1/8T', '1/16D', '1/8', '1/4T', '1/8D', '1/4', '1/2T', '1/4D', '1/2', '1 bar T', '1/2D', '1 bar', '2 bars T', '1 bar D', '2 bars', '4 bars T', '2 bars D', '4 bars'];   // RC-7.4's table, in its order
+function menuFaults(m) {
+  if (!m) return ['the page never got far enough to open its menus'];
+  const bad = [], list = (t, d, now) => DIVS.filter(x => x === now || (/T$/.test(x) ? t : /D$/.test(x) ? d : true)).join(), p = m.menu;
+  if (!p) bad.push('the preset bar opened no menu');
+  else if (p.left < 0 || p.right < 0 || p.down < 0 || p.side > 0 || p.cut.length || p.names !== BANK_NAMES.length) bad.push(`the preset menu is not whole inside the window: ${p.left} px from its left, ${p.right} from its right, ${p.down} from its foot, ${p.names} factory names, ${p.cut.length} cut short (${p.cut.slice(0, 3).join(', ')})`);
+  m.lfos.map(l => ({ ...l, who: 'LFO ' + l.n })).concat({ ...m.step, who: 'the morph step' }).forEach(l => {
+    if (l.missing) { bad.push(`${l.who} shows no Division, Triplets and Dotted together`); return; }
+    if (l.none !== list(0, 0) || l.t !== list(1, 0) || l.d !== list(0, 1) || l.both !== list(1, 1) || l.back !== l.none) bad.push(`${l.who}'s Triplets and Dotted don't filter its Division menu: ${[l.none, l.t, l.d, l.both].map(x => x.split(',').length).join('/')} rows, not 8/15/15/22, or the wrong ones`);
+    if (l.idle) bad.push(`${l.who}: its Division stayed idle with Sync on, so nothing here was heard`);
+    if (l.moved) bad.push(`${l.who}: a menu switch sent a division`);
+    if (l.sent === null || Math.abs(l.sent - 4 / 21) > 1e-9 || l.kept !== '1/8T' || l.left !== list(0, 0, '1/8T')) bad.push(`${l.who}: 1/8T sent ${l.sent} and reads ${l.kept} with Triplets off again`);
+  });
+  return bad;
+}
+/* GUI-100 A2: a pad drag is one touch to the host on both axes, begun before the first value and ended after the last. Real drags on a hosted
+   effect's pad, on Main's Morph pad and on the Morph page's (pressed off the puck), then a click on a corner's pin, which touches nothing. */
+const PAD_AT = {
+  effect: `(async () => { const wait = ms => new Promise(r => setTimeout(r, ms)), late = HORDE_PLAY_ROWS.slots.find(s => s.late), patch = HORDE_PLAY_ROWS.rows.find(r => r.key.startsWith('fx/' + late.slot + '/') && /patch$/.test(r.key)).key;
+    window.hordeNativeSnapshot({ ack: window.__sent[window.__sent.length - 1].seq, hello: { build: 'stand-in', manifest_hash: GUI3_DATA.manifest_hash, slots: { refused: [], slots: [{ slot: late.slot, module: late.module, usable: true, keys: [{ key: patch, labels: ['One', 'Two', 'Three', 'Four', 'Five'] }] }] } } });
+    [...document.querySelectorAll('#pnav .pn-g')].find(b => b.textContent.trim() === 'FX').click(); await wait(600); const el = document.querySelector('#page-fx .play-xy'); el.scrollIntoView({ block: 'center' }); await wait(200); const r = el.getBoundingClientRect(); return { x: r.left, y: r.top, w: r.width, h: r.height, keys: HORDE_PLAY.pads[late.module] }; })()`,
+  ...Object.fromEntries([['main', 'Main', '#mainPad #padHost'], ['morph', 'Morph', '#morphPad']].map(([id, nav, sel]) => [id, `(async () => { const wait = ms => new Promise(r => setTimeout(r, ms)); if (document.getElementById('morphOn').getAttribute('aria-checked') !== 'true') document.getElementById('morphOn').click();
+    [...document.querySelectorAll('#pnav .pn-g')].find(b => b.textContent.trim() === '${nav}').click(); await wait(900); const el = document.querySelector('${sel}'), r = el.getBoundingClientRect(), c = el.querySelector('.corner').getBoundingClientRect(); return { x: r.left, y: r.top, w: r.width, h: r.height, keys: ['morph.x', 'morph.y'], pin: [c.left + c.width / 2, c.top + c.height / 2] }; })()`])) };
+async function padDrags(b) {
+  const out = {}, mark = () => b.evalIn('window.__sent.length'), ev = (type, x, y, buttons) => b.call('Input.dispatchMouseEvent', { type, x, y, button: buttons || type === 'mouseReleased' ? 'left' : 'none', buttons, clickCount: 1 });
+  const since = (n, keys) => b.evalIn(`window.__sent.slice(${n}).map(m => m.type === 'gesture' ? m.phase + ':' + m.key : m.type === 'position' ? 'at:' + m.x.toFixed(3) + ',' + m.y.toFixed(3) : m.type === 'set' && Object.keys(m.values).some(k => ${JSON.stringify(keys)}.includes(k)) ? 'at:' + Object.entries(m.values).map(([k, v]) => k + '=' + v.toFixed(3)).join() : null).filter(Boolean)`);
+  for (const id of ['effect', 'main', 'morph']) {
+    const p = await b.evalIn(PAD_AT[id]), n = await mark(), X = i => p.x + p.w * (.3 + i * .05), Y = i => p.y + p.h * (.35 + i * .03);
+    await ev('mouseMoved', X(0), Y(0), 0); await ev('mousePressed', X(0), Y(0), 1); await sleep(60); for (let i = 1; i <= 8; i++) { await ev('mouseMoved', X(i), Y(i), 1); await sleep(30); } await ev('mouseReleased', X(8), Y(8), 0); await sleep(300);
+    out[id] = { keys: p.keys, seq: await since(n, p.keys) };
+    if (p.pin) { const q = await mark(); await ev('mouseMoved', p.pin[0], p.pin[1], 0); await ev('mousePressed', p.pin[0], p.pin[1], 1); await ev('mouseReleased', p.pin[0], p.pin[1], 0); await sleep(200); out[id].pin = (await since(q, p.keys)).filter(x => !x.startsWith('at:'));
+      await ev('mousePressed', p.pin[0], p.pin[1], 1); await ev('mouseReleased', p.pin[0], p.pin[1], 0); await sleep(100); }   // the pin off again
+  }
+  return out;
+}
+function padFaults(d) {
+  if (!d) return ['the page never got far enough to drag a pad'];
+  const bad = []; Object.entries(d).forEach(([id, { keys, seq, pin }]) => {
+    const n = w => keys.map(k => seq.filter(x => x === w + ':' + k).length), ats = seq.filter(x => x.startsWith('at:')).length, mid = seq.slice(2, -2);
+    if (n('begin').join() !== '1,1' || n('end').join() !== '1,1' || ats < 4 || mid.some(x => !x.startsWith('at:'))) bad.push(`a drag on the ${id} pad sent ${n('begin').join('+')} begins and ${n('end').join('+')} ends around ${ats} values, not one of each per axis with every value between them: ${seq.slice(0, 3).join(' ')} \u2026 ${seq.slice(-3).join(' ')}`);
+    if (pin && pin.length) bad.push(`a click on a corner\u2019s pin on the ${id} pad sent ${pin.join(' ')}`);
+  });
+  return bad;
+}
+/* The control's page: the kit's own left edge back on the menu, a Division menu no switch filters, and pads that hold no touch. */
+/* GUI-100 A3: what the 1.0 page says in words. Every control and section on every page is hovered, as a player would, and its box read. Each must
+   say something, and neither the box nor anything else written on a page may hold a ruling number, a spec clause, a row key or a lab word. The
+   Wave buttons leave out Pulse until a sound uses it, writing every index as before; the CPU cost of High stands on the Set page. The
+   CONTROL is the page with one sentence gone, a clause number in another, no menu filter and no cost (MENU_PLANT), which must read red on all four. */
+const PLAY_WORDS = `(async () => {
+  const wait = ms => new Promise(r => setTimeout(r, ms)), T = id => document.getElementById(id).textContent, say = async f => { window.hordeNativeSnapshot(Object.assign({ ack: window.__sent[window.__sent.length - 1].seq }, f)); await wait(250); };
+  const code = /\\b(ADR|GUI|GB|GN|RC|IF|PA|MO|SW|SN|VO|LF|MS|MD|RS|WT|SPEC)-\\d|\\bB\\d{2,}\\b|\\bMOCK\\b|\\bSAMPLE\\b|\\bmanifest\\b|\\bstructural rows\\b|\\u00a7|\\bspec\\b|\\[Q\\d|\\b(osc\\d|env\\d|lfo\\d|voice|morph|sub|noise|filter\\d?|glide|fx\\/\\d)\\.[a-z]/i;
+  const silent = [], coded = new Set(), lost = [], seen = new Set(), nav = () => [...document.querySelectorAll('#pnav button')], cur = () => (([...document.querySelectorAll('.page')].find(x => !x.hidden) || {}).id || '').slice(5);
+  const go = async p => { const L = p.id === 'settings' ? 'set' : p.label.toLowerCase(), hit = () => nav().find(b => b.textContent.trim().toLowerCase() === L); if (!hit()) { const o = nav().find(b => b.textContent.trim() === 'Osc'); if (o) o.click(); await wait(150); } if (hit()) hit().click(); await wait(350); if (cur() !== p.id) lost.push(p.id + ' (got ' + cur() + ')'); };
+  const over = e => e.dispatchEvent(new PointerEvent('pointerover', { bubbles: true })), box = () => ['infoName', 'infoTag', 'infoKey', 'infoText', 'infoMeta', 'infoLive'].map(T);
+  const open = n => { const e = [...document.querySelectorAll('#page-mod button, #page-mod [role="option"], #page-mod [role="tab"], #page-mod [tabindex]')].find(e => e.textContent.trim().startsWith(n)); if (e) e.click(); };   // the Mod page mounts one source's controls at a time
+  for (const [p, src] of window.GUI3_DATA.pages.flatMap(p => p.id === 'mod' ? ['ENV 2', 'ENV 3', 'LFO 1', 'LFO 2', 'LFO 3', 'LFO 4'].map(n => [p, n]) : [[p, null]])) { await go(p); if (src) { open(src); await wait(300); } const pg = document.getElementById('page-' + p.id);
+    for (const e of pg.querySelectorAll('[data-key]')) { over(e); const t = box(); seen.add(e.dataset.key); if (!t[3]) silent.push(e.dataset.key); if (code.test(t.join(' | '))) coded.add(e.dataset.key + ': ' + t.join(' | ').slice(0, 90)); }
+    for (const e of pg.querySelectorAll('[data-section]')) { over(e); const t = box(); if (!t[3]) silent.push('section ' + e.dataset.section); if (code.test(t.join(' | '))) coded.add('section ' + e.dataset.section + ': ' + t.join(' | ').slice(0, 90)); }
+    pg.querySelectorAll('*').forEach(e => { const s = [...e.childNodes].filter(x => x.nodeType === 3).map(x => x.data).join(' '); [s, e.title || ''].forEach(x => { if (code.test(x)) coded.add('on ' + p.id + ': ' + x.trim().slice(0, 90)); }); }); }
+  const keys = new Set(window.GUI3_DATA.pages.flatMap(p => p.groups.flatMap(g => g.controls.map(c => c.key)))), unseen = [...keys].filter(k => !seen.has(k));
+  const sub = window.GUI3_DATA.pages.find(p => p.id === 'sub'); await go(sub);
+  const waves = () => [...document.querySelectorAll('#page-sub .pv-grid [data-key="sub.wave"] [role="radio"]')].filter(b => b.getClientRects().length).map(b => b.title).join();
+  await say({ params: { 'sub.wave': 3 / 6 } }); const without = waves(), at = window.__sent.length, sq = [...document.querySelectorAll('#page-sub .pv-grid [data-key="sub.wave"] [role="radio"]')].find(b => b.title === 'bump'); if (sq) sq.click(); await wait(200);
+  const wrote = (window.__sent.slice(at).find(m => (m.type === 'set' || m.type === 'corner') && 'sub.wave' in m.values) || { values: {} }).values['sub.wave']; await say({ params: { 'sub.wave': 4 / 6 } }); const used = waves();
+  await go(window.GUI3_DATA.pages.find(p => p.id === 'settings')); const cost = /uses more CPU/.test(document.getElementById('page-settings').textContent);
+  const vol = window.GUI3_DATA.params.find(r => r.key === 'fx/3/io.outGain'), volume = [0, .5, vol.default_v].map(v => window.GUI3Engine.display(vol, v)).join();
+  return { n: seen.size, silent, coded: [...coded], lost, unseen, without, wrote, used, cost, volume };
+})()`;
+function wordFaults(w) {
+  if (!w) return ['the page’s words were never read'];
+  const bad = [], few = a => a.slice(0, 4).join('; ') + (a.length > 4 ? ` and ${a.length - 4} more` : '');
+  if (w.lost.length) bad.push('pages not reached: ' + few(w.lost));
+  if (w.n < 300 || w.unseen.length) bad.push(`${w.n} controls read, ${w.unseen.length} never met (${few(w.unseen)})`);
+  if (w.silent.length) bad.push('no words for ' + few(w.silent));
+  if (w.coded.length) bad.push('developer text: ' + few(w.coded));
+  if (w.without !== 'sine,triangle,square,saw,bump,smooth square' || w.used !== 'sine,triangle,square,saw,pulse,bump,smooth square' || !(Math.abs(w.wrote - 5 / 6) < 1e-6)) bad.push(`the Wave buttons read ${w.without}, with Pulse in use ${w.used}, and Bump wrote ${w.wrote}`);
+  if (w.volume !== '\u221224.00 dB,\u221212.00 dB,0.00 dB') bad.push('the limiter\u2019s Volume reads ' + w.volume + ' at the bottom, the middle and its default, not what the rack plays there');
+  if (!w.cost) bad.push('nothing beside Quality says what High costs');
+  return bad;
+}
+const WORD_PLANT = [["'env#.attack': 'Time from the start of a note to full level.', ", ''], ["'Time from full level down to Sustain.'", "'Time from full level down to Sustain (VO-8).'"], ["text: 'High quality uses more CPU.'", "text: ''"], ["cut = q.law === 'io-cut';", 'cut = false;']];
+const PAD_PLANT = [["dev.begin(path + ' (drag)', keys)", "dev.begin(path + ' (drag)')"], ['if (!HOST || on === padHeld', 'if (HOST || on === padHeld']];
+const MENU_PLANT = [...PAD_PLANT, ...WORD_PLANT, ['.play-presets .play-list {', '.play-list {'], ['const offer = offered(row), sel', 'const offer = null, sel']];
+function menuVerdict(r, plant, red) {
+  const pads = padFaults(r.pads), padSeen = padFaults(plant.pads); if (pads.length) red.push('The 1.0 page\u2019s pads: ' + pads.join('; '));
+  if (padSeen.filter(x => /0\+0 begins/.test(x)).length !== 3) red.push('CONTROL: with the pads\u2019 touches withheld the page read ' + (padSeen.join('; ') || 'clean') + ', so the count of touches proves nothing');
+  const words = wordFaults(r.words), wordSeen = wordFaults(plant.words).join('; '); if (words.length) red.push('The 1.0 page\u2019s words: ' + words.join('; '));
+  if (!/developer text/.test(wordSeen) || !/Wave buttons/.test(wordSeen) || !/what High costs/.test(wordSeen) || !/limiter\u2019s Volume/.test(wordSeen) || !/no words for/.test(wordSeen)) red.push('CONTROL: with a sentence gone, a clause number in another, and the Wave filter, the cost and the limiter’s gain law withheld, the page read ' + (wordSeen || 'clean') + ', so the reading of its words proves nothing');
+  const bad = menuFaults(r.menus), seen = menuFaults(plant.menus).join('; '); if (bad.length) red.push('The 1.0 page\u2019s menus: ' + bad.join('; '));
+  if (!/not whole inside/.test(seen) || (seen.match(/don't filter/g) || []).length !== 5) red.push('CONTROL: with both menu fixes withheld the page read ' + (seen || 'clean') + ', so these assertions prove nothing');
+}
+async function runPlay(chrome, url, frames, off) {
+  const dir = await mkdtemp(join(tmpdir(), 'gui3-play-')), b = await cdp(chrome, dir);
+  try {
+    await b.call('Page.addScriptToEvaluateOnNewDocument', { source: (off ? NO_PLAY : '') + NATIVE_PV(frames, PV_DESC) });
+    await b.call('Page.navigate', { url });
+    let ready = false; for (let i = 0; i < 60 && !ready; i++) { await sleep(500); try { ready = await b.evalIn(`!!(window.__sent || []).length && !!document.querySelector('#presetHost .pb-name')`); } catch {} }
+    if (!ready) return { ready }; await sleep(800);
+    const at = await b.evalIn(PLAY_LOOK); if (!at || !at.knob) return { ready, at };
+    const { x, y } = at.knob, ev = (type, yy, buttons) => b.call('Input.dispatchMouseEvent', { type, x, y: yy, button: buttons || type === 'mouseReleased' ? 'left' : 'none', buttons, clickCount: 1 });
+    await ev('mouseMoved', y, 0); await ev('mousePressed', y, 1); for (let i = 1; i <= 10; i++) await ev('mouseMoved', y - i * 4, 1); await ev('mouseReleased', y - 40, 0); await sleep(300);
+    return { ready, at, after: await b.evalIn(PLAY_AFTER(at.mark, at.key)), said: await b.evalIn(PLAY_SAID), menus: off ? null : await b.evalIn(PLAY_MENUS), pads: off ? null : await padDrags(b), words: off ? null : await b.evalIn(PLAY_WORDS), thrown: b.events.filter(e => e.method === 'Runtime.exceptionThrown').length };
+  } finally { b.ws.close(); b.proc.kill(); await sleep(200); await rm(dir, { recursive: true, force: true }); }
+}
+function playFaults(r) {
+  if (!r.ready || !r.at) return ['the page never got far enough to look'];
+  const a = r.at, bad = [], want = ['Filter', 'Scape', 'Echo', 'Drive', 'EQ', 'Mangle', 'Compressor', 'Limiter'].map(n => 'FX · ' + n), q = r.after ? r.after.seq : [], sets = q.filter(x => x.startsWith('set:'));
+  if (want.some(n => !a.cards.includes(n))) bad.push('the FX page lacks ' + want.filter(n => !a.cards.includes(n)).join(', '));
+  if (a.preview) bad.push(a.preview + ' preview control(s) drawn beside the effects themselves');
+  if (a.oscs !== 3) bad.push(a.oscs + ' oscillator pages, not 3');
+  if (a.off.length) bad.push('controls the scope baked or removed are on a page: ' + a.off.slice(0, 6).join(', '));
+  if (a.shut !== 0 || !(a.opened > 20)) bad.push(`More took Scape’s other controls from ${a.shut} px to ${a.opened} px`);
+  if (!a.knob) bad.push('no Decay knob on Scape’s card');
+  else if (q[0] !== 'begin:' + a.key || q[q.length - 1] !== 'end:' + a.key || !sets.length || sets.some(x => x !== 'set:' + a.key) || q.filter(x => x.startsWith('begin')).length !== 1) bad.push('a drag on Decay sent ' + JSON.stringify(q) + ', not one begin, its sets, one end');
+  if (r.after && (!r.after.shown || r.after.shown === r.after.was)) bad.push('a frame’s Decay left the knob reading ' + JSON.stringify(r.after.shown));
+  if (a.undo !== false || !r.after || r.after.undo !== true) bad.push('Undo read ' + a.undo + ' before the drag and ' + (r.after && r.after.undo) + ' after it, not false then true');
+  const s = r.said;
+  if (s) {
+    if (!s.unsaid.says || s.unsaid.live || !s.gone.says || s.gone.live) bad.push('an effect this build lacks doesn’t say so, or holds something to press: ' + JSON.stringify([s.unsaid, s.gone]));
+    if (s.here.says || !s.here.live || s.here.names !== 'One,Two,Three,Four,Five' || s.sent.length !== 1 || Math.abs(s.sent[0] - .75) > 1e-9) bad.push('a late effect the plug-in describes reads ' + JSON.stringify(s.here) + ' and its fourth of five options sent ' + JSON.stringify(s.sent));
+    if (s.order !== s.rack) bad.push('the effect cards run ' + s.order + ', and the rack ' + s.rack);
+    if (s.asks[0] !== 'hello' || !s.asks.includes('library/list')) bad.push('no library/list after hello, so the plug-in’s presets and undo stay off: ' + s.asks.join(' '));
+    if (!s.listed) bad.push('a frame naming only the current preset emptied the preset list');
+    if (s.undo !== 'Undo: Load Glass') bad.push('the next undo step reads "' + s.undo + '"');
+  }
+  if (r.thrown) bad.push(r.thrown + ' uncaught error(s)');
+  return bad;
+}
+function playVerdict(r, off, red) {
+  const bad = playFaults(r), plant = playFaults(off).join('; '); if (bad.length) red.push('The 1.0 page (GUI-100), on the bridge: ' + bad.join('; '));
+  if (!/lacks/.test(plant) || !/baked or removed/.test(plant) || !/not 3/.test(plant)) red.push('CONTROL: with the 1.0 layer withheld the page still read ' + (plant || 'clean') + ', so its assertions prove nothing');
+}
 async function runPreview(chrome, url, frames, pv, engineDrag) {
   const dir = await mkdtemp(join(tmpdir(), 'gui3-preview-')), b = await cdp(chrome, dir);
   try {
-    await b.call('Page.addScriptToEvaluateOnNewDocument', { source: NATIVE_PV(frames, pv) });
+    await b.call('Page.addScriptToEvaluateOnNewDocument', { source: NO_PLAY + NATIVE_PV(frames, pv) });
     await b.call('Page.navigate', { url });
     let ready = false; for (let i = 0; i < 60 && !ready; i++) { await sleep(500); try { ready = await b.evalIn(`!!(window.__sent || []).length && !!document.querySelector('#presetHost .pb-name')`); } catch {} }
     if (!ready) return { ready };
@@ -446,11 +657,11 @@ function previewVerdict(r, none, eng, red) {
   if (!none.ready || !none.at || none.at.strip.length || none.at.filterCard.length || !none.at.scapeRack || !none.at.scapeInert) red.push('CONTROL: with no hello.preview the FX page still drew ' + JSON.stringify(none.at && { strip: none.at.strip.length, filter: none.at.filterCard.length, rack: none.at.scapeRack, inert: none.at.scapeInert }) + ', so the panel’s reading proves nothing');
   if (!eng.ready || !eng.after || eng.after.undo !== true) red.push('CONTROL: a drag on the engine knob ' + (eng.at && eng.at.key) + ' left Undo ' + (eng.after ? eng.after.undo : 'unread') + ', so "Undo stays off" proves nothing');
 }
-async function runNative(chrome, url, frames, noFrames, plantCss) {
+async function runNative(chrome, url, frames, noFrames, plantCss, off) {
   const dir = await mkdtemp(join(tmpdir(), 'gui3-native-')), b = await cdp(chrome, dir);
   try {
     // noFrames: a window that draws no frames (offscreen, or not yet attached: the lead's first window test). requestAnimationFrame never calls back.
-    await b.call('Page.addScriptToEvaluateOnNewDocument', { source: (noFrames ? 'window.requestAnimationFrame = () => 0;' : '') + NATIVE(frames) + 'window.__csp = []; document.addEventListener("securitypolicyviolation", e => window.__csp.push(e.violatedDirective + " " + (e.blockedURI || "inline")));' +
+    await b.call('Page.addScriptToEvaluateOnNewDocument', { source: (off ? NO_PLAY : '') + (noFrames ? 'window.requestAnimationFrame = () => 0;' : '') + NATIVE(frames) + 'window.__csp = []; document.addEventListener("securitypolicyviolation", e => window.__csp.push(e.violatedDirective + " " + (e.blockedURI || "inline")));' +
       (plantCss ? `document.addEventListener('DOMContentLoaded', () => { const s = document.createElement('style'); s.textContent = ${JSON.stringify(plantCss)}; document.head.append(s); });` : '') });
     await b.call('Page.navigate', { url });
     let ready = false; for (let i = 0; i < 60 && !ready; i++) { await sleep(500); try { ready = await b.evalIn(noFrames ? `!!(window.__sent || []).length && !!document.querySelector('#presetHost .pb-name')` : `/Ready/.test((document.getElementById('status') || {}).textContent || '') && !!(window.__sent || []).length`); } catch {} }
@@ -475,6 +686,7 @@ function nativeVerdict(r, red, frames, noFrames) {
   if (n.top > 1 || n.left > 1) red.push(`plug-in mode: the device starts at ${n.left}, ${n.top}, not the view's top-left`);
   if (!n.first || n.first.type !== 'hello' || n.first.manifest_hash !== n.hash) red.push('plug-in mode: the first message was ' + JSON.stringify(n.first) + ', not hello with shell-data\\u2019s hash');
   if (n.build !== 'Build stand-in') red.push('plug-in mode: the build label reads "' + n.build + '"');
+  if (!n.load) red.push('plug-in mode: what a project asked for and this build lacks is not said in the window, or stays after a clean load');
   if (!n.shown || !n.gone) red.push(`plug-in mode: a reported mismatch ${n.shown ? '' : 'never showed a banner naming its row'}${!n.shown || n.gone ? '' : ' stayed after it was cleared'}`);
   if (n.shown && !n.sides) red.push(`plug-in mode: the mismatch banner doesn't put the engine's hash (the bridge's expected) beside "engine" and the page's (got) beside "page": "${n.bannerText}"`);
 }
@@ -537,7 +749,10 @@ try {
   const eb = base.replace('/design/gui3.html', EMBEDDED);
   replayVerdict(await runReplay(chrome, eb, frames, false), await runReplay(chrome, eb, frames, true), frames, red);
   const nat = await runNative(chrome, eb, frames); nativeVerdict(nat, red, frames);
-  const fitPlant = await runNative(chrome, eb, frames, false, '#page-main::before { content: ""; display: block; flex: 0 0 30px; height: 30px; }'); fitVerdict(nat.fit, fitPlant, red);
+  const fitPlant = await runNative(chrome, eb, frames, false, '#page-main::before { content: ""; display: block; flex: 0 0 30px; height: 30px; }'); fitVerdict(nat.fit, fitPlant, red, true);
+  const fitOff = await runNative(chrome, eb, frames, false, '', true); fitVerdict(fitOff.fit, fitPlant, red);
+  const play = await runPlay(chrome, eb, frames); playVerdict(play, await runPlay(chrome, eb, frames, true), red);
+  { const whole = embedded; embedded = embedPage(MENU_PLANT); let plant; try { plant = await runPlay(chrome, eb, frames); } finally { embedded = whole; } menuVerdict(play, plant, red); }
   previewVerdict(await runPreview(chrome, eb, frames, PV_DESC), await runPreview(chrome, eb, frames, null), await runPreview(chrome, eb, frames, PV_DESC, true), red);
   nativeVerdict(await runNative(chrome, eb, frames, true), red, frames, true);
   await splashPart(chrome, base, eb, frames, red, 1);
@@ -546,6 +761,6 @@ try {
       `a knob and the Morph pad dragged onto a paragraph make the page unselectable mid-drag and selectable again on release, where a drag across the paragraph sets nothing and selects ${r.sel.control.sel} characters (control; headless Chrome can't show the WebKit bug itself); ` +
       `the Mindlathe splash covers the window painted (under the plug-in's policy too), swallows the first click and fades, fades on its own at 2.5 s, goes at once on a press under reduced motion, and goes when hello says it isn't the first opening (controls: a later click opens Mix, it's still up at 1.2 s, a splash that can't hear the press stays, and first_open true keeps it); ` +
       `the plug-in's one-file page runs under its policy with no violation, its bridge side holds on ${recorded ? 'the recorded' : 'SYNTHETIC'} frames, and a frozen replay reads frozen (control); ` +
-      `in plug-in mode the ${nat.n.w} x ${nat.n.h} device fills the view's top-left with no lab chrome, says hello with its hash, shows and clears a mismatch with the engine's and the page's hashes each named as theirs, and paints its bank and build with no frames drawn; Main fits the window there with no scroll, its pad ${nat.fit.pad.w} px and XY ${nat.fit.xy.w} px square and inside, the dimmed-controls note in the header meeting nothing (control: a 30 px line planted back on Main reads red); on the bridge's preview keys the FX page draws the test strip, the Test filter card before Scape's and Scape's card bound to them, a Decay drag is one gesture of preview sets, a frame repaints it and Undo stays off (controls: no hello.preview draws none of it, and an engine drag turns Undo on)`);
+      `in plug-in mode the ${nat.n.w} x ${nat.n.h} device fills the view's top-left with no lab chrome, says hello with its hash, shows and clears a mismatch with the engine's and the page's hashes each named as theirs, and paints its bank and build with no frames drawn; Main fits the window there with no scroll, its pad ${nat.fit.pad.w} px and XY ${nat.fit.xy.w} px square and inside, no dimmed-controls note on the 1.0 page, and in the header meeting nothing with that layer withheld (control: a 30 px line planted back on Main reads red); on the bridge's preview keys the FX page draws the test strip, the Test filter card before Scape's and Scape's card bound to them, a Decay drag is one gesture of preview sets, a frame repaints it and Undo stays off (controls: no hello.preview draws none of it, and an engine drag turns Undo on); the 1.0 page has its eight effect cards, three oscillators, no baked or blade control, More opens the rest, and an effect drag is one gesture that Undo sees (control: with the layer withheld each reads red)`);
 } finally { srv.close(); }
 process.exit(red.length ? 1 : 0);

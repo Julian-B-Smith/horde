@@ -12,6 +12,7 @@
 #include "choc/text/choc_JSON.h"
 #include "manifest/manifest.h"   // the engine's own option names (param_text) and its law's inverse (v_of_value)
 #include "morph_core.h"
+#include "tables.h"
 
 namespace preview::demo {
 
@@ -47,7 +48,9 @@ bool v_of(const horde::ParamInfo& p, const ValueView& value, double& v, std::str
     double index = -1;
     if (value.isString()) {
       const std::string name(value.getString());
-      const auto names = options_of(p);
+      auto names = options_of(p);
+      if (preview::tables::is_table_key(p.key))   // its options are the engine's tables
+        for (int i = 0; i <= preview::tables::count(); ++i) names.push_back(preview::tables::text(i));
       for (std::size_t i = 0; i < names.size(); ++i)
         if (names[i] == name) index = double(i);
       if (index < 0) { why = "no option \"" + name + "\""; return false; }
@@ -102,6 +105,24 @@ bool setting_v(int i, const ValueView& value, double& v, std::string& why) {
   return std::isfinite(v) && v >= 0 && v <= 1;
 }
 
+// A preset's `morph` object: the morph on, and every setting it names.
+bool settings_of(const ValueView& p, const std::string& name, std::vector<std::pair<std::string, double>>& out, std::string& error) {
+  out.emplace_back("morph.on", 1.0);
+  if (!p.hasObjectMember("morph")) return true;
+  const ValueView m = p["morph"];
+  if (!m.isObject()) { error = name + ": morph is not an object"; return false; }
+  for (std::uint32_t i = 0; i < m.size(); ++i) {
+    const auto member = m.getObjectMemberAt(i);
+    const int s = morph::find_setting(member.name);
+    std::string why;
+    double v = 0;
+    if (s < 0) { error = name + ": no morph setting " + std::string(member.name); return false; }
+    if (!setting_v(s, member.value, v, why)) { error = name + ": " + std::string(member.name) + ": " + why; return false; }
+    out.emplace_back(member.name, v);
+  }
+  return true;
+}
+
 std::uint64_t refusals(const horde::Counters& c) {
   return c.refused_nonfinite + c.clamped + c.refused_unknown_option + c.refused_param_id + c.refused_ratios;
 }
@@ -139,7 +160,7 @@ bool apply(horde::Engine& e, const ValueView& rows, bool corner, std::string& wh
 
 }  // namespace
 
-bool read(std::string_view json, const std::vector<horde::BankPreset>& factory, std::vector<Demo>& out, std::string& error) {
+bool read(std::string_view json, std::vector<Demo>& out, std::string& error) {
   out.clear();
   choc::value::Value doc;
   try {
@@ -157,8 +178,6 @@ bool read(std::string_view json, const std::vector<horde::BankPreset>& factory, 
     d.name = std::string(p["name"].getString());
     for (const Demo& other : out)
       if (other.name == d.name) { error = d.name + ": named twice"; return false; }
-    for (const auto& f : factory)
-      if (f.name == d.name) { error = d.name + ": a factory preset has this name"; return false; }
     if (p.hasObjectMember("description") && p["description"].isString()) d.description = std::string(p["description"].getString());
     double x;
     if (p.hasObjectMember("render") && p["render"].isObject()) {
@@ -171,20 +190,7 @@ bool read(std::string_view json, const std::vector<horde::BankPreset>& factory, 
     if (p.hasObjectMember("glideAlways") && p["glideAlways"].isBool()) d.glide_always = p["glideAlways"].getBool();
 
     // D.2: the morph on, and every setting the file names; the rest stay at D.2's defaults.
-    d.settings.emplace_back("morph.on", 1.0);
-    if (p.hasObjectMember("morph")) {
-      const ValueView m = p["morph"];
-      if (!m.isObject()) { error = d.name + ": morph is not an object"; return false; }
-      for (std::uint32_t i = 0; i < m.size(); ++i) {
-        const auto member = m.getObjectMemberAt(i);
-        const int s = morph::find_setting(member.name);
-        std::string why;
-        double v = 0;
-        if (s < 0) { error = d.name + ": no morph setting " + std::string(member.name); return false; }
-        if (!setting_v(s, member.value, v, why)) { error = d.name + ": " + std::string(member.name) + ": " + why; return false; }
-        d.settings.emplace_back(member.name, v);
-      }
-    }
+    if (!settings_of(p, d.name, d.settings, error)) return false;
     if (p.hasObjectMember("modes")) {
       const ValueView m = p["modes"];
       for (std::uint32_t i = 0; m.isObject() && i < m.size(); ++i) {
@@ -201,35 +207,9 @@ bool read(std::string_view json, const std::vector<horde::BankPreset>& factory, 
       }
     }
 
-    // B.1's routes, only in the forms B.1 makes (horde_engine.h): ENV 2 or 3 to a blade's cut, cutHz or width.
-    if (p.hasObjectMember("routes")) {
-      const ValueView rs = p["routes"];
-      for (std::uint32_t i = 0; rs.isArray() && i < rs.size(); ++i) {
-        const ValueView r = rs[i];
-        Route route;
-        double env = 0;
-        if (!r.isObject() || !r.hasObjectMember("env") || !r.hasObjectMember("key") || !r.hasObjectMember("octaves") || !number_of(r["env"], env) || (env != 2 && env != 3) || !r["key"].isString() || !number_of(r["octaves"], route.octaves)) {
-          error = d.name + ": route " + std::to_string(i) + " is not {env 2 or 3, key, octaves}";
-          return false;
-        }
-        route.env = int(env);
-        route.key = std::string(r["key"].getString());
-        const auto ends = [&](const std::string& tail) { return route.key.size() > tail.size() && route.key.compare(route.key.size() - tail.size(), tail.size(), tail) == 0; };
-        const bool blade = route.key.find(".blade1.") != std::string::npos || route.key.find(".blade2.") != std::string::npos;
-        if (!horde::find_param(route.key) || !blade || !(ends(".cut") || ends(".cutHz") || ends(".width"))) {
-          error = d.name + ": route to " + route.key + ": B.1 routes reach only a blade's cut, cutHz or width";
-          return false;
-        }
-        d.routes.push_back(route);
-      }
-    }
-
-    const horde::BankPreset* base = nullptr;
-    if (p.hasObjectMember("base") && p["base"].isString()) {
-      for (const auto& f : factory)
-        if (f.name == p["base"].getString()) base = &f;
-      if (!base) { error = d.name + ": no factory preset " + std::string(p["base"].getString()); return false; }
-    }
+    if (p.hasObjectMember("mod")) d.mod = choc::json::toString(p["mod"]);
+    for (const char* gone : {"routes", "base"})   // the blade engine's: a route to a blade, a factory preset to start from
+      if (p.hasObjectMember(gone)) { error = d.name + ": no `" + gone + "` any more"; return false; }
     if (!p.hasObjectMember("corners") || !p["corners"].isArray() || p["corners"].size() != 4) { error = d.name + ": corners is not four objects"; return false; }
     const bool level_in_common = p.hasObjectMember("common") && p["common"].isObject() && p["common"].hasObjectMember("out.level");
     for (int c = 0; c < 4; ++c) {
@@ -238,10 +218,6 @@ bool read(std::string_view json, const std::vector<horde::BankPreset>& factory, 
       if (!level_in_common && !(corner.isObject() && corner.hasObjectMember("out.level"))) { error = where + ": no out.level (demo_bank.h)"; return false; }
       auto e = horde::make_engine();
       if (!e || !e->prepare(44100, 64)) { error = "no engine"; return false; }
-      if (base) {
-        const horde::LoadReport r = e->load_state(base->state);
-        if (!r.ok) { error = where + ": the base doesn't load: " + r.error; return false; }
-      }
       if (p.hasObjectMember("common")) {
         std::string common = d.name + " common";
         if (!apply(*e, p["common"], false, common, error)) return false;
@@ -250,6 +226,82 @@ bool read(std::string_view json, const std::vector<horde::BankPreset>& factory, 
       d.corners[c] = e->save_state();
     }
     out.push_back(std::move(d));
+  }
+  return true;
+}
+
+bool read_tests(std::string_view json, std::vector<TestPatch>& out, std::string& error) {
+  out.clear();
+  choc::value::Value doc;
+  try {
+    doc = choc::json::parse(json);
+  } catch (const std::exception& x) {
+    error = std::string("test_bank.json does not parse: ") + x.what();
+    return false;
+  }
+  if (!doc.isObject() || !doc.hasObjectMember("patches") || !doc["patches"].isArray()) { error = "no patches array"; return false; }
+  const ValueView patches = doc["patches"];
+  for (std::uint32_t n = 0; n < patches.size(); ++n) {
+    const ValueView p = patches[n];
+    TestPatch t;
+    if (!p.isObject() || !p.hasObjectMember("name") || !p["name"].isString() || !p.hasObjectMember("rows")) { error = "patch " + std::to_string(n) + ": no name or no rows"; return false; }
+    t.name = std::string(p["name"].getString());
+    if (p.hasObjectMember("glide") && !number_of(p["glide"], t.glide_s)) { error = t.name + ": glide"; return false; }
+    if (p.hasObjectMember("trim") && !number_of(p["trim"], t.trim_db)) { error = t.name + ": trim"; return false; }
+    if (p.hasObjectMember("mod")) t.mod = choc::json::toString(p["mod"]);
+    if (p.hasObjectMember("glideAlways")) t.glide_always = p["glideAlways"].getWithDefault<bool>(false);
+    if (p.hasObjectMember("moves")) {
+      const ValueView moves = p["moves"];
+      for (std::uint32_t i = 0; moves.isArray() && i < moves.size(); ++i) {
+        TableMove m;
+        double env = 0, osc = 0;
+        if (!moves[i].isObject() || !number_of(moves[i]["env"], env) || !number_of(moves[i]["osc"], osc) || !number_of(moves[i]["amount"], m.amount) || (env != 2 && env != 3) ||
+            (osc != 1 && osc != 2 && osc != 3) || std::fabs(m.amount) > 1) {
+          error = t.name + ": move " + std::to_string(i) + " is not {env 2 or 3, osc 1 to 3, amount -1 to 1}";
+          return false;
+        }
+        m.env = int(env);
+        m.osc = int(osc);
+        t.moves.push_back(m);
+      }
+    }
+    // Each member is "<slot> <module>": the module names and addresses are the file's, never this code's. Corner A
+    // alone: what the rack reads until S5.
+    if (p.hasObjectMember("fx")) {
+      const ValueView fx = p["fx"];
+      t.fx = "fx 1\n";
+      for (std::uint32_t i = 0; i < fx.size(); ++i) {
+        const auto slot = fx.getObjectMemberAt(i);
+        const std::string name(slot.name), at = name.substr(0, name.find(' '));
+        t.fx += "fx.slot " + name + " - -\nfx.on " + at + " 0 1\n";
+        for (std::uint32_t k = 0; k < slot.value.size(); ++k) {
+          const auto key = slot.value.getObjectMemberAt(k);
+          double x = 0;
+          if (!number_of(key.value, x)) { error = t.name + ": fx " + std::string(key.name) + " is not a number"; return false; }
+          char number[40];
+          std::snprintf(number, sizeof number, "%.17g", x);
+          t.fx += "fx.key " + at + " 0 " + std::string(key.name) + " " + number + "\n";
+        }
+      }
+      t.fx += "fx.end\n";
+    }
+    auto e = horde::make_engine();
+    if (!e || !e->prepare(44100, 64)) { error = "no engine"; return false; }
+    std::string where = t.name;
+    if (!apply(*e, p["rows"], false, where, error)) return false;
+    if (p.hasObjectMember("ratios") && !e->set_ratios(0, p["ratios"].getWithDefault<std::string>(""))) { error = t.name + ": ratios"; return false; }
+    t.state = e->save_state();
+    if (p.hasObjectMember("corners")) {
+      if (!p["corners"].isArray() || p["corners"].size() != 4) { error = t.name + ": corners is not four objects"; return false; }
+      if (!settings_of(p, t.name, t.settings, error)) return false;
+      for (std::uint32_t c = 0; c < 4; ++c) {
+        where = t.name + " corner " + "ABCD"[c];
+        if (!e->load_state(t.state).ok || !apply(*e, p["corners"][c], true, where, error)) return false;
+        t.corners[c] = e->save_state();
+      }
+      t.state = t.corners[0];   // what plays with the pad at rest, as a demo's
+    }
+    out.push_back(std::move(t));
   }
   return true;
 }

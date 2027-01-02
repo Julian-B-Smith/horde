@@ -20,7 +20,7 @@ namespace admission { class Module; }
 
 namespace rack {
 
-constexpr int kMaxSlots = 8;
+constexpr int kMaxSlots = 12;   // every module the plug-in hosts, and a test build's own
 constexpr int kMaxKeys = 64;   // per slot, switch excluded; a module over it is refused at the table's build
 
 // What a consumer's generated registry hands the table: one module, as data.
@@ -33,6 +33,8 @@ struct ModuleSource {
   std::string budgets;         // the state-budget table file's text
   std::string budget_key;      // its row's key in that table
   std::function<std::unique_ptr<admission::Module>()> make;
+  int chain = 0;               // modules.json `chain`: where the slot runs, lowest first (see SlotRow::chain)
+  std::string master_switch;   // modules.json `master.switch`: the fixed last stage's own on/off key, or "" for a slot
 };
 
 enum class Cls : std::uint8_t { Morph, Flip, Device };
@@ -45,6 +47,7 @@ struct KeyRow {
   Cls cls = Cls::Morph;
   KeyLaw law;
   bool mod = false;            // the overlay's mod flag (X114 (b))
+  bool automate = true;        // false: saved and chosen, and no host's automation target (its change lands at no fixed time)
   double def = 0;              // units
   std::vector<std::string> labels;   // a stepped key's options, from the manifest's `values`
   std::uint32_t host_id = 0;   // the ledger's
@@ -55,10 +58,18 @@ struct KeyRow {
   std::vector<std::string> host_labels;
 };
 
+// Whether a route may move the key.
+inline bool takes_route(const KeyRow& k) { return k.mod && !k.slot_io && !stepped(k.law); }
+
 struct FixedControl { std::string label, address; };   // RS-5.8: at most four, the manifest's fixedControls
 
 struct SlotRow {
   int n = 0;                   // N in fx/N, from 1 in the table's order (MO-28)
+  int chain = 0;               // the default wiring: slots run in this order, never the table's, so a module added later can
+                               // take its musical place without renumbering a slot a project was saved with
+  bool master = false;         // the device's fixed last stage, outside the slots (B438): always runs, its switch is a key of its own
+  std::string master_switch;   // that key's address: it takes the place of the slot's bypass, and is not listed in `keys`
+  bool on_def = false;         // the switch's default: off for a slot, the manifest's for a master stage
   std::string key, name, module, pin;
   std::string module_version;  // sha256 of the pinned manifest text (MO-31's module_version)
   std::uint32_t budget_row = 0;        // the table's per-corner bytes

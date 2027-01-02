@@ -39,7 +39,7 @@
      The LFOs are the device's and aren't in the engine yet (RC-4 deferred): they're listed MOCK, so the Mod page's editor has something to edit (GUI-37). The macros and the XY's axes
      aren't in the engine either (B89): they're here, MOCK, so routes can carry them until the intent bus does (GUI-9). The
      axes are bipolar because they rest at the pad's centre, so a new mapping offsets nothing until the puck moves. */
-  var SOURCES = [
+  var DEFAULT_SOURCES = [
     { id: 'env1', name: 'ENV 1', kind: 'env' }, { id: 'env2', name: 'ENV 2', kind: 'env' },
     { id: 'env3', name: 'ENV 3', kind: 'env' }, { id: 'env4', name: 'ENV 4', kind: 'env' },
     { id: 'lfo1', name: 'LFO 1', kind: 'lfo', pol: 'bi' }, { id: 'lfo2', name: 'LFO 2', kind: 'lfo', pol: 'bi' },
@@ -98,6 +98,7 @@
     var missing = root.GUI3Engine.TRANSPORT.filter(function (m) { return !transport || typeof transport[m] !== 'function'; });
     if (missing.length) throw new Error('the transport lacks the seam’s methods: ' + missing.join(', '));
     var seed = opts.seed === undefined ? 1 : opts.seed >>> 0;
+    var SOURCES = data.modSources || DEFAULT_SOURCES;   // the plug-in's own ids where it has the modulation (ADR-439)
     var rows = data.params.filter(function (r) { return !r.reserved; }), by = Object.create(null);
     rows.forEach(function (r) { by[r.key] = r; });
     var morphing = rows.filter(function (r) { return r.class !== 'D'; });
@@ -221,6 +222,7 @@
     function send(keys) {
       var by_t = {}, n = 0;
       (keys || rows.map(function (r) { return r.key; })).forEach(function (k) {
+        if (by[k].gone) return;   // a row this engine hasn't got (play.js): the plug-in would list it as refused
         if (HOST && st.morphOn && by[k].class !== 'D' && (by[k].target || 'engine') === 'engine') return;   // the resolver's alone (IF-12): its corners go instead
         var v = heard(k), had = k in fromEngine; delete fromEngine[k];
         if (!had && sentV[k] === v) return;
@@ -232,7 +234,7 @@
         var vals = by_t[t]; if (!vals) return;
         var s = ++seq;
         for (var k in vals) { sentV[k] = vals[k]; sentSeq[k] = s; }
-        transport.send(t === 'morph' ? { type: t, seq: s, settings: vals } : { type: t, seq: s, values: vals });
+        say(t === 'morph' ? { type: t, seq: s, settings: vals } : { type: t, seq: s, values: vals });
       });
       if (HOST && loaded) { syncCorners(); syncPins(); }
     }
@@ -242,13 +244,13 @@
       for (var c = 0; c < 4; c++) {
         var vals = {}, n = 0;
         morphing.forEach(function (r) {
-          if ((r.target || 'engine') !== 'engine') return;
+          if (r.gone || (r.target || 'engine') !== 'engine') return;
           var v = st.corners[c][r.key]; if (sentCorner[c][r.key] !== v) { vals[r.key] = v; n++; }
         });
         if (!n) continue;
         var s = ++seq;
         for (var k in vals) { sentCorner[c][k] = vals[k]; cornerSeq[c][k] = s; }
-        transport.send({ type: 'corner', seq: s, index: c, values: vals });
+        say({ type: 'corner', seq: s, index: c, values: vals });
       }
     }
     /* MO-21's waypoints, a key's whole list when it changed (an empty list clears it), and the patch's waypoint law and clamp. */
@@ -325,6 +327,80 @@
        engine's values instead of pushing its own. The bridge answers `hello` and a `preset` load with every engine row in the frame
        that acknowledges it, and that frame is a LOAD: the values become every corner's (and a Device row's), the history starts
        fresh, and nothing is sent back. Host automation still arrives as ordinary engine-originated values (mirror and confirm). */
+    /* THE PLUG-IN'S MODULATION (ADR-439). It owns the routes and the LFOs' shapes; the page holds one depth a route, as MAP edits it,
+       and an edit moves all four corners' depths by as much, so a difference between them survives (GUI-100). `routeBase` is what the plug-in
+       last said, and every edit until it speaks again is measured from there. A frame's `mod` replaces the page's routes once it has seen our last
+       one. A route whose target isn't a row here (another route's depth) stays in the plug-in, untouched and unlisted. */
+    var MODHOST = HOST && !!data.modSources, sentRoutes = {}, routeBase = {}, routeSeq = 0, shapeSeq = 0, shapes = null, shapesRev = 0, presetSaid = [];
+    var POL_WIRE = { uni: 'unipolar', bi: 'bipolar', inv: 'inverse', ctl: 'control' }, POL_PAGE = { unipolar: 'uni', bipolar: 'bi', inverse: 'inv', control: 'ctl' };
+    function wireOf(r) { return { depth: r.depth, polarity: POL_WIRE[r.pol] || 'unipolar', curve: 'linear', lo: r.lo === undefined ? 0 : r.lo, hi: r.hi === undefined ? 1 : r.hi }; }
+    var WIRE_KEYS = ['depth', 'polarity', 'curve', 'lo', 'hi'];
+    function signed(w) { return w.polarity === 'inverse' ? -w.depth : w.depth; }
+    function sign(p) { return p === 'unipolar' || p === 'inverse'; }
+    /* The four corners an edit makes, from the base's four and the page's one value before (b.one) and after (w). A depth dragged through
+       0 turns unipolar into inverse, so those two shift as one signed amount; picking another polarity sets it at every corner. */
+    function cornersOf(b, w) {
+      return b.four.map(function (c) {
+        var o = { depth: c.depth, polarity: c.polarity, curve: c.curve || 'linear', lo: c.lo, hi: c.hi }, flip = w.polarity !== b.one.polarity;
+        if (sign(w.polarity) && sign(b.one.polarity) && sign(c.polarity) && Math.abs(w.depth - b.one.depth) > 1e-9) {
+          var s = Math.max(-1, Math.min(1, signed(c) + signed(w) - signed(b.one))); o.depth = Math.abs(s); if (s !== 0) o.polarity = s < 0 ? 'inverse' : 'unipolar'; else o.polarity = w.polarity;
+        } else { if (flip) o.polarity = w.polarity; o.depth = clamp01(c.depth + w.depth - b.one.depth); }
+        o.lo = clamp01((c.lo === undefined ? 0 : c.lo) + w.lo - b.one.lo); o.hi = clamp01((c.hi === undefined ? 1 : c.hi) + w.hi - b.one.hi);
+        if (flip && w.polarity === 'control') { o.lo = w.lo; o.hi = w.hi; }
+        return o;
+      });
+    }
+    function same(four) { var j = JSON.stringify(four[0]); return four.every(function (c) { return JSON.stringify(c) === j; }); }
+    function sendMod() {
+      if (!MODHOST || !loaded) return;
+      var now = {}, k;
+      st.routes.forEach(function (r) { now[r.src + '\n' + r.param] = wireOf(r); });
+      for (k in sentRoutes) if (!(k in now)) { delete sentRoutes[k]; delete routeBase[k]; routeSeq = ++seq; say({ type: 'route', seq: seq, op: 'remove', source: k.split('\n')[0], target: k.split('\n')[1] }); }
+      for (k in now) {
+        var j = JSON.stringify(now[k]); if (sentRoutes[k] === j) continue;
+        sentRoutes[k] = j; routeSeq = ++seq;
+        var to = { type: 'route', op: 'set', source: k.split('\n')[0], target: k.split('\n')[1] }, four = routeBase[k] && cornersOf(routeBase[k], now[k]);
+        if (!four || same(four)) { say(Object.assign({}, to, { seq: seq }, four ? four[0] : now[k])); continue; }
+        var name = 'Edit route ' + to.source + ' → ' + by[to.target].label + (++txCount % 2 ? ' ' : '');   // four messages, one undo step
+        four.forEach(function (c, i) { if (i) routeSeq = ++seq; say(Object.assign({}, to, { seq: seq, corner: i }, tx ? {} : { step: name }, c)); });   // inside a transaction the step is its own
+      }
+    }
+    /* An edit inside an open transaction with no key of its own (a ring drag, a draw, MAP's depth) carries the step's name, so the plug-in's
+       undo takes it back whole. Two in a row may share a name, so every other one ends in a space. */
+    var txCount = 0;
+    function say(m) { if (MODHOST && tx && !tx.key) m.step = tx.label + (txCount % 2 ? ' ' : ''); transport.send(m); }
+    function unlaw(r, x) {   // a row's own value back to travel
+      if (r.law === 'step') { var i = r.options ? r.options.map(function (t) { return t.toLowerCase(); }).indexOf(String(x).toLowerCase()) : Math.round(+x) - r.lo; return i < 0 ? null : i / (r.n - 1); }
+      return typeof x !== 'number' ? null : clamp01(r.law === 'log' ? Math.log(x / r.lo) / Math.log(r.hi / r.lo) : (x - r.lo) / (r.hi - r.lo));
+    }
+    function adoptMod(m, ack) {
+      if (!MODHOST) return;
+      if (m.routes && ack >= routeSeq && !tx) {
+        var ids = {}, next = [];
+        st.routes.forEach(function (r) { ids[r.src + '\n' + r.param] = r.id; });
+        sentRoutes = {}; routeBase = {};
+        m.routes.forEach(function (r) {
+          var c = r.corners || {}, one = c[CORNER_IDS[st.audible]] || c.A || c.B || c.C || c.D; if (!one || !by[r.target]) return;
+          var k = r.source + '\n' + r.target, o = { id: ids[k] || 'r' + st.nextRoute++, src: r.source, param: r.target, pol: POL_PAGE[one.polarity] || 'uni', depth: +one.depth || 0 };
+          if (o.pol === 'ctl') { o.lo = one.lo; o.hi = one.hi; }
+          next.push(o); sentRoutes[k] = JSON.stringify(wireOf(o));
+          routeBase[k] = { one: wireOf(o), four: CORNER_IDS.map(function (id) { var q = c[id] || one, x = {}; WIRE_KEYS.forEach(function (n) { if (q[n] !== undefined) x[n] = q[n]; }); return x; }) };
+        });
+        st.routes = next;
+      }
+      (m.lfo || []).forEach(function (l, n) {
+        for (var name in l) {
+          var key = 'lfo' + (n + 1) + '.' + name, r = by[key]; if (!r || !Array.isArray(l[name])) continue;
+          for (var c = 0; c < 4; c++) {
+            var v = unlaw(r, l[name][c]);
+            if (v === null || (cornerSeq[c][key] !== undefined && ack < cornerSeq[c][key]) || Math.abs(v - st.corners[c][key]) < 1e-6) continue;
+            st.corners[c][key] = v; sentCorner[c][key] = v;
+          }
+        }
+      });
+      if (m.lfo && ack >= shapeSeq) { shapes = m.lfo.map(function (l) { return l.points || []; }); shapesRev++; }
+      reown(); rev++;
+    }
     var loadAt = null;   // the seq of a hello or preset whose answer is still to come
     function adopt(params, ack) {
       for (var k in params) {
@@ -336,12 +412,15 @@
       newRoot(); reown(); rev++;
       loaded = true; sentLaw = st.blend.law + '|' + st.blend.clamp;   // the plug-in's own law arrives with the morph member, so the page's isn't pushed over it
       if (HOST && lastSnap && lastSnap.morph) adoptMorph(lastSnap.morph, ack);   // the corners a host's state restored, after the preset that seeded them
+      if (lastSnap && lastSnap.mod) adoptMod(lastSnap.mod, ack);   // the LFO rows' own corners, and the routes, over the rows a preset put in all four
     }
-    function everyRow(params) { return rows.every(function (r) { return (r.target || 'engine') !== 'engine' || r.reserved || r.key in params; }); }
+    function everyRow(params) { return rows.every(function (r) { return r.optional || (r.target || 'engine') !== 'engine' || r.reserved || r.key in params; }); }
     function onSnapshot(s) {
       lastSnap = s;
       // GUI-74: the test plug-in's preview keys, before a load's early return (the frame answering hello carries them all)
       if (s.params) for (var pk in s.params) if (pk.lastIndexOf('preview.', 0) === 0 && pk !== previewDrag && !(previewSeq[pk] !== undefined && s.ack < previewSeq[pk])) previewV[pk] = s.params[pk];
+      if (s.replies) s.replies.forEach(function (r) { presetSaid.push(r); if (r.seq === loadAt && !r.ok) loadAt = null; });   // a refused load has no answer to wait for
+      if (s.mod && loadAt === null) adoptMod(s.mod, s.ack);
       if (loadAt !== null && s.ack >= loadAt && s.params && everyRow(s.params)) { loadAt = null; adopt(s.params, s.ack); return; }
       if (HOST && s.morph) adoptMorph(s.morph, s.ack);
       if (s.events && s.events.length) events = events.concat(s.events);
@@ -358,18 +437,23 @@
     }
     function snapshot() { return JSON.stringify(st); }
     function sendModes() { modesSeq = ++seq; transport.send({ type: 'modes', seq: modesSeq, modes: st.modes, counts: st.counts }); }   // IF-12: to the resolver, never the engine
-    function apply(s) { st = JSON.parse(s); reown(); send(); sendModes(); rev++; }
-    function changed() { rev++; }
+    function apply(s) { st = JSON.parse(s); reown(); send(); sendModes(); sendMod(); rev++; }
+    function changed() { sendMod(); rev++; }
 
-    /* A transaction: begin/end bracket one undo step. Nested begins join the outer one. */
+    /* A transaction: begin/end bracket one undo step. Nested begins join the outer one. `gestureKey` is a knob's own key, or for a drag
+       that writes several rows (GUI-100 A2) a list: each is one touch to the host, from the press if the list names it, else from the
+       first time it moves, and all of them end with the drag. */
     D.begin = function (label, gestureKey) {
-      if (tx) { tx.depth++; return; }
-      tx = { label: label || 'Edit', before: snapshot(), depth: 1, key: gestureKey || null };
+      var list = Array.isArray(gestureKey) ? gestureKey : null;
+      if (tx) { tx.depth++; if (list) { tx.held = tx.held || []; list.forEach(touch); } return; }
+      txCount++; tx = { label: label || 'Edit', before: snapshot(), depth: 1, key: list ? null : gestureKey || null, held: list && [] };
+      if (list) list.forEach(touch);
       if (tx.key) transport.send({ type: 'gesture', seq: ++seq, key: tx.key, phase: 'begin' });
     };
     D.end = function () {
       if (!tx) return false;
       if (--tx.depth > 0) return false;
+      (tx.held || []).forEach(function (k) { say({ type: 'gesture', seq: ++seq, key: k, phase: 'end' }); });
       var t = tx; tx = null;
       if (t.key) transport.send({ type: 'gesture', seq: ++seq, key: t.key, phase: 'end' });
       var after = snapshot();
@@ -378,6 +462,17 @@
       var n = { i: nextNode++, parent: cur.i, tick: cur.tick + 1, label: t.label, before: t.before === cur.after ? cur.after : t.before, after: after, last: null };   // the same string, not a copy, when nothing moved between gestures
       nodes.forEach(function (q) { if (q.tick >= n.tick) n.tick = q.tick + 1; });   // ticks only go up, so newest first holds across branches
       nodes.push(n); cur = n; evict(); return true;
+    };
+    function touch(key) {
+      if (!tx || !tx.held || tx.key === key || tx.held.indexOf(key) >= 0) return;
+      tx.held.push(key); say({ type: 'gesture', seq: ++seq, key: key, phase: 'begin' });
+    }
+    /* The Morph pad's touch: both axes, from the press to the release. Apart from begin/end, since the position is no undo step. */
+    var padHeld = false;
+    D.padTouch = function (on) {
+      if (!HOST || on === padHeld || (on && !st.morphOn)) return;
+      padHeld = on; if (!on) flushPosition();   // the last position first, or the host would get it after the touch ended
+      ['morph.x', 'morph.y'].forEach(function (k) { transport.send({ type: 'gesture', seq: ++seq, key: k, phase: on ? 'begin' : 'end' }); });
     };
     D.inTx = function () { return !!tx; };
     D.gestureKey = function () { return tx && tx.key; };
@@ -413,9 +508,10 @@
       v = snap(r, v);
       if (key === 'morph.on') { D.setMorph({ on: v >= 0.5 }); return v; }
       if (key === 'morph.audible') { D.setAudible(Math.round(v * 3)); return v; }
+      touch(key);
       // An Exempt key has one value, whichever corner a face addresses, so the four never part (MO-12). Morph off's freeze has no corner to protect here.
       if (st.modes[key] === 'exempt') {
-        if (st.corners[0][key] === v) return v;
+        if (st.corners[0][key] === v) { if (key in fromEngine && fromEngine[key] !== v) { send([key]); changed(); } return v; }
         step((o && o.label) || r.label, function () { for (var c = 0; c < 4; c++) st.corners[c][key] = v; });
         send([key]); changed(); return v;
       }
@@ -424,7 +520,10 @@
       else if (!st.morphOn) { if (want !== null && want !== st.audible) return null; i = st.audible; }
       else i = want !== null ? want : owners[key];
       var cur = i === null ? st.dev[key] : st.corners[i][key];
-      if (cur === v) return v;
+      if (cur === v) {   // what we hold already; but a host may have moved the key since, and then the edit takes it back (no undo step: our state doesn't change)
+        if (key in fromEngine && fromEngine[key] !== v) { send([key]); changed(); }
+        return v;
+      }
       step((o && o.label) || r.label, function () { if (i === null) st.dev[key] = v; else st.corners[i][key] = v; });
       if (key === 'morph.law' || key === 'morph.cohesion' || key === 'morph.seed' || key === 'morph.temperature') { reown(); send(morphing.map(function (x) { return x.key; })); }   // what's heard and who owns it depend on these
       send([key]); changed(); return v;
@@ -511,6 +610,11 @@
       send(morphing.map(function (r) { return r.key; })); changed(); return true;
     };
     D.sources = function () { return SOURCES; };
+    /* A route's depth at each corner when they differ, or null: [A, B, C, D], as an edit has left them. */
+    D.routeDepths = function (src, param) {
+      var k = src + '\n' + param, b = routeBase[k], r = b && st.routes.filter(function (x) { return x.src === src && x.param === param; })[0]; if (!r) return null;
+      var four = cornersOf(b, wireOf(r)); return four.every(function (c) { return c.depth === four[0].depth && c.polarity === four[0].polarity; }) ? null : four.map(signed);
+    };
     D.routes = function () { return st.routes.map(function (r) { return routeOf(r.id, r); }); };
     /* Why a route cannot exist, or null. A destination is a continuous parameter of a manifest (RC-4): an engine row that
        takes per-voice modulation, or a hosted module's or Arp's continuous row. The morph's settings are the resolver's
@@ -615,7 +719,7 @@
       s = s >>> 0;
       step('Scatter corners (seed ' + s + ')', function () {
         morphing.forEach(function (r) {
-          if (r.class !== 'M' || st.modes[r.key] === 'exempt') return;
+          if (r.class !== 'M' || r.baked || st.modes[r.key] === 'exempt') return;
           var g = mulberry32(hash32(r.key) ^ (s * 2654435761 >>> 0));
           for (var i = 1; i < 4; i++) st.corners[i][r.key] = clamp01(st.corners[0][r.key] + (g() - 0.5) * 0.6);
         });
@@ -678,6 +782,26 @@
     }
     /* B628, the plug-in's own messages: which parts of RC-8 to send (`want`) and its preset bank (`preset`). (Its Voices, the
        `plugin` message, is gone: Polyphony is the one voice control, GUI-46 A2; `plugin {build}` still arrives in snapshots.) None is a step in the history: a preset load replaces the engine, and the bridge's state answers for it. */
+    // ADR-439: the plug-in's modulation as it plays, and the drawn LFO shapes ({id, t, y, u}, y in 0..1, each member one number or four)
+    D.modHosted = function () { return MODHOST; };
+    D.modLive = function () { return lastSnap && lastSnap.modLive || null; };
+    D.modRefused = function () { return lastSnap && lastSnap.modRefused || null; };
+    D.shapes = function () { return { rev: shapesRev, lfo: shapes }; };
+    D.sendShape = function (n, points) { shapeSeq = ++seq; say({ type: 'shape', seq: seq, lfo: n, points: points }); };
+    // The user's presets (out/presets/MESSAGES.md). A load, an undo and a redo come back as a whole restore, taken as a load is.
+    D.library = function () { return lastSnap && lastSnap.library || null; };
+    D.libraryDo = function (op, o) { var m = Object.assign({ type: 'library', seq: ++seq, op: op }, o || {}); if (op === 'load') loadAt = seq; transport.send(m); return m.seq; };
+    D.libraryReplies = function () { var r = presetSaid; presetSaid = []; return r; };
+    /* The plug-in owns the undo once it says so (`history`); the page's own stack then stands aside, or both would record. */
+    if (MODHOST) {
+      var pageUndo = D.undo, pageRedo = D.redo, pageHistory = D.history, theirs = function () { return lastSnap && lastSnap.history || null; };
+      var ask = function (type, has) { if (tx || !has) return false; loadAt = ++seq; transport.send({ type: type, seq: seq }); return true; };
+      D.undo = function () { var q = theirs(); return q ? ask('undo', q.undo) : pageUndo(); };
+      D.redo = function () { var q = theirs(); return q ? ask('redo', q.redo) : pageRedo(); };
+      // a step is { kind, key, label }; a label that is only a row's key reads as the row's own name
+      function named(e) { return e ? [by[e.label] ? by[e.label].label : e.label || (by[e.key] ? by[e.key].label : e.kind)] : []; }
+      D.history = function () { var q = theirs(); return q ? { past: named(q.undo), future: named(q.redo) } : pageHistory(); };
+    }
     D.sides = function () { return transport.sides || { engine: true, resolver: true, device: true }; };
     D.want = function (w) { transport.send({ type: 'want', seq: ++seq, osc: w.osc || [], members: !!w.members, cycles: !!w.cycles, morph: !!w.morph }); };
     /* GUI-59: whether the morph runs behind the transport, and what its resolver reported: refused edits (`dropped`), events this
@@ -697,7 +821,7 @@
     D.previewValue = function (k) { return k in previewV ? previewV[k] : null; };
     D.previewSet = function (k, v) { v = v < 0 ? 0 : v > 1 ? 1 : v; previewV[k] = v; previewSeq[k] = ++seq; var vals = {}; vals[k] = v; transport.send({ type: 'set', seq: seq, values: vals }); };
     D.previewGesture = function (k, phase) { if (phase === 'end' && previewDrag !== k) return; previewDrag = phase === 'begin' ? k : null; transport.send({ type: 'gesture', seq: ++seq, key: k, phase: phase }); };
-    D.bridge = function () { return lastSnap ? { hello: lastSnap.hello || null, mismatch: lastSnap.mismatch || null, refused: lastSnap.refused || null } : { hello: null, mismatch: null, refused: null }; };
+    D.bridge = function () { return lastSnap ? { hello: lastSnap.hello || null, mismatch: lastSnap.mismatch || null, refused: lastSnap.refused || null, load: lastSnap.load || null } : { hello: null, mismatch: null, refused: null, load: null }; };
     /* GUI-33: is any voice sounding? The pictures rest while none is. A voice alive, or a peak at or over B365's -90 dBFS, so a release tail counts (GN-45). */
     D.sounding = function () { var f = D.feed(); return !!f && (f.act > 0 || f.peak >= 3.2e-5); };
     D.summed = function () { return lastSnap && lastSnap.observe && lastSnap.observe.sum || null; };
@@ -715,5 +839,5 @@
     return D;
   }
 
-  root.GUI3Device = { create: create, SOURCES: SOURCES, QUANTUM: QUANTUM };
+  root.GUI3Device = { create: create, SOURCES: DEFAULT_SOURCES, QUANTUM: QUANTUM };
 })(typeof window !== 'undefined' ? window : globalThis);

@@ -17,8 +17,10 @@ FOUR PARTS, each printed, none silently passed:
                never-cut, drop-slot-state, ignore-legacy, guard-no-latch, infinite-as-finite, apply-via-dry,
                no-const-cap, adopt-no-restart, load-drops-device, adopt-stale, restore-no-wait (its race held open by
                events, never a deadline: S2 round 6), after-outside (the caller's part of a load, the late sets' replay,
-               outside the one-writer rule: S2 round 7);
+               outside the one-writer rule: S2 round 7), hard-switch and no-mod (ADR-439);
                tools/rack/tests/CMakeLists.txt says what each breaks). The clean run must read GREEN;
+               patch_test holds the patch a module keeps whole (patch_host.h), with a toy and with every hosted one, and
+               its own plant is patch-stays (a patch load keeps the patch before);
                each plant must read RED with at least one FAIL line. A plant that passes is a check that cannot see
                its fault: red.
   B  REAL TIME rack_rtsan_probe under RealtimeSanitizer, every module's DSP compiled by the sanitizer compiler (the rule
@@ -67,7 +69,7 @@ import rtsan_check  # the compiler rule, one copy (imported after the path it li
 BUILD = ROOT / "build-rack"
 PLANTS = ["off-keeps-gains", "deaf", "no-values", "idle-cut", "level-cut", "never-cut", "drop-slot-state", "ignore-legacy", "guard-no-latch",
           "infinite-as-finite", "apply-via-dry", "no-const-cap", "adopt-no-restart", "load-drops-device", "adopt-stale",
-          "restore-no-wait", "after-outside"]
+          "restore-no-wait", "after-outside", "hard-switch", "no-mod"]
 GOLDENS = ROOT / "tools/engine-preview/fixtures/migration-goldens.json"
 LEDGERS = [ROOT / "tools/engine-preview/host_ids.lock.json"] + sorted((ROOT / "tools/rack/test").glob("host_ids*.json"))
 
@@ -98,7 +100,7 @@ def trees():
     out = {}
     for m in json.loads((ROOT / "tools/rack/modules.json").read_text(encoding="utf-8"))["modules"]:
         t = m.get("tree")
-        if t:
+        if t and (os.environ.get(t["var"]) or not m.get("optional")):   # an optional module's tree has no default: unset, it is not built
             out[t["var"]] = os.environ.get(t["var"]) or os.path.expanduser(t["default"])
     out["HORDE_FOUNDATIONS_DIR"] = os.environ.get("HORDE_FOUNDATIONS_DIR") or os.path.expanduser("~/Documents/Claude/synthetic-worlds/FOUNDATIONS")
     return out
@@ -126,7 +128,7 @@ def part_a(choc):
     if configure(b, choc, [], BUILD / "tests.configure.log") != 0:
         print(f"A  RED: configure failed (see {BUILD}/tests.configure.log)")
         return False
-    if build_targets(b, ["rack_test"] + [f"rack_test_{p}" for p in PLANTS], b / "build.log") != 0:
+    if build_targets(b, ["rack_test", "patch_test", "patch_test_patch-stays"] + [f"rack_test_{p}" for p in PLANTS], b / "build.log") != 0:
         print(f"A  RED: build failed (see {b}/build.log)")
         return False
     ok = True
@@ -139,9 +141,18 @@ def part_a(choc):
         if line.startswith("FAIL"):
             print("   " + line)
     ok = ok and clean
-    for p in PLANTS:
-        log = b / f"rack_test_{p}.log"
-        rc = run([str(b / f"rack_test_{p}")], log)
+    rc = run([str(b / "patch_test")], b / "patch_test.log")   # carries its own toy, so it runs whatever the trees are
+    text = (b / "patch_test.log").read_text(encoding="utf-8", errors="replace")
+    clean = rc == 0 and "PASS: 0 failure(s)" in text
+    print(f"A  a module's own patch: {'GREEN' if clean else 'RED'} ({b}/patch_test.log)")
+    for line in text.splitlines():
+        if line.startswith("FAIL "):
+            print("   " + line)
+    ok = ok and clean
+    for p in PLANTS + ["patch-stays"]:
+        name = ("patch_test_" if p == "patch-stays" else "rack_test_") + p
+        log = b / f"{name}.log"
+        rc = run([str(b / name)], log)
         t = log.read_text(encoding="utf-8", errors="replace")
         fired = rc != 0 and any(l.startswith("FAIL") for l in t.splitlines())
         first = next((l for l in t.splitlines() if l.startswith("FAIL")), "")
@@ -288,10 +299,6 @@ def part_d(choc):
     cmd = ["cmake", "-S", str(ROOT / "tools/engine-preview"), "-B", str(b), "-G", "Unix Makefiles", "-DHORDE_PREVIEW_RTSAN=ON", f"-DCMAKE_CXX_COMPILER={cxx}", f"-DCMAKE_OBJCXX_COMPILER={cxx}", f"-DCMAKE_C_COMPILER={cc}",
            f"-DCMAKE_OBJC_COMPILER={cc}", f"-DCMAKE_OSX_SYSROOT={sdk}", f"-DHORDE_ENGINE2_DIR={export / 'engine2'}", f"-DHORDE_LIBS_DIR={libs}",
            f"-DHORDE_PREVIEW_BUILD_LABEL=engine {short}"] + [f"-D{var}={path}" for var, path in trees().items()]
-    # The bank C levelled on this commit, when C has built it: the same data, minutes not spent levelling it again.
-    bank = out / f"build-{short}" / "generated/bank_embedded.inc"
-    if bank.is_file():
-        cmd.append(f"-DHORDE_PREVIEW_BANK_INC={bank}")
     if run(cmd, BUILD / "preview-rtsan.configure.log") != 0:
         print(f"D  RED: configure failed (see {BUILD}/preview-rtsan.configure.log)")
         return False, None

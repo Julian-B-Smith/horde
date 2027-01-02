@@ -556,6 +556,11 @@ inline void presetTextOver(std::vector<std::pair<std::string, std::string>>& pre
   if (t.size() <= ruledFigure) t.append(ruledFigure + 1 - t.size(), '\n');
 }
 
+// A19: a corner that counts one byte over the ruled figure the module's own way (a module whose budget counts so).
+inline void ownOver(std::vector<std::pair<std::string, std::size_t>>& own) {
+  if (!own.empty()) own.front().second = ruledFigure + 1;
+}
+
 // A20: a meter latch serialised into the saved state.
 class LatchInState final : public Forward {
  public:
@@ -577,6 +582,8 @@ struct PlantDef {
   std::unique_ptr<Module> (*wrap)(std::unique_ptr<Module>);
   // A plant on the shipped preset list rather than on the module (preset-text-over), or none.
   void (*presets)(std::vector<std::pair<std::string, std::string>>&) = nullptr;
+  // A plant on the module's own byte counts (own-over), or none.
+  void (*own)(std::vector<std::pair<std::string, std::size_t>>&) = nullptr;
 };
 template <class P>
 std::unique_ptr<Module> wrapWith(std::unique_ptr<Module> m) { return std::make_unique<P>(std::move(m)); }
@@ -611,6 +618,7 @@ inline const std::vector<PlantDef>& plants() {
       {"budget-over-figure", "A19", "a module declaring its ruled figure + 1 byte", wrapWith<BudgetOverFigure>},
       {"patch-text-over", "A19", "a preset written back one byte over the ruled figure", wrapWith<PatchTextOver>},
       {"preset-text-over", "A19", "a factory preset shipped one byte over the ruled figure", wrapWith<Forward>, presetTextOver},
+      {"own-over", "A19", "a corner one byte over the ruled figure by the module's own count", wrapWith<Forward>, nullptr, ownOver},
       {"latch-in-state", "A20", "a meter latch serialised into the state", wrapWith<LatchInState>},
   };
   return k;
